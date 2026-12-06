@@ -44,12 +44,17 @@ export async function POST(req) {
         strict: true, skipClientResolution: true,
       })
     }
-    const explicit = explicitAiEventRequestKind(text)
+    const auto = body.mode === 'auto' && !body.eventId
+    const voice = body.inputSource === 'voice'
+    const explicit = explicitAiEventRequestKind(text, { allowQuestion: !(auto && voice) })
     if (!body.eventId && explicit === 'question')
       return NextResponse.json({ intent: 'question', question: aiReadOnlyQuestion })
     if (!body.eventId && explicit === 'clarify')
       return NextResponse.json({ intent: 'clarify', question: aiIntentQuestion })
-    const args = { tenantId: context.tenantId, userId: context.user._id, text, eventId: body.eventId }
+    const args = {
+      tenantId: context.tenantId, userId: context.user._id, text, eventId: body.eventId,
+      ...(voice ? { inputSource: 'voice' } : {}),
+    }
     const clipboardPhone = body.clipboardPhone ? parseClipboardPhone(body.clipboardPhone) : ''
     if (body.clipboardPhone && !clipboardPhone)
       return NextResponse.json({ error: 'Укажите один корректный телефон из буфера обмена' }, { status: 400 })
@@ -59,10 +64,8 @@ export async function POST(req) {
       args.text += `\nТелефон клиента из буфера обмена: +${clipboardPhone}.`
       args.clientPhone = clipboardPhone
     }
-    if (body.mode === 'auto' && !body.eventId) {
-      const intent = await resolveAiEventIntent(body.inputSource === 'voice'
-        ? { ...args, text, inputSource: 'voice' }
-        : args)
+    if (auto) {
+      const intent = await resolveAiEventIntent(voice ? { ...args, text } : args)
       if (intent.intent === 'question')
         return NextResponse.json({ intent: 'question', question: aiReadOnlyQuestion })
       if (intent.intent === 'clarify')

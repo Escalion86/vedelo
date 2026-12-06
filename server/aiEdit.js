@@ -90,11 +90,11 @@ export async function searchAiEditEvents({ tenantId, userId, text, clientPhone =
   }
 }
 
-export async function prepareAiEdit({ tenantId, userId, eventId, text }) {
+export async function prepareAiEdit({ tenantId, userId, eventId, text, inputSource }) {
   requireId(eventId)
   const event = await Events.findOne({ _id: eventId, tenantId }).select(eventProjection).lean()
   if (!event) throw editError('Запись не найдена', 404)
-  const explicit = explicitAiEventRequestKind(text)
+  const explicit = explicitAiEventRequestKind(text, { allowQuestion: inputSource !== 'voice' })
   if (explicit === 'question') return { intent: 'question', question: aiReadOnlyQuestion }
   if (explicit === 'create' || explicit === 'clarify') return { intent: 'clarify', question: aiIntentQuestion }
   const [client, transactions, services, settings] = await Promise.all([

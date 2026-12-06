@@ -83,7 +83,10 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       amount: 10000, type: 'income', category: 'deposit', paymentMethod: 'cash', date: '2026-10-20T10:00:00Z',
     } }
     proposal = { actions: [payment, { entity: 'event', operation: 'update', id: String(event._id), patch: { contractSum: 30000 } }] }
-    const plan = await prepare()
+    const editRequest = { tenantId, userId: tenantId, eventId: String(event._id), text: 'Подскажи, измени стоимость и добавь задаток' }
+    assert.equal((await service.prepareAiEdit(editRequest)).intent, 'question')
+    await assert.rejects(() => service.prepareAiEdit({ ...editRequest, tenantId: other, inputSource: 'voice' }), /не найдена/)
+    const plan = await service.prepareAiEdit({ ...editRequest, inputSource: 'voice' })
     const read = (planId, ctx = context) => service.getAiEditPlan({ planId, tenantId: ctx.tenantId, userId: ctx.user._id })
     const storedBeforeRead = await Plans.findById(plan.planId).lean()
     assert.equal((await read(plan.planId)).done, false)

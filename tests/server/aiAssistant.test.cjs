@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createLoader } = require('./loadWithAliases.cjs')
 
-async function harness({ intent = 'create', editInstruction, needsClipboardPhone = false, clients = [], parsed = {}, context = { tenantId: 'tenant-a', user: { _id: 'owner-a' } }, access = { allowAi: true, hasTariff: true }, completion } = {}) {
+async function harness({ intent = 'create', editInstruction, needsClipboardPhone = false, clients = [], candidates = [], parsed = {}, context = { tenantId: 'tenant-a', user: { _id: 'owner-a' } }, access = { allowAi: true, hasTariff: true }, completion } = {}) {
   const created = [], calls = [], searches = []
   const query = (data) => ({ select() { return this }, sort() { return this }, lean: async () => data })
   const { load } = await createLoader({
@@ -26,7 +26,7 @@ async function harness({ intent = 'create', editInstruction, needsClipboardPhone
     } },
     '@server/aiBilling': { isAiBalanceError: () => false },
     '@server/aiEdit': {
-      searchAiEditEvents: async args => { searches.push(args); return { candidates: [], question: 'Нет совпадений' } },
+      searchAiEditEvents: async args => { searches.push(args); return { candidates, question: candidates.length ? 'Выберите запись' : 'Нет совпадений' } },
       prepareAiEdit: async args => { searches.push(args); return { planId: 'plan' } },
       applyAiEdit: async () => ({ done: true }),
     },
@@ -156,12 +156,32 @@ test('voice descriptions default to a new draft even if the classifier guesses e
   }
 })
 
+test('voice descriptions still open a draft when the classifier guesses question', async (t) => {
+  for (const [endpoint, text] of [
+    ['post', 'Подскажи, создай новое мероприятие, свадьба Анны в субботу.'],
+    ['postNative', 'Подскажи, свадьба Анны в субботу в шесть, задаток десять тысяч.'],
+    ['post', 'Свадьба Анны в субботу в шесть, задаток десять тысяч.'],
+  ]) {
+    await t.test(text, async () => {
+      const h = await harness({ intent: 'question', parsed: { eventType: 'Свадьба' } })
+      const result = await h[endpoint]({ mode: 'auto', inputSource: 'voice', deferClientCreation: true, text })
+      assert.equal(result.status, 200)
+      assert.equal(result.body.intent, 'create')
+      assert.equal(result.body.fields.eventType, 'Свадьба')
+      assert.equal(h.calls.length, 2)
+      assert.equal(h.searches.length, 0)
+      assert.equal(h.created.length, 0)
+    })
+  }
+})
+
 test('voice can find an existing record for an explicit or quoted edit request', async () => {
   for (const [text, editInstruction] of [
     ['Перенеси заказ Анны на завтра', undefined],
     ['По заказу Анны дату с пятницы на субботу', 'Дату с пятницы на субботу'],
     ['Поменяй адрес заказа Анны', 'поменяй адрес'],
     ['Добавь к заказу Анны оплату', 'Добавь к заказу Анны оплату'],
+    ['Подскажи, перенеси заказ Анны на завтра', 'перенеси заказ Анны на завтра'],
   ]) {
     const h = await harness({ intent: 'edit', editInstruction })
     const result = await h.postNative({ inputSource: 'voice', text, tenantId: 'tenant-b' })
@@ -169,6 +189,42 @@ test('voice can find an existing record for an explicit or quoted edit request',
     assert.equal(h.calls.length, 1)
     assert.equal(h.searches.length, 1)
     assert.equal(h.searches[0].tenantId, 'tenant-a')
+    assert.equal(h.created.length, 0)
+  }
+})
+
+test('voice edit keeps its input source when the user selects a matching record', async () => {
+  const text = 'Подскажи, перенеси заказ Анны на завтра'
+  const candidate = { id: 'existing', title: 'Свадьба Анны' }
+  const h = await harness({ intent: 'edit', editInstruction: 'перенеси заказ Анны на завтра', candidates: [candidate] })
+  const search = await h.postNative({ inputSource: 'voice', text })
+  assert.equal(search.status, 200)
+  assert.deepEqual(search.body.candidates, [candidate])
+
+  const result = await h.postNative({ inputSource: 'voice', text, eventId: search.body.candidates[0].id })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.planId, 'plan')
+  assert.equal(h.searches[1].eventId, candidate.id)
+  assert.equal(h.searches[1].inputSource, 'voice')
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.created.length, 0)
+})
+
+test('a voice edit request never becomes a draft when the classifier guesses question or create', async () => {
+  for (const [endpoint, text, intent] of [
+    ['post', 'Подскажи, перенеси заказ Анны на завтра', 'question'],
+    ['postNative', 'Подскажи, перенеси заказ Анны на завтра', 'create'],
+    ['post', 'Перенеси заказ Анны на завтра', 'create'],
+    ['postNative', 'Перенеси заказ Анны на завтра', 'question'],
+    ['post', 'Подскажи, поменяй адрес заказа Анны', 'question'],
+  ]) {
+    const h = await harness({ intent, parsed: { eventType: 'Свадьба' } })
+    const result = await h[endpoint]({ mode: 'auto', inputSource: 'voice', text })
+    assert.equal(result.status, 200)
+    assert.ok(['edit', 'clarify'].includes(result.body.intent), `${text}: ${result.body.intent}`)
+    assert.equal(result.body.fields, undefined)
+    assert.equal(h.calls.length, 1)
+    assert.equal(h.searches.length, result.body.intent === 'edit' ? 1 : 0)
     assert.equal(h.created.length, 0)
   }
 })
@@ -199,6 +255,7 @@ test('typed auto keeps ambiguity handling', async () => {
 test('read-only and mixed requests do not reach planning or client creation', async () => {
   for (const [text, intent] of [
     ['Когда мероприятие Анны?', 'question'],
+    ['Подскажи, создай новое мероприятие, свадьба Анны в субботу.', 'question'],
     ['Создай новую заявку и перенеси заказ Анны', 'clarify'],
   ]) {
     const h = await harness({ intent: 'create' })
