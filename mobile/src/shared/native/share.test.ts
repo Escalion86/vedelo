@@ -34,6 +34,21 @@ it('preview is read-only; queues only selected files with stable IDs and release
   expect((encryptAndQueueFile as jest.Mock).mock.calls[0][0].requestId).toBe((encryptAndQueueFile as jest.Mock).mock.calls[1][0].requestId)
   expect(device!.releaseSharedFile).toHaveBeenCalledTimes(2)
 })
+it('a confirmed audio recording uses the existing encrypted document queue', async () => {
+  const recording = { ...share.files[0], name: 'call.m4a', mimeType: 'audio/mp4' }
+  ;(device!.readShare as jest.Mock).mockResolvedValue(JSON.stringify({ ...share, files: [recording] }))
+  const incoming = await readIncomingShare(share.id)
+  expect(incoming.files).toEqual([recording])
+  await queueSharedFiles(incoming, [recording.id], 'clients', id, () => true)
+  expect(encryptAndQueueFile).toHaveBeenCalledWith(expect.objectContaining({
+    entityType: 'clients', entityId: id, name: 'call.m4a', mimeType: 'audio/mp4', attachmentKind: 'entityDocument',
+  }))
+})
+it('rejects malformed attachment metadata before rendering it', async () => {
+  ;(device!.readShare as jest.Mock).mockResolvedValue(JSON.stringify({ ...share, files: [{ ...share.files[0], mimeType: null }] }))
+  await expect(readIncomingShare(share.id)).rejects.toThrow('Некорректные вложения')
+  expect(device!.exportSharedFile).not.toHaveBeenCalled()
+})
 it.each([401, 403, 404, 409])('server %s cannot fall back to cached ownership', async (status) => {
   ;(api.get as jest.Mock).mockRejectedValue({ status })
   await expect(queueSharedFiles(share, [share.files[0].id], 'clients', id, () => true)).rejects.toEqual({ status })

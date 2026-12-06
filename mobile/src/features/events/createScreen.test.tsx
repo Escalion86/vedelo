@@ -6,7 +6,8 @@ import EventEditScreen from '../../../app/events/edit/[id]'
 import { resetPendingEventClient, setPendingEventClient } from '../../shared/domain/eventClientHandoff'
 import { clearSharedDraft, setSharedDraft } from '../../shared/native/shareDraft'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
-import { createEventDraft } from '../../shared/domain/eventForm'
+import { createEventDraft, parseEventDateInput } from '../../shared/domain/eventForm'
+import { localDay } from '../../shared/ui/periodPickerDates'
 
 require('../../../__tests__/stageO/measuredCleanup.cjs').installMeasuredCleanup()
 installReadiness('create')
@@ -67,7 +68,7 @@ jest.mock('../../shared/storage/cache', () => ({
   listCachedEntities: async (kind: string) => {
     if (kind === 'transactions' && mockTransactionsFail) throw new Error('Чтение транзакций недоступно')
     if (kind === 'clients' && mockClientsFail) throw new Error('Чтение клиентов недоступно')
-    return kind === 'clients' ? mockClients : kind === 'transactions' ? mockTransactions : kind === 'siteSettings' ? mockSettings : kind === 'services' ? mockServices : []
+    return kind === 'clients' ? [...mockClients] : kind === 'transactions' ? mockTransactions : kind === 'siteSettings' ? mockSettings : kind === 'services' ? mockServices : []
   },
   getCachedEntity: (entityType: string, id: string) => mockSavedEntity?._id === id ? mockReadbackFail ? Promise.reject(new Error('Ошибка перечитывания')) : Promise.resolve(mockSavedEntity) : mockGetEntity(entityType, id),
 }))
@@ -202,7 +203,7 @@ it.each([
   const screen = render(<EventEditScreen />)
   await act(async () => undefined)
   fireEvent.changeText(screen.getByTestId('event-type'), 'Тестовая работа')
-  if (expected === 'active') fireEvent.changeText(screen.getByLabelText('Начало'), '2026-10-15 12:00')
+  if (expected === 'active') fireEvent.changeText(screen.getByLabelText('Начало'), '2099-10-15 12:00')
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   expect(mockSave.mock.calls[0][0]).toMatchObject({ entityType: 'events', values: { status: expected, eventType: 'Тестовая работа' } })
@@ -228,6 +229,7 @@ it('смена URL не перезаписывает статус и введё�
 
 it.each([['existing', undefined, 'closed'], ['new', 'existing', 'draft']])('URL не меняет статус редактируемой/клонируемой работы %s', async (id, cloneId, status) => {
   mockParams = { id, cloneId, initialStatus: 'active', mode: 'voice' }
+  if (cloneId) mockGetEntity.mockResolvedValue({ _id: cloneId, status: 'closed', clientId: 'client', eventDate: '2099-10-15', description: 'Существующая работа' })
   const screen = render(<EventEditScreen />)
   await screen.findByDisplayValue('Существующая работа')
   if (cloneId) expect(screen.getByText('Помощник ИИ')).toBeTruthy()
@@ -236,6 +238,83 @@ it.each([['existing', undefined, 'closed'], ['new', 'existing', 'draft']])('URL 
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   if (mockParams.id === 'new') expect(mockSave.mock.calls[0][0].values.status).toBe(status)
   else expect(mockSave.mock.calls[0][0].values).not.toHaveProperty('status')
+})
+
+describe('предупреждение о прошедшей дате перед сохранением', () => {
+  let alert: jest.SpyInstance<ReturnType<typeof Alert.alert>, Parameters<typeof Alert.alert>>
+
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => alert.mockRestore())
+
+  it.each(['classic', 'compact'])('показывается после сохранения в форме %s и позволяет вернуться к дате', async variant => {
+    mockSettings = [{ custom: { eventFormVariant: variant } }]
+    const screen = render(<EventEditScreen />)
+    if (variant === 'compact') fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
+    fireEvent.changeText(await screen.findByLabelText('Начало'), '2025-10-15 12:00')
+    expect(alert).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByTestId('save-event'))
+    fireEvent.press(screen.getByTestId('save-event'))
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert.mock.calls[0].slice(0, 2)).toEqual([
+      'Дата уже прошла', 'Дата начала 15.10.2025 уже прошла. Проверьте день, месяц и год.',
+    ])
+    expect(mockSave).not.toHaveBeenCalled()
+    await act(async () => alert.mock.calls[0][2]?.find(button => button.text === 'Вернуться')?.onPress?.())
+    expect(screen.getByLabelText('Начало').props.value).toBe('2025-10-15 12:00')
+    expect(mockSave).not.toHaveBeenCalled()
+
+    const today = `${localDay(new Date())} 00:00`
+    fireEvent.changeText(screen.getByLabelText('Начало'), today)
+    fireEvent.press(screen.getByTestId('save-event'))
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+    expect(mockSave.mock.calls[0][0].values.eventDate).toBe(parseEventDateInput(today))
+    expect(alert).toHaveBeenCalledTimes(1)
+  })
+
+  it('показывает изменённую дату окончания и сохраняет после явного подтверждения', async () => {
+    mockParams = { id: 'existing' }
+    mockGetEntity.mockResolvedValue({ _id: 'existing', status: 'active', clientId: 'client', eventDate: '2025-10-10', dateEnd: '2099-10-20' })
+    const screen = render(<EventEditScreen />)
+    fireEvent.changeText(await screen.findByLabelText('Окончание'), '2025-10-15 12:00')
+    fireEvent.press(screen.getByTestId('save-event'))
+    expect(alert.mock.calls[0].slice(0, 2)).toEqual([
+      'Дата уже прошла', 'Дата окончания 15.10.2025 уже прошла. Проверьте день, месяц и год.',
+    ])
+    expect(mockSave).not.toHaveBeenCalled()
+    await act(async () => alert.mock.calls[0][2]?.find(button => button.text === 'Всё равно сохранить')?.onPress?.())
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+    expect(mockSave.mock.calls[0][0].values).toEqual({ dateEnd: parseEventDateInput('2025-10-15 12:00') })
+  })
+
+  it('сохраняет уточнённое время старой работы без предупреждения', async () => {
+    mockParams = { id: 'existing' }
+    mockGetEntity.mockResolvedValue({ _id: 'existing', status: 'active', clientId: 'client', eventDate: '2025-10-15', dateEnd: '2025-10-15' })
+    const screen = render(<EventEditScreen />)
+    fireEvent.changeText(await screen.findByLabelText('Начало'), '2025-10-15 14:00')
+    fireEvent.press(screen.getByTestId('save-event'))
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+    expect(alert).not.toHaveBeenCalled()
+  })
+
+  it('сверяет предложенную ИИ дату с исходной датой, а не с предпросмотром', async () => {
+    const review = reviewFixture()
+    const proposedDay = '2025-10-15'
+    mockParams = { id: 'existing', aiPlan: 'ai-plan' }
+    mockAiRead.mockResolvedValue({ ...review, preview: { ...review.preview, eventDate: proposedDay },
+      plan: { ...review.plan, eventPatch: { eventDate: proposedDay }, steps: [{ entity: 'event', operation: 'update', description: '',
+        changes: [{ field: 'eventDate', label: 'Начало', before: '2099-10-15', after: proposedDay }] }] } })
+    mockAiSave.mockResolvedValue({ _id: 'existing' })
+    const screen = render(<EventEditScreen />)
+    await screen.findByLabelText('Начало')
+    fireEvent.press(screen.getByTestId('save-event'))
+    expect(alert.mock.calls[0][1]).toContain('Дата начала 15.10.2025 уже прошла')
+    expect(mockAiSave).not.toHaveBeenCalled()
+    await act(async () => alert.mock.calls[0][2]?.find(button => button.text === 'Всё равно сохранить')?.onPress?.())
+    await waitFor(() => expect(mockAiSave).toHaveBeenCalledTimes(1))
+  })
 })
 
 it('legacy voice entry redirects to the unified assistant without saving', async () => {
@@ -359,7 +438,7 @@ it('H: ошибка транзакций не блокирует форму и �
   mockParams = { id: 'new', section: 'contacts' }
   mockTransactionsFail = true
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-main-client-search')
+  await screen.findByTestId('event-main-client-select')
   mockClients.push({ _id: 'local-created', firstName: 'Новый клиент' })
   setPendingEventClient('local-created')
   await runFocus()
@@ -374,7 +453,7 @@ it('H: ошибка транзакций не блокирует форму и �
 it('H: ошибка обновления клиентов не выдаётся за ошибку финансов и не теряет передачу клиента', async () => {
   mockParams = { id: 'new', section: 'contacts' }
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-main-client-search')
+  await screen.findByTestId('event-main-client-select')
   mockClientsFail = true
   setPendingEventClient('local-created')
   await runFocus()
@@ -394,11 +473,12 @@ it('P: клиент выбирается поиском, а создание о�
     { _id: 'boris', firstName: 'Борис', phone: '79995550000' },
   ]
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-main-client-search')
+  await screen.findByTestId('event-main-client-select')
   fireEvent.press(screen.getByText('Новый клиент'))
   expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({
     pathname: '/clients/edit/[id]', params: expect.objectContaining({ id: 'new', returnTo: 'event' }),
   }))
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
   fireEvent.changeText(screen.getByTestId('event-main-client-search'), 'борис')
   fireEvent.press(screen.getByTestId('event-main-client-option-boris'))
   expect(screen.getByText('Борис')).toBeTruthy()
@@ -410,7 +490,7 @@ it('P: клиент выбирается поиском, а создание о�
 it('P: созданный в клиентском редакторе клиент выбирается при возврате', async () => {
   mockParams = { id: 'new', section: 'contacts' }
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-main-client-search')
+  await screen.findByTestId('event-main-client-select')
   setPendingEventClient('new-client')
   mockClients = [{ _id: 'client', firstName: 'Анна' }, { _id: 'new-client', firstName: 'Галина' }]
   await runFocus()
@@ -599,18 +679,20 @@ it('A: валидация раскрывает нужный раздел; оши
   const screen = render(<EventEditScreen />)
   await screen.findByTestId('event-compact-client')
   fireEvent.press(screen.getByTestId('save-event'))
-  expect(screen.getByTestId('event-main-client-search')).toBeTruthy()
+  expect(screen.getByText('Выберите клиента')).toBeTruthy()
+  expect(screen.queryByTestId('event-main-client-search')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
   fireEvent.changeText(screen.getByTestId('event-main-client-search'), 'Анна')
   fireEvent.press(screen.getByTestId('event-main-client-option-client'))
   fireEvent.press(screen.getByTestId('event-compact-status-toggle'))
   fireEvent.press(screen.getByText('Подтверждено'))
   fireEvent.press(screen.getByTestId('save-event'))
   expect(screen.getByLabelText('Начало')).toBeTruthy()
-  fireEvent.changeText(screen.getByLabelText('Начало'), '2026-10-15 12:00')
+  fireEvent.changeText(screen.getByLabelText('Начало'), '2099-10-15 12:00')
   mockSave.mockRejectedValueOnce(new Error('Очередь недоступна'))
   fireEvent.press(screen.getByTestId('save-event'))
   await screen.findByText('Очередь недоступна')
-  expect(screen.getByDisplayValue('2026-10-15 12:00')).toBeTruthy()
+  expect(screen.getByDisplayValue('2099-10-15 12:00')).toBeTruthy()
 })
 
 it('A: передача видна в сводке и несвязанная правка сохраняет исходные persisted-поля', async () => {
@@ -720,6 +802,22 @@ it('A: применение выбора услуг меняет draft, отме
   await waitFor(() => expect(mockReplace).toHaveBeenCalled())
   expect(mockSave.mock.calls[0][0].values.servicesIds).toEqual(['service-a', 'service-b'])
 })
+
+it('выбранную услугу можно убрать прямо в редакторе и сохранить остальные', async () => {
+  mockSettings = []
+  mockParams = { id: 'existing' }
+  mockServices = [{ _id: 'service-a', title: 'Ведущий' }, { _id: 'service-b', title: 'Звук' }]
+  mockGetEntity.mockResolvedValue({ _id: 'existing', status: 'draft', clientId: 'client', servicesIds: ['service-a', 'service-b'] })
+  const screen = render(<EventEditScreen />)
+  fireEvent.press(await screen.findByTestId('event-compact-services-toggle'))
+  fireEvent.press(screen.getByRole('button', { name: 'Убрать услугу «Ведущий»' }))
+  expect(screen.queryByRole('button', { name: 'Убрать услугу «Ведущий»' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Убрать услугу «Звук»' })).toBeTruthy()
+  expect(mockSave).not.toHaveBeenCalled()
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave.mock.calls[0][0].values.servicesIds).toEqual(['service-b']))
+})
+
 it('A: ошибка сохранения оставляет AI-маркеры; успешное перечитывание снимает их', async () => {
   mockSettings = []
   mockParams = { id: 'new', mode: 'photo' }

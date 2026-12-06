@@ -34,7 +34,47 @@ it('waits for unlock and validates ownership before opening', async () => {
   expect(mockGet).toHaveBeenCalledWith(`/mobile/v1/events/${id}`)
   expect(mockReplace).not.toHaveBeenCalledWith('/(tabs)')
 })
-it('never uses a cached record after a tenant access rejection', async () => {
+const newWorkPath = '/events/edit/new?initialStatus=draft'
+
+it('opens the new work form with the client only after validation', async () => {
+  const boundPath = `${newWorkPath}&clientId=${id}`
+  queueNativeIntent(boundPath)
+  render(<NativeOpenScreen />)
+  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(boundPath))
+  expect(mockGet).toHaveBeenCalledWith(`/mobile/v1/clients/${id}`)
+  expect(pendingNativeIntent()).toBeNull()
+})
+
+it.each([403, 404])('opens a blank new work form when the server rejects the client (%s)', async status => {
+  queueNativeIntent(`${newWorkPath}&clientId=${id}`)
+  mockGet.mockRejectedValue({ status })
+  render(<NativeOpenScreen />)
+  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(newWorkPath))
+  expect(mockReplace).toHaveBeenCalledTimes(1)
+  expect(mockPublish).not.toHaveBeenCalled()
+  expect(pendingNativeIntent()).toBeNull()
+})
+
+it('opens a blank new work form when a local client no longer exists', async () => {
+  queueNativeIntent(`${newWorkPath}&clientId=local-missing`)
+  mockCache.mockResolvedValue(null)
+  render(<NativeOpenScreen />)
+  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(newWorkPath))
+  expect(mockGet).not.toHaveBeenCalled()
+  expect(pendingNativeIntent()).toBeNull()
+})
+
+it('keeps the intent for retry when the client check fails without a confirmed denial', async () => {
+  const intent = queueNativeIntent(`${newWorkPath}&clientId=${id}`)
+  mockCache.mockResolvedValue(null)
+  mockGet.mockRejectedValue(new TypeError('offline'))
+  const screen = render(<NativeOpenScreen />)
+  await screen.findByText('Не удалось открыть запись. Проверьте доступ и подключение к интернету.')
+  expect(mockReplace).not.toHaveBeenCalled()
+  expect(pendingNativeIntent()).toBe(intent)
+})
+it.each(['events', 'clients'])('never uses a cached %s record after a tenant access rejection', async kind => {
+  queueNativeIntent(`/${kind}/${id}`)
   mockGet.mockRejectedValue({ status: 403 })
   const screen = render(<NativeOpenScreen />)
   await screen.findByText('Не удалось открыть запись. Проверьте доступ и подключение к интернету.')

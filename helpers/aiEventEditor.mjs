@@ -5,6 +5,7 @@ export function aiEventEditorOptions(plan, event) {
     throw new Error('Не удалось открыть запись для проверки изменений')
   return {
     initialEvent: { ...event, ...(plan.eventPatch || {}) },
+    originalEventDates: { eventDate: event.eventDate, dateEnd: event.dateEnd },
     aiFilledFields: [
       ...Object.keys(plan.eventPatch || {}),
       ...(plan.clientPatch ? ['clientId'] : []),

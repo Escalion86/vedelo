@@ -26,9 +26,12 @@ const SEMANTIC_LABELS = {
 }
 const STATUS_LABELS = { draft: 'Заявка', active: 'Подтверждено', canceled: 'Отменено', closed: 'Закрыто' }
 
-const formatDateTime = (value) => {
+const formatDateTime = (value, includeYear = false) => {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ru-RU', {
+    day: '2-digit', month: 'short', year: includeYear ? 'numeric' : undefined,
+    hour: '2-digit', minute: '2-digit',
+  })
 }
 const formatDay = (value) => {
   const date = new Date(value)
@@ -51,7 +54,7 @@ const formatValue = (field, value) => {
   if (field === 'status') return STATUS_LABELS[value] || String(value)
   if (field === 'amount' || field === 'contractSum' || field === 'depositExpectedAmount')
     return `${Number(value).toLocaleString('ru-RU')} ₽`
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return formatDateTime(value)
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return formatDateTime(value, true)
   if (Array.isArray(value)) {
     if (field === 'additionalEvents') return value.map((item) => item?.title || 'Задача').join(', ') || 'Нет задач'
     return value.map((item) => typeof item === 'object' ? item?.title || item?.name || 'Запись' : String(item)).join(', ') || 'Пусто'

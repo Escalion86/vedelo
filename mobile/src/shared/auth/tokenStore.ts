@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store'
 import type { AuthSession } from './types'
 import { activateDeviceSession, clearDeviceSession } from '../native/device'
 import { resetNativeIntents, setNativeIntentIdentity } from '../native/intents'
+import { clearLocalData } from '../storage/database'
 
 const ACCESS_TOKEN_KEY = 'artistcrm_access_token'
 const REFRESH_TOKEN_KEY = 'artistcrm_refresh_token'
@@ -16,6 +17,7 @@ const setIdentity = (identity: string) => { if (identity !== sessionIdentity) { 
 export const getAuthSessionEpoch = () => sessionEpoch
 let clearing = false
 let authWrites: Promise<unknown> = Promise.resolve()
+let credentialWrites: Promise<unknown> = Promise.resolve()
 export const getAuthRevision = () => authRevision
 const writeAuth = (work: () => Promise<void>) => {
   const result = authWrites.then(work)
@@ -27,31 +29,47 @@ const secureOptions: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 }
 
-export const getAccessToken = async () => {
-  await authWrites
+const writeCredentials = (work: () => Promise<void>) => {
+  const result = work()
+  credentialWrites = result.catch(() => undefined)
+  return result
+}
+
+const readCredentials = async <T>(read: () => Promise<T>): Promise<T | null> => {
+  const epoch = sessionEpoch
+  // Local database writes may look up the user while an auth transition waits to clear the database.
+  await credentialWrites
   if (clearing) return null
+  const value = await read()
+  return !clearing && epoch === sessionEpoch ? value : null
+}
+
+export const getAccessToken = () => readCredentials(async () => {
   const current = await SecureStore.getItemAsync(ACCESS_TOKEN_KEY)
   if (current) return current
   return SecureStore.getItemAsync(LEGACY_TOKEN_KEY)
-}
+})
 
-export const getRefreshToken = async () => { await authWrites; return clearing ? null : SecureStore.getItemAsync(REFRESH_TOKEN_KEY) }
+export const getRefreshToken = () => readCredentials(() => SecureStore.getItemAsync(REFRESH_TOKEN_KEY))
 
-export const getStoredUser = async (): Promise<AuthSession['user'] | null> => {
-  await authWrites
-  if (clearing) return null
+const readStoredUser = async (): Promise<AuthSession['user'] | null> => {
   const raw = await SecureStore.getItemAsync(USER_KEY)
   if (!raw) return null
   try {
-    return JSON.parse(raw) as AuthSession['user']
+    const user = JSON.parse(raw) as AuthSession['user'] | null
+    return typeof user?._id === 'string' && user._id ? user : null
   } catch {
     return null
   }
 }
 
+export const getStoredUser = () => readCredentials(readStoredUser)
+
 export const getAuthSession = async (): Promise<AuthSession | null> => {
   const revision = authRevision
   if (clearing) return null
+  await authWrites
+  if (revision !== authRevision || clearing) return null
   const [accessToken, refreshToken, user] = await Promise.all([
     getAccessToken(),
     getRefreshToken(),
@@ -73,18 +91,33 @@ export const getAuthSession = async (): Promise<AuthSession | null> => {
 
 export const setAuthSession = async (session: AuthSession) => {
   const revision = ++authRevision
-  clearing = false
-  setIdentity(identityOf(session.user))
-  await activateDeviceSession(session.user)
+  const identity = identityOf(session.user)
+  if (identity !== sessionIdentity) clearing = true
+  setIdentity(identity)
   await writeAuth(async () => {
     if (revision !== authRevision) return
-    await Promise.all([
-    SecureStore.setItemAsync(ACCESS_TOKEN_KEY, session.accessToken, secureOptions),
-    SecureStore.setItemAsync(REFRESH_TOKEN_KEY, session.refreshToken, secureOptions),
-    SecureStore.setItemAsync(USER_KEY, JSON.stringify(session.user), secureOptions),
-    SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY),
-    ])
-    if (revision === authRevision) listeners.forEach((listener) => listener(session.user))
+    const previous = await readStoredUser()
+    if (revision !== authRevision) return
+    const changesOwner = !previous || identityOf(previous) !== identity
+    if (changesOwner) {
+      clearing = true
+      await clearLocalData()
+      if (revision !== authRevision) return
+    }
+    await activateDeviceSession(session.user)
+    if (revision !== authRevision) return
+    await writeCredentials(async () => {
+      // Commit the owner last, so an interrupted account switch cannot restore mismatched credentials.
+      if (changesOwner && previous) await SecureStore.deleteItemAsync(USER_KEY)
+      await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, session.accessToken, secureOptions)
+      await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, session.refreshToken, secureOptions)
+      await SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY)
+      await SecureStore.setItemAsync(USER_KEY, JSON.stringify(session.user), secureOptions)
+    })
+    if (revision === authRevision) {
+      clearing = false
+      listeners.forEach((listener) => listener(session.user))
+    }
   })
 }
 
@@ -93,16 +126,24 @@ export const clearAuthSession = async () => {
   clearing = true
   sessionIdentity = ''; sessionEpoch++
   resetNativeIntents()
-  await clearDeviceSession()
+  const nativeCleared = clearDeviceSession().catch(() => undefined)
   await writeAuth(async () => {
-    if (revision !== authRevision) return
-    await Promise.all([
-    SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY),
-    SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
-    SecureStore.deleteItemAsync(USER_KEY),
-    SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY),
-    ])
-    if (revision === authRevision) { clearing = false; listeners.forEach((listener) => listener(null)) }
+    await nativeCleared
+    // A later sign-in clears the cache again if no stored owner remains.
+    await clearLocalData().catch(() => undefined)
+    await writeCredentials(async () => {
+      const results = await Promise.allSettled([
+        SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY),
+        SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
+        SecureStore.deleteItemAsync(USER_KEY),
+        SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY),
+      ])
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    })
+    if (revision === authRevision) {
+      clearing = false
+      listeners.forEach((listener) => listener(null))
+    }
   })
 }
 

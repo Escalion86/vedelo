@@ -113,6 +113,16 @@ describe('mobile api refresh policy', () => {
     expect(clear).toHaveBeenCalledTimes(1)
   })
 
+  it('не отменяет вход при 401 на запрос без access token', async () => {
+    access.mockResolvedValue(null)
+    refresh.mockResolvedValue(null)
+    jest.mocked(global.fetch).mockResolvedValueOnce(response(401, {}))
+
+    await expect(createApiClient().get('/mobile/v1/bootstrap')).rejects.toMatchObject({ status: 401 })
+    expect(refresh).not.toHaveBeenCalled()
+    expect(clear).not.toHaveBeenCalled()
+  })
+
   it('вращает токены и повторяет исходный запрос один раз', async () => {
     ;(global.fetch as jest.Mock)
       .mockResolvedValueOnce(
@@ -131,6 +141,26 @@ describe('mobile api refresh policy', () => {
     })
     expect(save).toHaveBeenCalledWith(session)
     expect(global.fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['post', 'upload'] as const)('не повторяет %s, если обновление токена сменило аккаунт', async (method) => {
+    let active = true
+    save.mockImplementationOnce(async value => {
+      mockRevision++
+      access.mockResolvedValue(value.accessToken)
+      active = false
+    })
+    jest.mocked(global.fetch)
+      .mockResolvedValueOnce(response(401, {}))
+      .mockResolvedValueOnce(response(200, { success: true, data: session }))
+
+    const api = createApiClient()
+    const options = { assertCurrent: () => { if (!active) throw new Error('SESSION_CHANGED') } }
+    const result = method === 'post'
+      ? api.post('/mobile/v1/sync/push', { operations: [] }, options)
+      : api.upload('/mobile/v1/files', new FormData(), options)
+    await expect(result).rejects.toThrow('SESSION_CHANGED')
+    expect(global.fetch).toHaveBeenCalledTimes(2)
   })
 
   it('объединяет конкурентные 401 в один refresh-запрос', async () => {

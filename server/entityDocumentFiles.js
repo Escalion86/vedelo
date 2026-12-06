@@ -8,6 +8,18 @@ import {
 } from '@server/escalionCloud'
 import { normalizeEntityDocument } from '@helpers/entityDocuments'
 import { validateDocumentPaymentLinks } from '@server/documentPaymentLinks'
+import getUserTariffAccess from '@server/getUserTariffAccess'
+import {
+  createEntityAudioAccessUrl,
+  deleteEntityAudio,
+  getEntityAudioType,
+  isEntityAudioKey,
+  makeEntityAudioKey,
+  matchesEntityAudioFormat,
+  parseEntityAudioAccess,
+  readEntityAudio,
+  uploadEntityAudio,
+} from '@server/entityDocumentAudio'
 
 export const ENTITY_DOCUMENT_MAX_SIZE = 5 * 1024 * 1024
 
@@ -94,21 +106,23 @@ export const validateEntityDocumentFile = (
   }
   const name = sanitizeEntityFileName(file.name)
   const extension = name.split('.').pop()?.toLowerCase() || ''
+  const audioTypes = name.includes('.') ? getEntityAudioType(extension) : null
   const allowedMimeTypes = FILE_TYPES.get(extension)
   const contentType = String(file.type || '').toLowerCase()
   if (
-    !allowedMimeTypes ||
+    (!allowedMimeTypes && !audioTypes) ||
     (contentType &&
       contentType !== 'application/octet-stream' &&
-      !allowedMimeTypes.has(contentType))
+      !allowedMimeTypes?.has(contentType) && !audioTypes?.includes(contentType))
   ) {
     throw new EntityDocumentError(
       'FILE_TYPE_NOT_ALLOWED',
-      'Разрешены PDF, DOC/DOCX, XLS/XLSX, CSV, TXT, JPEG, PNG и WebP',
+      'Разрешены PDF, DOC/DOCX, XLS/XLSX, CSV, TXT, JPEG, PNG, WebP, MP3, M4A, AAC, WAV, AMR, OGG и Opus',
       415,
       'file'
     )
   }
+  if (audioTypes) return { file, name, contentType: audioTypes[0], audioExtension: extension }
   return { file, name, contentType: contentType || 'application/octet-stream' }
 }
 
@@ -206,6 +220,10 @@ export const uploadEntityDocument = async ({
     )
   }
   const validation = validateEntityDocumentFile(incomingFiles[0])
+  const audioBytes = validation.audioExtension ? Buffer.from(await validation.file.arrayBuffer()) : null
+  if (audioBytes && !matchesEntityAudioFormat(audioBytes, validation.audioExtension)) {
+    throw new EntityDocumentError('FILE_TYPE_NOT_ALLOWED', 'Содержимое файла не соответствует поддерживаемому формату аудио', 415, 'file')
+  }
   const transactionId = String(formData.get('transactionId') || '')
   if (transactionId && (entityType !== 'events' || formData.get('type') !== 'receipt' ||
     !mongoose.Types.ObjectId.isValid(transactionId) ||
@@ -218,11 +236,11 @@ export const uploadEntityDocument = async ({
     entityId,
     uploadId,
   })
-  const uploaded = await uploadPrivateFileToEscalionCloud({
-    file: validation.file,
-    storageKey,
-    uploadId,
-  }).catch((error) => {
+  const owner = { tenantId, entityType, entityId, documentId: uploadId }
+  const upload = audioBytes
+    ? uploadEntityAudio({ ...owner, bytes: audioBytes, name: validation.name, contentType: validation.contentType })
+    : uploadPrivateFileToEscalionCloud({ file: validation.file, storageKey, uploadId })
+  const uploaded = await upload.catch((error) => {
     if (error?.code === 'STORAGE_KEY_INVALID')
       throw new EntityDocumentError(
         'STORAGE_KEY_INVALID',
@@ -264,17 +282,32 @@ export const uploadEntityDocument = async ({
     },
     { trustStorageKey: true }
   )
-  const updated = await config.Model.findOneAndUpdate(
+  const update = config.Model.findOneAndUpdate(
     { _id: entityId, tenantId, 'documents.id': { $ne: uploadId } },
     { $push: { documents: document }, $inc: { syncVersion: 1 } },
     { returnDocument: 'after', runValidators: true }
   ).lean()
-  const finalEntity =
-    updated || (await config.Model.findOne({ _id: entityId, tenantId }).lean())
-  const finalDocument =
-    (finalEntity?.documents || []).find((item) => item?.id === uploadId) ||
-    document
-  return { document: finalDocument, entity: finalEntity }
+  const readback = () => config.Model.findOne({ _id: entityId, tenantId }).lean()
+  const attachedDocument = (record) => (record?.documents || []).find((item) => item?.id === uploadId)
+  const discardAudio = () => deleteEntityAudio(uploaded.storageKey, owner).catch(() => undefined)
+  let finalEntity
+  try {
+    finalEntity = (await update) || (await readback())
+  } catch (error) {
+    if (!audioBytes) throw error
+    // Only clean up after a successful readback. A lost DB response may hide a committed attachment.
+    finalEntity = await readback()
+    if (!attachedDocument(finalEntity)) {
+      await discardAudio()
+      throw error
+    }
+  }
+  const finalDocument = attachedDocument(finalEntity)
+  if (audioBytes && finalDocument?.file?.storageKey !== uploaded.storageKey) {
+    await discardAudio()
+    if (!finalDocument) throw new EntityDocumentError('ENTITY_NOT_FOUND', config.notFound, 404)
+  }
+  return { document: finalDocument || document, entity: finalEntity }
 }
 
 export const getEntityDocumentAccess = async ({
@@ -282,6 +315,7 @@ export const getEntityDocumentAccess = async ({
   entityId,
   documentId,
   tenantId,
+  userId,
   access,
   disposition,
 }) => {
@@ -305,10 +339,18 @@ export const getEntityDocumentAccess = async ({
     }
     return { url: legacyUrl, expiresAt: null }
   }
+  const targetDisposition = disposition === 'inline' ? 'inline' : 'attachment'
+  if (isEntityAudioKey(storageKey)) {
+    const result = await createEntityAudioAccessUrl({
+      storageKey, disposition: targetDisposition, tenantId, userId, entityType, entityId, documentId: document.id,
+    })
+    if (!result) throw new EntityDocumentError('FILE_NOT_FOUND', 'У документа нет файла', 404)
+    return result
+  }
   return createPrivateFileAccessUrl({
     storageKey,
     downloadName: sanitizeEntityFileName(document.file?.name || document.title),
-    disposition: disposition === 'inline' ? 'inline' : 'attachment',
+    disposition: targetDisposition,
   })
 }
 
@@ -328,7 +370,9 @@ export const deleteEntityDocument = async ({
   )
   if (!document) return { entity, deleted: false }
   const storageKey = String(document.file?.storageKey || '')
-  if (storageKey) {
+  if (isEntityAudioKey(storageKey)) {
+    await deleteEntityAudio(storageKey, { tenantId, entityType, entityId, documentId: normalizedDocumentId })
+  } else if (storageKey) {
     await deletePrivateFileFromEscalionCloud({
       storageKey,
       deleteId: normalizeEntityUploadId(deleteId || normalizedDocumentId),
@@ -343,4 +387,21 @@ export const deleteEntityDocument = async ({
     { returnDocument: 'after' }
   ).lean()
   return { entity: updated, deleted: true }
+}
+
+export const getSignedEntityAudioContent = async ({ id, token, range, head, connect }) => {
+  const scope = await parseEntityAudioAccess(id, token)
+  if (!scope) return null
+  await connect()
+  const { tenantId, entityType, entityId, documentId } = scope
+  const access = await getUserTariffAccess(scope.subject)
+  if (!access?.allowDocuments || String(access.user?.tenantId || access.user?._id) !== tenantId) return null
+  const config = ENTITY_CONFIG[entityType]
+  const owner = await config.Model.exists({
+    _id: entityId,
+    tenantId,
+    documents: { $elemMatch: { id: documentId, 'file.storageKey': makeEntityAudioKey(id) } },
+  })
+  if (!owner) return null
+  return readEntityAudio({ id, owner: scope, range, head })
 }

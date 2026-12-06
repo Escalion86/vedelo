@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="vedelo_calendar_widget_surface">@color/vedelo_calendar_widget_surface_dark</color>
+  <color name="vedelo_calendar_widget_text">#F3F4F6</color>
+  <color name="vedelo_calendar_widget_muted">#9CA3AF</color>
+  <color name="vedelo_calendar_widget_outline">@color/vedelo_calendar_widget_outline_dark</color>
+  <color name="vedelo_calendar_widget_today_surface">@color/vedelo_calendar_widget_today_surface_dark</color>
+  <color name="vedelo_calendar_widget_today_text">@color/vedelo_calendar_widget_today_text_dark</color>
+  <color name="vedelo_calendar_widget_work_surface">@color/vedelo_calendar_widget_work_surface_dark</color>
+  <color name="vedelo_calendar_widget_work_text">#EBD3A5</color>
+  <color name="vedelo_calendar_widget_task_surface">@color/vedelo_calendar_widget_task_surface_dark</color>
+  <color name="vedelo_calendar_widget_task_text">#E2E8F0</color>
+</resources>

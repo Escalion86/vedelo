@@ -64,16 +64,15 @@ scenario('A-LOCAL-ID-DELETE unsynced local create still discards without server 
 });
 scenario('A-LOCAL-ID-SESSION delayed actual server SQL finishes before successful clear; new data survives', async f => {
   await create(f); const sql = f.delayTransaction(); f.online(true);
-  const syncing = f.runSync(); await bounded(sql.entered);
-  await f.session({ _id: 'u2', tenantId: 'other' });
-  let cleared = false; const clearing = f.clearLocalData().then(() => { cleared = true; });
+  const abandoned = assert.rejects(f.runSync(), /SESSION_CHANGED/);
+  await bounded(sql.entered);
+  let cleared = false;
+  const clearing = f.session({ _id: 'u2', tenantId: 'other' }).then(() => { cleared = true; });
   await turn(); await turn(); const clearedBeforeSql = cleared;
-  f.online(false); const newSaving = f.saveLocalEntity({ entityType: 'events', values: { title: 'Новая сессия' } });
-  // If baseline clear returned early, finish new-session SQL before releasing old SQL.
-  // With correct draining, the new write stays queued after clear (no nested native transaction).
-  if (clearedBeforeSql) await newSaving;
-  sql.release(); await Promise.all([syncing, clearing]);
-  const fresh = await newSaving; await f.runSync();
+  f.online(false);
+  sql.release(); await Promise.all([abandoned, clearing]);
+  const fresh = await f.saveLocalEntity({ entityType: 'events', values: { title: 'Новая сессия' } });
+  await f.runSync();
   assert.equal(await f.getCachedEntity('events', 'server-1'), null, 'old actual SQL cannot survive replacement-session clear');
   assert.equal(clearedBeforeSql, false, 'successful clear must drain already dispatched old SQL');
   assert.equal((await f.getCachedEntity('events', fresh._id)).title, 'Новая сессия');
@@ -82,24 +81,74 @@ scenario('A-LOCAL-ID-SESSION delayed actual server SQL finishes before successfu
 });
 scenario('A-LOCAL-ID-SESSION same identity clear invalidates delayed network applied via epoch', async f => {
   const local = await create(f), network = f.delayNetwork(); f.online(true);
-  const syncing = f.runSync(); await bounded(network.entered);
-  await f.clearLocalData(); network.release(); await syncing;
+  const abandoned = assert.rejects(f.runSync(), /SESSION_CHANGED/);
+  await bounded(network.entered);
+  await f.clearLocalData(); network.release(); await abandoned;
   assert.equal(await f.getCachedEntity('events', 'server-1'), null, 'clear epoch must invalidate old applied even for same identity');
   assert.equal(await f.getCachedEntity('events', local._id), null);
 });
 scenario('A-LOCAL-ID-SESSION async local-create identity capture cannot adopt replacement session after clear', async f => {
   await create(f); const identity = f.delayIdentity(); f.online(true);
-  const syncing = f.runSync(); await bounded(identity.entered);
-  await f.session({ _id: 'u2', tenantId: 'other' }); await f.clearLocalData();
-  identity.release(); await syncing;
+  const abandoned = assert.rejects(f.runSync(), /SESSION_CHANGED/);
+  await bounded(identity.entered);
+  await f.session({ _id: 'u2', tenantId: 'other' });
+  identity.release(); await abandoned;
   assert.equal(await f.getCachedEntity('events', 'server-1'), null, 'identity capture must include initiating clear epoch');
   assert.equal(f.operations.length, 0, 'stale local create capture must fail before network');
+});
+scenario('sync pull abandons old account response and starts a fresh pull for the replacement account', async f => {
+  await f.setSyncCursor('old-cursor');
+  f.setPullResponse({
+    cursor: 'old-next-cursor',
+    entities: { events: [{ _id: 'old-event' }] },
+    tombstones: [{ entityType: 'events', entityId: 'keep-event', deletedAt: '2026-12-06' }],
+  });
+  const network = f.delayPull();
+  f.online(true);
+  const abandoned = assert.rejects(f.runSync(), /SESSION_CHANGED/);
+  await bounded(network.entered);
+
+  await f.session({ _id: 'u2', tenantId: 'other' });
+  await f.upsertEntities('events', [{ _id: 'keep-event' }]);
+  f.setPullResponse({ cursor: 'new-cursor', entities: { events: [{ _id: 'new-event' }] }, tombstones: [] });
+  const replacementSync = f.runSync();
+  network.release();
+  await Promise.all([abandoned, replacementSync]);
+
+  assert.deepEqual(f.pulls, ['/mobile/v1/sync/pull?cursor=old-cursor', '/mobile/v1/sync/pull']);
+  assert.equal(await f.getSyncCursor(), 'new-cursor');
+  assert.equal(await f.getCachedEntity('events', 'old-event'), null);
+  assert.ok(await f.getCachedEntity('events', 'keep-event'));
+  assert.ok(await f.getCachedEntity('events', 'new-event'));
+});
+scenario('sync push drops the late response to an update from the departing account', async f => {
+  f.server.set('old-remote', { _id: 'old-remote', title: 'Было' });
+  await f.enqueueOperation({
+    entityType: 'events',
+    entityId: 'old-remote',
+    method: 'update',
+    payload: { title: 'Обновлено в старом аккаунте' },
+    attachments: [],
+  });
+  const network = f.delayNetwork();
+  f.online(true);
+  const abandoned = assert.rejects(f.runSync(), /SESSION_CHANGED/);
+  await bounded(network.entered);
+
+  await f.session({ _id: 'u2', tenantId: 'other' });
+  network.release();
+  await abandoned;
+
+  assert.equal(f.server.get('old-remote').title, 'Обновлено в старом аккаунте');
+  assert.equal(await f.getCachedEntity('events', 'old-remote'), null);
+  assert.equal(f.rows('outbox').length, 0);
 });
 scenario('A-LOCAL-ID-SESSION delayed save SQL + clear drains old writes and preserves subsequent data', async f => {
   const local = await create(f), sql = f.delayTransaction();
   const saving = f.saveLocalEntity({ entityType: 'events', entityId: local._id, values: { title: 'Старый ввод' } }).catch(error => error);
-  await bounded(sql.entered); await f.session({ _id: 'u2', tenantId: 'other' });
-  const clearing = f.clearLocalData(); await turn(); sql.release(); await Promise.all([saving, clearing]); await f.runSync();
+  await bounded(sql.entered);
+  const clearing = f.session({ _id: 'u2', tenantId: 'other' });
+  await turn(); sql.release(); await Promise.all([saving, clearing]); await f.runSync();
   assert.equal(f.rows('outbox').length, 0, 'save outbox must not outlive clear');
   assert.equal(f.rows().filter(row => row.entity_type === 'events').length, 0, 'save actual SQL must not outlive clear');
   const fresh = await create(f); assert.ok(await f.getCachedEntity('events', fresh._id));

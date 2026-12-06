@@ -42,7 +42,7 @@ import {
 import { useClientsQuery } from '@helpers/useClientsQuery'
 import { useEventQuery } from '@helpers/useEventsQuery'
 import useEventCalendarSync from '@helpers/useEventCalendarSync'
-import { useTransactionsQuery } from '@helpers/useTransactionsQuery'
+import { useEventTransactionsQuery } from '@helpers/useTransactionsQuery'
 import {
   getCloseBlockedByObligationsMessage,
   getTransactionDateLabel,
@@ -355,9 +355,12 @@ const eventViewFunc = (eventId, options = {}) => {
     const loggedUser = useAtomValue(loggedUserAtom)
     const tariffs = useAtomValue(tariffsAtom)
     const services = useAtomValue(servicesAtom)
-    const { data: transactions = [] } = useTransactionsQuery(undefined, {
-      enabled: false,
-    })
+    const {
+      data: transactions,
+      isError: transactionsError,
+      isFetching: transactionsFetching,
+      refetch: refetchTransactions,
+    } = useEventTransactionsQuery(eventId)
     const { data: clients = [] } = useClientsQuery()
     const siteSettings = useAtomValue(siteSettingsAtom)
     const terms = resolveWorkItemTerminology(siteSettings)
@@ -428,11 +431,13 @@ const eventViewFunc = (eventId, options = {}) => {
     }, [event?.tags, siteSettings?.eventsTags])
     const eventTransactions = useMemo(
       () =>
-        (transactions ?? []).filter(
+        transactions?.filter(
           (transaction) => transaction.eventId === event?._id
         ),
       [event?._id, transactions]
     )
+    // У старой заявки после импорта уже могут быть сохранённые операции.
+    const showFinances = event?.status !== 'draft' || eventTransactions?.length !== 0
     const hasObligations = useMemo(
       () => hasObligationPaymentMethod(eventTransactions),
       [eventTransactions]
@@ -691,13 +696,33 @@ const eventViewFunc = (eventId, options = {}) => {
               </SectionBlock>
             ) : null}
 
-            {event?.status !== 'draft' ? (
-              <EventFinanceSection
-                event={event}
-                transactions={eventTransactions}
-                terms={terms}
-              />
-            ) : null}
+            {showFinances && (
+              eventTransactions ? (
+                <EventFinanceSection
+                  event={event}
+                  transactions={eventTransactions}
+                  terms={terms}
+                />
+              ) : (
+                <SectionBlock title="Финансы">
+                  {transactionsError ? (
+                    <Notice tone="error" role="alert" className="space-y-2">
+                      <p>Не удалось загрузить транзакции</p>
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={transactionsFetching}
+                        onClick={() => refetchTransactions()}
+                      >
+                        Повторить
+                      </AppButton>
+                    </Notice>
+                  ) : (
+                    <Notice role="status">Загружаем транзакции…</Notice>
+                  )}
+                </SectionBlock>
+              )
+            )}
 
             <SectionBlock title="Подробности">
               <TextLine label="ID">{event?._id}</TextLine>

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@android:id/background"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/vedelo_calendar_widget_surface"
+  android:forceDarkAllowed="false"
+  android:layoutDirection="ltr"
+  android:orientation="vertical"
+  android:paddingHorizontal="10dp"
+  android:paddingVertical="8dp">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <ImageButton
+      android:id="@+id/vedelo_calendar_agenda_back"
+      style="@style/VedeloCalendarWidgetIcon"
+      android:contentDescription="@string/vedelo_calendar_widget_agenda_back"
+      android:src="@drawable/vedelo_calendar_widget_back" />
+
+    <TextView
+      android:id="@+id/vedelo_calendar_agenda_date"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="1"
+      android:accessibilityHeading="true"
+      android:autoSizeTextType="uniform"
+      android:autoSizeMinTextSize="11sp"
+      android:autoSizeMaxTextSize="18sp"
+      android:autoSizeStepGranularity="1sp"
+      android:ellipsize="end"
+      android:fontFamily="sans-serif-medium"
+      android:gravity="center"
+      android:maxLines="2"
+      android:textColor="@color/vedelo_calendar_widget_text"
+      android:textSize="18sp" />
+
+    <ImageButton
+      android:id="@id/vedelo_calendar_theme"
+      style="@style/VedeloCalendarWidgetIcon"
+      android:src="@drawable/vedelo_calendar_widget_theme_system" />
+  </LinearLayout>
+
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1">
+
+    <LinearLayout
+      android:id="@+id/vedelo_calendar_agenda_rows"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:orientation="vertical" />
+
+    <TextView
+      android:id="@+id/vedelo_calendar_agenda_empty"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:gravity="center"
+      android:maxLines="3"
+      android:paddingHorizontal="12dp"
+      android:textColor="@color/vedelo_calendar_widget_muted"
+      android:textSize="14sp"
+      android:visibility="gone" />
+  </FrameLayout>
+
+  <TextView
+    android:id="@+id/vedelo_calendar_agenda_message"
+    android:layout_width="match_parent"
+    android:layout_height="22dp"
+    android:autoSizeTextType="uniform"
+    android:autoSizeMinTextSize="9sp"
+    android:autoSizeMaxTextSize="12sp"
+    android:autoSizeStepGranularity="1sp"
+    android:ellipsize="end"
+    android:gravity="center"
+    android:maxLines="1"
+    android:textColor="@color/vedelo_calendar_widget_muted"
+    android:textSize="12sp"
+    android:visibility="gone" />
+
+  <LinearLayout
+    android:id="@+id/vedelo_calendar_agenda_pages"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:visibility="gone">
+
+    <ImageButton
+      android:id="@+id/vedelo_calendar_agenda_previous"
+      style="@style/VedeloCalendarWidgetIcon"
+      android:contentDescription="@string/vedelo_calendar_widget_agenda_previous"
+      android:src="@drawable/vedelo_calendar_widget_previous" />
+
+    <TextView
+      android:id="@+id/vedelo_calendar_agenda_page"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="1"
+      android:gravity="center"
+      android:maxLines="1"
+      android:textColor="@color/vedelo_calendar_widget_muted"
+      android:textSize="12sp" />
+
+    <ImageButton
+      android:id="@+id/vedelo_calendar_agenda_next"
+      style="@style/VedeloCalendarWidgetIcon"
+      android:contentDescription="@string/vedelo_calendar_widget_agenda_next"
+      android:src="@drawable/vedelo_calendar_widget_next" />
+  </LinearLayout>
+
+  <Button
+    android:id="@+id/vedelo_calendar_agenda_open"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:autoSizeTextType="uniform"
+    android:autoSizeMinTextSize="10sp"
+    android:autoSizeMaxTextSize="14sp"
+    android:autoSizeStepGranularity="1sp"
+    android:background="@drawable/vedelo_calendar_widget_work_badge"
+    android:fontFamily="sans-serif-medium"
+    android:foreground="?android:attr/selectableItemBackground"
+    android:gravity="center"
+    android:maxLines="1"
+    android:paddingHorizontal="8dp"
+    android:text="@string/vedelo_calendar_widget_agenda_open"
+    android:textAllCaps="false"
+    android:textColor="@color/vedelo_calendar_widget_work_text"
+    android:textSize="14sp" />
+</LinearLayout>

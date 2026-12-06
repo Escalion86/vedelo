@@ -1,6 +1,6 @@
 import { typography } from '../../shared/ui/theme'
 import { useCallback, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { router, useFocusEffect } from 'expo-router'
 import { useAuth } from '../../shared/auth/AuthProvider'
 import { api } from '../../shared/api/client'
@@ -18,13 +18,15 @@ export function MenuCatalogue({ onNavigate, supportUnread = 0, groups = menuGrou
   onNavigate: (href: string) => void; supportUnread?: number; groups?: readonly MenuGroup[]; activePath?: string
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  return <>{groups.filter((group) => group.items.length > 0).map((group) => {
-    const accordion = group.items.length > 1
+  return <>{groups.map((group) => {
+    const items = group.items.filter((item) => !item.androidOnly || Platform.OS === 'android')
+    if (!items.length) return null
+    const accordion = items.length > 1
     const open = expanded.has(group.title)
     return <View key={group.title}>
       {accordion ? <MenuRow title={group.title} testID={`menu-group-${group.title}`} icon={group.title === 'Отзывы' ? 'comment-text-outline' : group.title === 'Поддержка' ? 'message-alert-outline' : 'cog-outline'} badge={group.title === 'Поддержка' ? supportUnread : 0} expanded={open}
         onPress={() => setExpanded(previous => { const next = new Set(previous); if (previous.has(group.title)) next.delete(group.title); else next.add(group.title); return next })} /> : null}
-      {(!accordion || open) ? group.items.map((item) => <MenuRow key={item.href}
+      {(!accordion || open) ? items.map((item) => <MenuRow key={item.href}
         testID={`menu-item-${item.href}`} title={item.title} icon={item.icon} nested={accordion}
         selected={activePath === item.href.replace('/(tabs)', '')}
         badge={item.href === '/support' ? supportUnread : 0} onPress={() => onNavigate(item.href)} />) : null}

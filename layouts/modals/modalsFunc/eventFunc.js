@@ -5,6 +5,7 @@ import { EVENT_STATUSES } from '@helpers/constants'
 import DateTimePicker from '@components/DateTimePicker'
 import AiFieldHighlight from '@components/AiFieldHighlight'
 import AiEventPlanSummary from '@components/AiEventPlanSummary'
+import dayjs from 'dayjs'
 import { saveAiEventReview } from '@helpers/aiEventEditor.mjs'
 import { apiJson } from '@helpers/apiClient'
 import { useQueryClient } from '@tanstack/react-query'
@@ -105,6 +106,14 @@ const normalizeAddressValue = (rawAddress) => {
   })
 
   return normalized
+}
+
+const getChangedPastDate = (value, previousValue, today) => {
+  if (!value) return null
+  const date = dayjs(value)
+  if (!date.isBefore(today, 'day')) return null
+  if (previousValue && date.isSame(dayjs(previousValue), 'day')) return null
+  return date.format('DD.MM.YYYY')
 }
 
 const normalizeOtherContacts = (contacts) => {
@@ -905,6 +914,7 @@ const eventFunc = (
     if (options.aiPlan && !aiPreviewBaseline.current)
       aiPreviewBaseline.current = JSON.parse(currentSavePayloadKey)
     const [lastSavedPayloadKey, setLastSavedPayloadKey] = useState(null)
+    const lastSavedDates = useRef(null)
 
     useEffect(() => {
       if (lastSavedPayloadKey !== null) return
@@ -943,6 +953,10 @@ const eventFunc = (
         setAiHighlightedFields(new Set())
         if (nextEventId) {
           setPersistedEventId(nextEventId)
+        }
+        lastSavedDates.current = {
+          eventDate: savePayload.eventDate,
+          dateEnd: savePayload.dateEnd,
         }
         setLastSavedPayloadKey(
           JSON.stringify(
@@ -1278,14 +1292,39 @@ const eventFunc = (
           dateEnd,
           conflictsCount,
         })
+        const previousDates =
+          lastSavedDates.current ??
+          (sourceEventId ? (options.originalEventDates ?? initialEventValues) : null)
+        const today = dayjs()
+        const pastStart =
+          !aiSaveStarted && getChangedPastDate(eventDate, previousDates?.eventDate, today)
+        // The form can fill in a default end time when opening older records.
+        const checkEndDate =
+          dateEndTouched ||
+          (!previousDates && initialEventValues.dateEnd) ||
+          options.aiPlan?.eventPatch?.dateEnd
+        const pastEnd =
+          !aiSaveStarted && !pastStart && checkEndDate &&
+          getChangedPastDate(dateEnd, previousDates?.dateEnd, today)
+        const pastDateMessage = pastStart
+          ? `Дата начала ${pastStart} уже прошла.`
+          : pastEnd && `Дата окончания ${pastEnd} уже прошла.`
 
-        if (shouldShowConflictWarning) {
+        if (pastDateMessage || shouldShowConflictWarning) {
+          const conflictMessage = `В выбранном периоде есть ${workItemTerms.plural} (${conflictsCount}).`
           modalsFunc.add({
-            title: 'Пересечение по времени',
-            text: `Внимание! В выбранном периоде есть ${workItemTerms.plural} (${conflictsCount}). Все равно сохранить?`,
-            confirmButtonName: 'Все равно сохранить',
+            title: pastDateMessage ? 'Дата уже прошла' : 'Пересечение по времени',
+            text: pastDateMessage ? (
+              <div className="space-y-2">
+                <Notice tone="warning" role="status">
+                  {pastDateMessage} Проверьте день, месяц и год.
+                </Notice>
+                {shouldShowConflictWarning && <p>{conflictMessage}</p>}
+              </div>
+            ) : `Внимание! ${conflictMessage} Все равно сохранить?`,
+            confirmButtonName: 'Всё равно сохранить',
             declineButtonName: 'Вернуться',
-            showDecline: true,
+            declineButtonBgClassName: 'secondary',
             onConfirm: proceedSave,
           })
           return

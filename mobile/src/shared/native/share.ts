@@ -12,8 +12,11 @@ export async function readIncomingShare(id: string): Promise<IncomingShare> {
   const session = deviceSession(), epoch = getAuthSessionEpoch()
   if (!session || !validId(id) || !device?.readShare) throw new Error('Данные недоступны. Отправьте их через «Поделиться» ещё раз.')
   const data = JSON.parse(await device.readShare(session.generation, id)) as IncomingShare
-  if (epoch !== getAuthSessionEpoch() || deviceSession()?.generation !== session.generation || data.id !== id || typeof data.text !== 'string' || !Array.isArray(data.files)) throw new Error('Данные больше недоступны')
-  if (data.text.length > 20_000 || data.files.length > 5 || data.files.some(file => !validId(file.id) || typeof file.name !== 'string' || file.size <= 0 || file.size > 5 * 1024 * 1024)) throw new Error('Некорректные вложения')
+  if (epoch !== getAuthSessionEpoch() || deviceSession()?.generation !== session.generation || data?.id !== id || typeof data.text !== 'string' || !Array.isArray(data.files)) throw new Error('Данные больше недоступны')
+  if (data.text.length > 20_000 || data.files.length > 5 || data.files.some(file =>
+    !file || !validId(file.id) || typeof file.name !== 'string' || typeof file.mimeType !== 'string' ||
+    !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 5 * 1024 * 1024
+  )) throw new Error('Некорректные вложения')
   return data
 }
 export async function queueSharedFiles(share: IncomingShare, selected: string[], kind: 'events' | 'clients', entityId: string, alive: () => boolean) {

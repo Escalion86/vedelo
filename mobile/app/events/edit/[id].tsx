@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { router, useLocalSearchParams, useNavigation, useFocusEffect } from 'expo-router'
 import { usePreventRemove } from '@react-navigation/native'
 import { useQueryClient } from '@tanstack/react-query'
@@ -11,6 +12,7 @@ import type { Client, Event, MobileSettings, Service, Transaction } from '../../
 import { getCachedEntity, listCachedEntities, upsertEntities } from '../../../src/shared/storage/cache'
 import { deleteLocalEntity, saveLocalEntity } from '../../../src/shared/storage/mutations'
 import { Button, ErrorNotice, Notice, PageHeader, Screen, Surface } from '../../../src/shared/ui/components'
+import { localDay, manualDay } from '../../../src/shared/ui/periodPickerDates'
 import { radius, spacing, typography, type Palette } from '../../../src/shared/ui/theme'
 import { useTheme, useThemeStyles } from '../../../src/shared/ui/ThemeProvider'
 import { EventContactsSection } from '../../../src/features/events/EventContactsSection'
@@ -80,6 +82,14 @@ export default function EventEditScreen() {
   const [aiFields, setAiFields] = useState<Set<string>>(() => new Set())
   const [openSections, setOpenSections] = useState<Set<CompactSectionId>>(() => new Set<CompactSectionId>(entry.addTask === '1' ? ['tasks'] : sharedDraft || entry.section === 'contacts' ? ['client'] : entry.section === 'finance' ? ['finance'] : []))
   const [invalid, setInvalid] = useState<{ section: CompactSectionId; message: string }>()
+  const scrollRef = useRef<ScrollView>(null)
+  const contentRef = useRef<View>(null)
+  const revealInvalid = useCallback((target: View) => {
+    const content = contentRef.current
+    if (content) target.measureLayout(content, (_x, y) => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - spacing.sm), animated: false })
+    }, () => {})
+  }, [])
   const savedLocalId = useRef('')
   const [dirty, setDirty] = useState(Boolean(sharedDraft))
   const [savedPath, setSavedPath] = useState('')
@@ -263,6 +273,18 @@ export default function EventEditScreen() {
     } catch { setError('Не удалось удалить транзакцию. Попробуйте ещё раз') }
     finally { busy.current = false; setLoading(false) }
   }
+  const pastDateWarning = () => {
+    const today = localDay(new Date())
+    const proposedChanges = aiReview?.plan.steps.find(step => step.entity === 'event')?.changes
+    for (const [field, label] of [['eventDate', 'начала'], ['dateEnd', 'окончания']] as const) {
+      const day = values[field].trim().slice(0, 10)
+      if (!day || day >= today) continue
+      const proposal = proposedChanges?.find(change => change.field === field)
+      const original = proposal ? proposal.before : draft.source?.[field]
+      if (!isNew && !isClone && typeof original === 'string' && formatEventDateInput(original).slice(0, 10) === day) continue
+      return `Дата ${label} ${manualDay(day)} уже прошла. Проверьте день, месяц и год.`
+    }
+  }
   const save = async () => {
     if (!ready || busy.current) return
     setError('')
@@ -273,15 +295,33 @@ export default function EventEditScreen() {
         const id = validationSection(validationError)
         setInvalid({ section: id, message: validationError })
         setOpenSections(current => new Set([...current, id]))
-        if (!compact) setSection(id === 'client' || id === 'tasks' ? 'contacts' : id === 'finance' ? 'finance' : 'general')
-        throw new Error(validationError)
+        if (!compact) {
+          setSection(id === 'client' || id === 'tasks' ? 'contacts' : id === 'finance' ? 'finance' : 'general')
+          setError(validationError)
+        }
+        return
       }
       const payload = confirmedPayload ?? serializeEventChanges(draft, {
         clientIds: new Set(clients.map((c) => c._id)), serviceIds: new Set(services.map((s) => s._id)),
         // При ошибке чтения транзакций сохраняем черновик как есть, без нулевой подмены.
         depositPaid: !transactionsError && hasDepositPaidTransaction(relatedTransactions),
       })
-      busy.current = true; setLoading(true)
+      busy.current = true
+      const warning = confirmedPayload ? undefined : pastDateWarning()
+      if (warning) {
+        const epoch = localDataEpoch(), auth = getAuthSessionEpoch()
+        const confirmed = await new Promise<boolean>(resolve => Alert.alert('Дата уже прошла', warning, [
+          { text: 'Вернуться', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Всё равно сохранить', onPress: () => resolve(true) },
+        ], { cancelable: true, onDismiss: () => resolve(false) }))
+        if (!alive.current || epoch !== localDataEpoch() || auth !== getAuthSessionEpoch()) return
+        if (!confirmed) {
+          setOpenSections(current => new Set([...current, 'dates']))
+          if (!compact) setSection('general')
+          return
+        }
+      }
+      setLoading(true)
       if (aiCreate) {
         const saved = await saveAiCreatedEvent(aiCreate._id, payload, draft, aiCurrent)
         if (!aiCurrent()) return
@@ -348,8 +388,12 @@ export default function EventEditScreen() {
     } },
   ])
   if (redirectAi || !ready) return <Screen><PageHeader title={redirectAi ? 'Помощник ИИ' : 'Редактирование'} />{error ? <><ErrorNotice message={error} /><Button title="Повторить" onPress={() => setAttempt((value) => value + 1)} /></> : <ActivityIndicator accessibilityLabel="Загрузка формы" color={palette.primary} />}</Screen>
-  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><Screen keyboardShouldPersistTaps="handled">
-    <PageHeader title={isNew || isClone ? (values.status === 'draft' ? 'Новая заявка' : `Создать ${terms.accusative}`) : 'Редактирование'} />
+  const showAssistant = !aiReview && !aiCreate && sharedDraft?.mode !== 'manual'
+  return <KeyboardAvoidingView style={styles.editor} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Screen scroll={false} contentStyle={styles.editor}>
+    <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled">
+    <View ref={contentRef} collapsable={false} style={styles.content}>
+    <PageHeader title={isNew || isClone ? (values.status === 'draft' ? 'Новая заявка' : `Создать ${terms.accusative}`) : `Редактировать ${terms.accusative}`} subtitle={draft.source?.eventType || undefined} />
     {sharedDraft ? <Notice message="Текст из «Поделиться» перенесён в поле «Описание». Проверьте его перед сохранением." /> : null}
     {aiCreate?.clientDraft && !aiCreate.clientId ? <Surface><Notice message={`Предложен новый клиент: ${aiCreate.clientDraft.firstName}. Он появится в CRM только после сохранения его формы. Можно выбрать существующего клиента ниже.`} /><Button title={aiCreate.clientAttempt ? 'Продолжить сохранение клиента' : 'Проверить нового клиента'} variant="secondary" disabled={loading || formLocked} onPress={() => router.push({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event', aiDraft: aiCreate._id } } as never)} /></Surface> : null}
     {aiCreate?.clientAttempt ? <Notice message="Клиент сохраняется отдельно. Отмена этой заявки не удалит сохранённого клиента." /> : null}
@@ -366,15 +410,18 @@ export default function EventEditScreen() {
       {photoMetadata.aiWarnings.map((warning, index) => <Notice key={index} tone="warning" message={warning} />)}
     </Surface> : null}
     <View style={styles.section} pointerEvents={loading || formLocked ? 'none' : 'auto'} accessibilityElementsHidden={formLocked} importantForAccessibility={formLocked ? 'no-hide-descendants' : 'auto'}>
-      <View style={!compact && section !== 'general' ? { display: 'none' } : undefined} accessibilityElementsHidden={!compact && section !== 'general'} importantForAccessibility={compact || section === 'general' ? 'auto' : 'no-hide-descendants'}>
-        {aiReview || aiCreate || sharedDraft?.mode === 'manual' ? null : savedWorkId ? <Button title="Изменить с ИИ" variant="secondary" onPress={() => router.push({ pathname: '/events/assistant', params: { eventId: savedWorkId } } as never)} disabled={dirty || savedWorkId.startsWith('local-')} /> : initialMode === 'photo' ? <PhotoDraftSection onApply={applyPhoto} /> : <Button title="Помощник ИИ" variant="secondary" disabled={dirty} onPress={() => router.push('/events/assistant' as never)} />}
-      </View>
+      {showAssistant && !savedWorkId && initialMode === 'photo' ? (
+        <View style={!compact && section !== 'general' ? styles.hidden : undefined}
+          accessibilityElementsHidden={!compact && section !== 'general'} importantForAccessibility={compact || section === 'general' ? 'auto' : 'no-hide-descendants'}>
+          <PhotoDraftSection onApply={applyPhoto} />
+        </View>
+      ) : null}
       {compact ? <CompactEventForm draft={draft} onChange={changeDraft} clients={formClients}
         services={services.filter(service => !service.archive || draft.serviceIds.includes(service._id))}
         eventTypes={(settings?.custom?.eventTypes || []).filter(value => typeof value === 'string')}
         towns={(settings?.towns || []).filter(value => typeof value === 'string')}
         showTransfer={settings?.custom?.showColleagueTransferFields === true || Boolean(draft.source?.isTransferred)} genitive={terms.genitive}
-        aiFields={aiFields} onManualEdit={onManualEdit} openSections={openSections} onToggle={toggleCompact} invalid={invalid}
+        aiFields={aiFields} onManualEdit={onManualEdit} openSections={openSections} onToggle={toggleCompact} invalid={invalid} onRevealInvalid={revealInvalid}
         contacts={{ onCreateClient: () => router.push({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event' } } as never),
           onOpenClient: clientId => router.push(`/clients/edit/${clientId}` as never) }}
         finance={{ documentsCount, eventId: savedWorkId, transactions: relatedTransactions, transactionsError,
@@ -396,13 +443,31 @@ export default function EventEditScreen() {
         transactionsError={transactionsError} /> : null}
     </View>
     {clientsError ? <ErrorNotice message="Не удалось обновить клиентов. Вернитесь к вкладке, чтобы повторить загрузку." /> : null}
-    {error ? <ErrorNotice message={error} /> : null}
-    <Button testID="save-event" title={formLocked ? 'Продолжить сохранение' : 'Сохранить'} loadingTitle="Сохраняем…" onPress={save} loading={loading} disabled={aiReview?.plan.expired} />
-    <Button testID="cancel-event" title={formLocked ? 'Вернуться позже' : 'Отмена'} variant="secondary" onPress={() => (aiReview || aiCreate) && !formLocked ? void cancelAiReview() : router.back()} disabled={loading} />
+    {showAssistant && (compact || section === 'general') ? savedWorkId ? (
+      <Button title="Изменить с ИИ" usesAi variant="secondary" onPress={() => router.push({ pathname: '/events/assistant', params: { eventId: savedWorkId } } as never)} disabled={loading || dirty || savedWorkId.startsWith('local-')} />
+    ) : initialMode !== 'photo' ? (
+      <Button title="Помощник ИИ" usesAi variant="secondary" disabled={loading || dirty} onPress={() => router.push('/events/assistant' as never)} />
+    ) : null : null}
     {!isNew && !isClone && !aiReview ? <Button title={`Удалить ${terms.accusative}`} variant="danger" onPress={remove} disabled={loading} /> : null}
-  </Screen></KeyboardAvoidingView>
+    </View>
+    </ScrollView>
+    <SafeAreaView edges={['bottom']} style={styles.footer}>
+      {error ? <ErrorNotice message={error} /> : null}
+      <View style={styles.actions}>
+        <Button testID="cancel-event" style={styles.action} title={formLocked ? 'Вернуться позже' : 'Отмена'} variant="secondary" onPress={() => (aiReview || aiCreate) && !formLocked ? void cancelAiReview() : router.back()} disabled={loading} />
+        <Button testID="save-event" style={styles.action} title={formLocked ? 'Продолжить сохранение' : 'Сохранить'} loadingTitle="Сохраняем…" onPress={save} loading={loading} disabled={aiReview?.plan.expired} />
+      </View>
+    </SafeAreaView>
+    </Screen>
+  </KeyboardAvoidingView>
 }
 const createStyles = (colors: Palette) => StyleSheet.create({
+  editor: { flex: 1, padding: 0, paddingBottom: 0, gap: 0 },
+  content: { gap: spacing.md, padding: spacing.md, paddingBottom: spacing.xl },
+  hidden: { display: 'none' },
+  footer: { backgroundColor: colors.toolbarBackground, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm, padding: spacing.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  action: { flexBasis: 124, flexGrow: 1, paddingHorizontal: spacing.sm },
   section: { gap: spacing.md },
   photoSource: { fontFamily: typography.fontFamily, color: colors.text, fontSize: 14, lineHeight: 20 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

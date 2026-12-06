@@ -15,7 +15,7 @@ import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
 import type { Palette } from '../../shared/ui/theme'
 import type { EventCalendarOccurrence } from './calendar'
 import { buildEventNavigationLinks } from './navigation'
-import { eventIncomingSource, isEventImportChecked, type ListEvent } from './filters'
+import { eventInScope, eventIncomingSource, isEventImportChecked, type ListEvent } from './filters'
 import { CalendarSyncIndicator } from './CalendarSyncIndicator'
 import { calendarSyncLabel, needsCalendarSettings, useCalendarSyncInfo, useRetryCalendarSync } from './calendarSync'
 import { formatEventCardMoney, getEventCardAddress, getEventCardAttention,
@@ -43,6 +43,8 @@ export const MobileEventCard = ({ event, defaultTown, client, clientsById, servi
   const date = getEventCardDateParts(event.eventDate)
   const source = eventIncomingSource(event)
   const otherContacts = (event.otherContacts || []).filter((contact) => contact.clientId)
+  // Reserve room for the client name; extra channels stay available in the contact menu.
+  const quickContactsWidth = width - 132 - (otherContacts.length ? 40 : 0)
   const selectedTask = occurrence?.kind === 'contact' ? (event.additionalEvents || []).find((task, index) =>
     occurrence.key === `${event._id}:contact:${task._id || index}`) : null
   const taskInfo = selectedTask ? getEventCardTaskPresentation(selectedTask) : attention?.dateLabel ? attention : null
@@ -54,7 +56,7 @@ export const MobileEventCard = ({ event, defaultTown, client, clientsById, servi
     onPanResponderRelease: (_, { dx, dy }) => { if (dx >= 64 && dx > Math.abs(dy)) setSheet('status') },
   }), [canChangeStatus])
   const syncError = error || (event.syncStatus === 'failed' ? 'Не удалось синхронизировать' : event.syncStatus === 'conflict' ? 'Конфликт изменений' : '')
-  const pastRequest = event.status === 'draft' && Boolean(event.eventDate) && new Date(event.dateEnd || event.eventDate!) < new Date()
+  const pastRequest = event.status === 'draft' && Boolean(event.eventDate) && eventInScope(event, 'past', new Date())
   const profitTone = palette.eventCardProfit[finance.net < 0 ? 'negative' : finance.net > 0 ? 'positive' : 'zero']
   const mapUrl = buildEventNavigationLinks(event.address)[0]?.url
   const indicator = (name: keyof typeof MaterialCommunityIcons.glyphMap, label: string, color: string) =>
@@ -117,8 +119,8 @@ export const MobileEventCard = ({ event, defaultTown, client, clientsById, servi
           </View>
         </View>
         <View style={styles.footer} testID={`${testID}-footer`}>
-          {!client && event.clientId ? <EventCardClientLookup key={event.clientId} clientId={event.clientId} availableWidth={width - 92 - (otherContacts.length ? 40 : 0)} />
-            : <EventCardClientState client={client} state={client ? 'found' : 'none'} availableWidth={width - 92 - (otherContacts.length ? 40 : 0)} />}
+          {!client && event.clientId ? <EventCardClientLookup key={event.clientId} clientId={event.clientId} availableWidth={quickContactsWidth} />
+            : <EventCardClientState client={client} state={client ? 'found' : 'none'} availableWidth={quickContactsWidth} />}
           {otherContacts.length ? <Pressable accessibilityRole="button" accessibilityLabel={`Дополнительные контакты: ${otherContacts.length}`}
             accessibilityState={{ expanded: sheet === 'contacts' }} style={styles.contactsMore}
             onPress={(e) => { e.stopPropagation(); setSheet('contacts') }}><Text style={styles.moreText}>+{otherContacts.length}</Text></Pressable> : null}

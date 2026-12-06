@@ -1,9 +1,10 @@
 {
   "name": "vedelo-mobile",
-  "version": "1.1.5",
+  "version": "1.1.14",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.js",
   "scripts": {
+    "postinstall": "node scripts/patch-expo-background-task.cjs",
     "start": "expo start",
     "dev": "cross-env APP_VARIANT=development EXPO_PUBLIC_API_BASE_URL=https://vedelo.ru/api EXPO_PUBLIC_APP_SCHEME=vedelo-dev EXPO_PUBLIC_VK_ID_APP_ID=54464249 expo start --dev-client",
     "dev:android": "adb reverse tcp:8081 tcp:8081 && cross-env APP_VARIANT=development EXPO_PUBLIC_API_BASE_URL=https://vedelo.ru/api EXPO_PUBLIC_APP_SCHEME=vedelo-dev EXPO_PUBLIC_VK_ID_APP_ID=54464249 expo start --dev-client --localhost --android",
@@ -72,6 +73,13 @@
     "react-native-web": "0.21.4",
     "react-test-renderer": "19.2.0",
     "typescript": "~5.9.3"
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-background-task"]
+      }
+    }
   },
   "jest": {
     "preset": "jest-expo",

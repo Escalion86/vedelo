@@ -15,6 +15,10 @@ const { createRoot } = require('react-dom/client')
 let queryState = { data: undefined, isPending: true, isError: false }
 let openedTaskEditor
 const emptyList = []
+const emptyTransactionsState = { data: emptyList, isPending: false, isError: false }
+let eventTransactionsState = emptyTransactionsState
+let requestedEventId
+let cabinetTransactionsReads = 0
 const atoms = {
   servicesAtom: emptyList,
   siteSettingsAtom: {},
@@ -46,7 +50,16 @@ const mocks = {
   './eventAdditionalEventEditorModal': options => { openedTaskEditor = options },
   '@helpers/useEventsQuery': { useEventQuery: () => queryState },
   '@helpers/useClientsQuery': { useClientsQuery: () => ({ data: emptyList }) },
-  '@helpers/useTransactionsQuery': { useTransactionsQuery: () => ({ data: emptyList }) },
+  '@helpers/useTransactionsQuery': {
+    useTransactionsQuery: () => {
+      cabinetTransactionsReads += 1
+      return emptyTransactionsState
+    },
+    useEventTransactionsQuery: (eventId) => {
+      requestedEventId = eventId
+      return eventTransactionsState
+    },
+  },
   '@helpers/useCopyToClipboard': (value) => React.useCallback(() => value, [value]),
   '@helpers/useWorkItemTerminology': () => eventTerms,
   '@helpers/switchImpersonation': async () => {},
@@ -221,6 +234,141 @@ test('event view with an empty detail cache shows loading and no header actions'
     assert.match(container.textContent, /Мероприятие не найдено/)
   } finally {
     delete atoms.itemsFuncAtom.event
+    await React.act(async () => root.unmount())
+  }
+})
+
+test('closed event view loads its own payments with an empty cabinet cache and retries errors', async () => {
+  const eventId = 'closed-event-from-client'
+  const eventViewFunc = loadComponent('layouts/modals/modalsFunc/eventViewFunc.js').default
+  const View = eventViewFunc(eventId).Children
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const initialQueryState = queryState
+  const initialCabinetReads = cabinetTransactionsReads
+  const render = () => React.act(async () => root.render(React.createElement(View)))
+  const getMetric = (label) => {
+    const metric = [...container.querySelectorAll('.event-view-kpi')].find(
+      (item) => item.firstElementChild.textContent === label
+    )
+    return metric?.lastElementChild.textContent.replace(/\s+/g, ' ')
+  }
+  let retries = 0
+
+  try {
+    queryState = {
+      data: {
+        _id: eventId,
+        eventType: 'Тестовое закрытое мероприятие',
+        status: 'closed',
+        eventDate: '2025-12-19T11:15:00.000Z',
+        contractSum: 20000,
+        clientId: 'client',
+      },
+      isPending: false,
+      isError: false,
+    }
+    eventTransactionsState = { isPending: true, isError: false }
+    await render()
+    assert.match(container.textContent, /Загружаем транзакции/)
+    assert.equal(requestedEventId, eventId)
+    assert.equal(getMetric('Получено'), undefined)
+    assert.doesNotMatch(container.textContent, /Операции \(0\)/)
+
+    eventTransactionsState = {
+      isPending: false,
+      isError: true,
+      refetch: () => { retries += 1 },
+    }
+    await render()
+    assert.match(container.textContent, /Не удалось загрузить транзакции/)
+    assert.equal(getMetric('Получено'), undefined)
+    const retryButton = [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Повторить')
+    assert.ok(retryButton)
+    await React.act(async () => retryButton.click())
+    assert.equal(retries, 1)
+
+    eventTransactionsState = {
+      data: [
+        { _id: 'payment', type: 'income', amount: 20000, eventId, paymentMethod: 'cash' },
+        {
+          _id: 'import-payment',
+          type: 'income',
+          amount: 20000,
+          eventId,
+          paymentMethod: 'transfer',
+          comment: 'Импорт из календаря: оплата остатка',
+        },
+        { _id: 'expense', type: 'expense', amount: 4000, eventId, paymentMethod: 'transfer' },
+      ],
+      isPending: false,
+      isError: false,
+    }
+    await render()
+    assert.equal(getMetric('Получено'), '40 000 ₽')
+    assert.equal(getMetric('Расходы'), '4 000 ₽')
+    assert.equal(getMetric('Итог'), '36 000 ₽')
+    assert.match(container.textContent, /Операции \(3\)/)
+    assert.match(container.textContent, /Импорт из календаря: оплата остатка/)
+
+    eventTransactionsState = emptyTransactionsState
+    await render()
+    assert.equal(getMetric('Получено'), '0 ₽')
+    assert.match(container.textContent, /Операции \(0\)/)
+    assert.equal(cabinetTransactionsReads, initialCabinetReads)
+  } finally {
+    queryState = initialQueryState
+    eventTransactionsState = emptyTransactionsState
+    await React.act(async () => root.unmount())
+  }
+})
+
+test('draft event view shows both calendar-imported operations with their original comments', async () => {
+  const eventId = 'draft-event-with-calendar-payments'
+  const eventViewFunc = loadComponent('layouts/modals/modalsFunc/eventViewFunc.js').default
+  const View = eventViewFunc(eventId).Children
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const initialQueryState = queryState
+  const render = () => React.act(async () => root.render(React.createElement(View)))
+  const normalizedText = () => container.textContent.replace(/\s+/g, ' ')
+
+  try {
+    queryState = {
+      data: { _id: eventId, status: 'draft', contractSum: 20000 },
+      isPending: false,
+      isError: false,
+    }
+    eventTransactionsState = emptyTransactionsState
+    await render()
+    assert.equal(container.querySelector('.event-view-status')?.textContent, 'Заявка')
+    assert.doesNotMatch(normalizedText(), /Финансы/)
+
+    eventTransactionsState = {
+      ...emptyTransactionsState,
+      data: [
+        {
+          _id: 'import-deposit', eventId, type: 'income', amount: 5000,
+          category: 'deposit', paymentMethod: 'transfer',
+          comment: 'Импорт из календаря: задаток',
+        },
+        {
+          _id: 'import-remainder', eventId, type: 'income', amount: 15000,
+          category: 'final_payment', paymentMethod: 'transfer',
+          comment: 'Импорт из календаря: оплата остатка',
+        },
+      ],
+    }
+    await render()
+    assert.equal(container.querySelector('.event-view-status')?.textContent, 'Заявка')
+    assert.match(normalizedText(), /Финансы/)
+    assert.match(normalizedText(), /Операции \(2\)/)
+    assert.match(normalizedText(), /\+5 000 ₽[^+]*Импорт из календаря: задаток/)
+    assert.match(normalizedText(), /\+15 000 ₽[^+]*Импорт из календаря: оплата остатка/)
+  } finally {
+    queryState = initialQueryState
+    eventTransactionsState = emptyTransactionsState
     await React.act(async () => root.unmount())
   }
 })

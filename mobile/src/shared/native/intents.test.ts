@@ -18,6 +18,43 @@ it('maps PWA notifications, shortcuts and caller links without accepting arbitra
   expect(resolveNativeDestination('vedelo://events/edit/new?initialStatus=draft&mode=voice&source=admin')?.href).toBe('/events/assistant?mode=voice')
   expect(resolveNativeDestination('vedelo://native/caller?number=%2B79991234567')?.href).toBe('/native/caller?number=%2B79991234567')
 })
+it('routes a calendar widget date through the native gate and strips unrelated parameters', () => {
+  const raw = 'vedelo://events?calendarDate=2028-02-29&tenantId=foreign&eventId=evil'
+  expect(redirectSystemPath({ path: raw, initial: false })).toMatch(/^\/native\/open\?intent=\d+$/)
+  expect(pendingNativeIntent()?.destination).toEqual({ href: '/(tabs)/events?calendarDate=2028-02-29' })
+})
+it.each(['2026-02-29', '2026-4-01', '2026-13-01', '2026-12-32', '2026-12-01T10:00:00Z', '2026-12-01%0A', '2026-12-01&calendarDate=2026-12-02'])('rejects an invalid widget date %s', value => {
+  expect(resolveNativeDestination(`vedelo://events?calendarDate=${value}`)).toBeNull()
+})
+it.each(['vedelo', 'artistcrm', 'vedelo-dev', 'artistcrm-dev'])('opens all upcoming events through the %s widget intent', scheme => {
+  const raw = `${scheme}://events?scope=upcoming`
+  const first = redirectSystemPath({ path: raw, initial: true })
+  expect(first).toMatch(/^\/native\/open\?intent=\d+$/)
+  expect(pendingNativeIntent()?.destination).toEqual({ href: '/(tabs)/events?scope=upcoming' })
+  expect(redirectSystemPath({ path: raw, initial: false })).not.toBe(first)
+  expect(resolveNativeDestination('/(tabs)/events?scope=upcoming')).toEqual(pendingNativeIntent()?.destination)
+})
+it.each(['scope=', 'scope=past', 'scope=upcoming&scope=upcoming', 'scope=upcoming&calendarDate=2028-02-29',
+  'scope=upcoming&tenantId=foreign', 'scope=upcoming#calendar'])('rejects ambiguous upcoming widget parameters %s', query => {
+  expect(resolveNativeDestination(`vedelo://events?${query}`)).toBeNull()
+  expect(resolveNativeDestination(`/(tabs)/events?${query}`)).toBeNull()
+})
+it('retains the entity check when a work card URL includes the list scope', () => {
+  expect(resolveNativeDestination(`vedelo://events/${id}?scope=upcoming`))
+    .toEqual({ href: `/events/${id}`, entity: { kind: 'events', id } })
+})
+it.each([id, 'local-client-1'])('routes a new work form through verification for client %s', clientId => {
+  expect(resolveNativeDestination(`vedelo://events/edit/new?initialStatus=draft&clientId=${clientId}&tenantId=other&phone=%2B79000000001`))
+    .toEqual({
+      href: `/events/edit/new?initialStatus=draft&clientId=${clientId}`,
+      entity: { kind: 'clients', id: clientId },
+      hrefWithoutEntity: '/events/edit/new?initialStatus=draft',
+    })
+})
+it('opens a blank new work form and omits untrusted contact data', () => {
+  expect(resolveNativeDestination('vedelo://events/edit/new?initialStatus=draft&clientId=invalid&phone=%2B79000000001'))
+    .toEqual({ href: '/events/edit/new?initialStatus=draft' })
+})
 it('keeps a cold link through login, clears it on account change and ignores late completion of an older intent', () => {
   const old = queueNativeIntent(`/events/${id}`)!
   setNativeIntentIdentity('account-a')

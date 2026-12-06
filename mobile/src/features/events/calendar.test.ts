@@ -23,20 +23,23 @@ describe('mobile event calendar', () => {
   })
 
   it('adds event dates and contact tasks to day counters', () => {
+    const eventDate = new Date(2026, 6, 20, 18).toISOString()
+    const firstTaskDate = new Date(2026, 6, 15, 10).toISOString()
+    const secondTaskDate = new Date(2026, 6, 15, 12).toISOString()
     const event: Event = {
       _id: 'event-1',
       status: 'active',
-      eventDate: '2026-07-20T18:00:00+07:00',
+      eventDate,
       additionalEvents: [
-        { _id: 'contact-1', title: 'Позвонить', date: '2026-07-15T10:00:00+07:00' },
-        { _id: 'contact-2', title: 'Уточнить меню', date: '2026-07-15T12:00:00+07:00', done: true },
+        { _id: 'contact-1', title: 'Позвонить', date: firstTaskDate },
+        { _id: 'contact-2', title: 'Уточнить меню', date: secondTaskDate, done: true },
       ],
     }
     const occurrences = buildEventCalendarOccurrences([event])
-    expect(occurrences.map(({ kind, dateKey }) => [kind, dateKey])).toEqual([
-      ['event', '2026-07-20'],
-      ['contact', '2026-07-15'],
-      ['contact', '2026-07-15'],
+    expect(occurrences.map(({ kind, dateKey, date }) => [kind, dateKey, date])).toEqual([
+      ['event', '2026-07-20', eventDate],
+      ['contact', '2026-07-15', firstTaskDate],
+      ['contact', '2026-07-15', secondTaskDate],
     ])
     expect(countOccurrencesByDate(occurrences)).toEqual({ '2026-07-20': 1, '2026-07-15': 2 })
   })

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
-import { router, useFocusEffect } from 'expo-router'
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { Client, Service, Transaction } from '../../src/shared/domain/types'
 import { useCachedEntities } from '../../src/shared/hooks/useCachedEntities'
@@ -13,27 +13,40 @@ import { useProposalOverview } from '../../src/features/proposals/statusHooks'
 import { EventFilters } from '../../src/features/events/EventFilters'
 import { applyPastPreset, defaultEventFilters, eventInScope, selectEvents,
   type EventFiltersState, type EventsListScope, type ListEvent } from '../../src/features/events/filters'
-import { buildEventCalendarOccurrences, countOccurrencesByDate, startOfMonth, toDateKey, type EventCalendarOccurrence } from '../../src/features/events/calendar'
+import {
+  buildEventCalendarOccurrences, buildWidgetCalendarOccurrences, countOccurrencesByDate,
+  parseCalendarDateKey, startOfMonth, toDateKey, type EventCalendarOccurrence,
+} from '../../src/features/events/calendar'
 import { useWorkItemTerminology } from '../../src/shared/hooks/useWorkItemTerminology'
 import { useEventsScope } from '../../src/features/navigation/EventsScope'
 
 import { ListHeader } from '../../src/shared/ui/ListHeader'
 import { useAuth } from '../../src/shared/auth/AuthProvider'
 
-type ViewMode = 'list' | 'calendar'
+type ViewMode = 'list' | 'calendar' | 'widgetCalendar'
 type EventRow = { key: string; event: ListEvent; occurrence?: EventCalendarOccurrence }
 export default function EventsScreen() {
+  const { calendarDate, scope: routeScope } = useLocalSearchParams<{ calendarDate?: string; scope?: string }>()
   const proposalStatuses = useProposalOverview('statuses')
   const { user } = useAuth()
   const terminology = useWorkItemTerminology()
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
-  const { filter, selection, unclosedOnly } = useEventsScope()
+  const { filter, selection, selectScope, unclosedOnly } = useEventsScope()
   const scope: EventsListScope = filter === 'past' ? 'past' : 'upcoming'
   const [viewMode, setViewMode] = useState<ViewMode>('list')
+  const widgetCalendar = viewMode === 'widgetCalendar'
+  const activePane = widgetCalendar ? 'calendar' : viewMode
   const [filters, setFilters] = useState<Record<EventsListScope, EventFiltersState>>(() => ({
     upcoming: defaultEventFilters('upcoming'), past: defaultEventFilters('past'),
   }))
+  useEffect(() => {
+    if (routeScope !== 'upcoming' || calendarDate !== undefined) return
+    selectScope('upcoming')
+    setViewMode('list')
+    setFilters((current) => ({ ...current, upcoming: defaultEventFilters('upcoming') }))
+    router.setParams({ scope: undefined })
+  }, [calendarDate, routeScope, selectScope])
   useEffect(() => {
     if (selection > 0) {
       setViewMode('list')
@@ -53,6 +66,15 @@ export default function EventsScreen() {
   }, []))
   const [month, setMonth] = useState(() => startOfMonth(new Date()))
   const [selectedDateKey, setSelectedDateKey] = useState(() => toDateKey(new Date()) as string)
+  useEffect(() => {
+    if (typeof calendarDate !== 'string') return
+    const date = parseCalendarDateKey(calendarDate)
+    if (!date) return
+    setViewMode('widgetCalendar')
+    setMonth(startOfMonth(date))
+    setSelectedDateKey(calendarDate)
+    router.setParams({ calendarDate: undefined })
+  }, [calendarDate])
   const query = useCachedEntities<ListEvent>('events')
   const clientsQuery = useCachedEntities<Client>('clients')
   const servicesQuery = useCachedEntities<Service>('services')
@@ -74,7 +96,9 @@ export default function EventsScreen() {
     })
     return grouped
   }, [transactionsQuery.data])
-  const occurrences = useMemo(() => buildEventCalendarOccurrences(events), [events])
+  const occurrences = useMemo(() => widgetCalendar
+    ? buildWidgetCalendarOccurrences(query.data || [])
+    : buildEventCalendarOccurrences(events), [events, query.data, widgetCalendar])
   const occurrenceCounts = useMemo(() => countOccurrencesByDate(occurrences), [occurrences])
   const listRows = useMemo<EventRow[]>(() => events.map((event) => ({ key: `event:${event._id}`, event })), [events])
   const calendarRows = useMemo<EventRow[]>(() => occurrences.filter((item) => item.dateKey === selectedDateKey)
@@ -90,9 +114,12 @@ export default function EventsScreen() {
     await query.refresh()
     await Promise.all([clientsQuery.refetch(), servicesQuery.refetch(), transactionsQuery.refetch()])
   }
+  const showList = () => setViewMode('list')
   const empty = (calendar: boolean) => {
     if (query.isError) return null
     if (query.isPending) return <ActivityIndicator accessibilityLabel="Загрузка работ" color={palette.primary} />
+    if (calendar && widgetCalendar) return <EmptyState title="На эту дату записей нет" description="Выберите другой день или вернитесь к списку."
+      action={{ title: 'Показать список', onPress: showList }} />
     if (!events.length && currentFilters.preset === 'unclosed') return <EmptyState title="Незакрытых работ не найдено"
       description="Сбросьте фильтр, чтобы увидеть остальные прошедшие записи." action={{ title: 'Сбросить фильтр', onPress: reset }} />
     if (scopeEvents.length && !events.length) return <EmptyState title="Ничего не найдено"
@@ -112,30 +139,32 @@ export default function EventsScreen() {
     testID={`event-row-${item.key}`} onPress={() => router.push(`/events/${item.event._id}` as never)} />
   return (
     <Screen scroll={false} contentStyle={styles.screen}>
-      <ListHeader title={`${scope === 'past' ? 'Прошедшие' : 'Предстоящие'} ${terminology.plural}`} count={events.length} user={user} />
-      <Button title="Помощник ИИ" variant="secondary" onPress={() => router.push('/events/assistant' as never)} />
-      <View style={styles.toolbar}>
-        <EventFilters scope={scope} value={currentFilters} towns={towns} onChange={(value) => setFilters((current) => ({ ...current, [scope]: value }))} />
-        <Pressable testID={`events-view-${viewMode === 'list' ? 'calendar' : 'list'}`} accessibilityRole="button"
-          accessibilityLabel={viewMode === 'list' ? 'Показать календарь' : 'Показать список'}
-          style={({ pressed }) => [styles.viewButton, pressed && styles.pressed]} onPress={() => setViewMode(viewMode === 'list' ? 'calendar' : 'list')}>
-          <MaterialCommunityIcons name={viewMode === 'list' ? 'calendar-month-outline' : 'format-list-bulleted'} size={22} color={palette.text} />
+      <ListHeader title={widgetCalendar ? 'Календарь' : `${scope === 'past' ? 'Прошедшие' : 'Предстоящие'} ${terminology.plural}`}
+        count={widgetCalendar ? calendarRows.length : events.length} user={user} />
+      <View style={[styles.toolbar, widgetCalendar && styles.widgetToolbar]}>
+        {!widgetCalendar ? <EventFilters scope={scope} value={currentFilters} towns={towns}
+          onChange={(value) => setFilters((current) => ({ ...current, [scope]: value }))} /> : null}
+        <Pressable testID={`events-view-${activePane === 'list' ? 'calendar' : 'list'}`} accessibilityRole="button"
+          accessibilityLabel={activePane === 'list' ? 'Показать календарь' : 'Показать список'}
+          style={({ pressed }) => [styles.viewButton, pressed && styles.pressed]}
+          onPress={activePane === 'calendar' ? showList : () => setViewMode('calendar')}>
+          <MaterialCommunityIcons name={activePane === 'list' ? 'calendar-month-outline' : 'format-list-bulleted'} size={22} color={palette.text} />
         </Pressable>
       </View>
       {query.isError ? <View style={styles.heading}><ErrorNotice message="Не удалось прочитать список работ" /><Button title="Повторить чтение" onPress={() => void query.refetch()} /></View> : null}
       {relatedError ? <View style={styles.heading}><ErrorNotice message="Часть сведений о клиентах, услугах или оплатах недоступна" /><Button title="Повторить загрузку сведений" onPress={retryRelated} /></View> : null}
       <View style={styles.lists}>
         {(['list', 'calendar'] as const).map((mode) => <View key={mode} testID={`events-${mode}-pane`}
-          pointerEvents={viewMode === mode ? 'auto' : 'none'} accessibilityElementsHidden={viewMode !== mode}
-          importantForAccessibility={viewMode === mode ? 'auto' : 'no-hide-descendants'}
-          style={[StyleSheet.absoluteFill, viewMode !== mode && styles.hidden]}>
+          pointerEvents={activePane === mode ? 'auto' : 'none'} accessibilityElementsHidden={activePane !== mode}
+          importantForAccessibility={activePane === mode ? 'auto' : 'no-hide-descendants'}
+          style={[StyleSheet.absoluteFill, activePane !== mode && styles.hidden]}>
           <FlatList testID={`events-${mode}-rows`} data={mode === 'list' ? listRows : calendarRows}
             keyExtractor={(item) => item.key} renderItem={renderRow} removeClippedSubviews={false}
             refreshing={query.isFetching} onRefresh={refresh} showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.list}
             ListHeaderComponent={mode === 'calendar' ? <View style={styles.calendarHeader}>
               <EventCalendar month={month} selectedDateKey={selectedDateKey} counts={occurrenceCounts}
-                undatedCount={events.filter((event) => !event.eventDate).length} onMonthChange={setMonth}
+                undatedCount={widgetCalendar ? 0 : events.filter((event) => !event.eventDate).length} onMonthChange={setMonth}
                 onSelectDate={(date) => setSelectedDateKey(toDateKey(date) as string)} />
               <Text style={styles.selectedDate}>{selectedDate.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}</Text>
             </View> : null}
@@ -148,6 +177,7 @@ export default function EventsScreen() {
 const createStyles = (palette: Palette) => StyleSheet.create({
   screen: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, gap: 8 },
   heading: { paddingHorizontal: 16 }, toolbar: { paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  widgetToolbar: { justifyContent: 'flex-end' },
   viewButton: { width: 40, height: 40, borderRadius: 10, borderWidth: 1, borderColor: palette.border, alignItems: 'center', justifyContent: 'center' },
   pressed: { backgroundColor: palette.rowPressed }, lists: { flex: 1, minHeight: 0 }, hidden: { opacity: 0, zIndex: -1 },
   list: { flexGrow: 1, paddingBottom: 24 }, calendarHeader: { paddingHorizontal: 8, gap: 12, marginBottom: 8 },

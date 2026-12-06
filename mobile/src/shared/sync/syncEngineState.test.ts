@@ -16,6 +16,9 @@ jest.mock('@react-native-community/netinfo', () => ({
 jest.mock('../api/client', () => ({
   api: { get: jest.fn(), post: jest.fn() },
 }))
+jest.mock('../auth/tokenStore', () => ({
+  getAuthSessionEpoch: () => 1,
+}))
 jest.mock('../storage/cache', () => ({
   applyTombstones: jest.fn(async () => undefined),
   getSyncCursor: jest.fn(async () => null),
@@ -86,7 +89,9 @@ describe('sync engine state lifecycle', () => {
     await runSync({ fullPull: true })
 
     expect(getSyncCursor).not.toHaveBeenCalled()
-    expect(mockedApi.get).toHaveBeenCalledWith('/mobile/v1/sync/pull')
+    expect(mockedApi.get).toHaveBeenCalledWith('/mobile/v1/sync/pull', {
+      assertCurrent: expect.any(Function),
+    })
   })
 
   it('сохраняет безопасную категорию ошибки и возвращает reject вызывающему коду', async () => {

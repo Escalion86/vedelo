@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
-const artifactDir = '/home/aleksei/.hermes/cache/scratch/vedelo-period-web'
+const artifactDir = process.env.PERIOD_QA_DIR || '/home/aleksei/.hermes/cache/scratch/vedelo-period-web'
 async function startHarness(contents, mocks = {}, extraCss = '') {
   const esbuild = require(process.env.ESBUILD_MODULE)
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE)

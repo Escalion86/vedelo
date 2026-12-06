@@ -1,121 +1,148 @@
 import { useMemo, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { Client } from '../../shared/domain/types'
 import { formatPhoneForDisplay } from '../../shared/format/phone'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
-import type { Palette } from '../../shared/ui/theme'
-import { HelpLabel } from '../../shared/ui/FieldHelp'
-import { clientDisplayName, searchClients } from './clientSearch'
-
-const MAX_VISIBLE_OPTIONS = 20
-
-export type ClientPickerFieldProps = {
-  label: string
-  help?: string
-  value: string
-  clients: Client[]
-  /** Основной и дополнительные контакты не должны повторяться: исключаем занятые id. */
-  excludeIds?: readonly string[]
-  allowEmpty?: boolean
-  onChange: (clientId: string) => void
-  onEdit?: (clientId: string) => void
-  testID?: string
-}
+import { radius, spacing, typography, type Palette } from '../../shared/ui/theme'
+import { CompactField } from '../../shared/ui/CompactField'
+import { clientDisplayName, clientMatchesQuery } from './clientSearch'
 
 export const ClientPickerField = ({
-  label, help, value, clients, excludeIds = [], allowEmpty = false, onChange, onEdit, testID,
-}: ClientPickerFieldProps) => {
+  client, value, onSelect, onEdit, onClear, onRemove, testID,
+}: {
+  client?: Client
+  value: string
+  onSelect: () => void
+  onEdit?: (clientId: string) => void
+  onClear?: () => void
+  onRemove?: () => void
+  testID: string
+}) => {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
-  const [query, setQuery] = useState('')
-  const [editing, setEditing] = useState(false)
-  const excluded = useMemo(() => new Set(excludeIds), [excludeIds])
-  const available = useMemo(() => clients.filter((client) => !excluded.has(client._id)), [clients, excluded])
-  const matches = useMemo(() => searchClients(available, query), [available, query])
-  const visible = matches.slice(0, MAX_VISIBLE_OPTIONS)
-  const selected = value ? clients.find((client) => client._id === value) : undefined
-  const searching = !value || editing
-  const select = (clientId: string) => {
-    onChange(clientId)
-    setEditing(false)
-    setQuery('')
-  }
+  const title = client ? clientDisplayName(client) : value ? 'Клиент недоступен' : 'Выбрать клиента'
+  const phone = formatPhoneForDisplay(client?.phone)
+  const subtitle = phone === title ? '' : phone
   return (
-    <View style={styles.wrap} testID={testID}>
-      <HelpLabel label={label} help={help} style={styles.label} />
-      {!searching ? (
-        <View style={styles.selectedRow}>
-          <Text numberOfLines={1} style={styles.selectedName} testID={testID ? `${testID}-value` : undefined}>
-            {selected ? clientDisplayName(selected) : 'Клиент недоступен'}
-          </Text>
-          {onEdit ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Редактировать клиента"
-              hitSlop={8} onPress={() => onEdit(value)} style={styles.iconButton}>
-              <MaterialCommunityIcons name="pencil-outline" size={18} color={palette.notice.warning.text} />
-            </Pressable>
-          ) : null}
-          <Pressable accessibilityRole="button" onPress={() => setEditing(true)} style={styles.linkButton}>
-            <Text style={styles.linkText}>Сменить</Text>
-          </Pressable>
-          {allowEmpty ? (
-            <Pressable accessibilityRole="button" onPress={() => select('')} style={styles.linkButton}>
-              <Text style={styles.linkText}>Очистить выбор</Text>
-            </Pressable>
-          ) : null}
+    <View style={styles.fieldRow} testID={testID}>
+      <Pressable accessibilityRole="button" accessibilityLabel={subtitle ? `${title}, ${subtitle}` : title}
+        accessibilityHint={value ? 'Выбрать другого клиента' : undefined}
+        onPress={onSelect} style={({ pressed }) => [styles.fieldControl, pressed && styles.pressed]}
+        testID={`${testID}-select`}>
+        <MaterialCommunityIcons name="account-outline" color={palette.cardMuted} size={20} />
+        <View style={styles.fieldCopy}>
+          <Text style={styles.name} testID={`${testID}-value`}>{title}</Text>
+          {subtitle ? <Text style={styles.meta}>{subtitle}</Text> : null}
         </View>
-      ) : (
-        <View style={styles.searchArea}>
-          <TextInput
-            accessibilityLabel="Поиск клиента"
-            autoCorrect={false}
-            onChangeText={setQuery}
-            placeholder="Имя, телефон или соцсеть"
-            placeholderTextColor={palette.cardMuted}
-            keyboardAppearance={palette.mode}
-            style={styles.search}
-            testID={testID ? `${testID}-search` : undefined}
-            value={query}
-          />
-          {visible.map((client) => (
-            <Pressable
-              accessibilityRole="button"
-              key={client._id}
-              onPress={() => select(client._id)}
-              style={styles.option}
-              testID={testID ? `${testID}-option-${client._id}` : undefined}
-            >
-              <Text numberOfLines={1} style={styles.optionName}>{clientDisplayName(client)}</Text>
-              {formatPhoneForDisplay(client.phone) ? (
-                <Text style={styles.optionMeta}>{formatPhoneForDisplay(client.phone)}</Text>
-              ) : null}
-            </Pressable>
-          ))}
-          {!visible.length ? <Text style={styles.muted}>Ничего не найдено</Text> : null}
-          {matches.length > visible.length ? (
-            <Text style={styles.muted}>Показаны первые {MAX_VISIBLE_OPTIONS}. Уточните запрос.</Text>
-          ) : null}
-        </View>
-      )}
+        <MaterialCommunityIcons name="chevron-right" color={palette.cardMuted} size={20} />
+      </Pressable>
+      {client && onEdit ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Редактировать клиента"
+          onPress={() => onEdit(client._id)} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+          <MaterialCommunityIcons name="pencil-outline" size={19} color={palette.notice.warning.text} />
+        </Pressable>
+      ) : null}
+      {value && onClear ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Очистить выбор клиента"
+          onPress={onClear} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+          <MaterialCommunityIcons name="eraser" size={19} color={palette.notice.danger.text} />
+        </Pressable>
+      ) : null}
+      {onRemove ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Удалить контакт"
+          onPress={onRemove} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          testID={`${testID}-remove`}>
+          <MaterialCommunityIcons name="trash-can-outline" size={19} color={palette.notice.danger.text} />
+        </Pressable>
+      ) : null}
     </View>
   )
 }
 
+export const EventClientPicker = ({ clients, excludedIds, value, onSelect, onClose, testID }: {
+  clients: Client[]
+  excludedIds: ReadonlySet<string>
+  value: string
+  onSelect: (clientId: string) => void
+  onClose: () => void
+  testID: string
+}) => {
+  const styles = useThemeStyles(createStyles)
+  const { palette } = useTheme()
+  const insets = useSafeAreaInsets()
+  const [query, setQuery] = useState('')
+  const options = useMemo(() => clients.filter(({ _id }) => !excludedIds.has(_id))
+    .map((client) => ({ client, name: clientDisplayName(client) }))
+    .sort((left, right) => left.name.localeCompare(right.name, 'ru')), [clients, excludedIds])
+  const matches = useMemo(() => {
+    const needle = query.trim()
+    return needle ? options.filter(({ client }) => clientMatchesQuery(client, needle)) : options
+  }, [options, query])
+
+  return (
+    <Modal visible transparent={false} animationType="none" onRequestClose={onClose}
+      statusBarTranslucent navigationBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.picker}>
+        <View accessibilityViewIsModal style={[styles.pickerContent, {
+          paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom,
+          paddingLeft: insets.left + spacing.lg, paddingRight: insets.right + spacing.lg,
+        }]}>
+          <View style={styles.pickerHeader}>
+            <Text accessibilityRole="header" style={styles.pickerTitle}>Выбор клиента</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Закрыть выбор клиента" onPress={onClose}
+              style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+              <MaterialCommunityIcons name="close" size={22} color={palette.cardMuted} />
+            </Pressable>
+          </View>
+          <CompactField label="Поиск клиента" search autoCorrect={false} placeholder="Имя, телефон или соцсеть"
+            value={query} onChangeText={setQuery} testID={`${testID}-search`} />
+          <FlatList style={styles.results} keyboardShouldPersistTaps="handled" data={matches}
+            keyExtractor={({ client }) => client._id}
+            ListEmptyComponent={<Text style={styles.empty}>{query.trim() ? 'Ничего не найдено' : 'Нет доступных клиентов'}</Text>}
+            renderItem={({ item: { client, name } }) => {
+              const selected = value === client._id
+              const phone = formatPhoneForDisplay(client.phone)
+              return <Pressable accessibilityRole="button" accessibilityState={{ selected }}
+                accessibilityLabel={phone && phone !== name ? `${name}, ${phone}` : name}
+                onPress={() => onSelect(client._id)}
+                style={({ pressed }) => [styles.option, selected && styles.selected, pressed && styles.pressed]}
+                testID={`${testID}-option-${client._id}`}>
+                <View style={styles.fieldCopy}>
+                  <Text style={styles.name}>{name}</Text>
+                  {phone && phone !== name ? <Text style={styles.meta}>{phone}</Text> : null}
+                </View>
+                {selected ? <MaterialCommunityIcons name="check" size={20} color={palette.selectionText} /> : null}
+              </Pressable>
+            }} />
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  )
+}
+
 const createStyles = (palette: Palette) => StyleSheet.create({
-  wrap: { gap: 6 },
-  label: { color: palette.text, fontSize: 13, fontWeight: '600' },
-  selectedRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 10, minHeight: 48 },
-  selectedName: { color: palette.text, flexShrink: 1, fontSize: 16, fontWeight: '600' },
-  iconButton: { alignItems: 'center', justifyContent: 'center', minHeight: 40, minWidth: 40 },
-  linkButton: { paddingVertical: 6 },
-  linkText: { color: palette.primary, fontSize: 14, fontWeight: '600' },
-  searchArea: { gap: 6 },
-  search: {
-    backgroundColor: palette.surface, borderColor: palette.border, borderRadius: 8, borderWidth: 1,
-    color: palette.text, fontSize: 16, minHeight: 48, paddingHorizontal: 12,
+  fieldRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
+  fieldControl: {
+    alignItems: 'center', backgroundColor: palette.surface, borderColor: palette.border, borderRadius: radius.sm,
+    borderWidth: 1, flex: 1, flexDirection: 'row', gap: spacing.sm, minHeight: 48, minWidth: 0,
+    paddingHorizontal: spacing.sm, paddingVertical: spacing.sm,
   },
-  option: { borderColor: palette.border, borderRadius: 8, borderWidth: 1, gap: 2, paddingHorizontal: 12, paddingVertical: 8 },
-  optionName: { color: palette.text, fontSize: 15, fontWeight: '600' },
-  optionMeta: { color: palette.cardMuted, fontSize: 13 },
-  muted: { color: palette.cardMuted, fontSize: 13 },
+  fieldCopy: { flex: 1, gap: 2, minWidth: 0 },
+  name: { color: palette.text, fontFamily: typography.fontFamily, fontSize: 15, fontWeight: '600' },
+  meta: { color: palette.cardMuted, fontFamily: typography.fontFamily, fontSize: 13 },
+  iconButton: { alignItems: 'center', borderRadius: radius.sm, justifyContent: 'center', minHeight: 48, minWidth: 48 },
+  pressed: { backgroundColor: palette.rowPressed },
+  picker: { backgroundColor: palette.canvas, flex: 1 },
+  pickerContent: { alignSelf: 'center', flex: 1, gap: spacing.md, maxWidth: 620, width: '100%' },
+  pickerHeader: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between' },
+  pickerTitle: { color: palette.text, flexShrink: 1, fontFamily: typography.fontFamily, fontSize: 20, fontWeight: '700' },
+  results: { backgroundColor: palette.surface, borderColor: palette.border, borderRadius: radius.sm, borderWidth: 1, flex: 1 },
+  option: {
+    alignItems: 'center', borderBottomColor: palette.border, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row',
+    gap: spacing.md, minHeight: 56, paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+  },
+  selected: { backgroundColor: palette.rowSelected },
+  empty: { color: palette.cardMuted, fontFamily: typography.fontFamily, padding: spacing.md },
 })

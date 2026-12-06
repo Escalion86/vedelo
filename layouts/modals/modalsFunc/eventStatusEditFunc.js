@@ -5,7 +5,6 @@ import Button from '@components/Button'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
 import LoadingSpinner from '@components/LoadingSpinner'
-import { apiJson } from '@helpers/apiClient'
 import useSnackbar from '@helpers/useSnackbar'
 import { DEFAULT_EVENT } from '@helpers/constants'
 // import isEventExpiredFunc from '@helpers/isEventExpired'
@@ -19,7 +18,7 @@ import { getEventCloseSuggestionState } from '@helpers/eventCloseSuggestion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import { useEventQuery } from '@helpers/useEventsQuery'
-import { useTransactionsQuery } from '@helpers/useTransactionsQuery'
+import { useEventTransactionsQuery } from '@helpers/useTransactionsQuery'
 import { formatMoney } from '@helpers/formatMoney'
 import { OBLIGATION_PAYMENT_METHOD } from '@helpers/transactionObligation'
 
@@ -364,14 +363,8 @@ const eventStatusEditFunc = (eventId, options = {}) => {
 
   const LoadedEventStatusEditModal = (props) => {
     const eventQuery = useEventQuery(eventId)
-    // Прошедшая заявка может отсутствовать в SSR-выборке транзакций «Важного».
-    const transactionsQuery = useTransactionsQuery(undefined, {
-      queryKey: ['transactions', 'event', eventId],
-      queryFn: async () =>
-        (await apiJson(`/api/transactions?eventIds=${encodeURIComponent(eventId)}`))?.data ?? [],
-      staleTime: 0,
-    })
-    if (eventQuery.isPending || transactionsQuery.isPending)
+    const transactionsQuery = useEventTransactionsQuery(eventId)
+    if (eventQuery.isPending || (eventId && transactionsQuery.isPending))
       return <LoadingSpinner text="Проверяем заявку и оплаты…" />
     if (!eventQuery.data || !transactionsQuery.data)
       return (

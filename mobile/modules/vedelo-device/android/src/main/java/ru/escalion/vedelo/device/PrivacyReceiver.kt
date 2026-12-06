@@ -8,12 +8,16 @@ import androidx.core.content.ContextCompat
 
 class PrivacyReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Intent.ACTION_CONFIGURATION_CHANGED) {
+      DeviceWidgets.updateAll(context)
+      return
+    }
     if (intent.action == Intent.ACTION_SCREEN_OFF) {
       ProjectionStore.activityLock(context, false)
       CallerPresentation.dismiss(context)
     }
     onPrivacyChanged?.invoke()
-    WorkSummaryWidget.updateAll(context)
+    DeviceWidgets.updateAll(context)
   }
   companion object {
     var onPrivacyChanged: (() -> Unit)? = null
@@ -22,6 +26,7 @@ class PrivacyReceiver : BroadcastReceiver() {
       if (registered) return
       ContextCompat.registerReceiver(context.applicationContext, PrivacyReceiver(), IntentFilter().apply {
         addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
+        addAction(Intent.ACTION_CONFIGURATION_CHANGED)
       }, ContextCompat.RECEIVER_NOT_EXPORTED)
       registered = true
     }

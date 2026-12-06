@@ -39,6 +39,7 @@ const testPairs = (p: Palette) => {
     ['secondary', p.secondaryText, p.secondaryBackground, canvas], ['secondary pressed', p.secondaryPressedText, p.secondaryPressedBackground, canvas],
     ['нижняя панель', p.navigationLabel, p.navigationBackground, canvas], ['активная нижняя панель', p.navigationActive, p.navigationBackground, canvas],
     ['числовой бейдж', p.counterBadge.text, p.counterBadge.background, canvas],
+    ['метка ИИ', p.aiBadge.text, p.aiBadge.background, canvas],
     ['MAX', p.contacts.onBadge, p.contacts.max, canvas])
   return pairs
 }

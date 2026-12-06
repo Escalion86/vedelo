@@ -25,14 +25,23 @@ export default function NativeOpenScreen() {
     let alive = true
     const epoch = getAuthSessionEpoch()
     const current = () => alive && epoch === getAuthSessionEpoch() && pendingNativeIntent()?.key === intent.key
+    const navigate = (href: string) => {
+      if (!current()) return
+      navigating.current = true
+      clearNativeIntent(intent.key)
+      router.replace(href as never)
+    }
     setError('')
     void (async () => {
-      const entity = intent.destination.entity
+      const { entity, href, hrefWithoutEntity } = intent.destination
       if (entity) {
         const cached = await getCachedEntity(entity.kind, entity.id)
         if (!current()) return
         if (entity.id.startsWith('local-')) {
-          if (!cached) throw new Error('Запись больше недоступна на этом устройстве.')
+          if (!cached) {
+            if (hrefWithoutEntity) return navigate(hrefWithoutEntity)
+            throw new Error('Запись больше недоступна на этом устройстве.')
+          }
         } else {
           try {
             const response = await api.get<{ data: { _id: string; syncStatus?: string } }>(`/mobile/v1/${entity.kind}/${entity.id}`)
@@ -41,13 +50,14 @@ export default function NativeOpenScreen() {
             if (!cached) await publishEntityReadback(entity.kind, response.data, current, () => {}, { allowMissing: true })
           } catch (reason) {
             const status = (reason as { status?: number }).status
+            if (hrefWithoutEntity && (status === 403 || status === 404)) return navigate(hrefWithoutEntity)
             if ([401, 403, 404].includes(status || 0)) throw new Error('Запись удалена или недоступна этому аккаунту.')
             if (!cached || status && status < 500) throw reason
             // Only the account's encrypted local copy can be opened while offline.
           }
         }
       }
-      if (current()) { navigating.current = true; clearNativeIntent(intent.key); router.replace(intent.destination.href as never) }
+      navigate(href)
     })().catch(() => { if (current()) setError('Не удалось открыть запись. Проверьте доступ и подключение к интернету.') })
     return () => { alive = false }
   }, [authenticated, loading, onboardingRequired, locked, intent, routeIntent, attempt])

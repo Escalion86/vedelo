@@ -8,6 +8,7 @@ import { typography, type Palette } from '../../shared/ui/theme'
 import { getFieldHelp } from '../../shared/domain/fieldHelp'
 import { FieldHelp } from '../../shared/ui/FieldHelp'
 import { EventAiHighlight } from './EventAiHighlight'
+import { EventDateInput } from './EventDateInput'
 import { getEventCardClientName } from './eventCard'
 import { AddressSuggestions } from './AddressSuggestions'
 
@@ -24,12 +25,14 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
     onManualEdit?.([key]); onChange({ ...draft, ...(['town', 'street', 'house'].includes(key) ? { addressSuggestion: undefined } : {}), values: { ...v, [key]: value } })
   }
   const has = (name: NonNullable<typeof group>) => !group || group === name
+  const Panel = group ? View : Surface
+  const panelStyle = group ? styles.section : undefined
   const highlight = (key: string, child: ReactNode) => <EventAiHighlight field={key} active={aiFields?.has(key)}>{child}</EventAiHighlight>
   const field = (key: keyof EventFormValues, label: string, placeholder?: string) =>
     highlight(key, <Field label={label} help={key === 'requestCreatedAt' ? getFieldHelp('event.requestDate') : undefined}
       value={String(v[key])} onChangeText={(text) => set(key, text)} placeholder={placeholder} />)
   return <View style={styles.section}>
-    {has('services') ? <Surface>
+    {has('services') ? <Panel style={panelStyle}>
       {highlight('eventType', <Field testID="event-type" help={getFieldHelp('event.type')} label={`Тип ${genitive}`} value={v.eventType} onChangeText={(text) => set('eventType', text)} />)}
       <View style={styles.options}>{eventTypes.map((type) => <GeneralChoice key={type} label={type} selected={v.eventType === type} onPress={() => set('eventType', type)} />)}</View>
       <EventAiHighlight field="servicesIds" active={aiFields?.has('servicesIds')}><SectionTitle help={getFieldHelp('event.services')}>Услуги</SectionTitle>
@@ -38,15 +41,15 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
         onPress={() => { onManualEdit?.(['servicesIds']); onChange({ ...draft, serviceIds: draft.serviceIds.includes(service._id)
           ? draft.serviceIds.filter((id) => id !== service._id) : [...draft.serviceIds, service._id] }) }} />)}</View>
         : <Text style={styles.muted}>Нет доступных услуг. Добавьте их в разделе «Меню».</Text>}</EventAiHighlight>
-    </Surface> : null}
-    {has('dates') ? <Surface>
-      {!group ? <SectionTitle help={getFieldHelp('event.dates')}>Даты</SectionTitle> : null}
-      <Text style={styles.muted}>Местное время устройства. Формат: ГГГГ-ММ-ДД ЧЧ:ММ. Дата без времени означает 00:00.</Text>
-      {field('eventDate', 'Начало', '2026-10-15 18:00')}
-      {field('dateEnd', 'Окончание', '2026-10-15 22:00')}
+    </Panel> : null}
+    {has('dates') ? <Panel style={panelStyle}>
+      {!group ? <SectionTitle help={getFieldHelp('event.dates')}>Дата и время</SectionTitle> : null}
+      {highlight('eventDate', <EventDateInput kind="start" value={v.eventDate} onChange={(text) => set('eventDate', text)} />)}
+      {highlight('dateEnd', <EventDateInput kind="end" value={v.dateEnd} referenceDate={v.eventDate} onChange={(text) => set('dateEnd', text)} />)}
+      <Text style={styles.muted}>Без времени используется 00:00 по времени устройства.</Text>
       {v.status === 'draft' && v.eventDate ? <Button title="Дата пока неизвестна" variant="secondary" onPress={() => { onManualEdit?.(['eventDate', 'dateEnd']); onChange({ ...draft, values: { ...v, eventDate: '', dateEnd: '' } }) }} /> : null}
-    </Surface> : null}
-    {has('location') ? <Surface>
+    </Panel> : null}
+    {has('location') ? <Panel style={panelStyle}>
       {!group ? <SectionTitle>Локация</SectionTitle> : null}
       <AddressSuggestions town={v.town} onPick={(address) => {
         onManualEdit?.(['town', 'street', 'house'])
@@ -63,8 +66,8 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
       {field('street', 'Улица')}{field('house', 'Дом')}{field('entrance', 'Подъезд')}
       {field('floor', 'Этаж')}{field('flat', 'Офис / квартира')}
       {highlight('addressComment', <Field label="Комментарий к адресу" help={getFieldHelp('address.comment')} value={v.addressComment} multiline onChangeText={(text) => set('addressComment', text)} />)}
-    </Surface> : null}
-    {has('details') ? <Surface>
+    </Panel> : null}
+    {has('details') ? <Panel style={panelStyle}>
       {!group ? highlight('description', <Field label="Описание" help={getFieldHelp('event.description')} value={v.description} multiline onChangeText={(text) => set('description', text)} />) : null}
       {showTransfer ? <>
         <GeneralChoice label="Передано коллеге" help={getFieldHelp('event.transfer')} selected={v.isTransferred} onPress={() => set('isTransferred', !v.isTransferred)} />
@@ -79,13 +82,13 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
       {draft.source?.importedFromFile ? <GeneralChoice label="Импорт из файла проверен" help={getFieldHelp('event.importChecked')} selected={v.fileImportChecked} onPress={() => set('fileImportChecked', !v.fileImportChecked)} />
         : draft.source && !draft.source.calendarImportChecked ? <GeneralChoice label="Проверка импорта завершена" help={getFieldHelp('event.importChecked')} selected={v.calendarImportChecked} onPress={() => set('calendarImportChecked', !v.calendarImportChecked)} /> : null}
       {field('requestCreatedAt', 'Дата заявки', '2026-10-01 12:00')}
-    </Surface> : null}
-    {has('status') ? <Surface>
+    </Panel> : null}
+    {has('status') ? <Panel style={panelStyle}>
       {v.status === 'canceled' ? field('cancelReason', 'Причина отмены') : null}
-      <SectionTitle help={getFieldHelp('event.status')}>Статус</SectionTitle>
+      {!group ? <SectionTitle help={getFieldHelp('event.status')}>Статус</SectionTitle> : null}
       <View style={styles.options}>{([['draft', 'Заявка'], ['active', 'Подтверждено'], ['closed', 'Закрыто'], ['canceled', 'Отменено']] as const)
         .map(([value, label]) => <GeneralChoice key={value} label={label} selected={v.status === value} onPress={() => set('status', value)} />)}</View>
-    </Surface> : null}
+    </Panel> : null}
   </View>
 }
 export const GeneralChoice = ({ label, help, selected, onPress }: { label: string; help?: string; selected: boolean; onPress: () => void }) => {

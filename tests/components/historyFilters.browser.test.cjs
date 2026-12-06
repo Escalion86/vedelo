@@ -8,12 +8,27 @@ const artifactDir =
   '/home/aleksei/.hermes/cache/scratch/vedelo-history-filters'
 let browser, origin, harness
 
+const eventDateChanges = [
+  {
+    field: 'eventDate',
+    label: 'Дата и время начала',
+    oldValue: '2027-01-03T08:13:00.000Z',
+    newValue: '2026-01-03T08:13:00.000Z',
+  },
+  {
+    field: 'dateEnd',
+    label: 'Дата и время завершения',
+    oldValue: '2027-01-03T09:47:00.000Z',
+    newValue: '2026-01-03T09:47:00.000Z',
+  },
+]
+
 test.before(async () => {
   const mocks = {
     '@state/atoms': `import {atom} from 'jotai';export const modalsFuncAtom=atom({event:{view(){}},client:{view(){}},transaction:{edit(){}}});`,
     '@helpers/useEntityQueries': `export const useUsersQuery=()=>({data:[{_id:'user-1',firstName:'Алексей',secondName:'Белинский'}]});`,
     '@helpers/useWorkItemTerminology': `export default ()=>({mode:'events',label:'мероприятие',labelCapitalized:'Мероприятие'});`,
-    '@helpers/useHistoriesQuery': `export function useHistoriesQuery(filters){window.qaFilters=filters;return {data:{pages:[{data:Array.from({length:24},(_,i)=>({id:'item-'+i,entityType:'event',entityId:'event-'+i,entityLabel:'Заявка: Корпоратив '+i,summary:'Создано мероприятие',operation:'create',source:'web',actorLabel:'Алексей Белинский',occurredAt:'2026-10-08T12:11:00Z',entityExists:true,changes:[]}))}]},isPending:false,isError:false,hasNextPage:false}}`,
+    '@helpers/useHistoriesQuery': `export function useHistoriesQuery(filters){window.qaFilters=filters;return {data:{pages:[{data:Array.from({length:24},(_,i)=>({id:'item-'+i,entityType:'event',entityId:'event-'+i,entityLabel:'Заявка: Корпоратив '+i,summary:i===0?'Изменено мероприятие':'Создано мероприятие',operation:i===0?'update':'create',source:'web',actorLabel:'Алексей Белинский',occurredAt:'2026-10-08T12:11:00Z',entityExists:true,changes:i===0?${JSON.stringify(eventDateChanges)}:[]}))}]},isPending:false,isError:false,hasNextPage:false}}`,
   }
   harness = await startHarness(
     `import React from 'react';import {createRoot} from 'react-dom/client';import History from './layouts/content/HistoryContent';document.body.classList.toggle('theme-dark',new URLSearchParams(location.search).get('scheme')==='dark');createRoot(document.getElementById('root')).render(<History/>);`,
@@ -26,6 +41,36 @@ test.before(async () => {
 })
 test.after(async () => {
   await harness?.close()
+})
+
+test('История показывает годы и местное время для прежней и новой даты', async () => {
+  if (process.env.HISTORY_BASELINE) return
+
+  for (const [width, scheme] of [[390, 'dark'], [1365, 'light']]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      locale: 'ru-RU',
+      timezoneId: 'Asia/Krasnoyarsk',
+    })
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    try {
+      await page.goto(`${origin}?scheme=${scheme}`)
+      const entry = page.locator('article').filter({ hasText: 'Изменено мероприятие' })
+      await entry.getByRole('button', { name: /Изменено мероприятие/ }).click()
+      for (const [label, time] of [['Дата и время начала', '15:13'], ['Дата и время завершения', '16:47']]) {
+        const change = entry.getByText(label, { exact: true }).locator('..')
+        for (const year of ['2027', '2026']) {
+          const value = change.getByText(new RegExp(`${year}.*${time}`))
+          assert.ok(await value.isVisible())
+        }
+      }
+      assert.deepEqual(errors, [])
+      assert.equal((await metrics(page)).overflow, false)
+    } finally {
+      await page.close()
+    }
+  }
 })
 
 async function capture(page, name) {

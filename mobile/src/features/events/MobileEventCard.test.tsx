@@ -41,6 +41,20 @@ it.each([false, true])('three rows, 58dp date and continuous dividers in dark=%s
   expect(screen.getAllByLabelText('По договору')).toHaveLength(1)
   expect(screen.queryByText('По договору')).toBeNull()
 })
+
+it.each([false, true])('имя клиента занимает свободное место слева и открывает только клиента, dark=%s', (dark) => {
+  const screen = setup({}, {}, dark)
+  const footer = within(screen.getByTestId('card-footer'))
+  const identity = footer.getByRole('button', { name: 'Клиент: Анна' })
+  expect(identity).toHaveStyle({ flex: 1, minWidth: 0, minHeight: 44 })
+  expect(footer.queryByLabelText('Открыть клиента')).toBeNull()
+  expect(footer.queryByText('›')).toBeNull()
+  press(footer.getByText('Анна'))
+  expect(stopPropagation).toHaveBeenCalledTimes(1)
+  expect(router.push).toHaveBeenCalledWith('/clients/local-client')
+  expect(screen.onPress).not.toHaveBeenCalled()
+})
+
 it('overflow and contacts do not open the card; local ID routes to existing editor', () => {
   jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined)
   const screen = setup()
@@ -264,6 +278,17 @@ it.each([320, 390, 414])('длинное имя и шесть каналов п�
   }
   expect(screen.onPress).not.toHaveBeenCalled()
   jest.restoreAllMocks()
+})
+
+it('кнопки быстрых и прочих контактов оставляют место для имени на телефоне', () => {
+  jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 390, height: 800, scale: 1, fontScale: 1 })
+  const screen = setup({ otherContacts: [{ clientId: 'other' }] })
+  const clientRow = within(screen.getByTestId('event-client-found'))
+  expect(clientRow.getAllByRole('button')).toHaveLength(6)
+  expect(clientRow.getByRole('button', { name: 'Клиент: Анна' })).toBeTruthy()
+  press(clientRow.getByRole('button', { name: 'Все способы связи' }))
+  expect(screen.getByText('Электронная почта')).toBeTruthy()
+  expect(screen.onPress).not.toHaveBeenCalled()
 })
 
 it.each([false, true])('типографика PWA, прошедшая заявка и капсула итога: dark=%s', (dark) => {

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const React = require('react')
+const { renderToStaticMarkup } = require('react-dom/server')
 const { JSDOM } = require('jsdom')
 const { loadBindings, transformSync } = require('next/dist/build/swc')
 const dom = new JSDOM('<!doctype html><html><body></body></html>')
@@ -14,6 +15,7 @@ global.cancelAnimationFrame = clearTimeout
 const { createRoot } = require('react-dom/client')
 const cache = new Map()
 const empty = []
+const futureDate = new Date(Date.now() + 2 * 86_400_000).toISOString()
 let user = { role: 'dev' }
 let compactProps
 let saved = []
@@ -177,7 +179,7 @@ test('classic draft saves without dates while other required fields and statuses
     ['active', { clientId: 'client' }, false],
     ['draft', { description: 'Без клиента' }, false],
     ['draft', { clientId: 'client', eventDate: '2026-10-03T12:00:00Z', dateEnd: '2026-10-02T12:00:00Z' }, false],
-    ['active', { clientId: 'client', eventDate: '2026-10-03T12:00:00Z' }, true],
+    ['active', { clientId: 'client', eventDate: futureDate }, true],
   ]) {
     const before = saved.length
     const { el } = await mount(t, modalHarness(eventFunc(null, false, status, { initialEvent }).Children))
@@ -202,7 +204,7 @@ test('cancellation requires a nonblank reason, trims it and clears it for other 
     ]) {
       const before = saved.length
       const { el } = await mount(t, modalHarness(eventFunc(null, false, status, {
-        initialEvent: { clientId: 'client', eventDate: '2026-12-20T10:00:00Z', cancelReason },
+        initialEvent: { clientId: 'client', eventDate: futureDate, cancelReason },
       }).Children))
       await React.act(async () => el.querySelector('[data-save]').click())
       assert.equal(saved.length, before + Number(expected !== null))
@@ -222,7 +224,7 @@ test('services are optional for every status while confirmed work still requires
     }
   }
   const { el } = await mount(t, modalHarness(eventFunc(null, false, 'active', {
-    initialEvent: { clientId: 'client', eventDate: '2026-10-03T12:00:00Z' },
+    initialEvent: { clientId: 'client', eventDate: futureDate },
   }).Children))
   await React.act(async () => el.querySelector('[data-save]').click())
   assert.equal(saved.length, 2)
@@ -231,6 +233,58 @@ test('services are optional for every status while confirmed work still requires
   assert.deepEqual(saved[0].servicesIds, [])
   assert.equal(saved[1].status, 'active')
   assert.deepEqual(saved[1].servicesIds, [])
+})
+
+test('a newly selected past date waits for confirmation and shows the year', async (t) => {
+  saved = []; confirmation = null; settings.custom = {}
+  const { el } = await mount(t, modalHarness(eventFunc(null, false, 'active', {
+    initialEvent: { clientId: 'client', eventDate: '2025-10-15T12:00:00' },
+  }).Children))
+  assert.equal(confirmation, null)
+  await React.act(async () => el.querySelector('[data-save]').click())
+  assert.equal(saved.length, 0)
+  assert.equal(confirmation.title, 'Дата уже прошла')
+  assert.equal(confirmation.declineButtonName, 'Вернуться')
+  assert.match(renderToStaticMarkup(confirmation.text), /Дата начала 15\.10\.2025 уже прошла/)
+  await React.act(async () => confirmation.onConfirm())
+  assert.equal(saved.length, 1)
+})
+
+test('an unchanged past calendar day and today save without a warning', async (t) => {
+  saved = []; settings.custom = {}
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+  for (const [before, after] of [
+    ['2025-10-15T10:00:00', '2025-10-15T12:00:00'],
+    [futureDate, startOfToday.toISOString()],
+  ]) {
+    confirmation = null
+    eventFromQuery = { _id: 'existing', status: 'active', clientId: 'client', eventDate: before }
+    try {
+      const { el } = await mount(t, modalHarness(eventFunc('existing').Children))
+      await React.act(async () => compactProps.fields.dates.props.children.props.children[0].props.children.props.onChange(after))
+      await React.act(async () => el.querySelector('[data-save]').click())
+      assert.equal(confirmation?.title === 'Дата уже прошла', false)
+      assert.equal(saved.at(-1)?.eventDate, after)
+    } finally {
+      eventFromQuery = undefined
+    }
+  }
+})
+
+test('moving only the end date to a past day requires confirmation', async (t) => {
+  saved = []; confirmation = null; settings.custom = {}
+  eventFromQuery = { _id: 'existing', status: 'active', clientId: 'client', eventDate: '2025-10-15T10:00:00', dateEnd: futureDate }
+  try {
+    const { el } = await mount(t, modalHarness(eventFunc('existing').Children))
+    const [, end] = compactProps.fields.dates.props.children.props.children
+    await React.act(async () => end.props.children.props.onChange('2025-10-16T12:00:00'))
+    await React.act(async () => el.querySelector('[data-save]').click())
+    assert.equal(saved.length, 0)
+    assert.match(renderToStaticMarkup(confirmation.text), /Дата окончания 16\.10\.2025 уже прошла/)
+  } finally {
+    eventFromQuery = undefined
+  }
 })
 test('saving a draft preserves private attachments in the outgoing payload', async (t) => {
   user = { role: 'user' }; saved = []; settings.custom = {}

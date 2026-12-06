@@ -16,6 +16,8 @@ import { Button, CompactField, Notice, PageHeader, Screen, SectionTitle, Surface
 import { useTheme } from '../../src/shared/ui/ThemeProvider'
 import { useWorkItemTerminology } from '../../src/shared/hooks/useWorkItemTerminology'
 
+const isRecording = (file: IncomingShare['files'][number]) => file.mimeType.startsWith('audio/')
+
 export default function ShareScreen() {
   const { shareId } = useLocalSearchParams<{ shareId?: string }>()
   const { user, authenticated } = useAuth(), { locked } = useAppLock()
@@ -29,6 +31,13 @@ function SharePreview({ shareId, allowed }: { shareId: string; allowed: boolean 
   const [target, setTarget] = useState(''), [search, setSearch] = useState(''), [busy, setBusy] = useState(false)
   const [error, setError] = useState(''), [message, setMessage] = useState('')
   const active = useRef(true), access = useRef(allowed), working = useRef(false)
+  const recordingsOnly = Boolean(share?.files.length && share.files.every(isRecording))
+  const recordingShare = recordingsOnly && !share?.text
+  const singleRecording = recordingsOnly && share?.files.length === 1
+  const shareTitle = recordingShare ? (singleRecording ? 'Запись разговора' : 'Записи разговоров') : 'Получено через «Поделиться»'
+  const attachTitle = recordingsOnly
+    ? (singleRecording ? 'Прикрепить запись' : `Прикрепить записи (${selected.length})`)
+    : `Добавить выбранные файлы (${selected.length})`
   access.current = allowed
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => {
@@ -57,7 +66,10 @@ function SharePreview({ shareId, allowed }: { shareId: string; allowed: boolean 
     try {
       await queueSharedFiles(share, selected, kind, target, current)
       if (!current()) return
-      setSelected([]); setMessage('Вложения добавлены в очередь отправки. Их состояние доступно в документах выбранной записи.')
+      setSelected([])
+      setMessage(recordingsOnly
+        ? 'Аудио добавлено в очередь отправки. Его состояние доступно в документах выбранной записи.'
+        : 'Вложения добавлены в очередь отправки. Их состояние доступно в документах выбранной записи.')
       void runSync().catch(() => undefined)
     } catch { if (current()) setError('Добавление не подтверждено. Проверьте доступ и повторите действие: уже поставленные в очередь файлы не дублируются.') }
     finally { working.current = false; if (active.current) setBusy(false) }
@@ -70,7 +82,7 @@ function SharePreview({ shareId, allowed }: { shareId: string; allowed: boolean 
   }
   const records = (kind === 'clients' ? clients.map(item => ({ id: item._id, label: clientName(item) })) : events.map(item => ({ id: item._id, label: `${item.eventType || terms.labelCapitalized} · ${item.description || ''}` })))
     .filter(item => /^[a-f\d]{24}$/i.test(item.id) && item.label.toLocaleLowerCase('ru-RU').includes(search.toLocaleLowerCase('ru-RU'))).slice(0, 40)
-  return <Screen><PageHeader title="Получено через «Поделиться»" />
+  return <Screen><PageHeader title={allowed ? shareTitle : 'Получено через «Поделиться»'} />
     {!allowed ? <Notice message="Войдите и разблокируйте приложение, чтобы продолжить." /> : <>
       {error ? <Notice tone="danger" message={error} /> : null}
       {message ? <Notice tone="success" message={message} /> : null}
@@ -85,21 +97,21 @@ function SharePreview({ shareId, allowed }: { shareId: string; allowed: boolean 
         <Notice message="Откроется редактируемая форма. Сохранение и платный разбор ИИ запускаются отдельным нажатием." />
       </Surface> : null}
       {share?.files.length ? <Surface>
-        <SectionTitle>Вложения</SectionTitle>
-        <Notice message="Выберите файлы и сохранённую запись. Добавление использует ваш текущий доступ к документам." />
-        {share.files.map(file => <Pressable key={file.id} accessibilityRole="checkbox" accessibilityLabel={`${file.name}, ${fileSize(file.size)}`} accessibilityState={{ checked: selected.includes(file.id), disabled: busy }} disabled={busy} onPress={() => setSelected(current => current.includes(file.id) ? current.filter(id => id !== file.id) : [...current, file.id])} style={{ minHeight: 48, paddingVertical: 10 }}>
+        {!recordingShare ? <SectionTitle>Вложения</SectionTitle> : null}
+        <Notice message={recordingsOnly ? `Выберите аудио и карточку клиента или ${terms.genitive}. После отправки запись будет в документах.` : 'Выберите файлы и сохранённую запись. Добавление использует ваш текущий доступ к документам.'} />
+        {share.files.map(file => <Pressable key={file.id} accessibilityRole="checkbox" accessibilityLabel={`${isRecording(file) ? 'Аудиозапись, ' : ''}${file.name}, ${fileSize(file.size)}`} accessibilityState={{ checked: selected.includes(file.id), disabled: busy }} disabled={busy} onPress={() => setSelected(current => current.includes(file.id) ? current.filter(id => id !== file.id) : [...current, file.id])} style={{ minHeight: 48, paddingVertical: 10 }}>
           <Text style={{ color: palette.text }}>{selected.includes(file.id) ? '☑' : '☐'} {file.name} · {fileSize(file.size)}</Text>
           {file.preview?.startsWith('data:image/jpeg;base64,') ? <Image source={{ uri: file.preview }} style={{ width: 120, height: 120 }} resizeMode="contain" accessibilityLabel={`Предпросмотр ${file.name}`} /> : null}
-          <Text style={{ color: palette.cardMuted }}>{file.mimeType}</Text>
+          <Text style={{ color: palette.cardMuted }}>{isRecording(file) ? 'Аудиозапись' : file.mimeType}</Text>
         </Pressable>)}
         <View style={{ gap: 8 }}>
           <Button title={terms.plural} variant="secondary" disabled={busy} onPress={() => { setKind('events'); setTarget(''); setMessage('') }} />
           <Button title="Клиенты" variant="secondary" disabled={busy} onPress={() => { setKind('clients'); setTarget(''); setMessage('') }} />
         </View>
-        <CompactField label="Найти запись" value={search} onChangeText={setSearch} editable={!busy} />
+        <CompactField label={recordingsOnly ? `Найти ${kind === 'clients' ? 'клиента' : terms.accusative}` : 'Найти запись'} value={search} onChangeText={setSearch} editable={!busy} />
         {records.map(record => <Pressable key={record.id} accessibilityRole="radio" accessibilityLabel={record.label} accessibilityState={{ checked: target === record.id, disabled: busy }} disabled={busy} onPress={() => { setTarget(record.id); setMessage('') }} style={{ minHeight: 48, paddingVertical: 10 }}><Text style={{ color: palette.text }}>{target === record.id ? '●' : '○'} {record.label}</Text></Pressable>)}
         {!records.length ? <Notice message="Сохранённых записей в локальной копии нет. Сначала создайте или синхронизируйте нужную запись." /> : null}
-        <Button title={`Добавить выбранные файлы (${selected.length})`} disabled={busy || !selected.length || !target} loading={busy} onPress={saveFiles} />
+        <Button title={attachTitle} disabled={busy || !selected.length || !target} loading={busy} onPress={saveFiles} />
         {message && target ? <Button title="Открыть документы записи" variant="secondary" onPress={() => router.push(`/${kind}/${target}/documents` as never)} /> : null}
       </Surface> : null}
     </>}

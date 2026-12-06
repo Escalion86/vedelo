@@ -1,5 +1,6 @@
 package ru.escalion.vedelo.device
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,7 +21,52 @@ class CallerLookupTest {
     val result = CallerLookup.find(snapshot(), "+7 (999) 111-22-33", now)
     assertEquals("known", result.getString("state"))
     assertEquals("current", result.getJSONObject("event").getString("id"))
+    assertEquals("current", result.getString("eventTiming"))
     assertEquals("draft", result.getJSONObject("event").getString("status"))
+  }
+  @Test fun upcomingWorkWinsOverPastWork() {
+    val data = snapshot()
+    data.getJSONArray("events").remove(2)
+    val result = CallerLookup.find(data, "79991112233", now)
+    assertEquals("future", result.getJSONObject("event").getString("id"))
+    assertEquals("upcoming", result.getString("eventTiming"))
+  }
+  @Test fun pastFallbackUsesMostRecentEndAndOnlyParticipatingClientsAndEligibleStatuses() {
+    val data = snapshot()
+    data.put("events", JSONArray("""[
+      {"id":"passed-active","clientId":"a","status":"active","start":925000000,"end":950000000},
+      {"id":"passed-draft","clientId":"a","status":"draft","start":980000000,"end":990000000},
+      {"id":"canceled","clientId":"a","status":"canceled","start":980000000,"end":995000000}
+    ]"""))
+    data.put("closedEvents", JSONArray("""[
+      {"id":"passed-closed","clientIds":["b","a"],"status":"closed","start":900000000,"end":960000000},
+      {"id":"unrelated","clientId":"b","status":"closed","start":980000000,"end":990000000},
+      {"id":"not-ended","clientId":"a","status":"closed","start":980000000,"end":1010000000},
+      {"id":"invalid-start","clientId":"a","status":"closed","end":999000000}
+    ]"""))
+    val result = CallerLookup.find(data, "79991112233", now)
+    assertEquals("passed-closed", result.getJSONObject("event").getString("id"))
+    assertEquals("past", result.getString("eventTiming"))
+  }
+  @Test fun oldProjectionCanUsePassedActiveWorkWithOnlyAStartDate() {
+    val data = snapshot().put("events", JSONArray("""[
+      {"id":"legacy","clientId":"a","status":"active","start":990000000}
+    ]"""))
+    val result = CallerLookup.find(data, "79991112233", now)
+    assertEquals("legacy", result.getJSONObject("event").getString("id"))
+    assertEquals("past", result.getString("eventTiming"))
+  }
+  @Test fun workItemTerminologyIsOptionalAndReturnedEvenWithoutAMatchOrWork() {
+    assertFalse(CallerLookup.find(snapshot(), "79991112233", now).has("workItemMode"))
+    val orders = snapshot().put("workItemMode", "orders")
+    assertEquals("orders", CallerLookup.find(orders, "79991112233", now).getString("workItemMode"))
+    assertEquals("orders", CallerLookup.find(orders, "70000000000", now).getString("workItemMode"))
+    orders.remove("events")
+    val withoutWork = CallerLookup.find(orders, "79991112233", now)
+    assertFalse(withoutWork.has("event"))
+    assertEquals("orders", withoutWork.getString("workItemMode"))
+    val invalid = snapshot().put("workItemMode", "other")
+    assertFalse(CallerLookup.find(invalid, "79991112233", now).has("workItemMode"))
   }
   @Test fun duplicatesNeverSilentlyChooseTheFirstClient() {
     val data = snapshot()

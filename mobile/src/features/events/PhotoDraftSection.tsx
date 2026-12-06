@@ -88,7 +88,7 @@ function PhotoEditor({ onApply, access }: Props & { access: ReturnType<typeof us
     {photo ? <><Image testID="photo-preview" accessibilityLabel="Предпросмотр выбранной заметки" source={{ uri: photo.uri }} resizeMode="contain" style={styles.image} onError={() => { setPhoto(null); setResult(null); setError('Файл повреждён. Выберите другое фото.') }} />
       <Button title="Убрать фото" variant="secondary" onPress={() => { setPhoto(null); setResult(null); setError('') }} disabled={busy} /></> : null}
     {!access.online ? <ErrorNotice message="Для распознавания нужен интернет. Форму можно заполнить вручную." /> : null}
-    {!result ? <Button title="Распознать и заполнить" loading={busy} onPress={() => void recognize()} disabled={!photo || !access.online} /> : null}
+    {!result ? <Button title="Распознать и заполнить" usesAi loading={busy} onPress={() => void recognize()} disabled={!photo || !access.online} /> : null}
     {result ? <><SectionTitle>Распознанный текст</SectionTitle><Text selectable style={styles.text}>{result.sourceText}</Text>
       <Notice tone="warning" message="Проверьте имена, телефоны, даты и суммы по оригиналу. Работа сохранится только кнопкой «Сохранить» в обычной форме." />
       {result.aiWarnings?.map((warning, index) => <Notice key={index} tone="warning" message={warning} />)}

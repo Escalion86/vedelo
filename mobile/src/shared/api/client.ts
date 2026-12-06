@@ -19,6 +19,7 @@ type RequestOptions = {
   signal?: AbortSignal
   skipAuth?: boolean
   skipRefresh?: boolean
+  assertCurrent?: () => void
 }
 
 const buildUrl = (path: string) => {
@@ -100,9 +101,11 @@ export const createApiClient = () => {
     options: RequestOptions = {},
     retry = true
   ): Promise<TResponse> => {
+    options.assertCurrent?.()
     const revision = getAuthRevision()
     const token = options.skipAuth ? null : await getAccessToken()
     if (!options.skipAuth) assertRequestSession(revision)
+    options.assertCurrent?.()
     const response = await fetch(buildUrl(path), {
       method: options.method || 'GET',
       headers: {
@@ -116,10 +119,12 @@ export const createApiClient = () => {
       signal: options.signal,
     })
     if (!options.skipAuth) assertRequestSession(revision)
+    options.assertCurrent?.()
 
     if (
       response.status === 401 &&
       retry &&
+      token &&
       !options.skipAuth &&
       !options.skipRefresh
     ) {
@@ -130,6 +135,7 @@ export const createApiClient = () => {
     if (!response.ok) throw await parseApiError(response)
     const data = await parseResponse<TResponse>(response)
     if (!options.skipAuth) assertRequestSession(revision)
+    options.assertCurrent?.()
     return data
   }
 
@@ -157,11 +163,17 @@ export const createApiClient = () => {
       body?: unknown,
       options?: Omit<RequestOptions, 'method' | 'body'>
     ) => request<TResponse>(path, { ...options, method: 'DELETE', body }),
-    upload: async <TResponse>(path: string, formData: FormData) => {
+    upload: async <TResponse>(
+      path: string,
+      formData: FormData,
+      { assertCurrent }: Pick<RequestOptions, 'assertCurrent'> = {}
+    ) => {
       const send = async (retry = true): Promise<TResponse> => {
+        assertCurrent?.()
         const revision = getAuthRevision()
         const token = await getAccessToken()
         assertRequestSession(revision)
+        assertCurrent?.()
         const response = await fetch(buildUrl(path), {
           method: 'POST',
           headers: {
@@ -171,13 +183,15 @@ export const createApiClient = () => {
           body: formData,
         })
         assertRequestSession(revision)
-        if (response.status === 401 && retry) {
+        assertCurrent?.()
+        if (response.status === 401 && retry && token) {
           const nextToken = await refreshAccessToken()
           if (nextToken && await getAccessToken() === nextToken) return send(false)
         }
         if (!response.ok) throw await parseApiError(response)
         const data = await parseResponse<TResponse>(response)
         assertRequestSession(revision)
+        assertCurrent?.()
         return data
       }
       return send()
@@ -195,7 +209,7 @@ export const createApiClient = () => {
           },
         })
         assertRequestSession(revision)
-        if (response.status === 401 && retry) {
+        if (response.status === 401 && retry && token) {
           const nextToken = await refreshAccessToken()
           if (nextToken && await getAccessToken() === nextToken) return send(false)
         }

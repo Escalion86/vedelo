@@ -1,6 +1,6 @@
 import { createEventDraft } from '../../shared/domain/eventForm'
-import type { Client } from '../../shared/domain/types'
-import { clientSummary, compactFieldGroups, transferSummary, validationSection } from './compactEventFormHelpers'
+import type { Client, Transaction } from '../../shared/domain/types'
+import { clientSummary, compactFieldGroups, datesSummary, financeSummary, tasksSummary, transferSummary, validationSection } from './compactEventFormHelpers'
 
 const colleague = { _id: 'colleague-a', firstName: '', secondName: ' ', thirdName: '' } as Client
 
@@ -30,10 +30,37 @@ it('сводка клиента различает пустую, недосту�
 })
 it.each([
   ['Выберите коллегу', 'details'], ['Некорректная дата заявки', 'details'], ['Выберите клиента', 'client'],
+  ['Проверьте дату заявки', 'details'],
   ['Укажите срок контакта', 'tasks'], ['Укажите причину отмены', 'status'], ['Некорректная сумма', 'finance'],
   ['Укажите дату начала', 'dates'],
 ])('ошибка %s раскрывает соответствующий раздел', (message, section) => {
   expect(validationSection(message)).toBe(section)
+})
+
+it('сводка дат сокращает диапазон одного дня и показывает обе даты для разных дней', () => {
+  expect(datesSummary('', '')).toBe('Дата пока неизвестна')
+  expect(datesSummary('неверная дата', '')).toBe('Проверьте дату начала')
+  expect(datesSummary('2026-10-15 12:00', '2026-10-15 14:30', 2026)).toBe('15 окт., 12:00 — 14:30')
+  expect(datesSummary('2026-10-15 12:00', '2026-10-16 00:30', 2026)).toBe('15 окт., 12:00 — 16 окт., 00:30')
+})
+
+it('сводка задач показывает ближайшую невыполненную задачу либо количество задач без даты', () => {
+  const task = (title: string, dateInput = '', done = false) => ({ localKey: title, title, dateInput, done })
+  const undated = [task('Без даты')]
+  expect(tasksSummary([])).toBe('Добавить напоминание')
+  expect(tasksSummary(undated)).toBe('Задач без даты: 1')
+  expect(tasksSummary([
+    ...undated, task('Позже', '2026-10-15 18:00'), task('Готово', '2026-10-15 08:00', true), task('Позвонить', '2026-10-15 09:00'),
+  ])).toBe('15 окт., 09:00 · Позвонить')
+})
+
+it('сводка финансов исключает обязательства из факта и не скрывает ожидание до фактического задатка', () => {
+  const values = { ...createEventDraft().values, contractSum: '500', waitDeposit: true, depositExpectedAmount: '100' }
+  const obligation = { type: 'income', amount: 100, paymentMethod: 'obligation', category: 'deposit' } as Transaction
+  const deposit = { ...obligation, paymentMethod: 'cash' } as Transaction
+  expect(financeSummary(values, [obligation])).toBe('Оплачено: 0 ₽ · Договорная сумма: 500 ₽ · Ждём задаток 100 ₽')
+  expect(financeSummary(values, [deposit])).toBe('Оплачено: 100 ₽ · Договорная сумма: 500 ₽')
+  expect(financeSummary(values, [], true)).toContain('Оплаты недоступны')
 })
 it('группы подсветки включают передачу, даты, адрес, финансы и статус', () => {
   expect(compactFieldGroups.details).toEqual(expect.arrayContaining(['isTransferred', 'colleagueId']))

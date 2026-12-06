@@ -56,8 +56,8 @@ object ShareInbox {
         // An external sender cannot make us read our own private FileProvider.
         val provider = context.packageManager.resolveContentProvider(uri.authority!!, 0)
         require(provider?.applicationInfo?.uid != Process.myUid())
-        val mime = context.contentResolver.getType(uri) ?: intent.type.orEmpty()
-        require(mime in mimeTypes)
+        val providerType = context.contentResolver.getType(uri)
+        val sharedType = providerType ?: intent.type.orEmpty()
         var name = "Вложение"
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null, cancellation)?.use { cursor ->
           if (cursor.moveToFirst()) {
@@ -65,6 +65,9 @@ object ShareInbox {
             if (!cursor.isNull(1)) require(cursor.getLong(1) <= 5 * 1024 * 1024)
           }
         }
+        val audioFile = resolveSharedAudioFile(name, providerType, intent.type)
+        val mime = audioFile?.mime ?: sharedType.also { require(it in mimeTypes) }
+        name = audioFile?.name ?: name
         val output = ByteArrayOutputStream()
         context.contentResolver.openAssetFileDescriptor(uri, "r", cancellation)?.use { descriptor ->
         descriptor.createInputStream().use { input ->
@@ -84,7 +87,7 @@ object ShareInbox {
         require(output.size() > 0)
         val bytes = output.toByteArray(); total += bytes.size
         files.add(Attachment(UUID.randomUUID().toString(), name, mime, bytes))
-      } catch (_: Exception) { problem = "Часть вложений недоступна или не поддерживается. Поддерживаются текст, PDF, DOCX, JPEG, PNG и WebP до 5 МБ каждый, суммарно до 15 МБ." }
+      } catch (_: Exception) { problem = "Часть вложений недоступна или не поддерживается. Принимаются текст, PDF, DOCX, JPEG, PNG, WebP, MP3, M4A, AAC, WAV, AMR, OGG и Opus до 5 МБ каждый, суммарно до 15 МБ." }
     }
     return synchronized(guard) {
       if (cancellation.isCanceled || epoch != ticket || generation != ProjectionStore.generation(context)) return@synchronized null

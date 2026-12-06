@@ -67,9 +67,9 @@ export default function AiAssistantScreen() {
     {pending.length ? <Surface><SectionTitle>Незавершённые изменения</SectionTitle>{pending.map(item => <Button key={item._id} title={`${item.plan.eventTitle} · ${item.attempt ? 'продолжить сохранение' : 'проверить предложения'}`} variant="secondary" disabled={busy} onPress={() => open(item)} />)}</Surface> : null}
     {creations.length ? <Surface><SectionTitle>Незавершённые заявки</SectionTitle>{creations.map(item => <Button key={item._id} title={`${typeof item.fields.eventType === 'string' ? item.fields.eventType : 'Новая заявка'} · ${item.eventAttempt ? 'продолжить сохранение' : 'проверить форму'}`} variant="secondary" disabled={busy} onPress={() => openCreate(item)} />)}</Surface> : null}
     <VoiceDraftSection initialMode={entry.mode === 'text' || sharedDraft ? 'text' : 'voice'} initialText={sharedDraft?.text} onApply={() => {}} onAnalyzeText={analyze} />
-    {needsPhone ? <Surface><Field label="Телефон из буфера обмена" value={phone} onChangeText={setPhone} keyboardType="phone-pad" editable={!busy} /><Button title="Продолжить с этим телефоном" onPress={() => void analyze(request.text, request.inputSource)} loading={busy} disabled={!phone.trim()} /></Surface> : null}
+    {needsPhone ? <Surface><Field label="Телефон из буфера обмена" value={phone} onChangeText={setPhone} keyboardType="phone-pad" editable={!busy} /><Button title="Продолжить с этим телефоном" usesAi onPress={() => void analyze(request.text, request.inputSource)} loading={busy} disabled={!phone.trim()} /></Surface> : null}
     {question ? <Notice message={question} /> : null}
-    {candidates.map(candidate => <Button key={candidate.id} variant="secondary" title={`${candidate.title} · ${candidate.client}${candidate.date ? ` · ${new Date(candidate.date).toLocaleDateString('ru-RU')}` : ''}`} disabled={busy} onPress={() => void analyze(request.text, request.inputSource, candidate.id)} />)}
+    {candidates.map(candidate => <Button key={candidate.id} usesAi variant="secondary" title={`${candidate.title} · ${candidate.client}${candidate.date ? ` · ${new Date(candidate.date).toLocaleDateString('ru-RU')}` : ''}`} disabled={busy} onPress={() => void analyze(request.text, request.inputSource, candidate.id)} />)}
     {error ? <ErrorNotice message={error} /> : null}
   </Screen>
 }

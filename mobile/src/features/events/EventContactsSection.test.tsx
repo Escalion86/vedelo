@@ -15,13 +15,13 @@ const clients: Client[] = [
   { _id: 'client-c', firstName: 'Вера', phone: '79992223344' },
 ]
 
-const setup = (draft: EventDraft = createEventDraft()) => {
+const setup = (draft: EventDraft = createEventDraft(), availableClients = clients, mode: 'light' | 'dark' = 'light') => {
   const onChange = jest.fn()
   const onCreateClient = jest.fn()
   const onOpenClient = jest.fn()
   const screen = render(
-    <ThemeProvider storage={null} forcedMode="light">
-      <EventContactsSection draft={draft} onChange={onChange} clients={clients}
+    <ThemeProvider storage={null} forcedMode={mode}>
+      <EventContactsSection draft={draft} onChange={onChange} clients={availableClients}
         onCreateClient={onCreateClient} onOpenClient={onOpenClient} />
     </ThemeProvider>
   )
@@ -31,9 +31,11 @@ const lastDraft = (spy: jest.Mock): EventDraft => spy.mock.calls[spy.mock.calls.
 
 beforeEach(() => jest.clearAllMocks())
 
-it('P: поиск основного клиента по имени/телефону выбирает клиента без служебных полей', () => {
+it('поиск основного клиента по имени и телефону открывается по нажатию', () => {
   const screen = setup()
-  expect(screen.getByText('Основной клиент')).toBeTruthy()
+  expect(screen.getByText('Клиент')).toBeTruthy()
+  expect(screen.queryByTestId('event-main-client-search')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
   fireEvent.changeText(screen.getByTestId('event-main-client-search'), 'петрова')
   expect(screen.getByTestId('event-main-client-option-client-a')).toBeTruthy()
   expect(screen.queryByTestId('event-main-client-option-client-b')).toBeNull()
@@ -41,40 +43,83 @@ it('P: поиск основного клиента по имени/телефо
   const next = lastDraft(screen.onChange)
   expect(next.values.clientId).toBe('client-a')
   expect(Object.keys(next.values)).not.toContain('tenantId')
+  expect(screen.queryByTestId('event-main-client-search')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
   fireEvent.changeText(screen.getByTestId('event-main-client-search'), '7999555')
   fireEvent.press(screen.getByTestId('event-main-client-option-client-b'))
   expect(lastDraft(screen.onChange).values.clientId).toBe('client-b')
 })
 
-it('P: выбранный клиент показывает быстрые контакты, карандаш и очистку выбора', () => {
+it.each(['light', 'dark'] as const)('выбранный клиент показывает имя и действия в теме %s', (mode) => {
   const draft = createEventDraft()
   draft.values.clientId = 'client-a'
-  const screen = setup(draft)
+  const screen = setup(draft, clients, mode)
   expect(screen.getByText('Анна Петрова')).toBeTruthy()
+  expect(screen.getByText('+79990000000')).toBeTruthy()
   expect(screen.getByLabelText('Позвонить')).toBeTruthy()
   fireEvent.press(screen.getByLabelText('Редактировать клиента'))
   expect(screen.onOpenClient).toHaveBeenCalledWith('client-a')
-  fireEvent.press(screen.getByText('Очистить выбор'))
+  fireEvent.press(screen.getByLabelText('Очистить выбор клиента'))
   expect(lastDraft(screen.onChange).values.clientId).toBe('')
 })
 
-it('P: пустой основной клиент предлагает создать нового через клиентский редактор', () => {
+it('пустой основной клиент предлагает открыть редактор нового клиента', () => {
   const screen = setup()
-  fireEvent.press(screen.getByText('Новый клиент'))
+  fireEvent.press(screen.getByRole('button', { name: 'Новый клиент' }))
   expect(screen.onCreateClient).toHaveBeenCalledTimes(1)
+  expect(screen.onChange).not.toHaveBeenCalled()
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
   fireEvent.press(screen.getByTestId('event-main-client-option-client-c'))
   expect(lastDraft(screen.onChange).values.clientId).toBe('client-c')
 })
 
-it('P: дополнительные контакты не дублируют основной и друг друга, комментарий сохраняется', () => {
+it('недоступный клиент остаётся привязан до явной смены или очистки', () => {
+  const draft = createEventDraft()
+  draft.values.clientId = 'missing-client'
+  const screen = setup(draft)
+  expect(screen.getByText('Клиент недоступен')).toBeTruthy()
+  expect(screen.queryByLabelText('Редактировать клиента')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
+  fireEvent.press(screen.getByLabelText('Закрыть выбор клиента'))
+  expect(screen.onChange).not.toHaveBeenCalled()
+  expect(screen.getByText('Клиент недоступен')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('event-main-client-select'))
+  fireEvent.press(screen.getByTestId('event-main-client-option-client-b'))
+  expect(lastDraft(screen.onChange).values.clientId).toBe('client-b')
+})
+
+it('пустые связи открываются без списков, поиск находит клиента за первой страницей', () => {
+  const draft = createEventDraft()
+  draft.otherContacts = Array.from({ length: 3 }, (_, index) => ({
+    localKey: `contact-${index}`, clientId: '', comment: '',
+  }))
+  const largeList = Array.from({ length: 60 }, (_, index) => ({ _id: `client-${index}`, firstName: `Анна ${index + 1}` }))
+  const screen = setup(draft, [...largeList, { _id: 'last-client', firstName: 'Ян', secondName: 'Николаев' }])
+  expect(screen.queryByLabelText('Поиск клиента')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-other-contact-0-select'))
+  expect(screen.getAllByLabelText('Поиск клиента')).toHaveLength(1)
+  fireEvent.changeText(screen.getByTestId('event-other-contact-0-search'), 'Ян')
+  fireEvent.press(screen.getByTestId('event-other-contact-0-option-last-client'))
+  expect(lastDraft(screen.onChange).otherContacts[0].clientId).toBe('last-client')
+  expect(screen.queryByLabelText('Поиск клиента')).toBeNull()
+})
+
+it('прочие контакты добавляются после выбора, без дублей и с сохранением роли', () => {
   const draft = createEventDraft()
   draft.values.clientId = 'client-a'
   draft.otherContacts = [{ localKey: 'contact-0', clientId: 'client-b', comment: '' }]
   const screen = setup(draft)
-  fireEvent.press(screen.getByText('Добавить контакт'))
+  fireEvent.press(screen.getByRole('button', { name: 'Добавить контакт' }))
+  expect(screen.onChange).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('event-new-contact-option-client-a')).toBeNull()
+  expect(screen.queryByTestId('event-new-contact-option-client-b')).toBeNull()
+  fireEvent.press(screen.getByLabelText('Закрыть выбор клиента'))
+  expect(screen.onChange).not.toHaveBeenCalled()
+  fireEvent.press(screen.getByRole('button', { name: 'Добавить контакт' }))
+  fireEvent.press(screen.getByRole('button', { name: 'Вера, +79992223344' }))
   const added = lastDraft(screen.onChange)
   expect(added.otherContacts).toHaveLength(2)
-  expect(added.otherContacts[1]).toMatchObject({ clientId: '', comment: '' })
+  expect(added.otherContacts[1]).toMatchObject({ clientId: 'client-c', comment: '' })
 
   const withTwo = lastDraft(screen.onChange)
   screen.rerender(
@@ -83,16 +128,18 @@ it('P: дополнительные контакты не дублируют о�
         onCreateClient={screen.onCreateClient} onOpenClient={screen.onOpenClient} />
     </ThemeProvider>
   )
+  fireEvent.press(screen.getByTestId('event-other-contact-1-select'))
   fireEvent.changeText(screen.getByTestId('event-other-contact-1-search'), '')
   expect(screen.queryByTestId('event-other-contact-1-option-client-a')).toBeNull()
   expect(screen.queryByTestId('event-other-contact-1-option-client-b')).toBeNull()
   expect(screen.getByTestId('event-other-contact-1-option-client-c')).toBeTruthy()
+  fireEvent.press(screen.getByLabelText('Закрыть выбор клиента'))
   fireEvent.changeText(screen.getByTestId('event-other-contact-0-comment'), 'Организатор')
   expect(lastDraft(screen.onChange).otherContacts[0].comment).toBe('Организатор')
   fireEvent.press(screen.getByTestId('event-other-contact-0-remove'))
   const remaining = lastDraft(screen.onChange).otherContacts
   expect(remaining).toHaveLength(1)
-  expect(remaining[0].clientId).toBe('')
+  expect(remaining[0].clientId).toBe('client-c')
 })
 
 it('P: задача помечается выполненной и снимается с сохранением doneAt', () => {

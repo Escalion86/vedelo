@@ -1,4 +1,10 @@
-export type NativeDestination = { href: string; entity?: { kind: 'events' | 'clients'; id: string } }
+import { parseCalendarDateKey } from '../../features/events/calendar'
+
+export type NativeDestination = {
+  href: string
+  entity?: { kind: 'events' | 'clients'; id: string }
+  hrefWithoutEntity?: string
+}
 type PendingIntent = { key: number; destination: NativeDestination; identity: string | null; systemNavigation?: boolean }
 const webHosts = new Set(['vedelo.ru', 'www.vedelo.ru', 'artistcrm.ru', 'www.artistcrm.ru'])
 const schemes = new Set(['vedelo:', 'artistcrm:', 'vedelo-dev:', 'artistcrm-dev:'])
@@ -19,6 +25,14 @@ export const resolveNativeDestination = (raw: unknown): NativeDestination | null
       return { href: `/conversations?clientId=${encodeURIComponent(openMessenger)}`, entity: { kind: 'clients', id: openMessenger } }
     }
     if (path.startsWith('/cabinet/') && openEvent && validId(openEvent)) path = `/events/${openEvent}`
+    if (path === '/events' || (path === '/(tabs)/events' && (url.searchParams.has('calendarDate') || url.searchParams.has('scope')))) {
+      if (url.searchParams.has('scope')) {
+        return url.searchParams.toString() === 'scope=upcoming' && !url.hash ? { href: '/(tabs)/events?scope=upcoming' } : null
+      }
+      const dates = url.searchParams.getAll('calendarDate')
+      if (dates.length !== 1 || !parseCalendarDateKey(dates[0])) return null
+      return { href: `/(tabs)/events?calendarDate=${dates[0]}` }
+    }
     const parts = path.replace(/\/+$/, '').split('/').filter(Boolean)
     if (parts.length === 2 && ['events', 'clients'].includes(parts[0]) && validId(parts[1])) {
       return { href: `/${parts[0]}/${parts[1]}`, entity: { kind: parts[0] as 'events' | 'clients', id: parts[1] } }
@@ -29,6 +43,12 @@ export const resolveNativeDestination = (raw: unknown): NativeDestination | null
         const mode = url.searchParams.get('mode')
         if (mode === 'voice' || mode === 'text') return { href: `/events/assistant?mode=${mode}` }
         query.set('initialStatus', url.searchParams.get('initialStatus') === 'active' ? 'active' : 'draft')
+        const clientId = url.searchParams.get('clientId')
+        if (clientId && validId(clientId)) {
+          const hrefWithoutEntity = `/events/edit/new?${query}`
+          query.set('clientId', clientId)
+          return { href: `/events/edit/new?${query}`, entity: { kind: 'clients', id: clientId }, hrefWithoutEntity }
+        }
       }
       return { href: `/${parts[0]}/edit/new${query.toString() ? `?${query}` : ''}` }
     }

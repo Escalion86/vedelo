@@ -24,7 +24,8 @@ const mockEvents: Event[] = [
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null, FontAwesome5: () => null }))
 jest.mock('expo-router', () => ({ router: {
   navigate: (href: unknown) => mockNavigate(href), push: (href: unknown) => mockPush(href),
-}, usePathname: () => mockPath, useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]) }))
+}, usePathname: () => mockPath, useLocalSearchParams: () => ({}),
+useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]) }))
 jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual('react-native-safe-area-context/jest/mock').default,
   useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
@@ -115,31 +116,34 @@ it('подменю переключает реальный список, вре�
   }
 })
 
-it.each(['draft', 'active', 'voice', 'text'] as const)('центральное меню передаёт режим %s редактору', (choice) => {
-  const titles = { draft: 'Заявка', active: 'Подтверждено', voice: 'Голосом', text: 'Свободным текстом' }
+it.each([
+  ['Форма', '/events/edit/new', 'manual'],
+  ['Создать/Ред. голосом', '/events/assistant', 'voice'],
+  ['Из фотографии', '/events/edit/new', 'photo'],
+  ['Создать/Ред. свободным текстом', '/events/assistant', 'text'],
+])('центральное меню открывает «%s»', (title, pathname, mode) => {
   const screen = render(shell(props()))
   fireEvent.press(screen.getByTestId('bottom-slot-create'))
-  expect(screen.getByText('Создать заказ')).toBeTruthy()
-  fireEvent.press(screen.getByText(titles[choice]))
-  expect(mockPush).toHaveBeenCalledWith({ pathname: ['voice', 'text'].includes(choice) ? '/events/assistant' : '/events/edit/new', params: {
-    initialStatus: choice === 'active' ? 'active' : 'draft', mode: ['voice', 'text'].includes(choice) ? choice : 'manual',
-  } })
-  expect(screen.queryByText('Свободным текстом')).toBeNull()
+  expect(screen.getByText('Создать / редактировать заказ')).toBeTruthy()
+  expect(screen.queryByText('Подтверждено')).toBeNull()
+  fireEvent.press(screen.getByRole('button', { name: title }))
+  expect(mockPush).toHaveBeenCalledWith({ pathname, params: { initialStatus: 'draft', mode } })
+  expect(screen.queryByText('Создать/Ред. свободным текстом')).toBeNull()
 })
 
 it('ручное создание доступно offline, ИИ скрыт без тарифа и заблокирован без сети', () => {
   mockAllowAi = false
   const screen = render(shell(props()))
   fireEvent.press(screen.getByTestId('bottom-slot-create'))
-  expect(screen.getByText('Создать заказ')).toBeTruthy()
-  expect(screen.queryByText('Голосом')).toBeNull()
+  expect(screen.getByText('Создать / редактировать заказ')).toBeTruthy()
+  expect(screen.queryByText('Создать/Ред. голосом')).toBeNull()
   mockAllowAi = true
   mockOnline = false
   screen.rerender(shell(props()))
-  expect(screen.getByRole('button', { name: 'Голосом' })).toBeDisabled()
-  fireEvent.press(screen.getByText('Голосом'))
+  expect(screen.getByRole('button', { name: 'Создать/Ред. голосом' })).toBeDisabled()
+  fireEvent.press(screen.getByText('Создать/Ред. голосом'))
   expect(mockPush).not.toHaveBeenCalled()
-  fireEvent.press(screen.getByText('Заявка'))
+  fireEvent.press(screen.getByRole('button', { name: 'Форма' }))
   expect(mockPush).toHaveBeenCalledTimes(1)
 })
 

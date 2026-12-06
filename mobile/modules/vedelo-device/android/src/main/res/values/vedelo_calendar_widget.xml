@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="vedelo_calendar_widget_label">Календарь Ведело</string>
+  <string name="vedelo_calendar_widget_description">Заказы и задачи на месяц</string>
+  <string name="vedelo_calendar_widget_previous">Предыдущий месяц</string>
+  <string name="vedelo_calendar_widget_next">Следующий месяц</string>
+  <string name="vedelo_calendar_widget_tasks">Задачи</string>
+  <string name="vedelo_calendar_widget_task">Задача</string>
+  <string name="vedelo_calendar_widget_theme_system">системная</string>
+  <string name="vedelo_calendar_widget_theme_light">светлая</string>
+  <string name="vedelo_calendar_widget_theme_dark">тёмная</string>
+  <string name="vedelo_calendar_widget_theme_action">Тема — %1$s. Следующая — %2$s</string>
+  <string name="vedelo_calendar_widget_agenda_back">К месяцу</string>
+  <string name="vedelo_calendar_widget_agenda_open">Открыть день в Ведело</string>
+  <string name="vedelo_calendar_widget_agenda_previous">Предыдущая страница</string>
+  <string name="vedelo_calendar_widget_agenda_next">Следующая страница</string>
+  <string name="vedelo_calendar_widget_agenda_sync">Откройте Ведело для синхронизации</string>
+  <string name="vedelo_calendar_widget_agenda_empty">На этот день ничего не запланировано</string>
+  <string name="vedelo_calendar_widget_agenda_more">Остальное — в Ведело</string>
+  <string name="vedelo_calendar_widget_agenda_page">%1$d из %2$d</string>
+  <string-array name="vedelo_calendar_widget_weekdays">
+    <item>Пн</item>
+    <item>Вт</item>
+    <item>Ср</item>
+    <item>Чт</item>
+    <item>Пт</item>
+    <item>Сб</item>
+    <item>Вс</item>
+  </string-array>
+
+  <color name="vedelo_calendar_widget_surface">@color/vedelo_calendar_widget_surface_light</color>
+  <color name="vedelo_calendar_widget_text">#1C1D1F</color>
+  <color name="vedelo_calendar_widget_muted">#65655F</color>
+  <color name="vedelo_calendar_widget_outline">@color/vedelo_calendar_widget_outline_light</color>
+  <color name="vedelo_calendar_widget_today_surface">@color/vedelo_calendar_widget_today_surface_light</color>
+  <color name="vedelo_calendar_widget_today_text">@color/vedelo_calendar_widget_today_text_light</color>
+  <color name="vedelo_calendar_widget_work_surface">@color/vedelo_calendar_widget_work_surface_light</color>
+  <color name="vedelo_calendar_widget_work_text">#725B2F</color>
+  <color name="vedelo_calendar_widget_task_surface">@color/vedelo_calendar_widget_task_surface_light</color>
+  <color name="vedelo_calendar_widget_task_text">#374151</color>
+
+  <color name="vedelo_calendar_widget_surface_light">#FFFEFA</color>
+  <color name="vedelo_calendar_widget_surface_dark">#211A14</color>
+  <color name="vedelo_calendar_widget_outline_light">#DEDBD3</color>
+  <color name="vedelo_calendar_widget_outline_dark">#665843</color>
+  <color name="vedelo_calendar_widget_today_surface_light">#FAF0D4</color>
+  <color name="vedelo_calendar_widget_today_surface_dark">#3A3020</color>
+  <color name="vedelo_calendar_widget_today_text_light">#80551C</color>
+  <color name="vedelo_calendar_widget_today_text_dark">#FDE68A</color>
+  <color name="vedelo_calendar_widget_work_surface_light">#F4EDE1</color>
+  <color name="vedelo_calendar_widget_work_surface_dark">#3B2F1D</color>
+  <color name="vedelo_calendar_widget_task_surface_light">#F3F1EB</color>
+  <color name="vedelo_calendar_widget_task_surface_dark">#2B2418</color>
+
+  <style name="VedeloCalendarWidgetCount">
+    <item name="android:layout_width">0dp</item>
+    <item name="android:layout_height">match_parent</item>
+    <item name="android:layout_weight">1</item>
+    <item name="android:layout_marginHorizontal">1dp</item>
+    <item name="android:autoSizeTextType">uniform</item>
+    <item name="android:autoSizeMinTextSize">8sp</item>
+    <item name="android:autoSizeMaxTextSize">11sp</item>
+    <item name="android:autoSizeStepGranularity">1sp</item>
+    <item name="android:ellipsize">end</item>
+    <item name="android:fontFamily">sans-serif-medium</item>
+    <item name="android:gravity">center</item>
+    <item name="android:includeFontPadding">false</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:textSize">11sp</item>
+    <item name="android:visibility">invisible</item>
+  </style>
+
+  <style name="VedeloCalendarWidgetIcon">
+    <item name="android:layout_width">48dp</item>
+    <item name="android:layout_height">48dp</item>
+    <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+    <item name="android:scaleType">center</item>
+  </style>
+</resources>

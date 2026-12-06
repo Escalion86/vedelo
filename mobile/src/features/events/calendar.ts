@@ -11,6 +11,7 @@ export type CalendarDay = {
 export type EventCalendarOccurrence = {
   key: string
   dateKey: string
+  date: string
   event: Event
   kind: 'event' | 'contact'
   title?: string
@@ -34,6 +35,9 @@ export const toLocalDate = (value?: string | Date | null) => {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date
 }
+
+export const parseCalendarDateKey = (value: unknown) =>
+  typeof value === 'string' && value.length === 10 && /^\d{4}-\d{2}-\d{2}$/.test(value) ? toLocalDate(value) : null
 
 export const toDateKey = (value?: string | Date | null) => {
   const date = toLocalDate(value)
@@ -70,15 +74,16 @@ export const buildEventCalendarOccurrences = (events: Event[]): EventCalendarOcc
   events.flatMap((event) => {
     const occurrences: EventCalendarOccurrence[] = []
     const eventDateKey = toDateKey(event.eventDate)
-    if (eventDateKey) {
-      occurrences.push({ key: `${event._id}:event`, dateKey: eventDateKey, event, kind: 'event' })
+    if (eventDateKey && event.eventDate) {
+      occurrences.push({ key: `${event._id}:event`, dateKey: eventDateKey, date: event.eventDate, event, kind: 'event' })
     }
     event.additionalEvents?.forEach((contact, index) => {
       const dateKey = toDateKey(contact.date)
-      if (!dateKey) return
+      if (!dateKey || !contact.date) return
       occurrences.push({
         key: `${event._id}:contact:${contact._id || index}`,
         dateKey,
+        date: contact.date,
         event,
         kind: 'contact',
         title: contact.title || 'Следующий контакт',
@@ -87,6 +92,11 @@ export const buildEventCalendarOccurrences = (events: Event[]): EventCalendarOcc
     })
     return occurrences
   })
+)
+
+export const buildWidgetCalendarOccurrences = (events: Event[]): EventCalendarOccurrence[] => (
+  buildEventCalendarOccurrences(events.filter(({ status }) => status !== 'canceled'))
+    .filter(({ kind, done }) => kind === 'event' || !done)
 )
 
 export const countOccurrencesByDate = (occurrences: EventCalendarOccurrence[]) => {

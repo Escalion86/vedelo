@@ -58,7 +58,6 @@ export const getEventCardAddress = (event: Event, defaultTown?: string) => {
 }
 
 export const getEventCardStatus = (event: Event, now = new Date()) => {
-  const eventEnd = validDate(event.dateEnd ?? event.eventDate)
   if (event.status === 'canceled') {
     return { label: 'Отменено', tone: 'danger' as EventCardTone, marker: 'danger' as const }
   }
@@ -68,7 +67,7 @@ export const getEventCardStatus = (event: Event, now = new Date()) => {
   if (event.status === 'draft') {
     return { label: 'Заявка', tone: 'warning' as EventCardTone, marker: 'warning' as const }
   }
-  if (eventEnd && eventEnd.getTime() < now.getTime()) {
+  if (eventFilterStatus(event, now) === 'finished') {
     return { label: 'Завершено', tone: 'neutral' as EventCardTone, marker: 'neutral' as const }
   }
   return { label: 'Подтверждено', tone: 'blue' as EventCardTone, marker: 'blue' as const }

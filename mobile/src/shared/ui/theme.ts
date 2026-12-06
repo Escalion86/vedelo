@@ -55,6 +55,7 @@ export const lightPalette = {
   secondaryPressedBackground: 'rgba(255,255,255,1)',
   secondaryPressedBorder: 'rgba(138,111,59,0.7)',
   secondaryPressedText: '#7d6435',
+  aiBadge: role('#5b21b6', '#ede9fe', '#c4b5fd'),
   // Текст выбранной строки: primary на полупрозрачной заливке не достигает 4.5:1.
   selectionText: '#755c30',
   cardTitle: '#111827',
@@ -154,6 +155,7 @@ export const darkPalette: Palette = {
   secondaryPressedBackground: 'rgba(37,30,20,0.92)',
   secondaryPressedBorder: 'rgba(235,211,165,0.85)',
   secondaryPressedText: '#ebd3a5',
+  aiBadge: role('#ede9fe', '#4c1d95', '#a78bfa'),
   selectionText: '#ebd3a5',
   cardTitle: '#f3f4f6',
   cardMeta: '#d1d5db',

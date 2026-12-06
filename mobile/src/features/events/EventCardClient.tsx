@@ -61,15 +61,21 @@ export function EventCardClientState({ client, state, onRetry, availableWidth }:
     : state === 'paused' ? 'Нет сети — ждём подключения' : state === 'loading' ? 'Загрузка клиента…' : getEventCardClientName(client)
   return <View testID={`event-client-${state}`} style={styles.row} accessibilityLiveRegion="polite" accessibilityState={{ busy: state === 'loading' }}>
     {state === 'loading' ? <ActivityIndicator accessibilityLabel="Загрузка клиента" size="small" color={palette.primary} /> : null}
-    <Text accessibilityLabel={state === 'none' ? 'Клиент не указан' : state === 'found' ? `Клиент: ${label}` : label}
-      style={styles.name} numberOfLines={state === 'found' ? 1 : undefined}>{label}</Text>
-    {client ? <QuickContacts client={client} availableWidth={availableWidth} /> : null}
-    {client ? <Pressable accessibilityRole="button" accessibilityLabel="Открыть клиента" style={styles.retry}
-      onPress={event => { event.stopPropagation(); router.push(`/clients/${client._id}` as never) }}><Text style={styles.name}>›</Text></Pressable> : null}
+    {client ? <>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Клиент: ${label}`} accessibilityHint="Открывает карточку клиента"
+        style={({ pressed }) => [styles.clientLink, pressed && styles.pressed]}
+        onPress={event => { event.stopPropagation(); router.push(`/clients/${client._id}` as never) }}>
+        <Text style={[styles.name, styles.linkText]} numberOfLines={1}>{label}</Text>
+      </Pressable>
+      <QuickContacts client={client} availableWidth={availableWidth} />
+    </> : <Text accessibilityLabel={state === 'none' ? 'Клиент не указан' : label} style={styles.name}>{label}</Text>}
   </View>
 }
 const createStyles = (p: Palette) => StyleSheet.create({
   row: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
   name: { flexShrink: 1, minWidth: 0, fontFamily: typography.fontFamily, color: p.cardMeta, fontSize: 13.12, lineHeight: 18 },
+  clientLink: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' },
+  linkText: { textDecorationLine: 'underline' },
+  pressed: { opacity: 0.75 },
   error: { flex: 1, minWidth: 0, gap: 4 }, retry: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
 })

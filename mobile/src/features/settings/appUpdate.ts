@@ -1,7 +1,7 @@
 import { env } from '../../shared/config/env'
 
 type AndroidPackage = 'ru.escalion.vedelo' | 'ru.escalion.vedelo.dev'
-type Release = { versionName: string; downloadUrl: string }
+type Release = { versionName: string; versionCode: number; downloadUrl: string }
 
 export type AppUpdateResult =
   | { kind: 'unpublished' | 'current' }
@@ -52,5 +52,5 @@ export const checkAppUpdate = async (
 
   if (!isTrustedDownloadUrl(release.downloadUrl)) throw new Error('Invalid app update URL')
   if (release.versionCode <= installedVersionCode) return { kind: 'current' }
-  return { kind: 'available', release: { versionName: release.versionName, downloadUrl: release.downloadUrl } }
+  return { kind: 'available', release: { versionName: release.versionName, versionCode: release.versionCode, downloadUrl: release.downloadUrl } }
 }

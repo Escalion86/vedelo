@@ -276,8 +276,19 @@ export const decryptToTemporaryFile = async (
 export const deleteTemporaryDecryptedFile = removeTemporaryFile
 
 export const syncFileQueue = async () => {
+  const epoch = localDataEpoch()
+  const authEpoch = getAuthSessionEpoch()
+  const assertCurrent = () => {
+    assertLocalDataEpoch(epoch)
+    if (authEpoch !== getAuthSessionEpoch()) throw new Error('SESSION_CHANGED')
+  }
+  const write = (work: () => Promise<void>) => withLocalEntityWrite(async () => {
+    assertCurrent()
+    await work()
+  })
   await cleanupStaleDecryptedTemporaryFiles()
   const database = await getDatabase()
+  assertCurrent()
   const rows = await database.getAllAsync<Record<string, unknown>>(
     `SELECT * FROM file_queue
      WHERE status IN ('pending', 'failed') AND attempts < ?
@@ -286,6 +297,7 @@ export const syncFileQueue = async () => {
     FILE_QUEUE_MAX_ATTEMPTS,
     new Date().toISOString()
   )
+  assertCurrent()
   const items: FileQueueItem[] = rows.map((row) => ({
     id: String(row.id),
     localUri: String(row.local_uri),
@@ -303,15 +315,19 @@ export const syncFileQueue = async () => {
   }))
 
   await processFileQueueItems(items, {
-    markUploading: async (item, updatedAt) => {
+    markUploading: (item, updatedAt) => write(async () => {
       await database.runAsync(
         "UPDATE file_queue SET status = 'uploading', last_error = NULL, updated_at = ? WHERE id = ?",
         updatedAt,
         item.id
       )
+    }),
+    decrypt: (item) => {
+      assertCurrent()
+      return decryptToTemporaryFile(item, 'upload')
     },
-    decrypt: (item) => decryptToTemporaryFile(item, 'upload'),
     upload: async (item, temporaryUri) => {
+      assertCurrent()
       if (item.remoteUrl) return item.remoteUrl
       const form = new FormData()
       form.append('files', {
@@ -328,6 +344,7 @@ export const syncFileQueue = async () => {
         form.append('type', 'other')
         form.append('title', item.name)
       }
+      assertCurrent()
       const response = await api.upload<{
         success: true
         data: { document?: { id?: string }; entity?: { _id: string } }
@@ -335,22 +352,24 @@ export const syncFileQueue = async () => {
         isEntityDocument
           ? `/mobile/v1/${item.entityType}/${encodeURIComponent(item.entityId || '')}/files`
           : '/mobile/v1/files',
-        form
+        form,
+        { assertCurrent }
       )
-      if (isEntityDocument && response.data.entity?._id) {
-        await upsertEntities(item.entityType || '', [response.data.entity])
+      const entity = response.data.entity
+      if (isEntityDocument && entity?._id) {
+        await write(() => upsertEntities(item.entityType || '', [entity]))
       }
       return extractRemoteFileUrl(response.data)
     },
-    markSynced: async (item, remoteUrl, updatedAt) => {
+    markSynced: (item, remoteUrl, updatedAt) => write(async () => {
       await database.runAsync(
         "UPDATE file_queue SET status = 'synced', remote_path = ?, next_retry_at = NULL, updated_at = ?, last_error = NULL WHERE id = ?",
         remoteUrl,
         updatedAt,
         item.id
       )
-    },
-    markFailed: async (item, failure) => {
+    }),
+    markFailed: (item, failure) => write(async () => {
       await database.runAsync(
         `UPDATE file_queue SET status = 'failed', attempts = ?,
          next_retry_at = ?, last_error = ?, updated_at = ? WHERE id = ?`,
@@ -360,7 +379,7 @@ export const syncFileQueue = async () => {
         failure.updatedAt,
         item.id
       )
-    },
+    }),
     cleanup: removeTemporaryFile,
   })
 }

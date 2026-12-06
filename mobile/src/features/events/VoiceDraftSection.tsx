@@ -11,6 +11,7 @@ import {
 } from 'expo-audio'
 import { api } from '../../shared/api/client'
 import { Button, ErrorNotice, Field, SectionTitle, Surface } from '../../shared/ui/components'
+import { AiBadge, aiActionAccessibilityHint } from '../../shared/ui/AiBadge'
 import { radius, spacing, type Palette } from '../../shared/ui/theme'
 import { countApplicableVoiceDraftFields, type VoiceDraftFields } from './voiceDraft'
 import { useThemeStyles, useTheme } from '../../shared/ui/ThemeProvider'
@@ -225,14 +226,16 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
       </View>
 
       {initialMode !== 'text' ? (recording ? (<>
-        <Pressable testID="voice-draft-stop" accessibilityRole="button" style={styles.recording} onPress={() => void finishRecording()}>
+        <Pressable testID="voice-draft-stop" accessibilityRole="button" accessibilityHint={aiActionAccessibilityHint}
+          style={styles.recording} onPress={() => void finishRecording()}>
           <View style={styles.recordingDot} />
           <Text style={styles.recordingText}>Идёт запись · {durationLabel(recorderState.durationMillis)}</Text>
           <Text style={styles.stopText}>Остановить</Text>
+          <AiBadge />
         </Pressable>
         <Button title="Отменить запись" variant="secondary" onPress={() => void cancelRecording()} />
       </>) : (
-        <Button testID="voice-draft-start" title="Записать голос" variant="secondary" onPress={() => void startRecording()} disabled={busy || !access.online} />
+        <Button testID="voice-draft-start" title="Записать голос" usesAi variant="secondary" onPress={() => void startRecording()} disabled={busy || !access.online} />
       )) : null}
       {!access.online ? <ErrorNotice message="Для ИИ нужен интернет. Форму можно заполнить вручную." /> : null}
 
@@ -250,7 +253,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
         multiline
         editable={!recording && !busy}
       />
-      <Button title="Разобрать текст" onPress={() => void analyzeText()} loading={busy} disabled={recording || !transcript.trim() || !access.online} />
+      <Button title="Разобрать текст" usesAi onPress={() => void analyzeText()} loading={busy} disabled={recording || !transcript.trim() || !access.online} />
       {pendingFields ? <Button testID="voice-draft-apply" title="Применить к форме" variant="secondary" onPress={() => { onApply(pendingFields); setPendingFields(null); setMessage('Поля применены. Проверьте форму перед сохранением.') }} /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}

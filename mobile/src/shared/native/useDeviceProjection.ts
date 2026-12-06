@@ -1,16 +1,19 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { AppState } from 'react-native'
-import type { Client, Event } from '../domain/types'
-import { listCachedEntities, subscribeCacheChanges } from '../storage/cache'
+import type { MobileSettings } from '../domain/types'
+import { subscribeCacheChanges } from '../storage/cache'
 import { useSyncRunState } from '../hooks/useSyncRunState'
-import { getSyncRunState } from '../sync/syncState'
+import { MOBILE_SETTINGS_QUERY_KEY } from '../hooks/useWorkItemTerminology'
 import { useAuth } from '../auth/AuthProvider'
 import { device, deviceSession } from './device'
-import { buildDeviceProjection } from './projection'
+import { publishDeviceProjection } from './publishDeviceProjection'
 
 export function useDeviceProjection() {
   const { user, loading } = useAuth()
   const sync = useSyncRunState()
+  const syncedAt = sync?.lastCompletedAt ?? sync?.lastSuccessAt
+  const queryClient = useQueryClient()
   useEffect(() => {
     if (loading || !user || !device) return
     let active = true
@@ -20,18 +23,25 @@ export function useDeviceProjection() {
       const request = ++revision
       const captured = deviceSession()
       if (!active || !captured || captured.identity !== JSON.stringify([user._id, user.tenantId || user._id])) return
-      const nativeRevision = device!.reserveProjectionRevision(captured.generation)
-      const [clients, events, state] = await Promise.all([listCachedEntities<Client>('clients'), listCachedEntities<Event>('events'), getSyncRunState()])
-      const json = JSON.stringify(buildDeviceProjection(clients, events, state.lastSuccessAt))
-      if (active && request === revision && captured === deviceSession()) await device!.publishProjection(captured.generation, nativeRevision, json)
+      await publishDeviceProjection(captured, {
+        isCurrent: () => active && request === revision,
+        getSettings: () => queryClient.getQueryData<MobileSettings | null>(MOBILE_SETTINGS_QUERY_KEY),
+      })
     }
-    const unsubscribe = subscribeCacheChanges(type => {
-      if (!['clients', 'events'].includes(type)) return
+    const schedulePublish = () => {
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => { if (active) void publish().catch(() => undefined) }, 100)
+    }
+    const unsubscribe = subscribeCacheChanges(type => {
+      if (['clients', 'events', 'siteSettings'].includes(type)) schedulePublish()
+    })
+    const unsubscribeSettings = queryClient.getQueryCache().subscribe(event => {
+      if (event.type === 'updated' && event.action.type === 'success' && event.query.queryKey[0] === MOBILE_SETTINGS_QUERY_KEY[0]) {
+        schedulePublish()
+      }
     })
     void publish().catch(() => undefined)
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void publish().catch(() => undefined) })
-    return () => { active = false; revision++; if (timer) clearTimeout(timer); unsubscribe(); listener.remove() }
-  }, [loading, user?._id, user?.tenantId, sync?.lastSuccessAt])
+    return () => { active = false; revision++; if (timer) clearTimeout(timer); unsubscribe(); unsubscribeSettings(); listener.remove() }
+  }, [loading, user?._id, user?.tenantId, syncedAt, queryClient])
 }

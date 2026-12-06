@@ -24,8 +24,8 @@ exports.fixture = async () => {
   }).outputText, file);
   const raw = new DatabaseSync(':memory:');
   const secure = new Map();
-  let online = false, uuid = 0, transactionGate, sqlGate, networkGate, identityGate, deletionProbe;
-  const operations = [], sqlEvents = [], server = new Map();
+  let online = false, uuid = 0, transactionGate, sqlGate, networkGate, pullGate, identityGate, deletionProbe, pullResponse;
+  const operations = [], pulls = [], sqlEvents = [], server = new Map();
   const gate = () => { const entered = deferred(), release = deferred(); return { entered: entered.promise, release: release.resolve, wait: release.promise, signal: entered.resolve }; };
   const db = {
     execAsync: async sql => { if (!sql.startsWith('PRAGMA key')) { raw.exec(sql); sqlEvents.push(sql); } },
@@ -34,7 +34,9 @@ exports.fixture = async () => {
     runAsync: async (sql, ...args) => {
       if (sqlGate && sqlGate.match(sql, args)) { const current = sqlGate; sqlGate = null; current.signal(); await current.wait; }
       const result = raw.prepare(sql).run(...args); sqlEvents.push({ sql, args });
-      if (deletionProbe && sql.startsWith('DELETE FROM entity_cache')) { const probe = deletionProbe; deletionProbe = null; await probe(); }
+      if (deletionProbe && sql === 'DELETE FROM entity_cache WHERE entity_type = ? AND entity_id = ?') {
+        const probe = deletionProbe; deletionProbe = null; await probe();
+      }
       return result;
     },
     withTransactionAsync: async fn => {
@@ -46,6 +48,8 @@ exports.fixture = async () => {
     },
   };
   Module._load = function(id, parent, isMain) {
+    if (id === 'react-native') return { Platform: { OS: 'android' } };
+    if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => null };
     if (id === 'expo-crypto') return { randomUUID: () => `synthetic-${++uuid}` };
     if (id === 'expo-secure-store') return {
       WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
@@ -60,7 +64,12 @@ exports.fixture = async () => {
     if (id === 'expo-sqlite') return { openDatabaseAsync: async () => db };
     if (id === '@react-native-community/netinfo') return { fetch: async () => ({ isConnected: online }) };
     if (id.endsWith('/api/client')) return { api: {
-      get: async () => ({ data: { cursor: '', entities: {}, tombstones: [] } }),
+      get: async path => {
+        pulls.push(path);
+        const data = pullResponse || { cursor: '', entities: {}, tombstones: [] };
+        if (pullGate) { const current = pullGate; pullGate = null; current.signal(); await current.wait; }
+        return { data };
+      },
       post: async (_path, body) => {
         const op = structuredClone(body.operations[0]); operations.push(op);
         if (networkGate) { const current = networkGate; networkGate = null; current.signal(); await current.wait; }
@@ -82,11 +91,13 @@ exports.fixture = async () => {
   const database = load('storage/database.ts'), cache = load('storage/cache.ts'), mutations = load('storage/mutations.ts'), sync = load('sync/syncEngine.ts'), outbox = load('storage/outbox.ts');
   await database.getDatabase();
   return {
-    ...database, ...cache, ...mutations, ...sync, ...outbox, auth, raw, db, operations, server, sqlEvents, session,
+    ...database, ...cache, ...mutations, ...sync, ...outbox, auth, raw, db, operations, pulls, server, sqlEvents, session,
     online: value => { online = value; },
     delayTransaction: () => { transactionGate = gate(); return transactionGate; },
     delaySql: match => { sqlGate = { ...gate(), match }; return sqlGate; },
     delayNetwork: () => { networkGate = gate(); return networkGate; },
+    delayPull: () => { pullGate = gate(); return pullGate; },
+    setPullResponse: data => { pullResponse = data; },
     delayIdentity: () => { identityGate = gate(); return identityGate; },
     onDeletion: probe => { deletionProbe = probe; },
     rows: (table = 'entity_cache') => raw.prepare(`SELECT * FROM ${table}`).all(),

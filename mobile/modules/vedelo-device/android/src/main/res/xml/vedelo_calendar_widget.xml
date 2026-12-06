@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="264dp"
+    android:minHeight="304dp"
+    android:minResizeWidth="264dp"
+    android:minResizeHeight="304dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="4"
+    android:description="@string/vedelo_calendar_widget_description"
+    android:initialLayout="@layout/vedelo_calendar_widget"
+    android:previewLayout="@layout/vedelo_calendar_widget"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

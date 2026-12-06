@@ -133,6 +133,27 @@ it.each([false, 'foreign'])('X: invalid access-url response %s не открыв
   await screen.findByText('Не удалось открыть документ. Проверьте доступ и повторите чтение.')
   expect(link).not.toHaveBeenCalled(); expect(mockUpsert).not.toHaveBeenCalled(); link.mockRestore()
 })
+
+it('открывает прикреплённую аудиозапись клиента через проверенный адрес вложения', async () => {
+  const audio = { id: 'audio', type: 'other', title: 'Разговор о заказе', file: { storageKey: 'private', name: 'call.m4a', contentType: 'audio/mp4' } }
+  mockEntity = { _id: mockId, firstName: 'Анна', documents: [audio] }
+  mockLocalFiles = [{ ...localFile('synced'), entityType: 'clients', remoteUrl: audio.id, mimeType: 'audio/mp4' }]
+  const url = 'https://vedelo.invalid/api/entity-document-audio/signed'
+  mockPost.mockResolvedValueOnce({ success: true, data: { url } })
+  const canOpen = jest.spyOn(Linking, 'canOpenURL').mockResolvedValue(true)
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined)
+  try {
+    const screen = draw('clients', 'dark')
+    await screen.findByText(/Аудиозапись · call\.m4a/)
+    fireEvent.press(screen.getByRole('button', { name: 'Открыть Разговор о заказе' }))
+    await waitFor(() => expect(open).toHaveBeenCalledWith(url))
+    expect(mockPost).toHaveBeenCalledWith(`/mobile/v1/clients/${mockId}/files/access-url`, { documentId: audio.id, disposition: 'inline' })
+    expect(mockShare).not.toHaveBeenCalled()
+  } finally {
+    canOpen.mockRestore()
+    open.mockRestore()
+  }
+})
 it('X: 403 access/delete безопасны и не пишут кэш', async () => {
   mockPost.mockRejectedValueOnce(Object.assign(new Error('secret URL'), { status: 403 }))
   const screen = draw(); await screen.findByText(document.title)

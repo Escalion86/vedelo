@@ -52,6 +52,7 @@ export const EventFinanceSection = ({
   const related = eventTransactionsFor(transactions, eventId)
   const depositPaid = !transactionsError && hasDepositPaidTransaction(related)
   const split = splitEventTransactions(related)
+  const Panel = group ? View : Surface
   const setValues = (patch: Partial<typeof v>) => { onManualEdit?.(Object.keys(patch)); onChange({ ...draft, values: { ...v, ...patch } }) }
   const confirmDelete = (transaction: Transaction) => Alert.alert(
     'Удалить транзакцию?',
@@ -93,7 +94,7 @@ export const EventFinanceSection = ({
 
   return (
     <View style={styles.section}>
-      {group !== 'documents' ? <><Surface>
+      {group !== 'documents' ? <><Panel style={group && styles.section}>
         {!group ? <SectionTitle>Финансы</SectionTitle> : null}
         <EventAiHighlight field="contractSum" active={aiFields?.has('contractSum')}><Field keyboardType="numeric" label="Договорная сумма" help={getFieldHelp('event.contractSum')}
           onChangeText={(contractSum) => setValues({ contractSum })} testID="event-contract-sum" value={v.contractSum} /></EventAiHighlight>
@@ -133,9 +134,9 @@ export const EventFinanceSection = ({
         </Pressable>
         <FieldHelp label="По договору" text={getFieldHelp('event.byContract')} />
         </View></EventAiHighlight>
-      </Surface>
+      </Panel>
 
-      <Surface>
+      <Panel style={group && styles.section}>
         <SectionTitle>Транзакции</SectionTitle>
         {transactionsError ? (
           <>
@@ -172,10 +173,10 @@ export const EventFinanceSection = ({
             )}
           </>
         )}
-      </Surface>
+      </Panel>
 
       </> : null}
-      {group !== 'finance' ? <Surface>
+      {group !== 'finance' ? <Panel style={group && styles.section}>
         {!group ? <SectionTitle>Документы</SectionTitle> : null}
         {!group ? <Text style={styles.muted}>Документов: {documentsCount}</Text> : null}
         {eventId ? (
@@ -186,7 +187,7 @@ export const EventFinanceSection = ({
             <Button disabled onPress={() => undefined} title="Файлы и документы" variant="secondary" />
           </>
         )}
-      </Surface> : null}
+      </Panel> : null}
     </View>
   )
 }

@@ -13,11 +13,21 @@ let mockFailEnqueue = false
 const sqlite = process.getBuiltinModule('node:sqlite') as any
 let mockDb: any, mockUUID = 0
 let mockSessionListener: any
+let mockAuthEpoch = 0
+const setMockSession = (user: typeof mockUser) => {
+ if (mockUser._id !== user._id || mockUser.tenantId !== user.tenantId) mockAuthEpoch += 1
+ mockUser = user
+ mockSessionListener?.(user)
+}
 jest.mock('expo-crypto', () => ({ randomUUID: () => `synthetic-${++mockUUID}` }))
 jest.mock('expo-secure-store', () => ({ getItemAsync: async () => 'synthetic-key', WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }))
 jest.mock('expo-file-system', () => ({ Directory: class { exists = false }, Paths: { document: 'unused' } }))
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: async () => mockDb }))
-jest.mock('../auth/tokenStore', () => ({ getStoredUser: async () => mockUser, subscribeAuthSession: (listener: any) => { mockSessionListener = listener; return () => {} } }))
+jest.mock('../auth/tokenStore', () => ({
+ getAuthSessionEpoch: () => mockAuthEpoch,
+ getStoredUser: async () => mockUser,
+ subscribeAuthSession: (listener: any) => { mockSessionListener = listener; return () => {} },
+}))
 jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { fetch: async () => ({ isConnected: mockOnline }) } }))
 jest.mock('../api/client', () => ({ api: { post: (...a: any[]) => mockPost(...a), get: async () => ({ data: { cursor: 'cursor', entities: {}, tombstones: [] } }) } }))
 jest.mock('./encryptedFiles', () => ({ syncFileQueue: async () => {} }))
@@ -34,14 +44,16 @@ beforeAll(async () => {
   runAsync: async (sql: string, ...args: any[]) => {
    if (mockFailEnqueue && sql.includes('INSERT INTO outbox')) { mockFailEnqueue = false; throw Error('interrupted before enqueue') }
    const result = db.prepare(sql).run(...args)
-   if (sql.startsWith('DELETE FROM entity_cache') && mockDeletionProbe) { const probe = mockDeletionProbe; mockDeletionProbe = null; await probe() }
+   if (sql === 'DELETE FROM entity_cache WHERE entity_type = ? AND entity_id = ?' && mockDeletionProbe) {
+    const probe = mockDeletionProbe; mockDeletionProbe = null; await probe()
+   }
    return result
   },
   withTransactionAsync: async (fn: () => Promise<void>) => { db.exec('BEGIN'); try { await fn(); db.exec('COMMIT') } catch (e) { db.exec('ROLLBACK'); throw e } },
  }
  await getDatabase()
 })
-beforeEach(async () => { mockFailEnqueue = false; mockDeletionProbe = null; mockFailRead = false; mockOnline = false; mockUser = { _id: 'u1', tenantId: 'tenant' }; mockPost.mockReset(); await clearLocalData() })
+beforeEach(async () => { mockFailEnqueue = false; mockDeletionProbe = null; mockFailRead = false; mockOnline = false; setMockSession({ _id: 'u1', tenantId: 'tenant' }); mockPost.mockReset(); await clearLocalData() })
 it('durable AI manual edit commits cache and outbox together, survives retry and never overwrites a later edit', async () => {
  const original = { _id: 'server', eventType: 'AI preview', syncVersion: 3, syncStatus: 'synced' }
  await upsertEntities('events', [original])
@@ -79,12 +91,11 @@ it('A-LOCAL-ID-01 save/readback failure/applied real sync/remap/retry updates on
  expect(operations.map(o => o.method)).toEqual(['create', 'update'])
  expect(operations[1]).toMatchObject({ entityId: 'server', payload: { title: 'Исправленный ввод' } })
  expect(await getCachedEntity('events', 'server')).toMatchObject({ title: 'Исправленный ввод' })
- mockUser = { _id: 'u2', tenantId: 'tenant' }
- mockSessionListener(mockUser)
+ setMockSession({ _id: 'u2', tenantId: 'tenant' })
  expect(await getCachedEntity('events', local._id)).toBeNull()
  const cleared = await getDatabase()
  expect(await cleared.getAllAsync("SELECT * FROM entity_cache WHERE entity_type LIKE '__local_id_map:%'")).toHaveLength(0)
- await clearLocalData(); mockUser = { _id: 'u1', tenantId: 'tenant' }
+ await clearLocalData(); setMockSession({ _id: 'u1', tenantId: 'tenant' })
  expect(await getCachedEntity('events', local._id)).toBeNull()
  const db = await getDatabase(); expect(await db.getAllAsync('SELECT * FROM entity_cache')).toHaveLength(0)
 })
@@ -130,7 +141,7 @@ it('proposal creation persists in real SQLite, resumes through a new owner and c
  await finishCreationAttempt(freshOwner, attempt)
  expect(await readCreationAttempt(freshOwner, 'create-template', 'new')).toBeNull()
  const delayed = await beginCreationAttempt(check, 'create-template', 'new', { name: 'Old user' })
- mockUser = { _id: 'u2', tenantId: 'other' }; mockSessionListener(mockUser)
+ setMockSession({ _id: 'u2', tenantId: 'other' })
  await clearLocalData()
  await expect(recordCreatedId(owner, delayed, 'late-template')).rejects.toThrow()
  const db = await getDatabase(); expect(await db.getAllAsync("SELECT * FROM entity_cache WHERE entity_type = '__proposal_creation'")).toHaveLength(0)
@@ -139,14 +150,14 @@ it('A-LOCAL-ID-01 delayed applied result cannot publish a mapping under a replac
  const local = await saveLocalEntity({ entityType: 'events', values: { title: 'Старый tenant' } }); await runSync()
  let finish!: (v: any) => void, operation: any
  mockPost.mockImplementation(async (_path, body) => { operation = body.operations[0]; return new Promise(r => { finish = r }) })
- mockOnline = true; const syncing = runSync()
+ mockOnline = true; const abandoned = expect(runSync()).rejects.toThrow('SESSION_CHANGED')
  // Wait for the real sync POST to enter the platform seam.
  for (let i = 0; !finish && i < 100; i++) await new Promise(r => setTimeout(r, 1))
  expect(finish).toBeDefined()
- mockUser = { _id: 'u2', tenantId: 'other' }; mockSessionListener(mockUser)
+ setMockSession({ _id: 'u2', tenantId: 'other' })
  await clearLocalData()
  finish({ data: { results: [{ operationId: operation.operationId, status: 'applied', entityType: 'events', localEntityId: local._id, entity: { _id: 'old-server', title: 'Старый tenant' } }] } })
- await syncing
+ await abandoned
  expect(await getCachedEntity('events', local._id)).toBeNull()
  expect(await getCachedEntity('events', 'old-server')).toBeNull()
  const db = await getDatabase(); expect(await db.getAllAsync("SELECT * FROM entity_cache WHERE entity_type LIKE '__local_id_map:%'")).toHaveLength(0)

@@ -1,5 +1,6 @@
 import React from 'react'
 import { act, fireEvent, render } from '@testing-library/react-native'
+import { Platform } from 'react-native'
 import { MenuCatalogue, MenuSheet } from './MenuSheet'
 import { badgeLabel, getMenuSection, isMenuRoute, menuGroups } from './menu'
 
@@ -49,7 +50,8 @@ it('аккордеон закрыт, сохраняет точный поряд�
   fireEvent.press(settings)
   expect(screen.getAllByRole('button').map((item) => item.props.accessibilityLabel)).toEqual([
     'Статистика', 'Транзакции', 'Звонки', 'Отзывы', 'История действий', 'Поддержка', 'Настройки',
-    'Возможности Android', 'Общие настройки', 'Личный профиль', 'Мои услуги', 'Интеграции', 'Импорт и экспорт', 'Шаблоны КП', 'Документы',
+    'Возможности Android', 'Общие настройки', ...(Platform.OS === 'android' ? ['Обновление приложения'] : []),
+    'Личный профиль', 'Мои услуги', 'Интеграции', 'Импорт и экспорт', 'Шаблоны КП', 'Документы',
     'Списки', 'Уведомления', 'Реферальная система', 'Баланс и платежи',
   ])
   fireEvent.press(screen.getByText('Мои услуги'))
@@ -57,6 +59,25 @@ it('аккордеон закрыт, сохраняет точный поряд�
   expect(settings.props.accessibilityState.expanded).toBe(true)
   fireEvent.press(settings)
   expect(screen.queryByText('Мои услуги')).toBeNull()
+})
+
+it.each(['android', 'ios'] as const)('обновление приложения отдельной строкой в настройках для Android: %s', (os) => {
+  const platform = jest.replaceProperty(Platform, 'OS', os)
+  try {
+    const navigate = jest.fn()
+    const screen = render(<MenuCatalogue onNavigate={navigate} />)
+    fireEvent.press(screen.getByRole('button', { name: 'Настройки' }))
+    const update = screen.queryByRole('button', { name: 'Обновление приложения' })
+    if (os === 'android') {
+      expect(update).not.toBeNull()
+      fireEvent.press(update!)
+      expect(navigate).toHaveBeenCalledWith('/more/app-update')
+    } else {
+      expect(update).toBeNull()
+    }
+  } finally {
+    platform.restore()
+  }
 })
 
 it('пустая группа скрыта, одиночная сразу ведёт по адресу', () => {

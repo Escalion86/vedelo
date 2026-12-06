@@ -8,6 +8,7 @@ import { radius, spacing, surfaceElevation, surfaceShadow, typography, type Pale
 import { useTheme, useThemeStyles } from './ThemeProvider'
 import { Notice } from './Notice'
 import { FieldHelp, HelpLabel } from './FieldHelp'
+import { AiBadge, aiActionAccessibilityHint } from './AiBadge'
 
 export { FieldHelp, HelpLabel } from './FieldHelp'
 
@@ -63,11 +64,12 @@ export type ButtonProps = PressableProps & {
   title: string
   loading?: boolean
   loadingTitle?: string
+  usesAi?: boolean
   variant?: 'primary' | 'secondary' | 'danger'
 }
 
-export const Button = ({ title, loading = false, loadingTitle, variant = 'primary',
-  disabled, style, accessibilityState, ...props }: ButtonProps) => {
+export const Button = ({ title, loading = false, loadingTitle, usesAi = false, variant = 'primary',
+  disabled, style, accessibilityHint, accessibilityState, ...props }: ButtonProps) => {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const blocked = Boolean(disabled || loading)
@@ -80,6 +82,7 @@ export const Button = ({ title, loading = false, loadingTitle, variant = 'primar
       hitSlop={4}
       {...props}
       accessibilityRole="button"
+      accessibilityHint={usesAi ? [accessibilityHint, aiActionAccessibilityHint].filter(Boolean).join('. ') : accessibilityHint}
       accessibilityState={{ ...accessibilityState, disabled: blocked, busy: loading }}
       disabled={blocked}
       style={(state) => [
@@ -102,6 +105,7 @@ export const Button = ({ title, loading = false, loadingTitle, variant = 'primar
           <Text style={[styles.buttonText, { color: foreground(pressed && !blocked) }]}>
             {loading && loadingTitle ? loadingTitle : title}
           </Text>
+          {usesAi ? <AiBadge /> : null}
         </View>
       )}
     </Pressable>

@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, configure, fireEvent, render, waitFor } from '@testing-library/react-native'
+import { act, configure, fireEvent, render, waitFor, within } from '@testing-library/react-native'
 import { PhotoDraftSection } from './PhotoDraftSection'
 import * as Picker from 'expo-image-picker'
 import { createWorkItemRoute, initialWorkItemMode } from './createOptions'
@@ -24,9 +24,15 @@ beforeEach(() => { jest.clearAllMocks(); (Picker.launchCameraAsync as jest.Mock)
 it('photo route uses safe mode without draft in URL', () => { expect(initialWorkItemMode('photo')).toBe('photo'); expect(createWorkItemRoute('photo' as any).params.mode).toBe('photo') })
 it('explicit recognize, preview, apply only and skipRefresh', async () => {
   const apply = jest.fn(); const screen = render(<PhotoDraftSection onApply={apply} />)
+  const choose = screen.getByRole('button', { name: 'Выбрать изображение' })
+  expect(within(choose).queryByTestId('ai-badge', { includeHiddenElements: true })).toBeNull()
   fireEvent.press(screen.getByText('Выбрать изображение')); await screen.findByTestId('photo-preview'); expect(mockPost).not.toHaveBeenCalled()
+  const recognize = screen.getByRole('button', { name: 'Распознать и заполнить' })
+  expect(recognize.props.accessibilityHint).toBe('Использует искусственный интеллект')
+  expect(within(recognize).getByTestId('ai-badge', { includeHiddenElements: true })).toBeTruthy()
   fireEvent.press(screen.getByText('Распознать и заполнить')); await screen.findByText('Заметка'); expect(apply).not.toHaveBeenCalled()
   expect(mockPost).toHaveBeenCalledWith('/mobile/v1/events/ai-photo-draft', { image: 'data:image/png;base64,YWJj' }, { skipRefresh: true })
+  expect(within(screen.getByRole('button', { name: 'Применить к форме' })).queryByTestId('ai-badge', { includeHiddenElements: true })).toBeNull()
   await act(async () => { fireEvent.press(screen.getByText('Применить к форме')) }); expect(apply).toHaveBeenCalledWith({ eventType: 'Шоу' }, { sourceText: 'Заметка', aiWarnings: ['Проверьте дату'], aiFilledFields: [] })
 })
 it('camera denied/cancel do not submit', async () => {

@@ -1,93 +1,247 @@
 import { useEffect, useRef, useState } from 'react'
-import { Linking, Platform, StyleSheet, Text } from 'react-native'
+import { AppState, Linking, Platform, StyleSheet, Text, View } from 'react-native'
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
+import {
+  addAppUpdateDownloadProgressListener, downloadAppUpdate, getAppUpdateInstallState,
+  hasAppUpdateInstaller, installAppUpdate, requestAppUpdateInstallPermission,
+} from '../../shared/native/appUpdateInstaller'
 import { Button, Notice, SectionTitle, Surface } from '../../shared/ui/components'
-import { typography, type Palette } from '../../shared/ui/theme'
+import { radius, spacing, typography, type Palette } from '../../shared/ui/theme'
 import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { checkAppUpdate, isVedeloAndroidPackage, parseNativeVersionCode, type AppUpdateResult } from './appUpdate'
 
-type UpdateState = AppUpdateResult | { kind: 'idle' | 'checking' | 'error' }
+type UpdateState = AppUpdateResult | { kind: 'idle' | 'error' }
+type InstallState = Awaited<ReturnType<typeof getAppUpdateInstallState>>
+type Activity = 'check' | 'download' | 'permission' | 'install' | 'store'
+type Progress = { receivedBytes: number; totalBytes?: number }
+
+const errorCode = (error: unknown) => error && typeof error === 'object' && 'code' in error ? error.code : null
+
+const downloadError = (error: unknown) => {
+  switch (errorCode(error)) {
+    case 'APK_UPDATE_INVALID': return 'Не удалось подтвердить подлинность файла обновления. Проверьте наличие новой версии.'
+    case 'APK_UPDATE_STORAGE': return 'Не удалось сохранить обновление. Проверьте, достаточно ли места на устройстве.'
+    case 'APK_UPDATE_SOURCE': return 'Адрес файла обновления недоступен. Проверьте наличие новой версии.'
+    default: return 'Не удалось скачать обновление. Проверьте подключение и попробуйте ещё раз.'
+  }
+}
+
+const missingFile = 'Файл обновления недоступен. Скачайте его ещё раз.'
+const megabytes = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+
+const DownloadProgress = ({ receivedBytes, totalBytes }: Progress) => {
+  const styles = useThemeStyles(createStyles)
+  const received = megabytes.format(receivedBytes / 1_000_000)
+  const percent = totalBytes && totalBytes > 0 ? Math.min(100, Math.floor(receivedBytes / totalBytes * 100)) : undefined
+  return <View style={styles.progress}>
+    {percent !== undefined ? <View style={styles.track} accessible accessibilityRole="progressbar" accessibilityLabel="Скачивание обновления"
+      accessibilityValue={{ min: 0, max: 100, now: percent }}>
+      <View style={[styles.fill, { width: `${percent}%` }]} />
+    </View> : null}
+    <Text style={styles.hint}>{percent !== undefined && totalBytes
+      ? `${percent}% · ${received} из ${megabytes.format(totalBytes / 1_000_000)} МБ`
+      : `Скачано ${received} МБ`}</Text>
+  </View>
+}
 
 export const AppUpdateSection = () => {
   const [update, setUpdate] = useState<UpdateState>({ kind: 'idle' })
-  const [linkError, setLinkError] = useState('')
-  const [opening, setOpening] = useState(false)
+  const [installState, setInstallState] = useState<InstallState>('missing')
+  const [activity, setActivity] = useState<Activity | null>(null)
+  const [progress, setProgress] = useState<Progress | null>(null)
+  const [actionError, setActionError] = useState('')
   const request = useRef<AbortController | null>(null)
-  const linkInFlight = useRef(false)
+  const operation = useRef<symbol | null>(null)
+  const progressSubscription = useRef<ReturnType<typeof addAppUpdateDownloadProgressListener>>(null)
   const styles = useThemeStyles(createStyles)
   const packageName = Application.applicationId
+  const supported = Platform.OS === 'android' && isVedeloAndroidPackage(packageName)
   const installedCode = parseNativeVersionCode(Application.nativeBuildVersion)
   const channel = Constants.expoConfig?.extra?.androidUpdateChannel
   const isPlay = channel === 'play'
+  const installerAvailable = supported && !isPlay && hasAppUpdateInstaller()
+  const release = update.kind === 'available' ? update.release : null
+  const needsPermissionFor = installState === 'permission' ? release?.versionCode : undefined
 
   useEffect(() => () => {
+    operation.current = null
     request.current?.abort()
     request.current = null
+    progressSubscription.current?.remove()
+    progressSubscription.current = null
   }, [])
 
-  if (Platform.OS !== 'android' || !isVedeloAndroidPackage(packageName)) return null
+  useEffect(() => {
+    if (needsPermissionFor === undefined) return
+    let latest = 0
+    const listener = AppState.addEventListener('change', state => {
+      if (state !== 'active') return
+      const token = ++latest
+      void getAppUpdateInstallState(needsPermissionFor).then(result => {
+        if (latest === token) setInstallState(result)
+      }).catch(() => undefined)
+    })
+    return () => {
+      latest++
+      listener.remove()
+    }
+  }, [needsPermissionFor])
 
-  const check = async () => {
-    if (installedCode === null || request.current || linkInFlight.current) return
-    const controller = new AbortController()
-    request.current = controller
-    const timeout = setTimeout(() => controller.abort(), 10_000)
-    setLinkError('')
-    setUpdate({ kind: 'checking' })
+  if (!supported) return null
+
+  const run = async (
+    next: Activity,
+    work: (isActive: () => boolean) => Promise<void>,
+    onError: (error: unknown) => void,
+  ) => {
+    if (operation.current) return
+    const token = Symbol()
+    operation.current = token
+    const isActive = () => operation.current === token
+    setActivity(next)
+    setActionError('')
     try {
-      const result = await checkAppUpdate(packageName, installedCode, controller.signal, channel === 'eas-apk' ? channel : undefined)
-      if (request.current === controller) setUpdate(result)
-    } catch {
-      if (request.current === controller) setUpdate({ kind: 'error' })
+      await work(isActive)
+    } catch (error) {
+      if (isActive()) onError(error)
     } finally {
-      clearTimeout(timeout)
-      if (request.current === controller) request.current = null
+      if (isActive()) {
+        operation.current = null
+        setActivity(null)
+      }
     }
   }
 
-  const open = async (url: string, errorMessage: string) => {
-    if (linkInFlight.current) return
-    linkInFlight.current = true
-    setOpening(true)
-    setLinkError('')
-    try {
-      await Linking.openURL(url)
-    } catch {
-      setLinkError(errorMessage)
-    } finally {
-      linkInFlight.current = false
-      setOpening(false)
-    }
+  const check = () => {
+    if (installedCode === null || !installerAvailable) return
+    return run('check', async isActive => {
+      setUpdate({ kind: 'idle' })
+      setInstallState('missing')
+      const controller = new AbortController()
+      request.current = controller
+      const timeout = setTimeout(() => controller.abort(), 10_000)
+      try {
+        const result = await checkAppUpdate(packageName, installedCode, controller.signal, channel === 'eas-apk' ? channel : undefined)
+        if (!isActive()) return
+        if (result.kind === 'available') {
+          const state = await getAppUpdateInstallState(result.release.versionCode)
+          if (!isActive()) return
+          setInstallState(state)
+        }
+        setUpdate(result)
+      } finally {
+        clearTimeout(timeout)
+        if (request.current === controller) request.current = null
+      }
+    }, () => setUpdate({ kind: 'error' }))
   }
+
+  const download = () => {
+    if (!release) return
+    return run('download', async isActive => {
+      setProgress(null)
+      const subscription = addAppUpdateDownloadProgressListener(event => {
+        if (isActive() && event.versionCode === release.versionCode) setProgress(event)
+      })
+      progressSubscription.current = subscription
+      try {
+        await downloadAppUpdate(release.downloadUrl, release.versionCode)
+        if (!isActive()) return
+        const state = await getAppUpdateInstallState(release.versionCode)
+        if (!isActive()) return
+        setInstallState(state)
+        if (state === 'missing') setActionError(missingFile)
+      } finally {
+        if (subscription && progressSubscription.current === subscription) {
+          subscription.remove()
+          progressSubscription.current = null
+        }
+      }
+    }, error => setActionError(downloadError(error)))
+  }
+
+  const requestPermission = () => {
+    if (!release) return
+    return run('permission', async isActive => {
+      const state = await getAppUpdateInstallState(release.versionCode)
+      if (!isActive()) return
+      setInstallState(state)
+      if (state === 'permission') await requestAppUpdateInstallPermission()
+      if (state === 'missing') setActionError(missingFile)
+    }, () => setActionError('Не удалось открыть настройки установки. Попробуйте ещё раз.'))
+  }
+
+  const install = () => {
+    if (!release) return
+    return run('install', async isActive => {
+      const state = await getAppUpdateInstallState(release.versionCode)
+      if (!isActive()) return
+      setInstallState(state)
+      if (state === 'ready') await installAppUpdate(release.versionCode)
+      if (state === 'missing') setActionError(missingFile)
+    }, error => {
+      switch (errorCode(error)) {
+        case 'APK_UPDATE_PERMISSION':
+          setInstallState('permission')
+          break
+        case 'APK_UPDATE_MISSING':
+        case 'APK_UPDATE_INVALID':
+          setInstallState('missing')
+          setActionError('Не удалось проверить скачанный файл. Скачайте обновление ещё раз.')
+          break
+        default:
+          setActionError('Не удалось открыть установщик Android. Попробуйте ещё раз.')
+      }
+    })
+  }
+
+  const openPlay = () => run('store', async () => {
+    await Linking.openURL(`https://play.google.com/store/apps/details?id=${encodeURIComponent(packageName)}`)
+  }, () => setActionError('Не удалось открыть Google Play. Попробуйте ещё раз.'))
 
   const installedVersion = [
     Application.nativeApplicationVersion ? `Версия ${Application.nativeApplicationVersion}` : '',
     installedCode !== null ? `сборка ${installedCode}` : '',
   ].filter(Boolean).join(' · ')
+  const busy = activity !== null
+  const checkingFile = Boolean(progress?.totalBytes && progress.receivedBytes >= progress.totalBytes)
 
   return <Surface testID="settings-app-update">
-    <SectionTitle>Обновление приложения</SectionTitle>
+    <SectionTitle>Установленная версия</SectionTitle>
     {installedVersion ? <Text style={styles.hint}>{installedVersion}</Text> : null}
-    {linkError ? <Notice tone="danger" message={linkError} /> : null}
-    {isPlay ? <Button title="Открыть Google Play" variant="secondary" loading={opening} onPress={() => void open(
-      `https://play.google.com/store/apps/details?id=${encodeURIComponent(packageName)}`, 'Не удалось открыть Google Play. Попробуйте ещё раз.'
-    )} /> : <>
+    {actionError ? <Notice tone="danger" message={actionError} /> : null}
+    {isPlay ? <Button title="Открыть Google Play" variant="secondary" loading={activity === 'store'} onPress={() => void openPlay()} /> : <>
       {installedCode === null ? <Notice tone="warning" message="Не удалось определить номер установленной сборки." /> : null}
+      {!installerAvailable ? <Notice tone="warning" message="В этой сборке встроенное обновление недоступно." /> : null}
       {update.kind === 'error' ? <Notice tone="warning" message="Не удалось проверить обновление. Проверьте подключение и попробуйте ещё раз." /> : null}
       {update.kind === 'unpublished' ? <Notice message="Обновление пока не опубликовано." /> : null}
       {update.kind === 'current' ? <Notice tone="success" message="У вас актуальная версия." /> : null}
-      {update.kind === 'available' ? <>
-        <Notice tone="success" message={`Доступна версия ${update.release.versionName}.`} />
-        <Button title="Скачать APK" loading={opening} onPress={() => void open(update.release.downloadUrl, 'Не удалось открыть ссылку на APK. Попробуйте ещё раз.')} />
-        <Text style={styles.hint}>После скачивания откройте файл и подтвердите обновление в Android.</Text>
+      {release && installState === 'missing' ? <>
+        <Notice tone="info" message={`Доступна версия ${release.versionName}.`} />
+        <Button title="Скачать обновление" loading={activity === 'download'}
+          loadingTitle={checkingFile ? 'Проверяем файл…' : 'Скачиваем обновление…'} disabled={busy}
+          onPress={() => void download()} />
+        {activity === 'download' && progress ? <DownloadProgress {...progress} /> : null}
       </> : null}
-      <Button title={update.kind === 'error' ? 'Повторить проверку' : 'Проверить обновление'} variant="secondary"
-        loading={update.kind === 'checking'} loadingTitle="Проверяем…" disabled={installedCode === null || opening} onPress={() => void check()} />
+      {release && installState === 'permission' ? <>
+        <Notice tone="warning" message="Обновление скачано. Разрешите «Ведело» устанавливать приложения в настройках Android, затем вернитесь сюда." />
+        <Button title="Открыть настройки установки" loading={activity === 'permission'} disabled={busy} onPress={() => void requestPermission()} />
+      </> : null}
+      {release && installState === 'ready' ? <>
+        <Notice tone="success" message={`Версия ${release.versionName} скачана. Подтвердите обновление в окне Android.`} />
+        <Button title="Установить обновление" loading={activity === 'install'} loadingTitle="Открываем установщик…" disabled={busy}
+          onPress={() => void install()} />
+      </> : null}
+      <Button title={update.kind === 'error' ? 'Повторить проверку' : 'Проверить обновление'} variant={release ? 'secondary' : 'primary'}
+        loading={activity === 'check'} loadingTitle="Проверяем…" disabled={installedCode === null || !installerAvailable || busy} onPress={() => void check()} />
     </>}
   </Surface>
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
   hint: { fontFamily: typography.fontFamily, color: palette.cardMuted, fontSize: 13, lineHeight: 18 },
+  progress: { gap: spacing.xs },
+  track: { height: 6, borderRadius: radius.pill, backgroundColor: palette.border, overflow: 'hidden' },
+  fill: { height: '100%', backgroundColor: palette.primary },
 })

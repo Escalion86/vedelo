@@ -1,4 +1,4 @@
-import { applyPastPreset, defaultEventFilters, eventInScope, eventPublicApiSource, hasEventFilters,
+import { applyPastPreset, defaultEventFilters, eventFilterStatus, eventInScope, eventPublicApiSource, hasEventFilters,
   isEventImportChecked, selectEvents, statusFilterKeys, type ListEvent } from './filters'
 const now = new Date('2026-10-01T00:00:00+07:00')
 const event = (_id: string, values: Partial<ListEvent> = {}): ListEvent => ({ _id, status: 'active', ...values })
@@ -25,6 +25,15 @@ describe('scope navigation and PWA filters', () => {
     const noon = new Date('2026-10-01T12:00:00+07:00')
     expect(eventInScope(event('morning', { eventDate: '2026-10-01T09:00:00+07:00' }), 'past', noon)).toBe(true)
     expect(eventInScope(event('same-instant', { eventDate: '2026-09-30T17:00:00Z' }), 'upcoming', now)).toBe(true)
+  })
+  it('сохраняет запись без времени в предстоящих до конца местного дня', () => {
+    const allDay = event('all-day', { eventDate: '2026-10-01' })
+    const lateToday = new Date(2026, 9, 1, 23, 59, 59, 999)
+    const nextDay = new Date(2026, 9, 2)
+    expect(eventInScope(allDay, 'upcoming', lateToday)).toBe(true)
+    expect(eventFilterStatus(allDay, lateToday)).toBe('active')
+    expect(eventInScope(allDay, 'past', nextDay)).toBe(true)
+    expect(eventFilterStatus(allDay, nextDay)).toBe('finished')
   })
   it('selects status defaults and all-status bypass exactly as PWA', () => {
     const events = ['draft', 'active', 'canceled', 'closed'].map((status) => event(status, { status: status as ListEvent['status'], eventDate: past }))

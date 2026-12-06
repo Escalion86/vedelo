@@ -101,7 +101,7 @@ it('identity change in the pre-capture await cancels readback without a write', 
   await g.entered
   await session({ _id: 'other', tenantId: 'other' })
   g.release(); await rejected
-  expect(await getCachedEntity('events', 'event')).not.toHaveProperty('contractSum')
+  expect(await getCachedEntity('events', 'event')).toBeNull()
   expect(publish).not.toHaveBeenCalled()
 })
 it('missing entity and an inactive consumer cannot publish unconditional success', async () => {

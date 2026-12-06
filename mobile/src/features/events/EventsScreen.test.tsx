@@ -8,7 +8,11 @@ import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 import type { ListEvent } from './filters'
 
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon' }))
-jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]) }))
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), setParams: jest.fn() },
+  useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]),
+  useLocalSearchParams: () => ({ calendarDate: mockCalendarDate, scope: mockRouteScope }),
+}))
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }) }))
 jest.mock('../../shared/hooks/useWorkItemTerminology', () => ({ useWorkItemTerminology: () => ({ pluralCapitalized: mockTerms === 'orders' ? 'Заказы' : 'Мероприятия', plural: mockTerms === 'orders' ? 'заказы' : 'мероприятия', accusative: 'заказ' }) }))
 jest.mock('./MobileEventCard', () => ({ MobileEventCard: ({ event, testID }: { event: ListEvent; testID: string }) => {
@@ -16,6 +20,8 @@ jest.mock('./MobileEventCard', () => ({ MobileEventCard: ({ event, testID }: { e
   return <Text testID={testID}>{event.eventType}</Text>
 } }))
 let mockTerms = 'orders'
+let mockCalendarDate: string | undefined
+let mockRouteScope: string | undefined
 jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: { firstName: 'Анна', images: ['https://example.test/avatar.jpg'] } }) }))
 const mockQuery = { data: [] as ListEvent[], isError: false, isPending: false, isFetching: false, refetch: jest.fn(), refresh: jest.fn() }
 const mockRelated = { data: [], isError: false, isPending: false, isFetching: false, refetch: jest.fn() }
@@ -25,8 +31,11 @@ const Switch = () => {
   return <><Button title="Перейти к прошедшим" onPress={() => selectScope('past')} />
     <Button title="Перейти к незакрытым" onPress={() => selectScope('past', true)} /></>
 }
-const setup = () => render(<ThemeProvider storage={null}><EventsScopeProvider><Switch /><EventsScreen /></EventsScopeProvider></ThemeProvider>)
+const tree = () => <ThemeProvider storage={null}><EventsScopeProvider><Switch /><EventsScreen /></EventsScopeProvider></ThemeProvider>
+const setup = () => render(tree())
 beforeEach(() => {
+  mockCalendarDate = undefined
+  mockRouteScope = undefined
   jest.useFakeTimers().setSystemTime(new Date('2026-10-01T12:00:00+07:00'))
   jest.clearAllMocks()
   Object.assign(mockQuery, { data: [], isError: false, isPending: false })
@@ -100,6 +109,75 @@ it('refreshes scope on time boundary while screen stays open', () => {
   expect(screen.queryByText('Будущий заказ')).toBeNull()
 })
 
+it('opens the widget day across existing list filters and consumes the date for repeat taps', () => {
+  mockQuery.data = [future, {
+    ...future, _id: 'closed', eventType: 'Закрытый заказ', status: 'closed', eventDate: '2026-09-15',
+    address: { town: 'Красноярск' },
+  }, {
+    ...future, _id: 'canceled', eventType: 'Отменённый заказ', status: 'canceled', eventDate: '2026-09-15',
+  }, {
+    ...future, _id: 'with-contact', eventType: 'Заказ со следующим контактом',
+    additionalEvents: [{ _id: 'contact', date: '2026-09-15', title: 'Позвонить' }],
+  }]
+  const screen = setup()
+  fireEvent.press(screen.getByTestId('events-filters-trigger'))
+  fireEvent.press(screen.getByRole('button', { name: 'Москва' }))
+  fireEvent.press(screen.getByTestId('events-filters-outside', { includeHiddenElements: true }))
+
+  mockCalendarDate = '2026-09-15'
+  screen.rerender(tree())
+  expect(screen.getByRole('header', { name: 'Календарь' })).toBeTruthy()
+  expect(screen.getByTestId('calendar-day-2026-09-15').props.accessibilityState.selected).toBe(true)
+  expect(screen.getByText('Закрытый заказ')).toBeTruthy()
+  expect(screen.getByText('Заказ со следующим контактом')).toBeTruthy()
+  expect(screen.queryByText('Отменённый заказ')).toBeNull()
+  expect(router.setParams).toHaveBeenCalledWith({ calendarDate: undefined })
+
+  mockCalendarDate = undefined
+  screen.rerender(tree())
+  fireEvent.press(screen.getByTestId('events-view-list'))
+  expect(screen.getByTestId('events-filters-trigger').props.accessibilityState.selected).toBe(true)
+  mockCalendarDate = '2026-09-15'
+  screen.rerender(tree())
+  expect(screen.getByTestId('calendar-day-2026-09-15').props.accessibilityState.selected).toBe(true)
+  expect(router.setParams).toHaveBeenCalledTimes(2)
+})
+
+it('opens all upcoming work from a widget after past or calendar and consumes the scope for repeat taps', () => {
+  mockQuery.data = [future,
+    { ...future, _id: 'another', eventType: 'Другой предстоящий заказ', address: { town: 'Красноярск' } },
+    { ...future, _id: 'past', eventType: 'Прошедший заказ', eventDate: '2026-09-01' },
+  ]
+  const screen = setup()
+  fireEvent.press(screen.getByTestId('events-filters-trigger'))
+  fireEvent.press(screen.getByRole('button', { name: 'Москва' }))
+  fireEvent.press(screen.getByTestId('events-filters-outside', { includeHiddenElements: true }))
+  expect(screen.queryByText('Другой предстоящий заказ')).toBeNull()
+
+  fireEvent.press(screen.getByText('Перейти к прошедшим'))
+  expect(screen.getByText('Прошедший заказ')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('events-view-calendar'))
+  expect(screen.getByTestId('events-calendar-pane')).toBeTruthy()
+
+  mockRouteScope = 'upcoming'
+  screen.rerender(tree())
+  expect(screen.getByRole('header', { name: 'Предстоящие заказы' })).toBeTruthy()
+  expect(screen.getByTestId('events-list-pane')).toBeTruthy()
+  expect(screen.getByText('Будущий заказ')).toBeTruthy()
+  expect(screen.getByText('Другой предстоящий заказ')).toBeTruthy()
+  expect(screen.queryByText('Прошедший заказ')).toBeNull()
+  expect(router.setParams).toHaveBeenCalledTimes(1)
+  expect(router.setParams).toHaveBeenCalledWith({ scope: undefined })
+
+  mockRouteScope = undefined
+  screen.rerender(tree())
+  fireEvent.press(screen.getByTestId('events-view-calendar'))
+  mockRouteScope = 'upcoming'
+  screen.rerender(tree())
+  expect(screen.getByTestId('events-list-pane')).toBeTruthy()
+  expect(router.setParams).toHaveBeenCalledTimes(2)
+})
+
 it.each(['orders', 'events'])('единая шапка, счётчик в строке и рабочий аватар: %s', (terms) => {
   mockTerms = terms
   mockQuery.data = [future]
@@ -107,6 +185,7 @@ it.each(['orders', 'events'])('единая шапка, счётчик в стр
   const plural = terms === 'orders' ? 'заказы' : 'мероприятия'
   expect(screen.getByRole('header', { name: `Предстоящие ${plural}` })).toBeTruthy()
   expect(screen.queryByText('Предстоящие')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Помощник ИИ' })).toBeNull()
   expect(screen.getByTestId('list-header-title-row')).toHaveStyle({ flexDirection: 'row', alignItems: 'baseline' })
   expect(screen.getByText('1')).toHaveStyle({ color: '#9a6b27' })
   fireEvent.press(screen.getByLabelText('Открыть профиль'))

@@ -3,6 +3,7 @@ package ru.escalion.vedelo.device
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,22 +21,47 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class VedeloDeviceModule : Module() {
   private val context: Context get() = appContext.reactContext ?: error("Android context unavailable")
   private val main = Handler(Looper.getMainLooper())
+  private val callerSetupPromise = AtomicReference<Promise?>(null)
   @Volatile private var foreground = false
   private fun visible() = foreground && context.getSystemService(PowerManager::class.java).isInteractive &&
     !context.getSystemService(KeyguardManager::class.java).isDeviceLocked
   private fun notifyAppLock() { sendEvent("appLockChanged", ProjectionStore.activityLock(context, visible())) }
   override fun definition() = ModuleDefinition {
     Name("VedeloDevice")
-    Events("pushTokenChanged", "appLockChanged")
+    Events("pushTokenChanged", "appLockChanged", "appUpdateDownloadProgress")
+    AsyncFunction("downloadAppUpdate") Coroutine { url: String, versionCode: Int ->
+      withContext(Dispatchers.IO) {
+        AppUpdate.download(context, url, versionCode) { receivedBytes, totalBytes ->
+          val progress = mutableMapOf<String, Any>("versionCode" to versionCode, "receivedBytes" to receivedBytes)
+          if (totalBytes != null) progress["totalBytes"] = totalBytes
+          sendEvent("appUpdateDownloadProgress", progress)
+        }
+      }
+    }
+    AsyncFunction("getAppUpdateInstallState") Coroutine { versionCode: Int ->
+      withContext(Dispatchers.IO) { AppUpdate.installState(context, versionCode) }
+    }
+    AsyncFunction("requestAppUpdateInstallPermission") {
+      AppUpdate.requestInstallPermission(context, appContext.currentActivity)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("installAppUpdate") Coroutine { versionCode: Int ->
+      val intent = withContext(Dispatchers.IO) { AppUpdate.installIntent(context, versionCode) }
+      withContext(Dispatchers.Main) { AppUpdate.startAndroidActivity(appContext.currentActivity, intent) }
+    }
     AsyncFunction("pushCapabilities") { promise: Promise -> VedeloPush.capabilities(context, promise) }
     AsyncFunction("ruStorePushToken") { promise: Promise -> VedeloPush.token(promise) }
     Function("activatePush") { generation: String, provider: String -> VedeloPush.activate(context, generation, provider) }
@@ -68,15 +94,23 @@ class VedeloDeviceModule : Module() {
         "roleHeld" to role.isRoleHeld(RoleManager.ROLE_CALL_SCREENING), "overlayAllowed" to Settings.canDrawOverlays(context),
         "callerEnabled" to prefs.getBoolean("callerEnabled", false), "overlayEnabled" to prefs.getBoolean("overlayEnabled", false),
         "showWhileLocked" to prefs.getBoolean("showWhileLocked", false),
+        "calendarWidgetTitles" to ProjectionStore.calendarWidgetTitlesEnabled(context),
+        "upcomingWidgetTitles" to ProjectionStore.upcomingWidgetTitlesEnabled(context),
         "contactsAllowed" to (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED),
         "snapshotAvailable" to (ProjectionStore.read(context) != null))
+    }
+    AsyncFunction("setCalendarWidgetTitles") { generation: String, enabled: Boolean ->
+      ProjectionStore.setCalendarWidgetTitles(context, generation, enabled)
+    }
+    AsyncFunction("setUpcomingWidgetTitles") { generation: String, enabled: Boolean ->
+      ProjectionStore.setUpcomingWidgetTitles(context, generation, enabled)
     }
     AsyncFunction("setPreference") { name: String, enabled: Boolean ->
       require(name in listOf("callerEnabled", "overlayEnabled", "showWhileLocked", "appLocked", "biometricEnabled"))
       if (name == "appLocked") ProjectionStore.generation(context)?.let { ProjectionStore.setAppLock(context, it, enabled) }
       else ProjectionStore.preferences(context).edit().putBoolean(name, enabled).commit()
       if (name == "showWhileLocked") VedeloPush.onTokenChanged?.invoke()
-      CallerPresentation.dismiss(context); WorkSummaryWidget.updateAll(context)
+      CallerPresentation.dismiss(context); DeviceWidgets.updateAll(context)
     }
     AsyncFunction("requestCallerRole") {
       val activity = appContext.currentActivity ?: error("Activity unavailable")
@@ -87,6 +121,9 @@ class VedeloDeviceModule : Module() {
       val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(intent)
     }
+    AsyncFunction("startCallerSetupStep") { step: String, promise: Promise ->
+      startCallerSetupStep(step, promise)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("lookupNumber") { number: String -> CallerLookup.find(ProjectionStore.read(context), number).toString() }
     AsyncFunction("readContacts") {
       require(ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
@@ -129,8 +166,66 @@ class VedeloDeviceModule : Module() {
     OnActivityEntersBackground { foreground = false; notifyAppLock() }
     OnActivityEntersForeground { foreground = true; notifyAppLock() }
     OnActivityDestroys { foreground = false; notifyAppLock() }
-    OnDestroy { VedeloPush.onTokenChanged = null; PrivacyReceiver.onPrivacyChanged = null }
+    OnActivityResult { _, result ->
+      // The result only means the settings screen has closed. JS reads the current permission.
+      if (result.requestCode == CALLER_SETUP_REQUEST_CODE) callerSetupPromise.getAndSet(null)?.resolve(null)
+    }
+    OnDestroy {
+      VedeloPush.onTokenChanged = null
+      PrivacyReceiver.onPrivacyChanged = null
+      callerSetupPromise.getAndSet(null)?.reject("CALLER_SETUP_INTERRUPTED", "Настройка определителя прервана", null)
+    }
   }
+
+  private fun startCallerSetupStep(step: String, promise: Promise) {
+    if (!callerSetupPromise.compareAndSet(null, promise)) {
+      promise.reject("CALLER_SETUP_BUSY", "Сначала закройте открытое окно Android", null)
+      return
+    }
+
+    try {
+      val activity = appContext.currentActivity?.takeUnless { it.isFinishing || it.isDestroyed }
+        ?: error("Activity unavailable")
+      val packageUri = Uri.fromParts("package", activity.packageName, null)
+      val appSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+      val intent = when (step) {
+        "role" -> {
+          val manager = activity.getSystemService(RoleManager::class.java)
+          if (manager == null || !manager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+            callerSetupPromise.getAndSet(null)?.reject("CALLER_SETUP_ROLE_UNAVAILABLE", "Android не предлагает роль определителя", null)
+            return
+          }
+          if (manager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+            callerSetupPromise.getAndSet(null)?.resolve(null)
+            return
+          }
+          manager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+        }
+        "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)
+        "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+        "contacts" -> appSettings
+        else -> {
+          callerSetupPromise.getAndSet(null)?.reject("CALLER_SETUP_INVALID_STEP", "Неизвестный шаг настройки определителя", null)
+          return
+        }
+      }
+
+      @Suppress("DEPRECATION")
+      try {
+        activity.startActivityForResult(intent, CALLER_SETUP_REQUEST_CODE)
+      } catch (error: RuntimeException) {
+        if ((step != "overlay" && step != "notifications") ||
+          (error !is ActivityNotFoundException && error !is SecurityException)) throw error
+        activity.startActivityForResult(appSettings, CALLER_SETUP_REQUEST_CODE)
+      }
+    } catch (error: Exception) {
+      if (callerSetupPromise.compareAndSet(promise, null)) {
+        promise.reject("CALLER_SETUP_UNAVAILABLE", "Не удалось открыть настройки Android", error)
+      }
+    }
+  }
+
   private fun locateTown(promise: Promise) {
     val ctx = context
     if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -163,5 +258,8 @@ class VedeloDeviceModule : Module() {
       if (finished.compareAndSet(false, true)) { main.removeCallbacks(timeout); promise.reject("LOCATION_UNAVAILABLE", "Местоположение недоступно. Введите город вручную", null) }
     }
   }
-  companion object { private val executor = Executors.newCachedThreadPool() }
+  companion object {
+    private const val CALLER_SETUP_REQUEST_CODE = 4820
+    private val executor = Executors.newCachedThreadPool()
+  }
 }

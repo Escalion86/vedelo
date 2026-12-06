@@ -2,27 +2,29 @@ package ru.escalion.vedelo.device
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
-import androidx.work.*
+import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.TimeUnit
 
 class WorkSummaryWidget : AppWidgetProvider() {
-  override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) { updateAll(context); schedule(context) }
-  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) { updateAll(context) }
-  override fun onEnabled(context: Context) { schedule(context) }
-  override fun onDisabled(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("vedelo-widget") }
+  override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    DeviceWidgets.updateAll(context)
+    DeviceWidgets.schedule(context)
+  }
+
+  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+    DeviceWidgets.updateAll(context)
+  }
+
+  override fun onEnabled(context: Context) { DeviceWidgets.schedule(context) }
+  override fun onDisabled(context: Context) { DeviceWidgets.cancelIfUnused(context) }
+
   companion object {
-    fun schedule(context: Context) { WorkManager.getInstance(context).enqueueUniquePeriodicWork("vedelo-widget", ExistingPeriodicWorkPolicy.KEEP,
-      PeriodicWorkRequestBuilder<WidgetWorker>(30, TimeUnit.MINUTES).build()) }
-    fun updateAll(context: Context) {
-      val manager = AppWidgetManager.getInstance(context)
-      val snapshot = ProjectionStore.read(context)
+    internal fun update(context: Context, manager: AppWidgetManager, ids: IntArray, snapshot: JSONObject?) {
       val now = System.currentTimeMillis()
       val events = CallerLookup.objects(snapshot?.optJSONArray("events"))
       val upcoming = events.filter { it.optLong("end", it.optLong("start")) >= now && it.optLong("start") > 0 }.minByOrNull { it.optLong("start") }
@@ -33,7 +35,7 @@ class WorkSummaryWidget : AppWidgetProvider() {
       // Launchers may cache RemoteViews after our process dies. Default to no
       // names/descriptions in widgets; detailed display requires explicit opt-in.
       val details = ProjectionStore.preferences(context).getBoolean("showWhileLocked", false)
-      for (id in manager.getAppWidgetIds(ComponentName(context, WorkSummaryWidget::class.java))) {
+      for (id in ids) {
         val views = RemoteViews(context.packageName, R.layout.vedelo_work_widget)
         views.setTextViewText(R.id.vedelo_widget_title, "Ведело · просрочено: $overdue")
         views.setTextViewText(R.id.vedelo_widget_work, if (snapshot == null) "Войдите и синхронизируйте CRM" else upcoming?.let {
@@ -51,7 +53,4 @@ class WorkSummaryWidget : AppWidgetProvider() {
     }
     private fun date(time: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))
   }
-}
-class WidgetWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-  override fun doWork(): Result { WorkSummaryWidget.updateAll(applicationContext); return Result.success() }
 }

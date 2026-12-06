@@ -1,6 +1,11 @@
 const { existsSync } = require('node:fs')
 const { resolve } = require('node:path')
 const baseConfig = require('./app.json').expo
+const installPackagesPermission = 'android.permission.REQUEST_INSTALL_PACKAGES'
+
+const withoutInstallPermission = (permissions = []) => permissions.filter(
+  (permission) => permission !== installPackagesPermission && permission !== 'REQUEST_INSTALL_PACKAGES'
+)
 
 module.exports = ({ config }) => {
   const resolved = { ...baseConfig, ...config }
@@ -13,8 +18,16 @@ module.exports = ({ config }) => {
   const localGoogleServicesFile = resolve(__dirname, 'google-services.json')
   const googleServicesFile = process.env.GOOGLE_SERVICES_JSON ||
     (existsSync(localGoogleServicesFile) ? localGoogleServicesFile : '')
+  const permissions = withoutInstallPermission(resolved.android?.permissions)
+  const blockedPermissions = withoutInstallPermission(resolved.android?.blockedPermissions)
+  // Google Play builds use the store's update mechanism.
+  if (androidUpdateChannel === 'play') blockedPermissions.push(installPackagesPermission)
+  else permissions.push(installPackagesPermission)
+
   const android = {
     ...resolved.android,
+    permissions,
+    blockedPermissions,
     ...(googleServicesFile && !nativePrototype ? { googleServicesFile } : {}),
   }
   if (nativePrototype) delete android.googleServicesFile

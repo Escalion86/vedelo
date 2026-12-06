@@ -175,7 +175,8 @@ export const EntityDocumentsScreen = ({ kind }: { kind: EntityKind }) => {
     const latest = await freshFiles()
     const local = latest.find((item) => item.entityType === kind && item.entityId === id && item.status === 'synced' && item.remoteUrl === (document.legacyUrl || document.id))
     if (!current() || !alive.current) return
-    if (local) { requireDocument(await currentEntity(), document); if (current() && alive.current) await shareEncryptedFile(requireLocalFile(latest, local, kind, id), () => current() && alive.current); return }
+    const openAudio = !share && document.file?.storageKey && document.file.contentType?.startsWith('audio/')
+    if (local && !openAudio) { requireDocument(await currentEntity(), document); if (current() && alive.current) await shareEncryptedFile(requireLocalFile(latest, local, kind, id), () => current() && alive.current); return }
     let url = document.url || document.file?.url || ''
     if (document.file?.storageKey) {
       if (!isServerEntityId(owner._id)) throw new Error('LOCAL_ENTITY')
@@ -329,15 +330,20 @@ export const EntityDocumentsScreen = ({ kind }: { kind: EntityKind }) => {
     <Surface><SectionTitle help={kind === 'events'
       ? `Добавьте файл или сформируйте DOCX по шаблону для синхронизированной заявки или заказа.\n\n${getFieldHelp('documents.event')}`
       : getFieldHelp('documents.client')}>{`Документы · ${rows.length}`}</SectionTitle>
-      {rows.length ? rows.map((row) => <DocumentRowView key={row.id} title={row.title || row.file?.name || typeLabel(row.type, row.customTypeName)} subtitle={`${typeLabel(row.type, row.customTypeName)} · ${row.file?.name || (row.legacyUrl ? 'Прежнее вложение' : 'Ссылка на документ')} ${fileSize(row.file?.size)}`} disabled={blocked} onOpen={() => void open(row)}>
-        <DocumentAction testID={`share-document-${row.id}`} icon="share-variant-outline" label={`Поделиться документом ${row.title || 'Документ'}`} onPress={() => void open(row, true)} disabled={blocked} />
-        <DocumentAction testID={`remove-document-${row.id}`} icon="delete-outline" danger label={`Удалить документ ${row.title || 'Документ'}`} onPress={() => remove(row)} disabled={blocked} />
-      </DocumentRowView>) : <EmptyState title="Документов пока нет" description={kind === 'events' ? 'Добавьте файл или сформируйте документ по шаблону.' : 'Добавьте файл клиента: договор, реквизиты, смету или другой материал.'} />}
+      {rows.length ? rows.map((row) => {
+        const audio = row.file?.contentType?.startsWith('audio/')
+        const type = audio ? 'Аудиозапись' : typeLabel(row.type, row.customTypeName)
+        const fileName = row.file?.name || (row.legacyUrl ? 'Прежнее вложение' : 'Ссылка на документ')
+        return <DocumentRowView key={row.id} audio={audio} title={row.title || row.file?.name || type} subtitle={`${type} · ${fileName} ${fileSize(row.file?.size)}`} disabled={blocked} onOpen={() => void open(row)}>
+          <DocumentAction testID={`share-document-${row.id}`} icon="share-variant-outline" label={`Поделиться документом ${row.title || 'Документ'}`} onPress={() => void open(row, true)} disabled={blocked} />
+          <DocumentAction testID={`remove-document-${row.id}`} icon="delete-outline" danger label={`Удалить документ ${row.title || 'Документ'}`} onPress={() => remove(row)} disabled={blocked} />
+        </DocumentRowView>
+      }) : <EmptyState title="Документов пока нет" description={kind === 'events' ? 'Добавьте файл или сформируйте документ по шаблону.' : 'Добавьте файл клиента: договор, реквизиты, смету или другой материал.'} />}
       <Button testID={kind === 'clients' ? 'add-client-attachment' : 'add-event-attachment'} title="Добавить файл" onPress={() => void pick()} disabled={blocked || localClient || filesState !== 'ready'} />
-      <Text style={styles.muted}>PDF, DOCX, XLSX, CSV, TXT и изображения до 5 МБ. Без сети файл шифруется и ждёт отправки.</Text>
+      <Text style={styles.muted}>Документы, изображения и аудиозаписи до 5 МБ. Без сети файл шифруется и ждёт отправки.</Text>
     </Surface>
     <Surface><SectionTitle>Локальные копии и очередь{filesState === 'ready' ? ` · ${files.length}` : ''}</SectionTitle>
-      {filesState === 'loading' ? <Notice message="Читаем локальные файлы…" /> : filesState === 'error' ? <><Notice tone="danger" message="Не удалось прочитать локальные файлы." /><Button title="Повторить чтение файлов" variant="secondary" onPress={() => void loadLocal()} disabled={blocked} /></> : files.length ? files.map((file) => <DocumentRowView key={file.id} title={file.name} subtitle={`${fileSize(file.size)} · локальная зашифрованная копия`} status={file.status} onOpen={() => void shareLocal(file)} disabled={blocked}>
+      {filesState === 'loading' ? <Notice message="Читаем локальные файлы…" /> : filesState === 'error' ? <><Notice tone="danger" message="Не удалось прочитать локальные файлы." /><Button title="Повторить чтение файлов" variant="secondary" onPress={() => void loadLocal()} disabled={blocked} /></> : files.length ? files.map((file) => <DocumentRowView key={file.id} title={file.name} audio={file.mimeType.startsWith('audio/')} subtitle={`${fileSize(file.size)} · локальная зашифрованная копия`} status={file.status} onOpen={() => void shareLocal(file)} disabled={blocked}>
         <DocumentAction icon="delete-outline" danger label={`Удалить локальную копию ${file.name}`} onPress={() => removeLocal(file)} disabled={blocked || file.status === 'uploading'} />
       </DocumentRowView>) : <EmptyState title="Локальных файлов пока нет" />}
       {files.some((file) => ['pending', 'failed'].includes(file.status)) ? <Button testID={`retry-${kind === 'clients' ? 'client' : 'event'}-attachments`} title="Повторить отправку" variant="secondary" onPress={() => void retry()} disabled={blocked || filesState !== 'ready'} /> : null}

@@ -1,6 +1,6 @@
 const { withAppBuildGradle, withAndroidManifest, withMainApplication, withProjectBuildGradle } = require('@expo/config-plugins')
 // Native components are in a local Expo module, discovered by Expo autolinking.
-// Keep the only manifest conflict reproducible after prebuild --clean.
+// Keep manifest merges reproducible after both clean and incremental prebuild.
 module.exports = function withVedeloDevice(config) {
   config.android = config.android || {}
   config.android.blockedPermissions = (config.android.blockedPermissions || []).filter(permission => permission !== 'android.permission.SYSTEM_ALERT_WINDOW')
@@ -9,6 +9,11 @@ module.exports = function withVedeloDevice(config) {
     // Incremental prebuild retains old tools:node="remove" entries unless removed explicitly.
     manifest['uses-permission'] = (manifest['uses-permission'] || []).filter(item => item.$?.['android:name'] !== 'android.permission.SYSTEM_ALERT_WINDOW')
     manifest['uses-permission'].push({ $: { 'android:name': 'android.permission.SYSTEM_ALERT_WINDOW' } })
+    const installPackages = 'android.permission.REQUEST_INSTALL_PACKAGES'
+    if (mod.android?.permissions?.includes(installPackages)) {
+      manifest['uses-permission'] = manifest['uses-permission'].filter(item => item.$?.['android:name'] !== installPackages)
+      manifest['uses-permission'].push({ $: { 'android:name': installPackages } })
+    }
     const application = manifest.application[0]
     manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools'
     application.service = (application.service || []).filter(item => item.$?.['android:name'] !== 'expo.modules.notifications.service.ExpoFirebaseMessagingService')

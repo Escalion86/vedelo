@@ -1,17 +1,17 @@
-import { useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { TaskDatePresets } from './TaskDatePresets'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { Client } from '../../shared/domain/types'
 import type { EventDraft, EventTaskDraft, OtherContactDraft } from '../../shared/domain/eventForm'
-import { Field, SectionTitle, Surface } from '../../shared/ui/components'
+import { CompactField, Field, HelpLabel, SectionTitle, Surface } from '../../shared/ui/components'
 import { QuickContacts } from '../../shared/ui/QuickContacts'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
-import type { Palette } from '../../shared/ui/theme'
+import { spacing, typography, type Palette } from '../../shared/ui/theme'
 import { getFieldHelp } from '../../shared/domain/fieldHelp'
 import { FieldHelp } from '../../shared/ui/FieldHelp'
 import { EventAiHighlight } from './EventAiHighlight'
-import { ClientPickerField } from './ClientPickerField'
+import { ClientPickerField, EventClientPicker } from './ClientPickerField'
 
 const localKey = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -25,16 +25,23 @@ export type EventContactsSectionProps = {
   clients: Client[]
   onCreateClient: () => void
   onOpenClient: (clientId: string) => void
+  description?: ReactNode
 }
 
+type ClientSelection = { field: 'main' | 'new' } | { field: 'contact'; localKey: string }
+
 /** P: клиент и контакты — только локальный черновик, мутации делает редактор через outbox. */
-export const EventContactsSection = ({ draft, onChange, clients, onCreateClient, onOpenClient, group, aiFields, onManualEdit }: EventContactsSectionProps) => {
+export const EventContactsSection = ({ draft, onChange, clients, onCreateClient, onOpenClient, group, aiFields, onManualEdit, description }: EventContactsSectionProps) => {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const [showDone, setShowDone] = useState(false)
+  const [clientSelection, setClientSelection] = useState<ClientSelection | null>(null)
   const v = draft.values
-  const selectedClient = clients.find((client) => client._id === v.clientId)
-  const contactIds = draft.otherContacts.map((contact) => contact.clientId).filter(Boolean)
+  const clientsById = useMemo(() => group === 'tasks' ? null : new Map(clients.map((client) => [client._id, client])), [clients, group])
+  const selectedClient = clientsById?.get(v.clientId)
+  const selectedContactIndex = clientSelection?.field === 'contact'
+    ? draft.otherContacts.findIndex((contact) => contact.localKey === clientSelection.localKey) : -1
+  const selectedContact = draft.otherContacts[selectedContactIndex]
   const hasDone = draft.tasks.some((task) => task.done)
   const visibleTasks = draft.tasks
     .map((task, index) => ({ task, index }))
@@ -47,6 +54,18 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
       ...draft,
       otherContacts: draft.otherContacts.map((contact) => contact.localKey === target.localKey ? { ...contact, ...patch } : contact),
     })
+  const changeMainClient = (clientId: string) => {
+    onManualEdit?.(['clientId'])
+    onChange({ ...draft, values: { ...v, clientId } })
+  }
+  const pickClient = (clientId: string) => {
+    if (clientSelection?.field === 'main') changeMainClient(clientId)
+    if (clientSelection?.field === 'contact' && selectedContact) replaceContact(selectedContact, { clientId })
+    if (clientSelection?.field === 'new') onChange({
+      ...draft, otherContacts: [...draft.otherContacts, { localKey: localKey('contact'), clientId, comment: '' }],
+    })
+    setClientSelection(null)
+  }
 
   const removeTask = (target: EventTaskDraft) => {
     const remove = () => onChange({ ...draft, tasks: draft.tasks.filter((task) => task.localKey !== target.localKey) })
@@ -60,49 +79,35 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
     ])
   }
 
-  return (
-    <View style={styles.section}>
-      {group !== 'tasks' ? <><Surface>
-        <SectionTitle>Основной клиент</SectionTitle>
-        <EventAiHighlight field="clientId" active={aiFields?.has('clientId')}><ClientPickerField
-          allowEmpty
-          clients={clients}
-          excludeIds={contactIds}
-          label="Клиент"
-          help={getFieldHelp('event.client')}
-          onChange={(clientId) => { onManualEdit?.(['clientId']); onChange({ ...draft, values: { ...v, clientId } }) }}
-          onEdit={onOpenClient}
-          testID="event-main-client"
-          value={v.clientId}
-        /></EventAiHighlight>
-        {selectedClient ? <QuickContacts client={selectedClient} maxVisible={8} /> : null}
-        {!v.clientId ? (
-          <Pressable accessibilityRole="button" onPress={onCreateClient} style={styles.createLink}>
+  const contactsContent = group !== 'tasks' ? <>
+      <EventAiHighlight field="clientId" active={aiFields?.has('clientId')}>
+        <View style={styles.clientGroup}>
+          <HelpLabel label="Клиент" help={getFieldHelp('event.client')} style={styles.fieldLabel} />
+          <ClientPickerField client={selectedClient} value={v.clientId} testID="event-main-client"
+            onSelect={() => setClientSelection({ field: 'main' })} onEdit={onOpenClient}
+            onClear={() => changeMainClient('')} />
+          {selectedClient ? <QuickContacts client={selectedClient} maxVisible={8} /> : null}
+          {!selectedClient ? <Pressable accessibilityRole="button" accessibilityLabel="Новый клиент" onPress={onCreateClient}
+            style={({ pressed }) => [styles.addLink, pressed && styles.pressed]}>
             <MaterialCommunityIcons name="account-plus-outline" size={18} color={palette.primary} />
-            <Text style={styles.createText}>Новый клиент</Text>
+            <Text style={styles.addText}>Новый клиент</Text>
           </Pressable>
-        ) : null}
-      </Surface>
-
-      <Surface>
-        <SectionTitle help={getFieldHelp('event.otherContacts')}>Дополнительные контакты</SectionTitle>
-        {draft.otherContacts.map((contact, index) => {
-          const excludeIds = [v.clientId, ...draft.otherContacts
-            .filter((item) => item.localKey !== contact.localKey)
-            .map((item) => item.clientId)]
-            .filter((id): id is string => Boolean(id))
-          return (
-            <View key={contact.localKey} style={styles.card} testID={`event-other-contact-${index}`}>
-              <ClientPickerField
-                clients={clients}
-                excludeIds={excludeIds}
-                label={`Контакт ${index + 1}`}
-                onChange={(clientId) => replaceContact(contact, { clientId })}
+          : null}
+        </View>
+      </EventAiHighlight>
+      {description}
+      <View style={styles.otherContacts}>
+        <HelpLabel label="Прочие контакты" help={getFieldHelp('event.otherContacts')} style={styles.fieldLabel} />
+        {draft.otherContacts.map((contact, index) => (
+            <View key={contact.localKey} style={styles.contact}>
+              <ClientPickerField client={clientsById?.get(contact.clientId)}
+                onSelect={() => setClientSelection({ field: 'contact', localKey: contact.localKey })}
                 onEdit={onOpenClient}
+                onRemove={() => onChange({ ...draft, otherContacts: draft.otherContacts.filter((item) => item.localKey !== contact.localKey) })}
                 testID={`event-other-contact-${index}`}
                 value={contact.clientId}
               />
-              <Field
+              <CompactField
                 label="Кем является"
                 help={getFieldHelp('event.contactRole')}
                 onChangeText={(comment) => replaceContact(contact, { comment })}
@@ -110,34 +115,34 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
                 testID={`event-other-contact-${index}-comment`}
                 value={contact.comment}
               />
-              <Pressable
-                accessibilityLabel="Удалить контакт"
-                accessibilityRole="button"
-                onPress={() => onChange({ ...draft, otherContacts: draft.otherContacts.filter((item) => item.localKey !== contact.localKey) })}
-                style={styles.removeLink}
-                testID={`event-other-contact-${index}-remove`}
-              >
-                <MaterialCommunityIcons name="trash-can-outline" size={18} color={palette.notice.danger.text} />
-                <Text style={styles.removeText}>Удалить контакт</Text>
-              </Pressable>
             </View>
-          )
-        })}
+          ))}
         <Pressable
           accessibilityRole="button"
-          onPress={() => onChange({
-            ...draft,
-            otherContacts: [...draft.otherContacts, { localKey: localKey('contact'), clientId: '', comment: '' }],
-          })}
-          style={styles.addLink}
+          accessibilityLabel="Добавить контакт"
+          onPress={() => setClientSelection({ field: 'new' })}
+          style={({ pressed }) => [styles.addLink, pressed && styles.pressed]}
         >
-          <MaterialCommunityIcons name="plus" size={18} color={palette.primary} />
-          <Text style={styles.addText}>Добавить контакт</Text>
+          <MaterialCommunityIcons name="plus" size={18} color={palette.notice.success.text} />
+          <Text style={[styles.addText, styles.addContactText]}>Добавить контакт</Text>
         </Pressable>
-      </Surface>
+      </View>
+      {clientSelection ? <EventClientPicker clients={clients}
+        excludedIds={new Set([
+          ...draft.otherContacts.filter((contact) => contact !== selectedContact).map((contact) => contact.clientId),
+          ...(clientSelection.field === 'main' ? [] : [v.clientId]),
+        ])}
+        value={clientSelection.field === 'main' ? v.clientId : selectedContact?.clientId || ''}
+        onSelect={pickClient} onClose={() => setClientSelection(null)}
+        testID={clientSelection.field === 'main' ? 'event-main-client'
+          : clientSelection.field === 'new' ? 'event-new-contact' : `event-other-contact-${selectedContactIndex}`} /> : null}
+    </> : null
 
-      </> : null}
-      {group !== 'contacts' ? <Surface>
+  const TaskPanel = group === 'tasks' ? View : Surface
+  return (
+    <View style={styles.section}>
+      {group === 'contacts' ? contactsContent : contactsContent ? <Surface>{contactsContent}</Surface> : null}
+      {group !== 'contacts' ? <TaskPanel style={group && styles.section}>
         {!group ? <SectionTitle help={getFieldHelp('event.tasks')}>Задачи/События</SectionTitle> : null}
         {hasDone ? (
           <Pressable
@@ -210,13 +215,18 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
           <MaterialCommunityIcons name="plus" size={18} color={palette.primary} />
           <Text style={styles.addText}>Добавить задачу/событие</Text>
         </Pressable>
-      </Surface> : null}
+      </TaskPanel> : null}
     </View>
   )
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
   section: { gap: 12 },
+  clientGroup: { gap: spacing.xs },
+  fieldLabel: { color: palette.text, fontFamily: typography.fontFamily, fontSize: 13, fontWeight: '600' },
+  otherContacts: { gap: spacing.sm },
+  contact: { borderBottomColor: palette.border, borderBottomWidth: StyleSheet.hairlineWidth, gap: spacing.sm, paddingBottom: spacing.md },
+  pressed: { backgroundColor: palette.rowPressed },
   card: { borderColor: palette.border, borderRadius: 8, borderWidth: 1, gap: 10, padding: 12 },
   cardHeader: { alignItems: 'center', flexDirection: 'row', gap: 8 },
   cardTitle: { color: palette.text, flex: 1, fontSize: 14, fontWeight: '700' },
@@ -225,10 +235,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   muted: { color: palette.cardMuted, fontSize: 14 },
   iconButton: { alignItems: 'center', justifyContent: 'center', minHeight: 40, minWidth: 40 },
   removeIcon: { alignItems: 'center', justifyContent: 'center', minHeight: 40, minWidth: 40 },
-  removeLink: { alignItems: 'center', flexDirection: 'row', gap: 6, paddingVertical: 4 },
-  removeText: { color: palette.notice.danger.text, fontSize: 14, fontWeight: '600' },
-  addLink: { alignItems: 'center', flexDirection: 'row', gap: 6, minHeight: 44 },
-  addText: { color: palette.primary, fontSize: 15, fontWeight: '700' },
-  createLink: { alignItems: 'center', flexDirection: 'row', gap: 6, minHeight: 44 },
-  createText: { color: palette.primary, fontSize: 15, fontWeight: '700' },
+  addLink: { alignItems: 'center', alignSelf: 'flex-start', flexDirection: 'row', gap: spacing.sm, minHeight: 48 },
+  addText: { color: palette.primary, flexShrink: 1, fontFamily: typography.fontFamily, fontSize: 14, fontWeight: '600' },
+  addContactText: { color: palette.notice.success.text },
 })

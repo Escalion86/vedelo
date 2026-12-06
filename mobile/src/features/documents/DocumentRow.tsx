@@ -6,13 +6,13 @@ import { StatusChip } from '../../shared/ui/components'
 import type { Palette } from '../../shared/ui/theme'
 import { phaseLabel, phaseTone } from './documentUi'
 
-export const DocumentRowView = ({ title, subtitle, onOpen, children, disabled = false, status }: {
-  title: string; subtitle?: string; onOpen: () => void; children?: ReactNode; disabled?: boolean; status?: string
+export const DocumentRowView = ({ title, subtitle, onOpen, children, disabled = false, status, audio = false }: {
+  title: string; subtitle?: string; onOpen: () => void; children?: ReactNode; disabled?: boolean; status?: string; audio?: boolean
 }) => {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   return <View style={styles.row}>
-    <MaterialCommunityIcons name="file-document-outline" size={22} color={palette.primary} />
+    <MaterialCommunityIcons name={audio ? 'file-music-outline' : 'file-document-outline'} size={22} color={palette.primary} />
     <Pressable accessibilityRole="button" accessibilityLabel={`Открыть ${title}`} disabled={disabled} onPress={onOpen} style={styles.grow}>
       <Text style={styles.title}>{title}</Text>
       {subtitle ? <Text style={styles.muted}>{subtitle}</Text> : null}

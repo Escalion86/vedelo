@@ -4,6 +4,7 @@ export type MenuItem = {
   title: string
   href: string
   pendingDescription?: string
+  androidOnly?: boolean
   icon: keyof typeof MaterialCommunityIcons.glyphMap
 }
 export type MenuGroup = { title: string; items: readonly MenuItem[] }
@@ -29,6 +30,7 @@ export const menuGroups: readonly MenuGroup[] = [
   { title: 'Настройки', items: [
     { title: 'Возможности Android', href: '/native/settings', icon: 'cellphone-cog' },
     { title: 'Общие настройки', href: '/more/settings', icon: 'cog-outline' },
+    { title: 'Обновление приложения', href: '/more/app-update', icon: 'update', androidOnly: true },
     { title: 'Личный профиль', href: '/(tabs)/profile', icon: 'account-circle-outline' },
     { title: 'Мои услуги', href: '/more/services', icon: 'briefcase-outline' },
     { title: 'Интеграции', href: '/more/integrations', icon: 'connection' },

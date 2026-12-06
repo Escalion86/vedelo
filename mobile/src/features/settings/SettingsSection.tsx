@@ -1,6 +1,7 @@
 import { typography } from '../../shared/ui/theme'
 import { useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native'
+import { router } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { resolveMobileWorkItemTerminology, type PrimaryEntityTerminology } from '../../shared/domain/workItemTerminology'
 import { Button, Notice, SectionTitle, Surface } from '../../shared/ui/components'
@@ -9,7 +10,6 @@ import type { Palette } from '../../shared/ui/theme'
 import { getFieldHelp } from '../../shared/domain/fieldHelp'
 import { useSettingsEditor, type SettingsConfig } from './settingsEditor'
 import { ThemePreferenceSection } from './ThemePreferenceSection'
-import { AppUpdateSection } from './AppUpdateSection'
 import { ClientTypesSection } from './ClientTypesSection'
 import { PromoCodeRedeem } from '../billing/PromoCodeRedeem'
 import { WorkspaceSettings } from './WorkspaceSettings'
@@ -34,7 +34,7 @@ export const SettingsSection = () => {
   const terms = resolveMobileWorkItemTerminology(editor.settings)
   return <>
     <ThemePreferenceSection />
-    <AppUpdateSection />
+    {Platform.OS === 'android' ? <Button title="Обновление приложения" variant="secondary" onPress={() => router.push('/more/app-update')} /> : null}
     <PromoCodeRedeem />
     <Button title={workspaceOpen ? 'Закрыть настройки организации' : 'Настройки организации'} variant="secondary" onPress={() => setWorkspaceOpen(open => !open)} />
     {workspaceOpen ? <WorkspaceSettings /> : null}

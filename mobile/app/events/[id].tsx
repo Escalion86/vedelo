@@ -118,7 +118,7 @@ export default function EventDetailScreen() {
         </View>) : <Text style={styles.muted}>Услуги не указаны</Text>}
       {isWaitingForDeposit(event, transactions.data || []) ? <><Text style={styles.text}>Ожидается задаток{event.depositExpectedAmount != null ? `: ${event.depositExpectedAmount} ₽` : ''}{event.depositDueAt ? `, срок: ${detailDate(event.depositDueAt)}` : ''}</Text><Button title="Задаток получен" disabled={!online || transactions.isPending || transactions.isError} onPress={() => router.push(`/events/deposit/${id}` as never)} /></> : null}
       <Button title="Изменить общие данные" variant="secondary" onPress={() => editEventSection(event._id, 'general')} />
-      {!event._id.startsWith('local-') ? <Button title="Редактировать голосом" variant="secondary" onPress={() => router.push({ pathname: '/events/assistant', params: { eventId: event._id, mode: 'voice' } } as never)} /> : null}
+      {!event._id.startsWith('local-') ? <Button title="Редактировать голосом" usesAi variant="secondary" onPress={() => router.push({ pathname: '/events/assistant', params: { eventId: event._id, mode: 'voice' } } as never)} /> : null}
     </Surface>
     <Surface testID="event-contacts"><SectionTitle>Контакты</SectionTitle>
       {clients.isError ? <><Notice tone="danger" message="Не удалось прочитать контакты" /><Button title="Повторить загрузку контактов" onPress={() => void clients.refetch()} /></>

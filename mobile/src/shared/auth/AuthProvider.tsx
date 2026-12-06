@@ -24,7 +24,6 @@ import {
   getPendingLogout,
   queuePendingLogout,
 } from './pendingLogout'
-import { clearLocalData } from '../storage/database'
 import {
   setPushEnabledPreference,
   setStoredPushToken,
@@ -65,7 +64,6 @@ export const AuthProvider = ({ children }: PropsWithChildren) => {
         if (pending) {
           await Promise.all([
             clearAuthSession(),
-            clearLocalData(),
             setPushEnabledPreference(false),
             setStoredPushToken(null),
             clearPendingPushUnsubscribe(),
@@ -100,10 +98,7 @@ export const AuthProvider = ({ children }: PropsWithChildren) => {
     () =>
       subscribeAuthSession((nextUser) => {
         setUser(nextUser)
-        if (!nextUser) {
-          clearLocalData().catch(() => undefined)
-          queryClient.clear()
-        }
+        if (!nextUser) queryClient.clear()
       }),
     [queryClient]
   )
@@ -161,7 +156,6 @@ export const AuthProvider = ({ children }: PropsWithChildren) => {
     await flushPendingLogout()
     const previous = await getAuthSession()
     if (previous?.user && (previous.user._id !== session.user._id || previous.user.tenantId !== session.user.tenantId)) {
-      await clearLocalData()
       queryClient.clear()
     }
     await setAuthSession(session)
@@ -181,7 +175,6 @@ export const AuthProvider = ({ children }: PropsWithChildren) => {
       setStoredPushToken(null),
       clearPendingPushUnsubscribe(),
     ])
-    await clearLocalData()
     queryClient.clear()
     setUser(null)
     flushPendingLogout().catch(() => undefined)

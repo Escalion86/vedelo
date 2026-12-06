@@ -1,15 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { api } from '../api/client'
+import { readMobileTerminologySettings as fetchTerminologySettings } from '../api/terminologySettings'
 import type { MobileSettings } from '../domain/types'
 import { resolveMobileWorkItemTerminology } from '../domain/workItemTerminology'
 import { listCachedEntities } from '../storage/cache'
 
 export const MOBILE_SETTINGS_QUERY_KEY = ['mobile-site-settings'] as const
 
-export const readMobileTerminologySettings = async () => {
-  const response = await api.get<{ success: true; data: MobileSettings | null }>('/mobile/v1/settings/terminology')
-  return response.data
-}
+export const readMobileTerminologySettings = () => fetchTerminologySettings()
 
 export const useWorkItemTerminology = () => {
   const query = useQuery({

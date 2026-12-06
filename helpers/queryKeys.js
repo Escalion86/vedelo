@@ -13,6 +13,7 @@ export const queryKeys = {
   transactions: (params = {}) => ['transactions', params],
   transactionsAll: ['transactions', {}],
   transactionsList: ['transactions', { scope: 'list' }],
+  eventTransactions: (eventId) => ['transactions', 'event', eventId],
   statistics: (params = {}) => ['statistics', params],
   services: (params = {}) => ['services', params],
   service: (serviceId) => ['service', serviceId],

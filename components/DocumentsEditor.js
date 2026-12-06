@@ -127,6 +127,7 @@ const DocumentsEditor = ({
             documentId: document.id,
             disposition:
               document.file?.contentType?.startsWith('image/') ||
+              document.file?.contentType?.startsWith('audio/') ||
               document.file?.contentType === 'application/pdf'
                 ? 'inline'
                 : 'attachment',
@@ -319,10 +320,9 @@ const DocumentsEditor = ({
                     onClick={() => openDocument(document)}
                     className="mt-1 block max-w-full cursor-pointer truncate text-left text-xs text-gray-500 hover:text-gray-900"
                   >
-                    {getDocumentTypeLabel(
-                      document.type,
-                      document.customTypeName
-                    )}{' '}
+                    {document.file?.contentType?.startsWith('audio/')
+                      ? 'Аудиозапись'
+                      : getDocumentTypeLabel(document.type, document.customTypeName)}{' '}
                     · {document.url || document.file?.name || 'Документ'}
                     {formatFileSize(document.file?.size)
                       ? ` · ${formatFileSize(document.file.size)}`

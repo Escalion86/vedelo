@@ -7,8 +7,8 @@ import { reachGoal } from '@helpers/metrikaGoals'
 import { queryKeys } from '@helpers/queryKeys'
 import transactionsAtom from '@state/atoms/transactionsAtom'
 
-const fetchTransactions = async () => {
-  const payload = await apiJson('/api/transactions')
+const fetchTransactions = async (url, options) => {
+  const payload = await apiJson(url, options)
   if (!Array.isArray(payload?.data)) throw new Error('Invalid transactions response')
   return payload.data
 }
@@ -16,9 +16,23 @@ const fetchTransactions = async () => {
 export const useTransactionsQuery = (initialData, options = {}) =>
   useQuery({
     queryKey: queryKeys.transactionsAll,
-    queryFn: fetchTransactions,
+    queryFn: () => fetchTransactions('/api/transactions'),
     initialData,
     ...options,
+  })
+
+export const useEventTransactionsQuery = (eventId) =>
+  useQuery({
+    queryKey: queryKeys.eventTransactions(eventId),
+    queryFn: ({ signal }) => {
+      if (!eventId) return []
+      return fetchTransactions(
+        `/api/transactions?eventIds=${encodeURIComponent(eventId)}`,
+        { signal }
+      )
+    },
+    enabled: Boolean(eventId),
+    staleTime: 0,
   })
 
 const upsertTransaction = (items, transaction) => {

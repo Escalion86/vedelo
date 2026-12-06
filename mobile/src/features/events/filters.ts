@@ -1,5 +1,6 @@
 import type { Event } from '../../shared/domain/types'
 import { isPastUnclosed } from '../attention/selectors'
+import { parseCalendarDateKey, toLocalDate } from './calendar'
 
 export type EventsListScope = 'upcoming' | 'past'
 export type StatusFilter = 'request' | 'active' | 'finished' | 'closed' | 'canceled'
@@ -33,10 +34,13 @@ export const hasEventFilters = (scope: EventsListScope, filters: EventFiltersSta
   return Boolean(filters.town || filters.checked !== 'all' || filters.transferred !== 'all' || filters.preset ||
     statusFilterKeys(scope).some((status) => filters.statuses.includes(status) !== defaults.statuses.includes(status)))
 }
-const timestamp = (value?: string | null): number | null => {
-  if (!value) return null
-  const time = new Date(value).getTime()
-  return Number.isFinite(time) ? time : null
+const timestamp = (value?: string | null) => toLocalDate(value)?.getTime() ?? null
+const endTimestamp = (event: Event) => {
+  const value = event.dateEnd ?? event.eventDate
+  const day = parseCalendarDateKey(value)
+  if (!day) return timestamp(value)
+  day.setDate(day.getDate() + 1)
+  return day.getTime() - 1
 }
 export const isEventImportChecked = (event: ListEvent) => event.importedFromFile
   ? event.fileImportChecked === true : Boolean(event.calendarImportChecked)
@@ -58,13 +62,13 @@ export const eventIncomingSource = (event: ListEvent) => {
     : eventPublicApiSource(event)
 }
 export const eventInScope = (event: Event, scope: EventsListScope, now: Date) => {
-  const end = timestamp(event.dateEnd ?? event.eventDate)
+  const end = endTimestamp(event)
   return end === null ? scope === 'upcoming' : scope === 'upcoming' ? end >= now.getTime() : end < now.getTime()
 }
 export const eventFilterStatus = (event: Event, now: Date): StatusFilter => {
   if (event.status === 'draft') return 'request'
   if (event.status === 'closed' || event.status === 'canceled') return event.status
-  const end = timestamp(event.dateEnd ?? event.eventDate)
+  const end = endTimestamp(event)
   return end !== null && end < now.getTime() ? 'finished' : 'active'
 }
 export const selectEvents = (events: readonly ListEvent[], scope: EventsListScope, filters: EventFiltersState, now: Date) => {

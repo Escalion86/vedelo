@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="vedelo_upcoming_widget_label">Предстоящие события</string>
+  <string name="vedelo_upcoming_widget_orders">Предстоящие заказы</string>
+  <string name="vedelo_upcoming_widget_events">Предстоящие мероприятия</string>
+  <string name="vedelo_upcoming_widget_order">Заказ</string>
+  <string name="vedelo_upcoming_widget_event">Мероприятие</string>
+  <string name="vedelo_upcoming_widget_description">Ближайшие мероприятия и заказы из Ведело</string>
+  <string name="vedelo_upcoming_widget_empty">Предстоящих событий с датой нет</string>
+  <string name="vedelo_upcoming_widget_sync">Откройте Ведело для синхронизации</string>
+  <string name="vedelo_upcoming_widget_open_all">Все предстоящие</string>
+  <string name="vedelo_upcoming_widget_draft">Заявка</string>
+  <string name="vedelo_upcoming_widget_confirmed">Подтверждено</string>
+</resources>

@@ -2,6 +2,7 @@ package ru.escalion.vedelo.device
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.PowerManager
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -19,6 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
 /** Small, encrypted CRM projection. No bearer tokens or database key cross this boundary. */
 object ProjectionStore {
   private const val alias = "vedelo_native_projection_v1"
+  private const val calendarTitlesKey = "calendarWidgetTitles"
+  private const val upcomingTitlesKey = "upcomingWidgetTitles"
   private val guard = Any()
   private val appLockClock = AppLockClock()
   private var projectionRevision = 0L
@@ -44,10 +47,11 @@ object ProjectionStore {
       processUnlocked = false
       appLockClock.reset()
       projectionRevision++
-      prefs.edit().putString("identity", hash).putString("generation", UUID.randomUUID().toString())
+      prefs.edit().remove(calendarTitlesKey).remove(upcomingTitlesKey)
+        .putString("identity", hash).putString("generation", UUID.randomUUID().toString())
         .putBoolean("appLocked", prefs.getBoolean("biometricEnabled", false)).commit()
       CallerPresentation.dismiss(context)
-      WorkSummaryWidget.updateAll(context)
+      DeviceWidgets.updateAll(context)
     }
     prefs.getString("generation", null)!!
   }
@@ -59,7 +63,7 @@ object ProjectionStore {
     processUnlocked = !locked
     preferences(context).edit().putBoolean("appLocked", locked).commit()
     CallerPresentation.dismiss(context)
-    WorkSummaryWidget.updateAll(context)
+    DeviceWidgets.updateAll(context)
     true
   }
   fun activityLock(context: Context, visible: Boolean): Map<String, Any?> = synchronized(guard) {
@@ -80,10 +84,11 @@ object ProjectionStore {
     processUnlocked = false
     appLockClock.reset()
     projectionRevision++
-    preferences(context).edit().remove("identity").remove("generation").commit()
+    preferences(context).edit().remove("identity").remove("generation")
+      .remove(calendarTitlesKey).remove(upcomingTitlesKey).commit()
     file(context).delete()
     CallerPresentation.dismiss(context)
-    WorkSummaryWidget.updateAll(context)
+    DeviceWidgets.updateAll(context)
   }
   fun reserve(context: Context, generation: String): Double = synchronized(guard) {
     if (generation != generation(context)) return -1.0
@@ -100,7 +105,7 @@ object ProjectionStore {
     val output = target.startWrite()
     try { output.write(cipher.iv.size); output.write(cipher.iv); output.write(encrypted); target.finishWrite(output) }
     catch (error: Exception) { target.failWrite(output); throw error }
-    WorkSummaryWidget.updateAll(context)
+    DeviceWidgets.updateAll(context)
     true
   }
   fun read(context: Context): JSONObject? = synchronized(guard) {
@@ -116,6 +121,40 @@ object ProjectionStore {
         .takeIf { it.optString("generation") == current && it.optInt("version") == 1 }
     } catch (_: Exception) { null }
   }
+
+  internal fun withWidgetSnapshot(context: Context, update: (JSONObject?) -> Unit) = synchronized(guard) {
+    // A widget refresh must complete before a tenant change can clear its content.
+    update(read(context))
+  }
+  internal fun calendarWidgetTitlesEnabled(context: Context) = preferences(context).getBoolean(calendarTitlesKey, false)
+  internal fun upcomingWidgetTitlesEnabled(context: Context) = preferences(context).getBoolean(upcomingTitlesKey, false)
+
+  internal fun setCalendarWidgetTitles(context: Context, generation: String, enabled: Boolean) =
+    setWidgetTitles(context, generation, calendarTitlesKey, enabled)
+
+  internal fun setUpcomingWidgetTitles(context: Context, generation: String, enabled: Boolean) =
+    setWidgetTitles(context, generation, upcomingTitlesKey, enabled)
+
+  private fun setWidgetTitles(context: Context, generation: String, key: String, enabled: Boolean): Boolean = synchronized(guard) {
+    if (generation != generation(context)) return false
+    val prefs = preferences(context)
+    if (!prefs.edit().putBoolean(key, enabled).commit()) return false
+    DeviceWidgets.updateAll(context)
+    true
+  }
+
+  internal fun canShowCalendarWidgetTitles(context: Context) = canShowWidgetTitles(context, calendarTitlesKey)
+  internal fun canShowUpcomingWidgetTitles(context: Context) = canShowWidgetTitles(context, upcomingTitlesKey)
+
+  private fun canShowWidgetTitles(context: Context, key: String): Boolean {
+    val prefs = preferences(context)
+    return prefs.getBoolean(key, false) &&
+      context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+      context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false &&
+      !(prefs.getBoolean("biometricEnabled", false) && !processUnlocked) &&
+      !prefs.getBoolean("appLocked", false)
+  }
+
   fun canShowDetails(context: Context): Boolean {
     if (preferences(context).getBoolean("showWhileLocked", false)) return true
     return !context.getSystemService(KeyguardManager::class.java).isDeviceLocked &&

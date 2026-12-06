@@ -31,7 +31,7 @@ describe.each(['light', 'dark'] as const)('Подсказки настоящег
     const checks = [
       ['Описание', 'event.description'], ['Услуги', 'event.services'], ['Статус', 'event.status'],
       ['Передано коллеге', 'event.transfer'], ['Импорт из файла проверен', 'event.importChecked'],
-      ['Клиент', 'event.client'], ['Дополнительные контакты', 'event.otherContacts'],
+      ['Клиент', 'event.client'], ['Прочие контакты', 'event.otherContacts'],
       ['Кем является', 'event.contactRole'], ['Задачи/События', 'event.tasks'], ['Сделано', 'event.taskDone'],
       ['Договорная сумма', 'event.contractSum'], ['Ждем задаток', 'event.waitDeposit'],
       ['Сумма задатка', 'event.depositAmount'], ['Дата ожидания задатка', 'event.depositDueAt'], ['По договору', 'event.byContract'],

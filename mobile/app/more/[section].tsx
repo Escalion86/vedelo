@@ -11,6 +11,7 @@ import { ServicesSection } from '../../src/features/services/ServicesSection'
 import { ListsSection } from '../../src/features/lists/ListsSection'
 import { DocumentsSection } from '../../src/features/documents/DocumentsSection'
 import { SettingsSection } from '../../src/features/settings/SettingsSection'
+import { AppUpdateSection } from '../../src/features/settings/AppUpdateSection'
 import { IntegrationsSection } from '../../src/features/integrations/IntegrationsSection'
 import { useCachedEntities } from '../../src/shared/hooks/useCachedEntities'
 import {
@@ -33,6 +34,7 @@ export default function MoreSectionScreen() {
   if (section === 'profile' || section === 'billing-history' || section === 'learning') return <Redirect href={item.href as never} />
   if (item.pendingDescription) return <Screen><PageHeader title={item.title} /><EmptyState title="Пока недоступно в приложении" description={item.pendingDescription} /></Screen>
   if (section === 'import') return <Screen><PageHeader title={item.title} /><EmptyState title="Пока недоступно в приложении" description="Импорт файлов и полный экспорт данных ещё не реализованы в Android. Этот раздел появится на следующих этапах обновления." /></Screen>
+  if (section === 'app-update') return <Screen><PageHeader title={item.title} /><AppUpdateSection /></Screen>
   const [, subtitle] = titles[section]
   const title = item.title
   return <Screen><PageHeader title={title} subtitle={subtitle} />{section === 'calls' ? <CallsSection /> : section === 'statistics' ? <StatisticsSection /> : section === 'services' ? <ServicesSection /> : section === 'referrals' ? <ReferralsSection /> : section === 'integrations' ? <IntegrationsSection /> : section === 'notifications' ? <Notifications /> : section === 'documents' ? <Documents /> : section === 'settings' ? <SettingsSection /> : section === 'lists' ? <Lists /> : null}</Screen>

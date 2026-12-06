@@ -102,6 +102,7 @@ export const handleEntityDocumentAccess = async (
       entityId: id,
       documentId: body.documentId,
       tenantId: context.tenantId,
+      userId: context.user._id,
       access,
       disposition: body.disposition,
     })

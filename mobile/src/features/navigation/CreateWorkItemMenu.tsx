@@ -11,13 +11,12 @@ export function CreateWorkItemMenu({ onSelect }: { onSelect: (choice: CreateWork
   const access = useAiDraftAccess()
   const styles = useThemeStyles(createStyles)
   return <>
-    <Text accessibilityRole="header" style={styles.heading}>Создать {terms.accusative}</Text>
-    <MenuRow title="Заявка" icon="file-document-edit-outline" onPress={() => onSelect('draft')} />
-    <MenuRow title="Подтверждено" icon="calendar-check-outline" onPress={() => onSelect('active')} />
+    <Text accessibilityRole="header" style={styles.heading}>Создать / редактировать {terms.accusative}</Text>
+    <MenuRow title="Форма" icon="file-document-edit-outline" onPress={() => onSelect('draft')} />
     {access.allowAi ? <>
-      <MenuRow title="Из фотографии" icon="camera-outline" disabled={!access.online} onPress={() => onSelect('photo')} />
-      <MenuRow title="Голосом" icon="microphone-outline" disabled={!access.online} onPress={() => onSelect('voice')} />
-      <MenuRow title="Свободным текстом" icon="text-box-edit-outline" disabled={!access.online} onPress={() => onSelect('text')} />
+      <MenuRow title="Создать/Ред. голосом" icon="microphone-outline" usesAi disabled={!access.online} onPress={() => onSelect('voice')} />
+      <MenuRow title="Из фотографии" icon="camera-outline" usesAi disabled={!access.online} onPress={() => onSelect('photo')} />
+      <MenuRow title="Создать/Ред. свободным текстом" icon="text-box-edit-outline" usesAi disabled={!access.online} onPress={() => onSelect('text')} />
       {!access.online ? <Text style={styles.hint}>Для ИИ нужен интернет. Ручное создание доступно.</Text> : null}
     </> : null}
     {access.loading ? <Text style={styles.hint}>Проверяем доступ к ИИ…</Text> : null}

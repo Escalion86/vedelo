@@ -4,7 +4,9 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 
-test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { timeout: 120000 }, async () => {
+let browser, server
+
+test.before(async () => {
   const esbuild = require('../../mobile/node_modules/esbuild')
   const { chromium } = require('playwright')
   const mocks = {
@@ -43,6 +45,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
         const store=createStore();
         window.fixtureEvent={_id:'event',clientId:'client',status:'active',eventDate:'2026-12-20T10:00:00Z',dateEnd:'2026-12-20T11:00:00Z',contractSum:30000,eventType:'Свадьба',description:'Исходное описание',servicesIds:[],additionalEvents:[],address:{}};
         const openEditor=(id,options)=>{store.set(siteSettingsAtom,current=>({...current,custom:{...current.custom,eventFormVariant:window.formVariant||'compact'}}));store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props:eventFunc(id,false,null,options)}]);};
+        window.openPastDateEditor=()=>openEditor(null,{initialEvent:{clientId:'client',status:'active',contractSum:5000,eventDate:'2025-10-15T12:00:00',dateEnd:'2025-10-15T13:00:00'}});
         store.set(itemsFuncAtom,{event:{set:async(payload)=>{const res=await fetch('/api/events/'+payload._id,{method:'PUT',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}});return (await res.json()).data}}});
         store.set(siteSettingsAtom,{custom:{primaryEntityTerminology:new URLSearchParams(location.search).get('terms')||'orders'}});
         window.openAi=(id=null,mode='text',options={})=>store.set(modalsAtom,[{id:crypto.randomUUID(),props:{
@@ -73,15 +76,59 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
   const css = (await require('postcss')([require('@tailwindcss/postcss')()]).process(
     await fs.readFile('app/globals.css', 'utf8'), { from: path.resolve('app/globals.css') }
   )).css + (bundled.outputFiles.find(file=>file.path.endsWith('.css'))?.text || '')
-  const server = http.createServer((req, res) => {
+  server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(`<!doctype html><html><head><meta charset="utf-8"><title>AI editor QA</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css} #root{height:100dvh;display:grid;grid-template-rows:1fr auto;grid-template-areas:"main" "bottomnav"}main{grid-area:main}</style></head><body><div id="root"></div><script>${bundled.outputFiles.find(file=>file.path.endsWith('.js')).text.replaceAll('</script','<\\/script')}</script></body></html>`)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const browser = await chromium.launch({ headless: true, channel: 'msedge' }).catch((error) => {
-    server.close()
-    throw error
-  })
+  browser = await chromium.launch({ headless: true, channel: 'msedge' })
+})
+
+test.after(async () => {
+  await browser?.close()
+  if (server?.listening) await new Promise((resolve) => server.close(resolve))
+})
+
+test('Saving a past event date requires a second confirmation', { timeout: 90000 }, async () => {
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    try {
+      let pastDateSaves = 0
+      await page.route('**/api/events/null', async (route) => {
+        pastDateSaves++
+        await route.fulfill({ json: { data: { ...route.request().postDataJSON(), _id: 'past-event' } } })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      if (dark) await page.evaluate(() => document.body.classList.add('theme-dark'))
+      await page.evaluate(() => window.openPastDateEditor())
+      const createWithPastDate = page.getByRole('button', { name: 'Создать', exact: true })
+      const pastDateNotice = page.getByText('Дата начала 15.10.2025 уже прошла. Проверьте день, месяц и год.')
+      assert.equal(await pastDateNotice.isVisible(), false)
+      await createWithPastDate.click()
+      await pastDateNotice.waitFor()
+      assert.equal(pastDateSaves, 0)
+      assert.equal(await pastDateNotice.evaluate((notice) => {
+        const bounds = notice.getBoundingClientRect()
+        return bounds.left >= 0 && bounds.right <= innerWidth
+      }), true)
+      await page.getByRole('button', { name: 'Вернуться', exact: true }).click()
+      await pastDateNotice.waitFor({ state: 'hidden' })
+      assert.equal(pastDateSaves, 0)
+      await createWithPastDate.click()
+      await page.getByRole('button', { name: 'Всё равно сохранить', exact: true }).click()
+      await createWithPastDate.waitFor({ state: 'hidden' })
+      assert.equal(pastDateSaves, 1)
+      assert.deepEqual(errors, [])
+    } finally {
+      await page.close()
+    }
+  }
+})
+
+test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { timeout: 120000 }, async () => {
   const errors = []
   try {
     for (const width of [390, 1365]) for (const dark of [false, true]) {
@@ -374,7 +421,6 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
     await shortPage.close()
     assert.deepEqual(errors, [])
   } finally {
-    await browser.close()
-    await new Promise((resolve) => server.close(resolve))
+    await Promise.all(browser.contexts().map((context) => context.close()))
   }
 })

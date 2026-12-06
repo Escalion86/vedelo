@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type PropsWithChildren } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState, type PropsWithChildren } from 'react'
 
 export type EventsFilter = 'requests' | 'upcoming' | 'past' | 'all'
 type ScopeState = {
@@ -13,12 +13,12 @@ export function EventsScopeProvider({ children }: PropsWithChildren) {
   const [filter, setFilter] = useState<EventsFilter>('upcoming')
   const [selection, setSelection] = useState(0)
   const [unclosedOnly, setUnclosedOnly] = useState(false)
-  const value = useMemo(() => ({ filter, selection, unclosedOnly,
+  const selectScope = useCallback((scope: 'upcoming' | 'past', unclosed = false) => {
+    setFilter(scope); setUnclosedOnly(scope === 'past' && unclosed); setSelection((current) => current + 1)
+  }, [])
+  const value = useMemo(() => ({ filter, selection, unclosedOnly, selectScope,
     setFilter: (next: EventsFilter) => { setFilter(next); setUnclosedOnly(false) },
-    selectScope: (scope: 'upcoming' | 'past', unclosed = false) => {
-      setFilter(scope); setUnclosedOnly(scope === 'past' && unclosed); setSelection((current) => current + 1)
-    },
-  }), [filter, selection, unclosedOnly])
+  }), [filter, selection, unclosedOnly, selectScope])
   return <EventsScopeContext.Provider value={value}>{children}</EventsScopeContext.Provider>
 }
 export function useEventsScope() {
