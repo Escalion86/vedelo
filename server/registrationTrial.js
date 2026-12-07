@@ -1,5 +1,6 @@
 import SiteSettings from '@models/SiteSettings'
 import Tariffs from '@models/Tariffs'
+import { normalizeRegistrationWelcomeBrand } from '@helpers/brand.mjs'
 import {
   getTariffFeatureKeys,
   getTariffFeatureLabels,
@@ -55,7 +56,7 @@ export const getRegistrationTrialSettings = async () => {
     enabled: configured ? raw.enabled === true : false,
     tariff,
     durationDays,
-    welcomeMessage: String(raw.welcomeMessage || '').trim(),
+    welcomeMessage: normalizeRegistrationWelcomeBrand(raw.welcomeMessage).trim(),
   }
 }
 

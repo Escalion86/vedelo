@@ -11,6 +11,13 @@ export const BRAND = Object.freeze({
 
 export const BRAND_TRANSITION_MONTHS = 6
 
+// В приветствии могут быть ссылки, адреса и технические идентификаторы.
+const previousBrandInText =
+  /(?<![\p{L}\p{N}_@./-])ArtistCRM(?![\p{L}\p{N}_@/-]|\.[\p{L}\p{N}]|:\/\/)/giu
+
+export const normalizeRegistrationWelcomeBrand = (value) =>
+  String(value ?? '').replace(previousBrandInText, BRAND.name)
+
 const normalizeHost = (value = '') =>
   String(value)
     .trim()

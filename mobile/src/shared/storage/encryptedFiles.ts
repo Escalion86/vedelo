@@ -17,7 +17,8 @@ import {
 
 const FILE_KEY = 'artistcrm_file_encryption_key'
 const UPLOAD_TEMP_PREFIX = 'artistcrm-upload-'
-const SHARE_TEMP_PREFIX = 'artistcrm-share-'
+const SHARE_TEMP_PREFIX = 'vedelo-share-'
+const LEGACY_SHARE_TEMP_PREFIX = 'artistcrm-share-'
 const encryptedDirectory = new Directory(Paths.document, 'encrypted-files')
 
 const getKey = async () => {
@@ -68,7 +69,8 @@ export const cleanupStaleDecryptedTemporaryFiles = async () => {
       if (
         entry instanceof File &&
         (entry.name.startsWith(UPLOAD_TEMP_PREFIX) ||
-          entry.name.startsWith(SHARE_TEMP_PREFIX))
+          entry.name.startsWith(SHARE_TEMP_PREFIX) ||
+          entry.name.startsWith(LEGACY_SHARE_TEMP_PREFIX))
       ) {
         if (entry.exists) entry.delete()
       }

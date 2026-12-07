@@ -1,5 +1,6 @@
 'use client'
 
+import { normalizeRegistrationWelcomeBrand } from '@helpers/brand.mjs'
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 
 const DISMISS_EVENT = 'registration-offer-dismissed'
@@ -60,7 +61,7 @@ const RegistrationOfferBanner = ({ user }) => {
           <div className="font-semibold">Ваш пробный тариф подключён</div>
           {offer.welcomeMessage ? (
             <p className="mt-1 whitespace-pre-wrap text-sm">
-              {offer.welcomeMessage}
+              {normalizeRegistrationWelcomeBrand(offer.welcomeMessage)}
             </p>
           ) : null}
           <p className="mt-2 text-sm">

@@ -4,6 +4,7 @@ import SiteSettings from '@models/SiteSettings'
 import Tariffs from '@models/Tariffs'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
+import { normalizeRegistrationWelcomeBrand } from '@helpers/brand.mjs'
 import {
   DEFAULT_REGISTRATION_TRIAL_DAYS,
   getRegistrationTrialSettings,
@@ -70,7 +71,7 @@ export const POST = async (req) => {
     enabled: body?.enabled !== false,
     tariffId: tariff._id,
     durationDays: durationDays || DEFAULT_REGISTRATION_TRIAL_DAYS,
-    welcomeMessage,
+    welcomeMessage: normalizeRegistrationWelcomeBrand(welcomeMessage),
   }
   await SiteSettings.findOneAndUpdate(
     { tenantId: null },

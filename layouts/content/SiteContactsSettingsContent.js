@@ -119,7 +119,7 @@ const SiteContactsSettingsContent = () => {
                 setTelegramCommunityUrl(value)
                 setError('')
               }}
-              placeholder="https://t.me/artistcrm_chat"
+              placeholder="https://t.me/example_group"
               error={validationError}
               fullWidth
               noMargin

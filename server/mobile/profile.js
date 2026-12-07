@@ -1,3 +1,5 @@
+import { normalizeRegistrationWelcomeBrand } from '../../helpers/brand.mjs'
+
 const normalizeText = (value, maxLength) =>
   String(value ?? '')
     .trim()
@@ -86,7 +88,9 @@ export const serializeMobileProfile = (user, tariff = null) => {
           tariffTitle: data.registrationOffer.tariffTitle || '',
           startedAt: data.registrationOffer.startedAt || null,
           endsAt: data.registrationOffer.endsAt || null,
-          welcomeMessage: data.registrationOffer.welcomeMessage || '',
+          welcomeMessage: normalizeRegistrationWelcomeBrand(
+            data.registrationOffer.welcomeMessage
+          ),
           featureKeys: Array.isArray(data.registrationOffer.featureKeys)
             ? data.registrationOffer.featureKeys
             : [],

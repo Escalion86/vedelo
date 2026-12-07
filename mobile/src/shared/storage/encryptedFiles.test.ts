@@ -1,4 +1,9 @@
-import { encryptAndQueueFile, syncFileQueue } from './encryptedFiles'
+import {
+  cleanupStaleDecryptedTemporaryFiles,
+  decryptToTemporaryFile,
+  encryptAndQueueFile,
+  syncFileQueue,
+} from './encryptedFiles'
 import { api } from '../api/client'
 import { withLocalDataClear } from './localEntityCoordination'
 import * as Crypto from 'expo-crypto'
@@ -18,20 +23,34 @@ jest.mock('./cache', () => ({ upsertEntities: jest.fn() }))
 jest.mock('../sync/syncState', () => ({ markSyncPending: jest.fn(), refreshSyncStateFromQueue: jest.fn() }))
 jest.mock('expo-secure-store', () => ({ getItemAsync: async () => 'test-key', setItemAsync: jest.fn() }))
 jest.mock('expo-crypto', () => ({ AESEncryptionKey: { import: async () => ({}) }, AESSealedData: { fromCombined: jest.fn() }, aesEncryptAsync: jest.fn(), aesDecryptAsync: jest.fn(), randomUUID: () => '44444444-4444-4444-8444-444444444444' }))
-jest.mock('expo-file-system', () => ({
-  Paths: { document: 'file:///documents', cache: 'file:///cache' },
-  Directory: class { uri: string; constructor(...parts: any[]) { this.uri = parts.map(p => p.uri || p).join('/') }; create() {} },
-  File: class {
+jest.mock('expo-file-system', () => {
+  class File {
     uri: string
     constructor(...parts: any[]) { this.uri = parts.map(p => p.uri || p).join('/') }
+    get name() { return this.uri.slice(this.uri.lastIndexOf('/') + 1) }
     get exists() { return mockFiles.has(this.uri) }
     get size() { return mockFiles.get(this.uri)?.length || 0 }
     bytes = async () => mockFiles.get(this.uri)!
     create() { mockFiles.set(this.uri, new Uint8Array()) }
     write(value: Uint8Array) { mockFiles.set(this.uri, value) }
     delete() { mockFiles.delete(this.uri) }
-  },
-}))
+  }
+  return {
+    Paths: { document: 'file:///documents', cache: 'file:///cache' },
+    Directory: class {
+      uri: string
+      constructor(...parts: any[]) { this.uri = parts.map(p => p.uri || p).join('/') }
+      get exists() { return this.uri === 'file:///cache' }
+      create() {}
+      list() {
+        return [...mockFiles.keys()]
+          .filter(uri => uri.startsWith(this.uri + '/'))
+          .map(uri => new File(uri))
+      }
+    },
+    File,
+  }
+})
 const body = { uri: 'file:///source', name: 'test.pdf', size: 10, mimeType: 'application/pdf', entityType: 'events', entityId: 'a'.repeat(24), attachmentKind: 'entityDocument', requestId: '11111111-1111-4111-8111-111111111111' }
 beforeEach(() => {
   jest.clearAllMocks(); mockFiles.clear(); mockRows.clear(); mockEpoch = 1
@@ -59,6 +78,26 @@ it('actual bytes, not claimed metadata, enforce the file limit', async () => {
   mockFiles.set(body.uri, new Uint8Array(5 * 1024 * 1024 + 1))
   await expect(encryptAndQueueFile(body)).rejects.toThrow()
   expect(Crypto.aesEncryptAsync).not.toHaveBeenCalled(); expect(mockDatabase.runAsync).not.toHaveBeenCalled()
+})
+
+it('shares a temporary file with the current brand and cleans up old and new copies', async () => {
+  const file = await encryptAndQueueFile(body)
+  const decrypted = new Uint8Array([1, 2, 3])
+  jest.mocked(Crypto.aesDecryptAsync).mockResolvedValueOnce(decrypted)
+
+  const sharedUri = await decryptToTemporaryFile(file)
+  expect(sharedUri).toBe(`file:///cache/vedelo-share-${file.id}-test.pdf`)
+  expect(mockFiles.get(sharedUri)).toBe(decrypted)
+
+  const oldSharedUri = `file:///cache/artistcrm-share-${file.id}-test.pdf`
+  const uploadUri = `file:///cache/artistcrm-upload-${file.id}-test.pdf`
+  const otherUri = 'file:///cache/test.pdf'
+  for (const uri of [oldSharedUri, uploadUri, otherUri]) mockFiles.set(uri, decrypted)
+
+  await cleanupStaleDecryptedTemporaryFiles()
+
+  expect([...mockFiles.keys()].filter(uri => uri.startsWith('file:///cache/'))).toEqual([otherUri])
+  expect(mockFiles.has(file.localUri)).toBe(true)
 })
 
 it('does not send a decrypted file after the account changes and removes the temporary file', async () => {

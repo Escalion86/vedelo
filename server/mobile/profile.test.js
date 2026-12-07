@@ -41,7 +41,7 @@ test('mobile profile serializer возвращает контакты без pas
       tariffId: 'tariff-id',
       tariffTitle: 'Профи',
       endsAt: '2026-08-20T00:00:00.000Z',
-      welcomeMessage: 'Добро пожаловать',
+      welcomeMessage: 'Добро пожаловать в ArtistCRM!',
       featureKeys: ['allowDocuments'],
       featureLabels: ['Документы и шаблоны'],
     },
@@ -57,6 +57,7 @@ test('mobile profile serializer возвращает контакты без pas
   assert.equal(result.tariffId, 'tariff-id')
   assert.equal(result.tariffTitle, 'Профи')
   assert.equal(result.registrationOffer.tariffTitle, 'Профи')
+  assert.equal(result.registrationOffer.welcomeMessage, 'Добро пожаловать в Ведело!')
   assert.deepEqual(result.registrationOffer.featureKeys, ['allowDocuments'])
   const json = JSON.stringify(result)
   assert.equal(json.includes('hash'), false)
