@@ -28,6 +28,7 @@ import IconActionButton from '@components/IconActionButton'
 import LocalAiSettings from '@components/LocalAiSettings'
 import Notice from '@components/Notice'
 import GoogleCalendarSettings from '@components/GoogleCalendarSettings'
+import OzonPaySettings, { useOzonPaySettings } from '@components/OzonPaySettings'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
@@ -622,6 +623,7 @@ const IntegrationAccordion = ({
       <button
         type="button"
         className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left hover:bg-gray-50"
+        aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
         <div className="min-w-0">
@@ -731,6 +733,12 @@ const IntegrationsContent = () => {
   const canUseVk = Boolean(tariffAccess?.allowVkIntegration)
   const canUseTelegram = Boolean(tariffAccess?.allowTelegramIntegration)
   const canUsePublicLeadApi = Boolean(tariffAccess?.allowPublicLeadApi)
+  const ozonTenantId = loggedUser?.tenantId || loggedUser?._id
+  const canManageOzonPay = Boolean(
+    loggedUser?._id && String(ozonTenantId) === String(loggedUser._id) &&
+      !loggedUser.archive && !loggedUser.impersonation?.active
+  )
+  const ozonPaySettings = useOzonPaySettings(ozonTenantId, canManageOzonPay)
   const isDeveloper = loggedUser?.role === 'dev'
   const canManageLocalAi = Boolean(
     canUseAi && isDeveloper && loggedUser?._id &&
@@ -1412,6 +1420,17 @@ const IntegrationsContent = () => {
             loading={googleCalendarLoading}
           >
             <GoogleCalendarSettings redirectPath="/cabinet/integrations" />
+          </IntegrationAccordion>
+        ) : null}
+
+        {canManageOzonPay ? (
+          <IntegrationAccordion
+            title="Ozon Банк"
+            description="Ссылки на оплату оказанных услуг и отправка чеков клиентам."
+            connected={Boolean(ozonPaySettings.data?.enabled)}
+            loading={ozonPaySettings.isFetching && !ozonPaySettings.data}
+          >
+            <OzonPaySettings key={ozonTenantId} tenantId={ozonTenantId} settingsQuery={ozonPaySettings} />
           </IntegrationAccordion>
         ) : null}
 

@@ -24,6 +24,7 @@ const SOURCE_LABELS = {
   vk: 'VK',
   telegram: 'Telegram',
   telephony: 'Телефония',
+  ozon_pay: 'Ozon Pay',
 }
 const INTEGRATION_SOURCES = new Set([
   'public_api',
@@ -34,6 +35,7 @@ const INTEGRATION_SOURCES = new Set([
   'vk',
   'telegram',
   'telephony',
+  'ozon_pay',
 ])
 
 const normalizeOccurredAt = (value) => {

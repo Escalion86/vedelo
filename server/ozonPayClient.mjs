@@ -1,0 +1,176 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+
+const OZON_PAY_API_URL = 'https://payapi.ozon.ru'
+const REQUEST_TIMEOUT_MS = 10_000
+const PAYMENT_ALGORITHM = 'PAY_ALGO_SMS'
+const FISCALIZATION_TYPE = 'FISCAL_TYPE_SINGLE'
+
+export const OZON_PAY_CURRENCY_CODE = '643'
+export const OZON_PAY_VAT_RATES = Object.freeze([
+  'VAT_NONE',
+  'VAT_0',
+  'VAT_5',
+  'VAT_7',
+  'VAT_10',
+  'VAT_22',
+  'VAT_5_105',
+  'VAT_7_107',
+  'VAT_10_110',
+  'VAT_22_122',
+  'VAT_18',
+  'VAT_18_118',
+])
+
+const ERROR_MESSAGES = {
+  auth: 'Ozon Банк отклонил ключ или подпись запроса',
+  not_found: 'Ozon Банк не нашёл оплату',
+  rejected: 'Ozon Банк отклонил запрос',
+  unavailable: 'Ozon Банк временно недоступен',
+  invalid_response: 'Ozon Банк вернул неожиданный ответ',
+}
+
+export class OzonPayApiError extends Error {
+  constructor(kind, { status, code } = {}) {
+    super(ERROR_MESSAGES[kind])
+    this.name = 'OzonPayApiError'
+    this.kind = kind
+    this.status = status
+    this.code = code
+  }
+}
+
+const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest('hex')
+
+async function postOzonPay(path, body, fetchImpl) {
+  let response
+  try {
+    response = await fetchImpl(`${OZON_PAY_API_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      cache: 'no-store',
+      redirect: 'error',
+    })
+  } catch {
+    throw new OzonPayApiError('unavailable')
+  }
+
+  const { status } = response
+  if (status >= 500 || [408, 425, 429].includes(status)) {
+    throw new OzonPayApiError('unavailable', { status })
+  }
+  if (status === 401 || status === 403) {
+    throw new OzonPayApiError('auth', { status })
+  }
+
+  let payload
+  try {
+    payload = await response.json()
+  } catch {
+    throw new OzonPayApiError('invalid_response', { status })
+  }
+  if (response.ok) return payload
+
+  const rawCode = payload?.code
+  const code = /^\d{1,2}$/.test(String(rawCode)) ? Number(rawCode) : undefined
+  const errorInfo = { status, code }
+  if (code === 16 || code === 7) throw new OzonPayApiError('auth', errorInfo)
+  if (code === 5 && status === 404) throw new OzonPayApiError('not_found', errorInfo)
+  if (status === 400 && (code === 3 || code === 9)) {
+    throw new OzonPayApiError('rejected', errorInfo)
+  }
+  throw new OzonPayApiError('invalid_response', errorInfo)
+}
+
+function assertOrderResponse(order, extId) {
+  if (typeof order?.id !== 'string' || !order.id || order.extId !== extId ||
+    typeof order.status !== 'string' || !order.status) {
+    throw new OzonPayApiError('invalid_response')
+  }
+  return order
+}
+
+export async function createOzonPayOrder({
+  accessKey,
+  secretKey,
+  extId,
+  expiresAt,
+  amountKopecks,
+  serviceName,
+  vat,
+  receiptEmail,
+  notificationUrl,
+  successUrl,
+  failUrl,
+}, { fetchImpl = fetch } = {}) {
+  if (!Number.isSafeInteger(amountKopecks) || amountKopecks <= 0 || !OZON_PAY_VAT_RATES.includes(vat)) {
+    throw new OzonPayApiError('rejected')
+  }
+
+  const amount = { currencyCode: OZON_PAY_CURRENCY_CODE, value: String(amountKopecks) }
+  const requestSign = sha256([
+    accessKey, expiresAt, extId, FISCALIZATION_TYPE, PAYMENT_ALGORITHM,
+    amount.currencyCode, amount.value, secretKey,
+  ].join(''))
+  const payload = await postOzonPay('/v1/createOrder', {
+    accessKey,
+    extId,
+    expiresAt,
+    amount,
+    paymentAlgorithm: PAYMENT_ALGORITHM,
+    fiscalizationType: FISCALIZATION_TYPE,
+    enableFiscalization: true,
+    mode: 'MODE_FULL',
+    items: [{ name: serviceName, price: amount, quantity: 1, type: 'TYPE_SERVICE', vat }],
+    receiptEmail,
+    notificationUrl,
+    successUrl,
+    failUrl,
+    requestSign,
+  }, fetchImpl)
+  return assertOrderResponse(payload?.order, extId)
+}
+
+function getOrderRequest({ accessKey, secretKey, extId }) {
+  // Only extId is sent, so the first signature component (the Ozon order id) is empty.
+  return { accessKey, extId, requestSign: sha256(`${extId}${accessKey}${secretKey}`) }
+}
+
+export async function getOzonPayOrderStatus(credentials, { fetchImpl = fetch } = {}) {
+  const payload = await postOzonPay('/v1/getOrderStatus', getOrderRequest(credentials), fetchImpl)
+  return assertOrderResponse(payload, credentials.extId)
+}
+
+export async function getOzonPayOrderDetails(credentials, { fetchImpl = fetch } = {}) {
+  const payload = await postOzonPay('/v1/getOrderDetails', getOrderRequest(credentials), fetchImpl)
+  return assertOrderResponse(payload?.order, credentials.extId)
+}
+
+function isSignedField(value) {
+  return typeof value === 'string' && !value.includes('|')
+}
+
+function isUnsignedInteger(value) {
+  return (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) ||
+    (typeof value === 'string' && /^\d+$/.test(value))
+}
+
+export function verifyOzonPayNotificationSignature(payload, { accessKey, notificationSecretKey }) {
+  const { orderID, transactionID, extOrderID, amount, currencyCode, requestSign } = payload ?? {}
+  if (!accessKey || !isSignedField(accessKey) ||
+    !notificationSecretKey || !isSignedField(notificationSecretKey) ||
+    (payload?.accessKey != null && payload.accessKey !== accessKey) ||
+    !orderID || !isSignedField(orderID) || !isSignedField(extOrderID ?? '') ||
+    (transactionID != null && transactionID !== '' && !isUnsignedInteger(transactionID)) ||
+    !isUnsignedInteger(amount) || currencyCode !== OZON_PAY_CURRENCY_CODE ||
+    typeof requestSign !== 'string' || !/^[0-9a-f]{64}$/i.test(requestSign)) {
+    return false
+  }
+
+  // The documented signature covers identifiers and money only. Reconcile status with the API.
+  const expected = sha256([
+    accessKey, orderID, transactionID ?? '', extOrderID ?? '', amount, currencyCode, notificationSecretKey,
+  ].join('|'))
+  return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(requestSign, 'hex'))
+}

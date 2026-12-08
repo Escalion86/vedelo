@@ -11,6 +11,7 @@ import ImageGallery from '@components/ImageGallery'
 import Notice from '@components/Notice'
 import SurfaceCard from '@components/SurfaceCard'
 import EventClientReview from '@components/EventClientReview'
+import EventOzonPayments from '@components/EventOzonPayments'
 import EventPublishedProposals from '@components/EventPublishedProposals'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
@@ -113,7 +114,7 @@ const FinanceMetric = ({ label, value, valueClassName = 'text-gray-900' }) => (
   </div>
 )
 
-const EventFinanceSection = ({ event, transactions, terms }) => {
+const EventFinanceSection = ({ event, transactions, terms, tenantId, receiptEmail, receiptServiceName }) => {
   const summary = useMemo(() => {
     const sortedTransactions = [...transactions].sort(
       (a, b) =>
@@ -141,6 +142,7 @@ const EventFinanceSection = ({ event, transactions, terms }) => {
     }
   }, [event?.contractSum, transactions])
 
+  const amountDue = Math.round(summary.paymentLeft * 100) / 100
   const paymentStatus =
     summary.contractSum <= 0
       ? 'Договорная сумма не указана'
@@ -194,6 +196,18 @@ const EventFinanceSection = ({ event, transactions, terms }) => {
       >
         {paymentStatus}
       </Notice>
+
+      {event.status !== 'draft' ? (
+        <EventOzonPayments
+          key={`${tenantId}:${event._id}`}
+          tenantId={tenantId}
+          eventId={event._id}
+          canCreate={event.status === 'active' || event.status === 'closed'}
+          defaultAmount={amountDue > 0 ? amountDue : undefined}
+          defaultEmail={receiptEmail}
+          defaultServiceName={receiptServiceName}
+        />
+      ) : null}
 
       <div className="mt-3">
         <div className="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
@@ -702,6 +716,9 @@ const eventViewFunc = (eventId, options = {}) => {
                   event={event}
                   transactions={eventTransactions}
                   terms={terms}
+                  tenantId={loggedUser?.tenantId || loggedUser?._id}
+                  receiptEmail={mainClient?.email}
+                  receiptServiceName={serviceTitles.length === 1 ? serviceTitles[0] : undefined}
                 />
               ) : (
                 <SectionBlock title="Финансы">
