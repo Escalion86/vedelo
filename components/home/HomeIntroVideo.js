@@ -6,7 +6,7 @@ import Notice from '@components/Notice'
 import styles from './HomeLanding.module.css'
 
 const videoUrl = '/marketing/home/v5/vedelo-home-720p.mp4'
-const posterUrl = '/marketing/home/v5/author.jpg'
+const posterUrl = '/marketing/home/v5/intro-poster.png'
 
 export default function HomeIntroVideo() {
   const videoRef = useRef(null)
@@ -69,9 +69,9 @@ export default function HomeIntroVideo() {
           >
             <Image
               src={posterUrl}
-              alt="Алексей, основатель Ведело"
-              width={1280}
-              height={720}
+              alt=""
+              width={1920}
+              height={1080}
               preload
               unoptimized
             />

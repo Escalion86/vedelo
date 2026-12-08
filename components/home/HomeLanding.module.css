@@ -740,9 +740,10 @@
     font-size: 12px;
   }
   .page .play-label {
-    bottom: 12px;
+    bottom: 6px;
     left: 12px;
     gap: 10px;
+    padding: 4px 12px 4px 6px;
   }
   .page .play-words strong {
     font-size: 12px;
