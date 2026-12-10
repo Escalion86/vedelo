@@ -17,7 +17,9 @@ test('глобальный фильтр операций не добавляет
   assert.equal('tenantId' in filter, false)
   assert.deepEqual(filter.$and[0], { status: 'succeeded' })
   assert.deepEqual(filter.$and[1], { source: 'system' })
-  assert.deepEqual(filter.$and[2], { type: 'charge' })
+  assert.deepEqual(filter.$and[2], {
+    $or: [{ type: 'charge' }, { type: 'refund', bankRefundOf: { $type: 'objectId' } }],
+  })
   assert.equal(filter.$and[3].$or[0].purpose, 'tariff')
 })
 

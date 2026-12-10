@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import AppButton from '@components/AppButton'
+import BankRefundControls from '@components/BankRefundControls'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
 import { apiJson } from '@helpers/apiClient'
@@ -41,7 +42,7 @@ const EventOzonPayments = ({
     queryFn: ({ signal }) => apiJson(endpoint, { signal, cache: 'no-store' }),
     enabled: Boolean(tenantId && eventId),
     refetchInterval: (query) => query.state.data?.payments?.some(
-      ({ status }) => status === 'pending'
+      ({ status, refundStatus }) => status === 'pending' || refundStatus === 'pending'
     ) ? 15_000 : false,
     retry: false,
   })
@@ -53,7 +54,7 @@ const EventOzonPayments = ({
   const [formError, setFormError] = useState('')
   const { enabled, payments = [] } = paymentQuery.data ?? {}
   const registeredPayments = payments
-    .map(({ transactionId }) => transactionId)
+    .flatMap(({ transactionId, refundTransactionId }) => [transactionId, refundTransactionId])
     .filter(Boolean)
     .sort()
     .join(',')
@@ -149,6 +150,22 @@ const EventOzonPayments = ({
       else snackbar.info(paymentStatuses[result.payment.status] || 'Статус оплаты обновлён')
     } catch (error) {
       snackbar.error(error.payload?.message || (resume ? 'Не удалось создать ссылку' : 'Не удалось проверить оплату'))
+    } finally {
+      busy.current = false
+      setWorking('')
+    }
+  }
+
+  const handleRefund = async (id, action) => {
+    if (busy.current) return
+    busy.current = true
+    setWorking(id)
+    try {
+      const path = `${endpoint}/${encodeURIComponent(id)}${action === 'start' ? '/refund' : ''}`
+      await applyPayment(await apiJson(path, { method: 'POST' }))
+    } catch (error) {
+      void paymentQuery.refetch()
+      throw error
     } finally {
       busy.current = false
       setWorking('')
@@ -255,8 +272,10 @@ const EventOzonPayments = ({
 
       {payments.length ? (
         <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200">
-          {payments.map(({ id, amount, serviceName, receiptEmail, status, payUrl, isTest, createdAt }) => {
+          {payments.map(({ id, amount, serviceName, receiptEmail, status, payUrl, isTest, createdAt, canRefund, refundStatus, refundAdjustmentRequired }) => {
             const canResume = status === 'pending' && !payUrl && enabled && canCreate
+            const canReconcile = refundStatus !== 'pending' && ['pending', 'review', 'paid'].includes(status)
+            const displayedRefundStatus = status === 'refunded' && refundStatus === 'succeeded' ? null : refundStatus
             const actionLabel = canResume ? 'Продолжить создание' : 'Проверить оплату'
             const busyLabel = canResume ? 'Создаём ссылку…' : 'Проверяем…'
             return (
@@ -269,22 +288,29 @@ const EventOzonPayments = ({
                       .filter(Boolean).join(' · ')}
                   </p>
                 </div>
-                {['pending', 'review', 'paid'].includes(status) ? (
-                  <div className="flex flex-wrap items-center gap-2 tablet:justify-end">
+                {canReconcile || canRefund || displayedRefundStatus || refundAdjustmentRequired ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 tablet:justify-end">
                     {status === 'pending' && payUrl?.startsWith('https://') ? (
                       <AppButton size="sm" variant="secondary" onClick={() => copy(payUrl)}>
                         Скопировать ссылку
                       </AppButton>
                     ) : null}
-                    <AppButton
-                      size="sm"
-                      variant="ghost"
+                    {canReconcile ? (
+                      <AppButton size="sm" variant="ghost" disabled={Boolean(working)}
+                        aria-busy={working === id || undefined} onClick={() => reconcile(id, canResume)}>
+                        {working === id ? busyLabel : actionLabel}
+                      </AppButton>
+                    ) : null}
+                    <BankRefundControls
+                      paymentId={id}
+                      amount={amount}
+                      providerName="Ozon Банк"
+                      status={displayedRefundStatus}
+                      canRefund={canRefund}
+                      adjustmentRequired={refundAdjustmentRequired}
                       disabled={Boolean(working)}
-                      aria-busy={working === id || undefined}
-                      onClick={() => reconcile(id, canResume)}
-                    >
-                      {working === id ? busyLabel : actionLabel}
-                    </AppButton>
+                      onAction={(action) => handleRefund(id, action)}
+                    />
                   </div>
                 ) : null}
               </li>

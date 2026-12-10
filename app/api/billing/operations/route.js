@@ -3,6 +3,7 @@ import Payments from '@models/Payments'
 import Users from '@models/Users'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
+import { bankRefundManagement } from '@helpers/bankRefunds.mjs'
 import {
   parsePaymentHistoryLimit,
   serializePaymentHistoryItem,
@@ -53,7 +54,7 @@ export const GET = async (req) => {
     Payments.countDocuments(filter),
     Payments.find(filter)
       .select(
-        'userId amount type source status purpose tariffId paidAt createdAt comment receiptUrl receiptNotRequired paymentMethodType paymentMethodTitle referralReward.percent referralReward.rewardFor referralRewardPending'
+        'userId tenantId amount type source status purpose tariffId paidAt createdAt comment receiptUrl receiptNotRequired paymentMethodType paymentMethodTitle referralReward.percent referralReward.rewardFor referralRewardPending provider providerPaymentId ozonTestMode bankRefundOf bankRefund.status bankRefund.amountKopecks bankRefund.adjustmentRequired'
       )
       .sort(getPaymentOperationsSort(params.sort))
       .skip((page - 1) * limit)
@@ -74,7 +75,7 @@ export const GET = async (req) => {
     success: true,
     data: payments.map((payment) => ({
       ...serializePaymentHistoryItem(payment),
-      management: paymentManagementActions(payment),
+      management: { ...paymentManagementActions(payment), ...bankRefundManagement(payment) },
       user: serializePaymentOperationsUser(
         usersById.get(String(payment.userId)),
         payment.userId

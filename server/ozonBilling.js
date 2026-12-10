@@ -43,7 +43,7 @@ const paymentFilter = (payment) => ({
   _id: payment._id, tenantId: payment.tenantId, userId: payment.userId, provider: OZON_BILLING_PROVIDER,
 })
 
-const externalOrder = (payment) => ({
+export const getOzonBillingOrderIdentity = (payment) => ({
   _id: `vb_${Buffer.from(`${payment.tenantId}${payment._id}`, 'hex').toString('base64url')}`,
   amountKopecks: amountInKopecks(payment.amount),
   isTest: payment.ozonTestMode,
@@ -127,7 +127,7 @@ export async function createOzonBillingPayment({ body, userId, tenantId, returnU
   const reusable = getReusablePaymentIntentData(payment, expected)
   if (reusable && checkedOzonPayUrl(reusable.confirmationUrl)) return { data: reusable, status: 200 }
 
-  const order = externalOrder(payment)
+  const order = getOzonBillingOrderIdentity(payment)
   const redirect = getReturnUrl(returnUrl, payment._id)
   const email = String(user.email || '').trim()
   const receiptEmail = email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email) ? email : undefined
@@ -246,7 +246,7 @@ async function reconcilePayment(payment, notificationOrderId) {
     return { ok: true, status: 'succeeded', alreadyProcessed: true, warning: payment.billingWarning }
   }
   if (payment.status !== 'pending') return { ok: true, status: payment.status }
-  const order = externalOrder(payment)
+  const order = getOzonBillingOrderIdentity(payment)
   if (payment.rawProviderStatus === PAID) return settleConfirmedPayment(payment)
 
   let bank
@@ -293,7 +293,7 @@ export async function acceptOzonBillingNotification(payload) {
   await dbConnect()
   const payment = await Payments.findOne({ _id: paymentId, tenantId, provider: OZON_BILLING_PROVIDER }).lean()
   if (!payment) throw new OzonBillingError('PAYMENT_NOT_FOUND', 'Платёж не найден', 404)
-  const order = externalOrder(payment)
+  const order = getOzonBillingOrderIdentity(payment)
   if (String(order.amountKopecks) !== String(payload.amount) ||
     (order.bankOrderId && order.bankOrderId !== payload.orderID)) {
     throw new OzonBillingError('PAYMENT_PROVIDER_MISMATCH', 'Уведомление не соответствует платежу', 409)

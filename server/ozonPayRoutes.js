@@ -59,23 +59,25 @@ export async function readOzonJson(request) {
   }
 }
 
-export async function ozonContext(request, { owner = false } = {}) {
+export async function ozonContext(request, { owner = false, ownerRequiredMessage } = {}) {
   const { tenantId, user, session } = await getRequestContext(request)
   if (!tenantId || !user?._id) throw new OzonPayError('Не авторизован', 401)
-  if (owner && (String(user._id) !== String(tenantId) || user.impersonation?.active || session?.user?.impersonation?.active))
-    throw new OzonPayError('Настройки Ozon Pay доступны владельцу пространства', 403)
+  const isOwner = String(user._id) === String(tenantId) && !user.archive &&
+    !user.impersonation?.active && !session?.user?.impersonation?.active
+  if (owner && !isOwner)
+    throw new OzonPayError(ownerRequiredMessage || 'Настройки Ozon Pay доступны владельцу пространства', 403)
   await dbConnect()
-  return { tenantId }
+  return { tenantId, isOwner }
 }
 
-export async function ozonEventContext(request, params) {
-  const { tenantId } = await ozonContext(request)
+export async function ozonEventContext(request, params, options) {
+  const { tenantId, isOwner } = await ozonContext(request, options)
   const { id, paymentId } = await params
   if (!isOzonPayId(id) || (paymentId !== undefined && !isOzonPayId(paymentId)))
     throw new OzonPayError('Некорректный идентификатор')
   const event = await Events.findOne({ _id: id, tenantId }).select('_id status clientId').lean()
   if (!event) throw new OzonPayError('Запись не найдена', 404)
-  return { tenantId, event, paymentId }
+  return { tenantId, isOwner, event, paymentId }
 }
 
 export const hasOzonPayTariff = (tenantId) => isTenantIntegrationAllowed(tenantId, 'ozon-pay')

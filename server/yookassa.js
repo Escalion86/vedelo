@@ -1,6 +1,25 @@
 import crypto from 'crypto'
+import { refundAmountKopecks } from '../helpers/bankRefunds.mjs'
 
 const YOOKASSA_API_URL = 'https://api.yookassa.ru/v3'
+const REFUND_REQUEST_TIMEOUT_MS = 15_000
+
+const refundErrorMessages = {
+  auth: 'ЮKassa отклонила ключи магазина',
+  not_found: 'ЮKassa не нашла оплату или возврат',
+  rejected: 'ЮKassa отклонила возврат',
+  unavailable: 'Не удалось получить результат операции от ЮKassa',
+  invalid_response: 'ЮKassa вернула неожиданный ответ по возврату',
+}
+
+class YookassaRefundError extends Error {
+  constructor(kind, status) {
+    super(refundErrorMessages[kind])
+    this.name = 'YookassaRefundError'
+    this.kind = kind
+    this.status = status
+  }
+}
 
 const getYookassaConfig = () => {
   const shopId = String(process.env.YOOKASSA_SHOP_ID || '').trim()
@@ -119,10 +138,95 @@ const getYookassaPayment = async (paymentId) => {
   return payload
 }
 
+const isProviderId = (value) => typeof value === 'string' && /^[\w-]{1,128}$/.test(value)
+const isUuid = (value) => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value)
+
+function refundErrorKind(status, payload) {
+  if (status === 401 || status === 403) return 'auth'
+  if (status === 404) return 'not_found'
+  if (status === 400 && payload?.type === 'error') return 'rejected'
+  if (status >= 500 || [408, 429].includes(status)) return 'unavailable'
+  return 'invalid_response'
+}
+
+async function requestRefund(path, { fetchImpl, body, idempotenceKey }) {
+  if (!isYookassaConfigured()) throw new YookassaRefundError('auth')
+  let response
+  try {
+    response = await fetchImpl(`${YOOKASSA_API_URL}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: getAuthHeader(),
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json', 'Idempotence-Key': idempotenceKey } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(REFUND_REQUEST_TIMEOUT_MS),
+      cache: 'no-store',
+      redirect: 'error',
+    })
+  } catch {
+    throw new YookassaRefundError('unavailable')
+  }
+  const { status } = response
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) throw new YookassaRefundError(refundErrorKind(status, payload), status)
+  return payload
+}
+
+function assertRefund(refund, { paymentId, refundId, amountKopecks } = {}) {
+  const amount = typeof refund?.amount?.value === 'string' ? refundAmountKopecks(refund.amount.value) : null
+  if (!isProviderId(refund?.id) || !isProviderId(refund.payment_id) ||
+    !['pending', 'succeeded', 'canceled'].includes(refund.status) ||
+    refund.amount?.currency !== 'RUB' || !(amount > 0) ||
+    (paymentId !== undefined && refund.payment_id !== paymentId) ||
+    (refundId !== undefined && refund.id !== refundId) ||
+    (amountKopecks !== undefined && amount !== amountKopecks)) {
+    throw new YookassaRefundError('invalid_response')
+  }
+  return refund
+}
+
+const createYookassaRefund = async ({ paymentId, amountKopecks, idempotenceKey, receipt }, { fetchImpl = fetch } = {}) => {
+  if (!isProviderId(paymentId) || !Number.isSafeInteger(amountKopecks) || amountKopecks <= 0 || !isUuid(idempotenceKey)) {
+    throw new YookassaRefundError('rejected')
+  }
+  const value = `${Math.floor(amountKopecks / 100)}.${String(amountKopecks % 100).padStart(2, '0')}`
+  const refund = await requestRefund('/refunds', {
+    fetchImpl,
+    idempotenceKey,
+    body: {
+      payment_id: paymentId,
+      amount: { value, currency: 'RUB' },
+      ...(receipt ? { receipt } : {}),
+    },
+  })
+  return assertRefund(refund, { paymentId, amountKopecks })
+}
+
+const getYookassaRefund = async (refundId, { fetchImpl = fetch } = {}) => {
+  if (!isProviderId(refundId)) throw new YookassaRefundError('rejected')
+  const refund = await requestRefund(`/refunds/${encodeURIComponent(refundId)}`, { fetchImpl })
+  return assertRefund(refund, { refundId })
+}
+
+const listYookassaRefunds = async ({ paymentId, cursor }, { fetchImpl = fetch } = {}) => {
+  if (!isProviderId(paymentId)) throw new YookassaRefundError('rejected')
+  const params = new URLSearchParams({ payment_id: paymentId, limit: '100' })
+  if (cursor) params.set('cursor', cursor)
+  const result = await requestRefund(`/refunds?${params}`, { fetchImpl })
+  if (!Array.isArray(result?.items)) throw new YookassaRefundError('invalid_response')
+  return { ...result, items: result.items.map((item) => assertRefund(item, { paymentId })) }
+}
+
 export {
+  YookassaRefundError,
   createYookassaPayment,
+  createYookassaRefund,
   getYookassaConfig,
   getYookassaPayment,
+  getYookassaRefund,
   isYookassaConfigured,
+  listYookassaRefunds,
   normalizeAmount,
 }

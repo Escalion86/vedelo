@@ -6,6 +6,7 @@ import LoadingSpinner from '@components/LoadingSpinner'
 
 const ModalButtons = ({
   confirmName = 'Подтвердить',
+  confirmVariant = 'primary',
   confirmName2 = 'Действие',
   declineName = 'Отмена',
   neutralName,
@@ -37,6 +38,9 @@ const ModalButtons = ({
     !closeButtonShow
   )
     return null
+  const actionButtonClass = confirmVariant === 'danger'
+    ? 'modal-action-button rounded min-h-10'
+    : 'modal-action-button rounded'
 
   return (
     <>
@@ -64,9 +68,9 @@ const ModalButtons = ({
           )}
           {onConfirmClick && (
             <AppButton
-              variant="primary"
+              variant={confirmVariant}
               size="md"
-              className="modal-action-button rounded"
+              className={actionButtonClass}
               onClick={onConfirmClick}
               disabled={disableConfirm || confirmPending}
               aria-busy={confirmPending}
@@ -96,7 +100,7 @@ const ModalButtons = ({
                   : 'secondary'
               }
               size="md"
-              className="modal-action-button rounded"
+              className={actionButtonClass}
               onClick={
                 typeof onDeclineClick === 'function'
                   ? onDeclineClick

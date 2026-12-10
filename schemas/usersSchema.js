@@ -29,6 +29,7 @@ const usersSchema = {
   ozonBillingCredits: { type: Schema.Types.Mixed, select: false },
   manualBalanceCharges: { type: Schema.Types.Mixed, default: {}, select: false },
   paymentReversals: { type: Schema.Types.Mixed, default: {}, select: false },
+  bankRefundAdjustments: { type: Schema.Types.Mixed, select: false },
   aiFileImportBudgets: { type: Schema.Types.Mixed, default: {}, select: false },
   // Written atomically with balance; retained after reward deletion to prevent replay.
   referralRewardCredits: { type: Schema.Types.Mixed, default: {}, select: false },

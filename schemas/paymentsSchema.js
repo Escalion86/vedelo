@@ -83,6 +83,23 @@ const paymentsSchema = {
   },
   ozonTestMode: { type: Boolean },
   billingWarning: { type: String },
+  bankRefundOf: { type: Schema.Types.ObjectId, ref: 'Payments' },
+  bankRefund: {
+    type: new Schema({
+      key: { type: String, required: true },
+      status: { type: String, enum: ['pending', 'succeeded', 'failed', 'reconciliation_required'], required: true },
+      amountKopecks: { type: Number, required: true },
+      requestedBy: { type: Schema.Types.ObjectId, ref: 'Users', required: true },
+      attemptedAt: Date,
+      acknowledged: Boolean,
+      providerRefundId: String,
+      bankConfirmedAt: Date,
+      external: Boolean,
+      adjustmentRequired: Boolean,
+      leaseUntil: Date,
+    }, { _id: false }),
+    select: false,
+  },
   paymentMethodType: {
     type: String,
     default: '',

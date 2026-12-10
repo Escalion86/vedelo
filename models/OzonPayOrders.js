@@ -18,6 +18,10 @@ const schema = new mongoose.Schema({
   isTest: Boolean,
   status: { type: String, required: true, default: 'pending' },
   transactionId: objectId,
+  refundStatus: { type: String, enum: ['pending', 'succeeded', 'failed'] },
+  refundAttempt: Number,
+  refundTransactionId: objectId,
+  refundAdjustmentRequired: Boolean,
   syncLeaseUntil: Date,
 }, { timestamps: true })
 

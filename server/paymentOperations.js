@@ -68,8 +68,10 @@ export const buildPaymentOperationsFilter = ({
   if (status !== 'all') conditions.push({ status })
   if (source !== 'all') conditions.push({ source })
   if (direction === 'in')
-    conditions.push({ type: { $in: ['topup', 'refund'] } })
-  if (direction === 'out') conditions.push({ type: 'charge' })
+    conditions.push({ type: { $in: ['topup', 'refund'] }, bankRefundOf: null })
+  if (direction === 'out') conditions.push({
+    $or: [{ type: 'charge' }, { type: 'refund', bankRefundOf: { $type: 'objectId' } }],
+  })
 
   if (category === 'tariff') {
     conditions.push({

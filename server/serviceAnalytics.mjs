@@ -42,9 +42,11 @@ export function analyticsRange(params, now = new Date()) {
   return { from, to, end, previousStart, previousEnd, days, excluded }
 }
 
+const acquiringSources = ['tochka', 'yookassa', 'ozon-pay']
+
 export const receiptFilter = {
   type: 'topup',
-  source: { $in: ['tochka', 'yookassa'] },
+  source: { $in: acquiringSources },
   status: 'succeeded',
   amount: { $gt: 0 },
 }
@@ -56,10 +58,14 @@ export const paymentCategoryExpression = {
         case: {
           $and: [
             eq('type', 'topup'),
-            { $in: ['$source', ['tochka', 'yookassa']] },
+            { $in: ['$source', acquiringSources] },
           ],
         },
         then: 'receipts',
+      },
+      {
+        case: { $and: [eq('type', 'refund'), { $ne: [{ $ifNull: ['$bankRefundOf', null] }, null] }] },
+        then: 'bankRefunds',
       },
       { case: eq('type', 'refund'), then: 'refunds' },
       {
@@ -99,6 +105,7 @@ const blank = () => ({
   bonuses: 0,
   manual: 0,
   refunds: 0,
+  bankRefunds: 0,
   charges: 0,
   pending: 0,
   failed: 0,

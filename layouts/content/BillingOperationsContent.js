@@ -9,8 +9,10 @@ import {
   faReceipt,
 } from '@fortawesome/free-solid-svg-icons'
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import cn from 'classnames'
 import AppButton from '@components/AppButton'
+import BankRefundControls from '@components/BankRefundControls'
 import EmptyState from '@components/EmptyState'
 import Input from '@components/Input'
 import PeriodPicker from '@components/PeriodPicker'
@@ -20,6 +22,7 @@ import Notice from '@components/Notice'
 import SectionCard from '@components/SectionCard'
 import PaymentReceiptControl from '@components/PaymentReceiptControl'
 import { formatMoney } from '@helpers/formatMoney'
+import { apiJson } from '@helpers/apiClient'
 import { usePaymentOperationsQuery } from '@helpers/usePaymentOperationsQuery'
 
 const CATEGORY_OPTIONS = [
@@ -84,10 +87,11 @@ const getIcon = (item) =>
         ? faArrowUp
         : faArrowDown
 
-const PaymentOperationRow = ({ item }) => {
+const PaymentOperationRow = ({ item, onRefund }) => {
   const [statusLabel, tone] = getStatus(item.status)
   const muted = tone !== 'succeeded'
   const sign = muted ? '' : item.direction === 'out' ? '−' : '+'
+  const { canRefund, bankRefundAmount, bankRefundStatus, bankRefundAdjustmentRequired } = item.management || {}
   return (
     <li className="ui-surface-card grid gap-3 rounded-xl p-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(180px,.8fr)_auto] lg:items-center">
       <div className="flex w-full min-w-0 flex-col">
@@ -123,6 +127,20 @@ const PaymentOperationRow = ({ item }) => {
           userId={item.user?.id}
           canEdit={item.management?.canEditReceipt && Boolean(item.user?.id)}
         />
+        {canRefund || bankRefundStatus || bankRefundAdjustmentRequired ? (
+          <div className="mt-2">
+            <BankRefundControls
+              paymentId={item.id}
+              amount={Number(bankRefundAmount) > 0 ? bankRefundAmount : item.amount}
+              providerName={item.sourceTitle}
+              status={bankRefundStatus}
+              canRefund={canRefund}
+              adjustmentRequired={bankRefundAdjustmentRequired}
+              platformPayment
+              onAction={(action) => onRefund(item, action)}
+            />
+          </div>
+        ) : null}
       </div>
       <div className="min-w-0 border-t border-gray-100 pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-4">
         <div className="truncate text-sm font-semibold text-gray-900">
@@ -178,6 +196,7 @@ const FilterSelect = ({ label, value, onChange, options }) => (
 )
 
 const BillingOperationsContent = () => {
+  const queryClient = useQueryClient()
   const [filters, setFilters] = useState({
     category: 'all',
     status: 'all',
@@ -193,6 +212,30 @@ const BillingOperationsContent = () => {
   const query = usePaymentOperationsQuery(filters)
   const items = query.data?.data || []
   const meta = query.data?.meta
+  const handleRefund = async (item, action) => {
+    try {
+      const { data } = await apiJson(`/api/billing/refunds/${encodeURIComponent(item.id)}`, {
+        method: 'POST',
+        body: JSON.stringify({ action, tenantId: item.management?.refundTenantId ?? null }),
+      })
+      if (data?.bankRefundStatus) {
+        const { bankRefundStatus, bankRefundAmount, bankRefundAdjustmentRequired } = data
+        queryClient.setQueriesData({ queryKey: ['paymentOperations'] }, (previous) => {
+          if (!Array.isArray(previous?.data)) return previous
+          return {
+            ...previous,
+            data: previous.data.map((payment) => payment.id === item.id
+              ? { ...payment, management: { ...payment.management, bankRefundStatus, bankRefundAmount, bankRefundAdjustmentRequired } }
+              : payment),
+          }
+        })
+      }
+    } finally {
+      for (const key of ['paymentOperations', 'paymentHistory', 'users', 'missingPaymentReceiptsCount']) {
+        void queryClient.invalidateQueries({ queryKey: [key] })
+      }
+    }
+  }
   const setFilter = (key, value) =>
     setFilters((current) => ({
       ...current,
@@ -328,7 +371,7 @@ const BillingOperationsContent = () => {
             ) : (
               <ul className="grid gap-2">
                 {items.map((item) => (
-                  <PaymentOperationRow key={item.id} item={item} />
+                  <PaymentOperationRow key={item.id} item={item} onRefund={handleRefund} />
                 ))}
               </ul>
             )}

@@ -7,8 +7,12 @@ import { BRAND } from '@helpers/brand.mjs'
 import { recordActivityHistory } from '@server/activityHistory'
 import {
   createOzonPayOrder,
+  getOzonFullRefundPositions,
   getOzonPayOrderDetails,
   getOzonPayOrderStatus,
+  getOzonRefundOperationStatus,
+  OzonPayApiError,
+  refundOzonPayOrder,
   verifyOzonPayNotificationSignature,
 } from './ozonPayClient.mjs'
 import {
@@ -19,10 +23,12 @@ import {
   OzonPayError,
   ozonPayOrderId,
   verifyOzonOrderIdentity,
+  verifyOzonRefundAmount,
 } from './ozonPayDomain.mjs'
 
 const lifetimeMs = 24 * 60 * 60 * 1000
 const withCredentials = '+credentials +accessKey'
+const refundComment = 'Возврат оплаты через Ozon Pay'
 
 export const ozonPayUrls = (tenantId) => ({
   webhookUrl: `${BRAND.primaryUrl}/api/public/ozon-pay/webhook/${tenantId}`,
@@ -117,7 +123,7 @@ async function postOzonIncome(order) {
   if (!(await Events.exists({ _id: eventId, tenantId }))) return null
   const linkedClient = clientId && (await Clients.exists({ _id: clientId, tenantId }))
   const filter = { _id, tenantId, eventId }
-  const transaction = {
+  return postOzonTransaction({
     ...filter,
     clientId: linkedClient ? clientId : null,
     amount: order.amountKopecks / 100,
@@ -126,7 +132,11 @@ async function postOzonIncome(order) {
     paymentMethod: 'account',
     comment: 'Оплата через Ozon Pay',
     date: new Date(),
-  }
+  })
+}
+
+async function postOzonTransaction(transaction) {
+  const { _id, eventId, tenantId, type, category } = transaction
   try {
     const created = await Transactions.create(transaction)
     await recordActivityHistory({
@@ -138,9 +148,50 @@ async function postOzonIncome(order) {
       after: created.toObject(),
     })
   } catch (error) {
-    if (error?.code !== 11000 || !(await Transactions.exists(filter))) throw error
+    if (error?.code !== 11000 || !(await Transactions.exists({ _id, eventId, tenantId, type, category }))) throw error
   }
   return _id
+}
+
+const refundExpenseId = (order) => ozonPayOrderId(
+  String(order.tenantId), String(order.eventId), `refund:${order._id}`,
+)
+
+const refundOperationId = (order) => ozonPayOrderId(
+  String(order.tenantId), String(order.eventId), `refund:${order._id}:${order.refundAttempt || 1}`,
+)
+
+async function postOzonRefund(order) {
+  if (!order.transactionId) return {}
+  const { tenantId, eventId } = order
+  const income = await Transactions.findOne({
+    _id: order.transactionId, tenantId, eventId, type: 'income',
+  }).select('clientId').lean()
+  if (!income) return { refundAdjustmentRequired: true }
+
+  const refundId = refundExpenseId(order)
+  const filter = { tenantId, eventId, type: 'expense', category: 'refund' }
+  if (await Transactions.exists({ ...filter, _id: refundId })) return { refundTransactionId: refundId }
+
+  const amount = order.amountKopecks / 100
+  if (order.refundStatus !== 'pending') {
+    const automaticIds = await OzonPayOrders.distinct('refundTransactionId', {
+      tenantId, eventId, refundTransactionId: { $exists: true },
+    })
+    const matchingExpense = await Transactions.exists({
+      ...filter, amount, createdAt: { $gte: order.createdAt }, _id: { $nin: automaticIds },
+      ...(income.clientId ? { clientId: { $in: [income.clientId, null] } } : {}),
+    })
+    if (matchingExpense) return { refundAdjustmentRequired: true }
+  }
+
+  const clientExists = income.clientId && await Clients.exists({ _id: income.clientId, tenantId })
+  const refundTransactionId = await postOzonTransaction({
+    ...filter, _id: refundId, amount, date: new Date(),
+    clientId: clientExists ? income.clientId : null,
+    paymentMethod: 'account', comment: refundComment,
+  })
+  return { refundTransactionId }
 }
 
 async function saveLeasedOzonOrder(filter, update) {
@@ -150,9 +201,9 @@ async function saveLeasedOzonOrder(filter, update) {
   return saved
 }
 
-async function withOzonOrderLease(filter, run) {
+async function withOzonOrderLease(filter, run, leaseMs = 30_000) {
   const now = new Date()
-  const lease = new Date(now.getTime() + 30_000)
+  const lease = new Date(now.getTime() + leaseMs)
   const order = await OzonPayOrders.findOneAndUpdate(
     { ...filter, $or: [{ syncLeaseUntil: { $exists: false } }, { syncLeaseUntil: { $lte: now } }] },
     { $set: { syncLeaseUntil: lease } },
@@ -171,8 +222,71 @@ async function withOzonOrderLease(filter, run) {
   }
 }
 
+async function completeOzonRefund(order, leasedOrder, bank) {
+  verifyOzonRefundAmount(order, bank)
+  const posting = await postOzonRefund(order)
+  return saveLeasedOzonOrder(leasedOrder, {
+    ...posting,
+    bankOrderId: bank.id,
+    status: 'refunded',
+    refundStatus: 'succeeded',
+  })
+}
+
+const failOzonRefund = (order, leasedOrder) => saveLeasedOzonOrder(leasedOrder, {
+  refundStatus: 'failed', refundAttempt: (order.refundAttempt || 1) + 1,
+})
+
+export async function startOzonRefund(filter) {
+  return withOzonOrderLease(filter, async (order, leasedOrder) => {
+    if (order.isTest === true)
+      throw new OzonPayError('Тестовый платёж не подлежит возврату', 409)
+    if (order.status === 'refunded' || ['pending', 'succeeded'].includes(order.refundStatus)) return order
+    if (order.status !== 'paid')
+      throw new OzonPayError('Возврат доступен для подтверждённой оплаты', 409)
+
+    const credentials = { ...openOzonCredentials(order), extId: String(order._id) }
+    const bank = await getOzonPayOrderStatus(credentials)
+    verifyOzonOrderIdentity(order, bank)
+    if (bank.status === 'STATUS_REFUNDED') return completeOzonRefund(order, leasedOrder, bank)
+    if (bank.status !== 'STATUS_PAID')
+      throw new OzonPayError('Банк не подтвердил возможность полного возврата', 409)
+    verifyOzonRefundAmount(order, bank)
+
+    const details = await getOzonPayOrderDetails(credentials)
+    verifyOzonOrderIdentity(order, details, bank.id)
+    if (details.status !== 'STATUS_PAID' || details.isTestMode === true)
+      throw new OzonPayError('Банк не подтвердил возможность полного возврата', 409)
+    const positions = getOzonFullRefundPositions(details, order.amountKopecks)
+    const requested = await saveLeasedOzonOrder(leasedOrder, {
+      refundStatus: 'pending',
+    })
+    try {
+      await refundOzonPayOrder({
+        ...credentials, id: bank.id, extId: refundOperationId(order),
+        amountKopecks: order.amountKopecks, positions,
+      })
+    } catch (error) {
+      // Transport failures and malformed responses cannot prove the bank rejected the request.
+      if (!(error instanceof OzonPayApiError)) throw error
+      if (!['auth', 'rejected', 'not_found'].includes(error.kind)) return requested
+      if (order.refundStatus === 'failed') await saveLeasedOzonOrder(leasedOrder, { refundStatus: 'failed' })
+      else await OzonPayOrders.updateOne(leasedOrder, { $unset: { refundStatus: '' } })
+      throw error
+    }
+
+    const confirmed = await getOzonPayOrderStatus(credentials).catch(() => null)
+    if (!confirmed) return requested
+    verifyOzonOrderIdentity(order, confirmed, bank.id)
+    return confirmed.status === 'STATUS_REFUNDED'
+      ? completeOzonRefund(requested, leasedOrder, confirmed)
+      : requested
+  }, 50_000)
+}
+
 export async function syncOzonPayment(filter, notificationOrderId) {
   return withOzonOrderLease(filter, async (order, leasedOrder) => {
+    if (order.status === 'refunded' || order.refundStatus === 'succeeded') return order
     const credentials = { ...openOzonCredentials(order), extId: String(order._id) }
     let bank
     try {
@@ -182,6 +296,20 @@ export async function syncOzonPayment(filter, notificationOrderId) {
       return saveLeasedOzonOrder(leasedOrder, { status: 'expired' })
     }
     verifyOzonOrderIdentity(order, bank, notificationOrderId)
+    if (bank.status === 'STATUS_REFUNDED') {
+      // An incoming notification can trigger payment reconciliation, never refund accounting.
+      return notificationOrderId || order.isTest === true
+        ? order
+        : completeOzonRefund(order, leasedOrder, bank)
+    }
+    if (!notificationOrderId && order.refundStatus === 'pending' && bank.status === 'STATUS_PAID') {
+      verifyOzonRefundAmount(order, bank)
+      const details = await getOzonPayOrderDetails(credentials)
+      verifyOzonOrderIdentity(order, details, bank.id)
+      if (details.status === 'STATUS_PAID' &&
+        getOzonRefundOperationStatus(details, refundOperationId(order), order.amountKopecks) === 'REFUND_FAILED')
+        return failOzonRefund(order, leasedOrder)
+    }
     let status = getOzonPaymentState(order, bank)
     let transactionId = order.transactionId
     if (status === 'paid' && !transactionId) {

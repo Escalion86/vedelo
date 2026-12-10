@@ -1,4 +1,24 @@
+import { refundAmountKopecks } from '../helpers/bankRefunds.mjs'
+
 const TOCHKA_API_URL = 'https://enter.tochka.com/uapi'
+const REFUND_REQUEST_TIMEOUT_MS = 15_000
+
+const refundErrorMessages = {
+  auth: 'Точка отклонила ключ или не разрешила возврат',
+  not_found: 'Точка не нашла исходную оплату',
+  rejected: 'Точка отклонила возврат',
+  unavailable: 'Не удалось получить результат операции от Точки',
+  invalid_response: 'Точка вернула неожиданный ответ по возврату',
+}
+
+class TochkaRefundError extends Error {
+  constructor(kind, status) {
+    super(refundErrorMessages[kind])
+    this.name = 'TochkaRefundError'
+    this.kind = kind
+    this.status = status
+  }
+}
 
 // Public RSA JWK used to verify Tochka webhook JWT signatures.
 // It contains only public key fields and can be rotated via TOCHKA_WEBHOOK_PUBLIC_JWK.
@@ -89,17 +109,37 @@ const getValue = (source, paths) => {
   return ''
 }
 
-const createTochkaRequest = async ({ pathName, method = 'GET', body }) => {
-  const config = getTochkaConfig()
-  if (!config.token) throw new Error('Точка не настроена')
+function refundErrorKind(status) {
+  if (status === 401 || status === 403) return 'auth'
+  if (status === 404) return 'not_found'
+  if (status === 400) return 'rejected'
+  if (status >= 500 || [408, 424, 429].includes(status)) return 'unavailable'
+  return 'invalid_response'
+}
 
-  const response = await fetch(`${config.apiUrl}${pathName}`, {
-    method,
-    headers: getAuthHeaders(),
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const payload = await readPayload(response)
+const createTochkaRequest = async ({ pathName, method = 'GET', body }, { fetchImpl = fetch, refund = false } = {}) => {
+  const config = getTochkaConfig()
+  if (!config.token) {
+    if (refund) throw new TochkaRefundError('auth')
+    throw new Error('Точка не настроена')
+  }
+
+  let response
+  let payload
+  try {
+    response = await fetchImpl(`${config.apiUrl}${pathName}`, {
+      method,
+      headers: getAuthHeaders(),
+      body: body ? JSON.stringify(body) : undefined,
+      ...(refund ? { signal: AbortSignal.timeout(REFUND_REQUEST_TIMEOUT_MS), cache: 'no-store', redirect: 'error' } : {}),
+    })
+    payload = await readPayload(response)
+  } catch (error) {
+    if (refund) throw new TochkaRefundError('unavailable')
+    throw error
+  }
   if (!response.ok) {
+    if (refund) throw new TochkaRefundError(refundErrorKind(response.status), response.status)
     throw new Error(extractTochkaError(payload) || 'Ошибка Точки')
   }
   return payload
@@ -210,6 +250,42 @@ const getTochkaPayment = async (operationId) => {
   })
 }
 
+function paymentOperationPath(operationId) {
+  if (typeof operationId !== 'string' || !/^[\w-]{1,128}$/.test(operationId)) {
+    throw new TochkaRefundError('rejected')
+  }
+  return `/acquiring/v1.0/payments/${encodeURIComponent(operationId)}`
+}
+
+const createTochkaRefund = async ({ operationId, amountKopecks }, { fetchImpl = fetch } = {}) => {
+  const amount = amountKopecks / 100
+  if (!Number.isSafeInteger(amountKopecks) || amountKopecks <= 0 || amountKopecks !== refundAmountKopecks(amount)) {
+    throw new TochkaRefundError('rejected')
+  }
+  const { Data: refund } = await createTochkaRequest({
+    pathName: `${paymentOperationPath(operationId)}/refund`,
+    method: 'POST',
+    body: { Data: { amount } },
+  }, { fetchImpl, refund: true }) || {}
+  if (refund?.operationId !== operationId || typeof refund.isRefund !== 'boolean' ||
+    amountKopecks !== refundAmountKopecks(refund.amount) ||
+    (refund.isRefund && !['string', 'number'].includes(typeof refund.orderId))) {
+    throw new TochkaRefundError('invalid_response')
+  }
+  return refund
+}
+
+const getTochkaRefundStatus = async (operationId, { fetchImpl = fetch } = {}) => {
+  const payload = await createTochkaRequest({ pathName: paymentOperationPath(operationId) }, { fetchImpl, refund: true })
+  const result = payload?.Data?.Operation
+  const operation = Array.isArray(result) ? result.find((item) => item?.operationId === operationId) : result
+  if (operation?.operationId !== operationId || typeof operation.status !== 'string' ||
+    !operation.status || !(refundAmountKopecks(operation.amount) > 0)) {
+    throw new TochkaRefundError('invalid_response')
+  }
+  return operation
+}
+
 const extractTochkaPayment = (payload) =>
   payload?.Data?.Operation ||
   payload?.Data?.Payment ||
@@ -248,12 +324,15 @@ const getTochkaPaymentUrl = (payload) =>
 
 export {
   TOCHKA_WEBHOOK_JWK,
+  TochkaRefundError,
   createTochkaPayment,
+  createTochkaRefund,
   extractTochkaPayment,
   getTochkaConfig,
   getTochkaOperationId,
   getTochkaPayment,
   getTochkaPaymentUrl,
+  getTochkaRefundStatus,
   isTochkaConfigured,
   normalizeAmount,
 }

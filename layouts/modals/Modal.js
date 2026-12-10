@@ -30,6 +30,7 @@ const Modal = ({
   onDecline,
   confirmButtonName,
   confirmButtonPendingName,
+  confirmButtonVariant,
   confirmButtonName2,
   declineButtonName,
   neutralButtonName,
@@ -440,6 +441,7 @@ const Modal = ({
             }
             declineButtonShow={declineButtonShowState}
             confirmName={confirmButtonNameState}
+            confirmVariant={confirmButtonVariant}
             confirmName2={confirmButtonName2State}
             declineName={declineButtonName}
             neutralName={neutralButtonName}

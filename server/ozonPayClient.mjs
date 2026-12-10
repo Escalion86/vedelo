@@ -40,6 +40,13 @@ export class OzonPayApiError extends Error {
 }
 
 const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest('hex')
+const rublesInKopecks = (value) => ({ currencyCode: OZON_PAY_CURRENCY_CODE, value: String(value) })
+const isPositiveKopeckAmount = (value) => Number.isSafeInteger(value) && value > 0
+const isOzonPositionId = (value) => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) &&
+  (value.length < 19 || value <= '9223372036854775807')
+
+const readKopeckAmount = (amount) => amount?.currencyCode === OZON_PAY_CURRENCY_CODE &&
+  typeof amount.value === 'string' && /^\d+$/.test(amount.value) ? Number(amount.value) : NaN
 
 async function postOzonPay(path, body, fetchImpl) {
   let response
@@ -104,11 +111,11 @@ export async function createOzonPayOrder({
   successUrl,
   failUrl,
 }, { fetchImpl = fetch } = {}) {
-  if (!Number.isSafeInteger(amountKopecks) || amountKopecks <= 0 || !OZON_PAY_VAT_RATES.includes(vat)) {
+  if (!isPositiveKopeckAmount(amountKopecks) || !OZON_PAY_VAT_RATES.includes(vat)) {
     throw new OzonPayApiError('rejected')
   }
 
-  const amount = { currencyCode: OZON_PAY_CURRENCY_CODE, value: String(amountKopecks) }
+  const amount = rublesInKopecks(amountKopecks)
   const requestSign = sha256([
     accessKey, expiresAt, extId, FISCALIZATION_TYPE, PAYMENT_ALGORITHM,
     amount.currencyCode, amount.value, secretKey,
@@ -144,7 +151,82 @@ export async function getOzonPayOrderStatus(credentials, { fetchImpl = fetch } =
 
 export async function getOzonPayOrderDetails(credentials, { fetchImpl = fetch } = {}) {
   const payload = await postOzonPay('/v1/getOrderDetails', getOrderRequest(credentials), fetchImpl)
-  return assertOrderResponse(payload?.order, credentials.extId)
+  const order = assertOrderResponse(payload?.item ?? payload?.order, credentials.extId)
+  const operations = payload.operations
+  if (!operations || typeof operations !== 'object') return order
+  return { ...order, operations: Array.isArray(operations) ? operations : [operations] }
+}
+
+export function getOzonRefundOperationStatus(details, extId, amountKopecks) {
+  if (!extId || !isPositiveKopeckAmount(amountKopecks)) return null
+  const operations = Array.isArray(details?.operations) ? details.operations : []
+  const matching = operations.filter((operation) => operation?.operationType === 'REFUND' &&
+    operation.extId === extId && readKopeckAmount(operation.amount) === amountKopecks)
+  if (matching.some(({ status }) => status === 'REFUND_SUCCESS')) return 'REFUND_SUCCESS'
+  if (matching.some(({ status }) => status === 'REFUND_FAILED')) return 'REFUND_FAILED'
+  return null
+}
+
+export function getOzonFullRefundPositions(details, amountKopecks) {
+  if (details?.mode !== 'MODE_FULL' || !Array.isArray(details.items) || !details.items.length ||
+    !isPositiveKopeckAmount(amountKopecks) || readKopeckAmount(details.remainingAmount) !== amountKopecks) {
+    throw new OzonPayApiError('rejected')
+  }
+
+  const positions = details.items.flatMap((item) => {
+    if (!Array.isArray(item?.positions) || !item.positions.length) throw new OzonPayApiError('rejected')
+    return item.positions.map((position) => {
+      const { id, price, remainingAmount, refundType, markIsMissing } = position || {}
+      const amount = readKopeckAmount(price)
+      if (!isOzonPositionId(id) || !isPositiveKopeckAmount(amount) || readKopeckAmount(remainingAmount) !== amount ||
+        refundType === 'TYPE_RESTRICTED' || markIsMissing) {
+        throw new OzonPayApiError('rejected')
+      }
+      return { id, amountKopecks: amount }
+    })
+  })
+  if (positions.reduce((total, position) => total + position.amountKopecks, 0) !== amountKopecks ||
+    new Set(positions.map((position) => position.id)).size !== positions.length) {
+    throw new OzonPayApiError('rejected')
+  }
+  return positions
+}
+
+export async function refundOzonPayOrder({
+  accessKey,
+  secretKey,
+  id,
+  extId,
+  amountKopecks,
+  positions,
+}, { fetchImpl = fetch } = {}) {
+  if (typeof id !== 'string' || !id || typeof extId !== 'string' || !extId ||
+    !isPositiveKopeckAmount(amountKopecks) || !Array.isArray(positions) || !positions.length) {
+    throw new OzonPayApiError('rejected')
+  }
+
+  const positionIds = new Set()
+  let total = 0
+  const bankPositions = positions.map((position) => {
+    const positionId = position?.id
+    if (!isOzonPositionId(positionId) || positionIds.has(positionId) || !isPositiveKopeckAmount(position.amountKopecks)) {
+      throw new OzonPayApiError('rejected')
+    }
+    positionIds.add(positionId)
+    total += position.amountKopecks
+    return { id: positionId, amount: rublesInKopecks(position.amountKopecks) }
+  })
+  if (total !== amountKopecks) throw new OzonPayApiError('rejected')
+
+  const amount = rublesInKopecks(amountKopecks)
+  const requestSign = sha256([id, extId, accessKey, amount.currencyCode, amount.value, secretKey].join(''))
+  const response = await postOzonPay('/v1/refundOrder', {
+    id, extId, accessKey, amount, positions: bankPositions, requestSign,
+  }, fetchImpl)
+  if (!response || typeof response !== 'object' || Array.isArray(response)) {
+    throw new OzonPayApiError('invalid_response')
+  }
+  return response
 }
 
 function isSignedField(value) {

@@ -474,6 +474,7 @@ export default function ServiceAnalyticsContent({ loggedUser }) {
                         ['bonuses', 'Бонусные пополнения'],
                         ['manual', 'Ручные пополнения'],
                         ['refunds', 'Возвраты на баланс'],
+                        ['bankRefunds', 'Банковские возвраты'],
                       ].map(([key, label]) => (
                         <tr key={key}>
                           <td>{label}</td>

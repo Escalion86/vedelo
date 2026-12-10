@@ -66,13 +66,15 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
     const getContext = async () => context
     const bankOrders = new Map()
     const createCalls = []
+    const refundCalls = []
     let statusCalls = 0
     let loseCreateResponse = false
     let nextTestMode = false
+    let nextRefundResponse = 'confirmed'
     const fetchImpl = async (url, { method, body }) => {
       assert.equal(method, 'POST')
       assert.equal(new URL(url).origin, 'https://payapi.ozon.ru')
-      const { extId, amount } = JSON.parse(body)
+      const { extId, amount, id, positions } = JSON.parse(body)
       const endpoint = new URL(url).pathname
       if (endpoint === '/v1/createOrder') {
         createCalls.push(body)
@@ -81,6 +83,7 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
             id: randomUUID(), extId, status: 'STATUS_PAYMENT_PENDING',
             payLink: `https://pay.ozon.ru/test/${extId}`,
             originalAmount: amount, remainingAmount: amount, isTestMode: nextTestMode,
+            mode: 'MODE_FULL', items: [{ positions: [{ id: '917', price: amount, remainingAmount: amount }] }],
           })
           nextTestMode = false
         }
@@ -90,9 +93,25 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
         }
         return Response.json({ order: bankOrders.get(extId) })
       }
+      if (endpoint === '/v1/refundOrder') {
+        const order = [...bankOrders.values()].find((item) => item.id === id)
+        assert.ok(order)
+        assert.deepEqual(amount, order.originalAmount)
+        assert.deepEqual(positions, [{ id: '917', amount }])
+        refundCalls.push({ id, extId })
+        const result = nextRefundResponse
+        nextRefundResponse = 'confirmed'
+        if (result === 'failed_response_lost') {
+          order.refundOperation = { operationType: 'REFUND', status: 'REFUND_FAILED', extId, amount }
+          throw new Error('simulated network loss before receiving the result')
+        }
+        order.status = 'STATUS_REFUNDED'
+        if (result === 'unknown_after_request') throw new Error('simulated network loss after submission')
+        return Response.json({})
+      }
       const order = bankOrders.get(extId)
       if (!order) return Response.json({ code: 5 }, { status: 404 })
-      if (endpoint === '/v1/getOrderDetails') return Response.json({ order })
+      if (endpoint === '/v1/getOrderDetails') return Response.json({ order, operations: order.refundOperation })
       assert.equal(endpoint, '/v1/getOrderStatus')
       statusCalls += 1
       const { payLink, ...status } = order
@@ -104,6 +123,7 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
       createOzonPayOrder: (data) => adapter.createOzonPayOrder(data, { fetchImpl }),
       getOzonPayOrderStatus: (data) => adapter.getOzonPayOrderStatus(data, { fetchImpl }),
       getOzonPayOrderDetails: (data) => adapter.getOzonPayOrderDetails(data, { fetchImpl }),
+      refundOzonPayOrder: (data) => adapter.refundOzonPayOrder(data, { fetchImpl }),
     }
     const activities = []
     const loader = await createLoader({
@@ -124,6 +144,7 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
     const { handleOzonNotification, makeOzonPayment } = loader.load('server/ozonPayOrders.js')
     const eventRoute = loader.load('app/api/events/[id]/ozon-pay/route.js')
     const paymentRoute = loader.load('app/api/events/[id]/ozon-pay/[paymentId]/route.js')
+    const refundRoute = loader.load('app/api/events/[id]/ozon-pay/[paymentId]/refund/route.js')
     const webhookRoute = loader.load('app/api/public/ozon-pay/webhook/[tenantId]/route.js')
     const settingsRoute = loader.load('app/api/integrations/ozon-pay/route.js')
     const client = await Clients.create({ tenantId })
@@ -148,6 +169,20 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
       post(`${eventUrl}/${paymentId}`, { action }),
       { params: Promise.resolve({ id: String(event._id), paymentId }) },
     )
+    const refund = (paymentId, eventId = event._id) => refundRoute.POST(
+      post(`${eventUrl}/${paymentId}/refund`, { amount: 1 }),
+      { params: Promise.resolve({ id: String(eventId), paymentId }) },
+    )
+    const getPaidOrder = async (amountKopecks) => {
+      const order = await createPayment({ ...createInput(), amountKopecks })
+      const id = String(order._id)
+      const bank = bankOrders.get(id)
+      bank.status = 'STATUS_PAID'
+      const response = await reread(id)
+      assert.equal(response.status, 200)
+      const { payment } = await response.json()
+      return { id, order, bank, payment }
+    }
 
     await t.test('foreign tenant cannot apply a valid notification or read an event', async () => {
       const order = await createPayment()
@@ -280,6 +315,119 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
         context = { tenantId, user: { _id: tenantId } }
         tariffAccess.set(tenantId, true)
       }
+    })
+
+    await t.test('only the owner can issue a full refund, even after the tariff is downgraded', async () => {
+      const { id, order, bank, payment } = await getPaidOrder(100300)
+      assert.equal(payment.canRefund, true)
+      const callsBefore = refundCalls.length
+      for (const [actor, expected] of [
+        [{}, 401],
+        [{ tenantId: foreignTenant, user: { _id: foreignTenant } }, 404],
+        [{ tenantId, user: { _id: foreignTenant } }, 403],
+        [{ tenantId, user: { _id: tenantId, impersonation: { active: true } } }, 403],
+      ]) {
+        context = actor
+        assert.equal((await refund(id)).status, expected)
+      }
+      context = { tenantId, user: { _id: tenantId } }
+      const anotherEvent = await Events.create({ tenantId, status: 'active' })
+      assert.equal((await refund(id, anotherEvent._id)).status, 404)
+      assert.equal(refundCalls.length, callsBefore)
+      tariffAccess.set(tenantId, false)
+      try {
+        nextRefundResponse = 'unknown_after_request'
+        const submitted = await refund(id)
+        assert.equal(submitted.status, 200)
+        const pending = (await submitted.json()).payment
+        assert.equal(pending.refundStatus, 'pending')
+        assert.equal(pending.canRefund, false)
+        assert.equal(pending.refundTransactionId, null)
+        assert.equal(bank.status, 'STATUS_REFUNDED')
+        assert.equal((await webhook(tenantId, makeNotification(order))).status, 200)
+        assert.equal(await Transactions.countDocuments({ tenantId, amount: 1003, type: 'expense' }), 0)
+        const reconciled = await reread(id)
+        const finished = (await reconciled.json()).payment
+        assert.equal(finished.status, 'refunded')
+        assert.equal(finished.refundStatus, 'succeeded')
+        assert.equal(finished.refundAdjustmentRequired, false)
+        assert.equal(String(finished.transactionId), id)
+        assert.equal((await refund(id)).status, 200)
+        assert.equal(refundCalls.length, callsBefore + 1)
+        const entries = await Transactions.find({ tenantId, eventId: event._id, amount: 1003 }).lean()
+        assert.equal(entries.length, 2)
+        assert.ok(entries.some((entry) => entry.type === 'income' && String(entry._id) === id))
+        assert.ok(entries.some((entry) => entry.type === 'expense' && entry.category === 'refund' &&
+          String(entry._id) === finished.refundTransactionId && entry.paymentMethod === 'account'))
+      } finally {
+        tariffAccess.set(tenantId, true)
+      }
+    })
+
+    await t.test('requests with unknown outcome wait for exact bank failure before retrying', async () => {
+      const { id } = await getPaidOrder(100400)
+      const callsBefore = refundCalls.length
+      nextRefundResponse = 'failed_response_lost'
+      assert.equal((await (await refund(id)).json()).payment.refundStatus, 'pending')
+      assert.equal((await (await refund(id)).json()).payment.refundStatus, 'pending')
+      assert.equal(refundCalls.length, callsBefore + 1)
+      const failed = (await (await reread(id)).json()).payment
+      assert.equal(failed.refundStatus, 'failed')
+      assert.equal(failed.canRefund, true)
+      assert.equal(await Transactions.countDocuments({ tenantId, amount: 1004, type: 'expense' }), 0)
+      const finished = (await (await refund(id)).json()).payment
+      assert.equal(finished.refundStatus, 'succeeded')
+      assert.equal(refundCalls.length, callsBefore + 2)
+      assert.notEqual(refundCalls[callsBefore + 1].extId, refundCalls[callsBefore].extId)
+      assert.equal(await Transactions.countDocuments({ tenantId, amount: 1004, type: 'expense' }), 1)
+    })
+
+    await t.test('bank-side refunds preserve manual entries and skip historical settlements', async () => {
+      const { id, bank } = await getPaidOrder(100500)
+      await Transactions.create({ tenantId, eventId: event._id, clientId: client._id, amount: 1005,
+        type: 'expense', category: 'refund', paymentMethod: 'account', comment: 'Ручной возврат' })
+      bank.status = 'STATUS_REFUNDED'
+      const manual = (await (await reread(id)).json()).payment
+      assert.equal(manual.status, 'refunded')
+      assert.equal(manual.refundAdjustmentRequired, true)
+      assert.equal(manual.refundTransactionId, null)
+      assert.equal(await Transactions.countDocuments({ tenantId, amount: 1005, type: 'expense' }), 1)
+
+      const external = [await getPaidOrder(100550), await getPaidOrder(100550)]
+      for (const { id, bank } of external) {
+        bank.status = 'STATUS_REFUNDED'
+        const checked = (await (await reread(id)).json()).payment
+        assert.equal(checked.refundStatus, 'succeeded')
+        assert.equal(checked.refundAdjustmentRequired, false)
+        assert.ok(checked.refundTransactionId)
+      }
+      assert.equal(await Transactions.countDocuments({ tenantId, amount: 1005.5, type: 'expense' }), 2)
+
+      const historical = await getPaidOrder(100600)
+      historical.bank.status = 'STATUS_REFUNDED'
+      await OzonPayOrders.updateOne({ _id: historical.id, tenantId }, { $set: { status: 'refunded' } })
+      const old = (await (await reread(historical.id)).json()).payment
+      assert.equal(old.refundStatus, null)
+      assert.equal(await Transactions.countDocuments({ tenantId, amount: 1006, type: 'expense' }), 0)
+    })
+
+    await t.test('test mode, partial amounts and missing original income are handled safely', async () => {
+      const callsBefore = refundCalls.length
+      nextTestMode = true
+      const testOrder = await getPaidOrder(100700)
+      assert.equal(testOrder.payment.canRefund, false)
+      assert.equal((await refund(testOrder.id)).status, 409)
+      const partial = await getPaidOrder(100800)
+      partial.bank.remainingAmount = { currencyCode: '643', value: '80000' }
+      assert.equal((await refund(partial.id)).status, 422)
+      assert.equal(refundCalls.length, callsBefore)
+
+      const removed = await getPaidOrder(100900)
+      await Transactions.deleteOne({ _id: removed.id, tenantId })
+      const returned = (await (await refund(removed.id)).json()).payment
+      assert.equal(returned.status, 'refunded')
+      assert.equal(returned.refundAdjustmentRequired, true)
+      assert.equal(await Transactions.countDocuments({ tenantId, amount: 1009, type: 'expense' }), 0)
     })
 
     await t.test('owner-only settings protect credentials and existing callbacks survive rotation and disabling', async () => {

@@ -59,7 +59,7 @@ export function openOzonCredentials({ tenantId, accessKey, credentials }) {
   }
 }
 
-export const toOzonPaymentDto = (order) => ({
+export const toOzonPaymentDto = (order, { canManageRefund = false } = {}) => ({
   id: String(order._id),
   amount: order.amountKopecks / 100,
   serviceName: order.serviceName,
@@ -68,6 +68,11 @@ export const toOzonPaymentDto = (order) => ({
   payUrl: order.payUrl || null,
   isTest: order.isTest === true,
   transactionId: order.transactionId ? String(order.transactionId) : null,
+  refundStatus: order.refundStatus || null,
+  refundTransactionId: order.refundTransactionId ? String(order.refundTransactionId) : null,
+  refundAdjustmentRequired: order.refundAdjustmentRequired === true,
+  canRefund: canManageRefund && order.status === 'paid' && order.isTest !== true &&
+    (order.refundStatus === undefined || order.refundStatus === 'failed'),
   createdAt: order.createdAt,
 })
 
@@ -107,4 +112,11 @@ export function getOzonPaymentState(order, bank) {
     return order.status === 'pending' ? 'pending' : order.status
   }
   return 'review'
+}
+
+export function verifyOzonRefundAmount(order, bank) {
+  if (bank.originalAmount?.currencyCode !== '643' || String(bank.originalAmount.value) !== String(order.amountKopecks) ||
+    (bank.isTestMode ?? order.isTest) !== false || order.isTest === true) {
+    throw new OzonPayError('Ozon Pay вернул другие сведения о сумме или режиме оплаты', 502)
+  }
 }

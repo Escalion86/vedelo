@@ -79,7 +79,7 @@ export const GET = async (req) => {
 
   const rows = await Payments.find(filter)
     .select(
-      'amount type source status purpose tariffId paidAt createdAt comment receiptUrl receiptNotRequired paymentMethodType paymentMethodTitle referralReward.percent referralReward.rewardFor referralRewardPending'
+      'amount type source status purpose tariffId paidAt createdAt comment receiptUrl receiptNotRequired paymentMethodType paymentMethodTitle referralReward.percent referralReward.rewardFor referralRewardPending bankRefundOf'
     )
     .sort({ createdAt: -1, _id: -1 })
     .limit(limit + 1)

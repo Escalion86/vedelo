@@ -85,6 +85,7 @@ const isReferralBonus = (payment) =>
   payment?.referralReward?.rewardFor === 'balance_topup'
 
 const getPaymentKind = (payment) => {
+  if (payment?.bankRefundOf) return 'refund'
   if (isReferralBonus(payment)) return 'referral_bonus'
   if (payment?.type === 'topup' && payment?.source === 'system') return 'bonus'
   if (
@@ -101,6 +102,7 @@ const getPaymentKind = (payment) => {
 }
 
 const getPaymentTitle = (payment, kind) => {
+  if (payment?.bankRefundOf) return 'Банковский возврат'
   if (kind === 'referral_bonus') return 'Реферальный бонус'
   if (kind === 'bonus') return 'Бонус на баланс'
   if (kind === 'tariff' && payment?.type === 'charge') {
@@ -231,7 +233,7 @@ export const serializePaymentHistoryItem = (payment) => {
   return {
     id: toId(payment?._id),
     amount: Number.isFinite(amount) ? Math.max(amount, 0) : 0,
-    direction: type === 'charge' ? 'out' : 'in',
+    direction: type === 'charge' || payment?.bankRefundOf ? 'out' : 'in',
     type,
     kind,
     status,
