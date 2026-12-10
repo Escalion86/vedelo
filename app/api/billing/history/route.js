@@ -13,7 +13,7 @@ import {
   parsePaymentHistoryLimit,
   serializePaymentHistoryAccount,
   serializePaymentHistoryItem,
-  paymentManagementActions,
+  paymentHistoryActions,
 } from '@server/paymentHistory'
 
 export const GET = async (req) => {
@@ -92,12 +92,13 @@ export const GET = async (req) => {
   return NextResponse.json({
     success: true,
     data: {
-      items: items.map((item) => ({
-        ...serializePaymentHistoryItem(item),
-        ...(['admin', 'dev'].includes(context.user.role)
-          ? { management: paymentManagementActions(item) }
-          : {}),
-      })),
+      items: items.map((item) => {
+        const management = paymentHistoryActions(item, {
+          isStaff: ['admin', 'dev'].includes(context.user.role),
+          isSelf,
+        })
+        return { ...serializePaymentHistoryItem(item), ...(management ? { management } : {}) }
+      }),
       account: serializePaymentHistoryAccount(targetUser),
     },
     meta: {

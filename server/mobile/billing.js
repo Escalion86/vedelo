@@ -21,6 +21,7 @@ const serializeTariff = (tariff, quote = null) => ({
   allowAvitoIntegration: Boolean(tariff.allowAvitoIntegration),
   allowVkIntegration: Boolean(tariff.allowVkIntegration),
   allowTelegramIntegration: Boolean(tariff.allowTelegramIntegration),
+  allowOzonPayIntegration: tariff.allowOzonPayIntegration === true,
   allowPublicLeadApi: Boolean(tariff.allowPublicLeadApi),
   ...(quote ? { change: quote } : {}),
 })

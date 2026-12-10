@@ -11,6 +11,7 @@ test('getUserTariffAccess exposes integration flags from tariff', () => {
       allowAvitoIntegration: true,
       allowVkIntegration: false,
       allowTelegramIntegration: true,
+      allowOzonPayIntegration: true,
       allowPublicLeadApi: true,
     },
   ])
@@ -18,6 +19,7 @@ test('getUserTariffAccess exposes integration flags from tariff', () => {
   assert.equal(access.allowAvitoIntegration, true)
   assert.equal(access.allowVkIntegration, false)
   assert.equal(access.allowTelegramIntegration, true)
+  assert.equal(access.allowOzonPayIntegration, true)
   assert.equal(access.allowPublicLeadApi, true)
 })
 
@@ -62,6 +64,7 @@ test('registration offer grants only selected tariff features', () => {
   assert.equal(access.hasTariff, true)
   assert.equal(access.allowDocuments, true)
   assert.equal(access.allowStatistics, false)
+  assert.equal(access.allowOzonPayIntegration, false)
   assert.equal(access.eventsPerMonth, 50)
 })
 
@@ -73,13 +76,22 @@ test('expired registration offer no longer grants tariff access', () => {
       trialEndsAt: endsAt,
       registrationOffer: { tariffId: 'pro', endsAt },
     },
-    [{ _id: 'pro', allowDocuments: true, eventsPerMonth: 50 }]
+    [{ _id: 'pro', allowDocuments: true, allowOzonPayIntegration: true, eventsPerMonth: 50 }]
   )
 
   assert.equal(access.registrationOfferActive, false)
   assert.equal(access.hasTariff, false)
   assert.equal(access.allowDocuments, false)
+  assert.equal(access.allowOzonPayIntegration, false)
   assert.equal(access.eventsPerMonth, 0)
+})
+
+test('приём оплаты через Ozon Pay требует явного разрешения тарифа даже в пробном периоде', () => {
+  const user = { tariffId: 'legacy', trialEndsAt: new Date(Date.now() + 60_000).toISOString() }
+  const tariff = { _id: 'legacy' }
+  assert.equal(getUserTariffAccess(user, [tariff]).allowOzonPayIntegration, false)
+  assert.equal(getUserTariffAccess(user, [{ ...tariff, allowOzonPayIntegration: false }]).allowOzonPayIntegration, false)
+  assert.equal(getUserTariffAccess(user, [{ ...tariff, allowOzonPayIntegration: true }]).allowOzonPayIntegration, true)
 })
 
 test('paid renewal replaces an expired registration offer', () => {

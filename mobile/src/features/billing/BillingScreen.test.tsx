@@ -11,6 +11,7 @@ jest.mock('../../shared/hooks/useWorkItemTerminology',()=>({useWorkItemTerminolo
 jest.mock('@expo/vector-icons',()=>({MaterialCommunityIcons:()=>null}))
 jest.mock('../../shared/api/client',()=>({api:{get:jest.fn(),post:jest.fn()}}))
 jest.mock('expo-web-browser',()=>({openBrowserAsync:jest.fn()}))
+jest.mock('expo-crypto', () => ({ randomUUID: () => require('node:crypto').randomUUID() }))
 jest.mock('./PaymentHistory',()=>({PaymentHistory:()=>null}))
 jest.mock('expo-router',()=>({useFocusEffect:(callback:()=>void)=>require('react').useEffect(callback,[callback])}))
 const tariff={_id:'dev-tariff',title:'DEV',price:0,eventsPerMonth:0,allowDocuments:true}
@@ -35,6 +36,41 @@ it('возврат из браузера не объявляет оплату з
  await screen.findByText('Проверьте статус платежа после оплаты');expect(api.post).toHaveBeenCalledTimes(1)
  fireEvent.press(screen.getByText('Проверить последний платёж'));await screen.findByText('Платёж не подтверждён. Проверьте его немного позже.')
  expect(api.post).toHaveBeenLastCalledWith('/mobile/v1/billing/topup/p1/sync',undefined,{skipRefresh:true});expect(screen.queryByText('Баланс пополнен')).toBeNull()
+})
+it('показывает выбранный Ozon Pay и разрешает новую оплату после подтверждённой отмены', async () => {
+  ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+    ...billing, paymentProvider: 'ozon-pay', paymentProviderConfigured: true,
+  } })
+  ;(api.post as jest.Mock).mockResolvedValueOnce({ success: true, data: {
+    paymentId: 'p-ozon', confirmationUrl: 'https://pay.ozon.ru/fixture',
+  } }).mockResolvedValueOnce({ success: true, data: { paymentStatus: 'canceled' } })
+  const screen = render(<BillingScreen />)
+  await screen.findByText(/откроется страница Ozon Pay/)
+  fireEvent.press(screen.getByText('Перейти к оплате'))
+  await screen.findByText('Проверьте статус платежа после оплаты')
+  expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith('https://pay.ozon.ru/fixture')
+  fireEvent.press(screen.getByText('Проверить последний платёж'))
+  await screen.findByText('Платёж отменён')
+  expect(screen.queryByText('Проверить последний платёж')).toBeNull()
+})
+it('после потери ответа Android повторяет ту же попытку Ozon Pay', async () => {
+  ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+    ...billing, paymentProvider: 'ozon-pay', paymentProviderConfigured: true,
+  } })
+  ;(api.post as jest.Mock).mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce({ success: true, data: {
+    paymentId: 'p-ozon', confirmationUrl: 'https://pay.ozon.ru/fixture',
+  } })
+  const screen = render(<BillingScreen />)
+  await screen.findByText(/откроется страница Ozon Pay/)
+  fireEvent.press(screen.getByText('Перейти к оплате'))
+  await screen.findByText(/Результат не подтверждён/)
+  const retry = await screen.findByText('Повторить запрос')
+  fireEvent.press(retry)
+  await screen.findByText('Проверьте статус платежа после оплаты')
+  const calls = (api.post as jest.Mock).mock.calls
+  expect(calls).toHaveLength(2)
+  expect(calls[0][1].idempotenceKey).toMatch(/^[a-f\d-]{36}$/)
+  expect(calls[1][1]).toEqual(calls[0][1])
 })
 it('смена тарифа подтверждается GET после потерянного POST без повторного списания',async()=>{
  const alert=jest.spyOn(Alert,'alert');(api.post as jest.Mock).mockRejectedValue(new Error('lost'))

@@ -58,6 +58,7 @@ const tariffsSchema = {
     type: Boolean,
     default: false,
   },
+  allowOzonPayIntegration: { type: Boolean, default: false },
   allowPublicLeadApi: {
     type: Boolean,
     default: false,

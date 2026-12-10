@@ -1,17 +1,11 @@
 import { NextResponse } from 'next/server'
-import {
-  SBP_BONUS_RATE,
-  isSbpBonusEnabled,
-} from '@server/billingConfig'
+import { getBillingConfig } from '@server/billingConfig'
 
 export const GET = async () =>
   NextResponse.json(
     {
       success: true,
-      data: {
-        sbpBonusEnabled: isSbpBonusEnabled(),
-        sbpBonusRate: SBP_BONUS_RATE,
-      },
+      data: await getBillingConfig(),
     },
-    { status: 200 }
+    { status: 200, headers: { 'Cache-Control': 'no-store' } }
   )

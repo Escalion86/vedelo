@@ -167,7 +167,7 @@ const PaymentRow = ({
             Удалить
           </AppButton>
         ) : null}
-        {canManage && item.management?.syncProvider ? (
+        {item.management?.syncProvider && (canManage || item.management.syncProvider === 'ozon-pay') ? (
           <AppButton
             variant="secondary"
             size="sm"
@@ -258,11 +258,13 @@ const BillingHistoryContent = ({
   const syncPayment = async (item) => {
     setBusy(true)
     try {
-      await apiJson(`/api/billing/${item.management.syncProvider}/sync`, {
+      const result = await apiJson(`/api/billing/${item.management.syncProvider}/sync`, {
         method: 'POST',
-        body: JSON.stringify({ paymentId: item.id }),
+        body: JSON.stringify({ paymentId: item.id, targetUserId: userId }),
       })
-      snackbar.success('Статус платежа обновлён')
+      if (result?.data?.warning) snackbar.warning(result.data.warning)
+      else if (result?.data?.status === 'pending') snackbar.info('Платёж ожидает подтверждения')
+      else snackbar.success('Статус платежа обновлён')
     } catch (error) {
       snackbar.error(error.message || 'Не удалось проверить платёж')
     } finally {

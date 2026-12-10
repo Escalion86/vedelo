@@ -8,7 +8,7 @@ const PAYMENT_HISTORY_CATEGORIES = new Set([
 ])
 
 const PAYMENT_STATUSES = new Set(['pending', 'succeeded', 'canceled', 'failed'])
-const RECEIPT_SOURCES = new Set(['manual', 'tochka', 'yookassa'])
+const RECEIPT_SOURCES = new Set(['manual', 'tochka', 'yookassa', 'ozon-pay'])
 const RECEIPT_PURPOSES = new Set(['balance', 'tariff'])
 
 export const buildReceiptablePaymentFilter = () => ({
@@ -128,6 +128,7 @@ const getPaymentDetails = (payment, kind) => {
 const getSourceTitle = (source) => {
   if (source === 'tochka') return 'Точка'
   if (source === 'yookassa') return 'ЮKassa'
+  if (source === 'ozon-pay') return 'Ozon Pay'
   if (source === 'manual') return 'Ручная операция'
   if (source === 'system') return 'Ведело'
   return ''
@@ -268,7 +269,15 @@ export const paymentManagementActions = (payment) => ({
         isReferralBonus(payment))),
   syncProvider:
     payment?.status === 'pending' &&
-    ['tochka', 'yookassa'].includes(payment.source)
+    ['tochka', 'yookassa', 'ozon-pay'].includes(payment.source)
       ? payment.source
       : null,
 })
+
+export const paymentHistoryActions = (payment, { isStaff, isSelf }) => {
+  if (isStaff) return paymentManagementActions(payment)
+  if (isSelf && payment.status === 'pending' && payment.source === 'ozon-pay') {
+    return { syncProvider: 'ozon-pay' }
+  }
+  return undefined
+}

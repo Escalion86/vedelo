@@ -41,5 +41,6 @@ export const getTariffFeatures = (tariff: MobileBilling['tariffs'][number]) =>
     getAiTariffLabel(tariff),
     tariff.allowAvitoIntegration && 'Avito',
     tariff.allowVkIntegration && 'VK',
+    tariff.allowOzonPayIntegration && 'Интернет-эквайринг Ozon Pay',
     tariff.allowPublicLeadApi && 'API заявок',
   ].filter(Boolean) as string[]

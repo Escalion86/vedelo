@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export default function usePersonalTariffs(userId) {
+export default function usePersonalTariffs(userId, refreshKey = null) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -16,12 +16,13 @@ export default function usePersonalTariffs(userId) {
         if (!res.ok)
           throw new Error(payload.error || 'Не удалось загрузить тарифы')
         setData(payload.data)
+        setError('')
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setError(reason.message)
       })
     return () => controller.abort()
-  }, [url])
+  }, [url, refreshKey])
   const mutate = useCallback(
     async (body) => {
       if (lock.current) return false

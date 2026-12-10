@@ -33,6 +33,7 @@ test('параметры глобального списка нормализу�
   )
   assert.equal(params.status, 'all')
   assert.equal(params.source, 'tochka')
+  assert.equal(parsePaymentOperationsParams(new URLSearchParams({ source: 'ozon-pay' })).source, 'ozon-pay')
   assert.equal(params.sort, 'amount_asc')
   assert.equal(params.dateFrom.toISOString(), '2026-09-01T00:00:00.000Z')
   assert.equal(params.dateTo.toISOString(), '2026-09-30T23:59:59.999Z')

@@ -42,6 +42,7 @@ const SOURCE_OPTIONS = [
   ['all', 'Все источники'],
   ['tochka', 'Точка'],
   ['yookassa', 'ЮKassa'],
+  ['ozon-pay', 'Ozon Pay'],
   ['manual', 'Ручная операция'],
   ['system', 'Ведело'],
 ]

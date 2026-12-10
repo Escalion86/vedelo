@@ -147,6 +147,12 @@ const TariffCard = ({ tariff, style, onEdit, onDelete }) => {
             noMargin
           />
           <IconCheckBox
+            checked={tariff.allowOzonPayIntegration === true}
+            label={<TariffFeatureLabel label="Интернет-эквайринг Ozon Pay" helpKey="allowOzonPayIntegration" tariff={tariff} />}
+            readOnly
+            noMargin
+          />
+          <IconCheckBox
             checked={tariff.allowPublicLeadApi}
             label={<TariffFeatureLabel label="Подключение сайта по API" helpKey="allowPublicLeadApi" tariff={tariff} />}
             readOnly
@@ -180,6 +186,7 @@ TariffCard.propTypes = {
     allowAvitoIntegration: PropTypes.bool,
     allowVkIntegration: PropTypes.bool,
     allowTelegramIntegration: PropTypes.bool,
+    allowOzonPayIntegration: PropTypes.bool,
     allowPublicLeadApi: PropTypes.bool,
     hidden: PropTypes.bool,
   }).isRequired,

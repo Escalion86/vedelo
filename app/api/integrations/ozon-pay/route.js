@@ -2,7 +2,7 @@ import OzonPaySettings from '@models/OzonPaySettings'
 import { OZON_PAY_VAT_RATES } from '@server/ozonPayClient.mjs'
 import { sealOzonCredentials, openOzonCredentials, OzonPayError } from '@server/ozonPayDomain.mjs'
 import { ozonPayUrls } from '@server/ozonPayOrders'
-import { ozonContext, ozonJson, ozonRoute, readOzonJson } from '@server/ozonPayRoutes'
+import { ozonContext, ozonJson, ozonRoute, readOzonJson, requireOzonPayTariff } from '@server/ozonPayRoutes'
 
 const settingsDto = (tenantId, settings) => ({
   configured: Boolean(settings),
@@ -17,12 +17,14 @@ const isCredential = (value) => /^[\x21-\x7e]{1,256}$/.test(value) && !value.inc
 
 export const GET = ozonRoute(async (request) => {
   const { tenantId } = await ozonContext(request, { owner: true })
+  await requireOzonPayTariff(tenantId)
   const settings = await OzonPaySettings.findOne({ _id: tenantId, tenantId }).lean()
   return ozonJson(settingsDto(tenantId, settings))
 })
 
 export const PUT = ozonRoute(async (request) => {
   const { tenantId } = await ozonContext(request, { owner: true })
+  await requireOzonPayTariff(tenantId)
   const { enabled, accessKey, secretKey, notificationSecretKey, vat } = await readOzonJson(request)
   if (typeof enabled !== 'boolean') throw new OzonPayError('Укажите состояние интеграции')
   const filter = { _id: tenantId, tenantId }

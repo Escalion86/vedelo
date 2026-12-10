@@ -4,7 +4,9 @@ import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 import { loadMobileBilling } from '@server/mobile/billingStore'
 import { mobileError, mobileSuccess } from '@server/mobile/routeHelpers'
+import { OzonBillingError, syncOzonBillingPayment } from '@server/ozonBilling'
 import { syncTochkaPayment } from '@server/tochkaPaymentProcessing'
+import { syncYookassaPayment } from '@server/yookassaPaymentProcessing'
 
 export const POST = async (req, { params }) => {
   const context = await getRequestContext(req)
@@ -20,11 +22,28 @@ export const POST = async (req, { params }) => {
     _id: id,
     userId: context.user._id,
     tenantId: context.tenantId,
-    provider: 'tochka',
+    provider: { $in: ['tochka', 'yookassa', 'ozon-pay'] },
     purpose: 'balance',
   }).lean()
   if (!payment) return mobileError('PAYMENT_NOT_FOUND', 'Платёж не найден', 404)
-  const sync = await syncTochkaPayment({ paymentId: id })
+  const syncByProvider = {
+    tochka: syncTochkaPayment,
+    yookassa: syncYookassaPayment,
+    'ozon-pay': syncOzonBillingPayment,
+  }
+  let sync
+  try {
+    sync = await syncByProvider[payment.provider]({
+      paymentId: id,
+      userId: context.user._id,
+      tenantId: context.tenantId,
+    })
+  } catch (error) {
+    if (error instanceof OzonBillingError && error.status === 404) {
+      return mobileError('PAYMENT_NOT_FOUND', 'Платёж не найден', 404)
+    }
+    return mobileError('PAYMENT_SYNC_FAILED', 'Не удалось проверить платёж. Повторите позже.', 502)
+  }
   if (!sync.ok) {
     return mobileError(
       'PAYMENT_SYNC_FAILED',
@@ -36,5 +55,8 @@ export const POST = async (req, { params }) => {
     userId: context.user._id,
     tenantId: context.tenantId,
   })
-  return mobileSuccess({ billing, paymentStatus: sync.status || 'succeeded' })
+  return mobileSuccess({
+    billing,
+    paymentStatus: sync.status || (payment.provider === 'ozon-pay' ? 'pending' : 'succeeded'),
+  })
 }

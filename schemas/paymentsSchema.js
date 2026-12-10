@@ -31,7 +31,7 @@ const paymentsSchema = {
   source: {
     type: String,
     required: true,
-    enum: ['manual', 'system', 'yookassa', 'tochka'],
+    enum: ['manual', 'system', 'yookassa', 'tochka', 'ozon-pay'],
   },
   status: {
     type: String,
@@ -81,6 +81,8 @@ const paymentsSchema = {
     type: String,
     default: '',
   },
+  ozonTestMode: { type: Boolean },
+  billingWarning: { type: String },
   paymentMethodType: {
     type: String,
     default: '',

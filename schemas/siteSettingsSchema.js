@@ -1,5 +1,6 @@
 import { Schema } from 'mongoose'
 import { DEFAULT_CLIENT_TYPES } from '../helpers/clientTypes.mjs'
+import { BILLING_PROVIDER_OPTIONS } from '../helpers/billingProviders.mjs'
 
 const siteSettingsSchema = {
   clientTypes: {
@@ -128,6 +129,11 @@ const siteSettingsSchema = {
     default: {
       markupCoefficient: 1.5,
     },
+  },
+  billingPaymentProvider: {
+    type: String,
+    enum: BILLING_PROVIDER_OPTIONS.map(({ id }) => id),
+    default: undefined,
   },
   registrationTrial: {
     type: {

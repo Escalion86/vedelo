@@ -5,6 +5,7 @@ import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import IconCheckBox from '@components/IconCheckBox'
 import { DEFAULT_TARIFF } from '@helpers/constants'
+import { getTariffFeatureHelp } from '@helpers/tariffFeatureHelp'
 import useErrors from '@helpers/useErrors'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import tariffSelector from '@state/selectors/tariffSelector'
@@ -61,6 +62,9 @@ const tariffFunc = (tariffId, clone = false) => {
       tariff?.allowTelegramIntegration ??
         DEFAULT_TARIFF.allowTelegramIntegration
     )
+    const [allowOzonPayIntegration, setAllowOzonPayIntegration] = useState(
+      tariff?.allowOzonPayIntegration === true
+    )
     const [allowPublicLeadApi, setAllowPublicLeadApi] = useState(
       tariff?.allowPublicLeadApi ?? DEFAULT_TARIFF.allowPublicLeadApi
     )
@@ -92,6 +96,7 @@ const tariffFunc = (tariffId, clone = false) => {
               allowAvitoIntegration,
               allowVkIntegration,
               allowTelegramIntegration,
+              allowOzonPayIntegration,
               allowPublicLeadApi,
               hidden,
             },
@@ -111,6 +116,7 @@ const tariffFunc = (tariffId, clone = false) => {
       aiIncludedRubPerMonthValue,
       allowVkIntegration,
       allowTelegramIntegration,
+      allowOzonPayIntegration,
       allowPublicLeadApi,
       checkErrors,
       closeModal,
@@ -139,6 +145,7 @@ const tariffFunc = (tariffId, clone = false) => {
         tariff?.allowAvitoIntegration !== allowAvitoIntegration ||
         tariff?.allowVkIntegration !== allowVkIntegration ||
         tariff?.allowTelegramIntegration !== allowTelegramIntegration ||
+        (tariff?.allowOzonPayIntegration === true) !== allowOzonPayIntegration ||
         tariff?.allowPublicLeadApi !== allowPublicLeadApi ||
         tariff?.hidden !== hidden
 
@@ -159,6 +166,7 @@ const tariffFunc = (tariffId, clone = false) => {
       aiIncludedRubPerMonthValue,
       allowVkIntegration,
       allowTelegramIntegration,
+      allowOzonPayIntegration,
       allowPublicLeadApi,
       eventsPerMonth,
       hidden,
@@ -177,6 +185,7 @@ const tariffFunc = (tariffId, clone = false) => {
       tariff?.allowStatistics,
       tariff?.allowVkIntegration,
       tariff?.allowTelegramIntegration,
+      tariff?.allowOzonPayIntegration,
       tariff?.allowPublicLeadApi,
       tariff?.eventsPerMonth,
       tariff?.hidden,
@@ -304,6 +313,19 @@ const tariffFunc = (tariffId, clone = false) => {
               label="Интеграция Telegram"
               noMargin
             />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                role="checkbox"
+                aria-label="Интернет-эквайринг Ozon Pay"
+                aria-checked={allowOzonPayIntegration}
+                onClick={() => setAllowOzonPayIntegration((prev) => !prev)}
+                className="cursor-pointer rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+              >
+                <IconCheckBox checked={allowOzonPayIntegration} label="Интернет-эквайринг Ozon Pay" noMargin />
+              </button>
+              <FieldHelp text={getTariffFeatureHelp('allowOzonPayIntegration')} label="Интернет-эквайринг Ozon Pay" />
+            </div>
             <IconCheckBox
               checked={allowPublicLeadApi}
               onClick={() => setAllowPublicLeadApi((prev) => !prev)}

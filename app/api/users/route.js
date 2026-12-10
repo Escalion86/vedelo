@@ -103,7 +103,7 @@ export const POST = async (req) => {
     phone: normalizedPhone || '',
   }
   for (const key of Object.keys(payload)) {
-    if (key === 'promoRedemptions' || key.startsWith('promoRedemptions.'))
+    if (['promoRedemptions', 'ozonBillingCredits'].includes(key.split('.')[0]))
       delete payload[key]
   }
 

@@ -61,6 +61,7 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
     const Clients = mongoose.model('OzonPayTestClients', new mongoose.Schema({ tenantId: objectId }))
     const tenantId = String(new mongoose.Types.ObjectId())
     const foreignTenant = String(new mongoose.Types.ObjectId())
+    const tariffAccess = new Map([[tenantId, true], [foreignTenant, true]])
     let context = { tenantId, user: { _id: tenantId } }
     const getContext = async () => context
     const bankOrders = new Map()
@@ -111,6 +112,7 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
       '@server/dbConnect': async () => {},
       '@server/getRequestContext': getContext,
       '@server/getTenantContext': getContext,
+      '@server/getUserTariffAccess': async (id) => ({ allowOzonPayIntegration: tariffAccess.get(String(id)) === true }),
       '@server/activityHistory': { recordActivityHistory: async (activity) => activities.push(activity) },
       './ozonPayClient.mjs': bankClient,
       '@server/ozonPayClient.mjs': bankClient,
@@ -238,6 +240,46 @@ test('Ozon Pay persists and reconciles tenant-scoped orders with MongoDB', {
       assert.match(payment.payUrl, /^https:\/\//)
       const differentAmount = await eventRoute.POST(post(eventUrl, { ...requestInput, amount: 1 }), eventParams)
       assert.equal(differentAmount.status, 409)
+    })
+
+    await t.test('tariff downgrade blocks merchant settings and new links while settling previous orders', async () => {
+      const callbackOrder = await createPayment()
+      const manualOrder = await createPayment()
+      const settingsUrl = 'https://vedelo.test/api/integrations/ozon-pay'
+      const bankCreatesBefore = createCalls.length
+      tariffAccess.set(tenantId, false)
+      try {
+        const settings = await settingsRoute.GET(new Request(settingsUrl))
+        assert.equal(settings.status, 403)
+        const update = await settingsRoute.PUT(new Request(settingsUrl, {
+          method: 'PUT', body: JSON.stringify({ enabled: true }),
+        }))
+        assert.equal(update.status, 403)
+
+        context = { tenantId, user: { _id: foreignTenant } }
+        const overview = await eventRoute.GET(new Request(eventUrl), eventParams)
+        assert.equal(overview.status, 200)
+        const data = await overview.json()
+        assert.equal(data.enabled, false)
+        assert.ok(data.payments.some(({ id }) => id === String(manualOrder._id)))
+        const create = await eventRoute.POST(post(eventUrl, { ...createInput(), amount: 1934.55 }), eventParams)
+        assert.equal(create.status, 403)
+        assert.equal((await reread(String(manualOrder._id), 'resume')).status, 403)
+        assert.equal(createCalls.length, bankCreatesBefore)
+
+        bankOrders.get(String(manualOrder._id)).status = 'STATUS_PAID'
+        const checked = await reread(String(manualOrder._id))
+        assert.equal(checked.status, 200)
+        assert.equal((await checked.json()).payment.status, 'paid')
+        bankOrders.get(String(callbackOrder._id)).status = 'STATUS_PAID'
+        assert.equal((await webhook(tenantId, makeNotification(callbackOrder))).status, 200)
+        assert.equal(await Transactions.countDocuments({
+          _id: { $in: [manualOrder._id, callbackOrder._id] }, tenantId,
+        }), 2)
+      } finally {
+        context = { tenantId, user: { _id: tenantId } }
+        tariffAccess.set(tenantId, true)
+      }
     })
 
     await t.test('owner-only settings protect credentials and existing callbacks survive rotation and disabling', async () => {

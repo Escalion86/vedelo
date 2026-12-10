@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   PRIMARY_WEB_BILLING_PROVIDER,
   getVisibleWebBillingProviders,
+  getWebBillingProvider,
 } from './billingProviders.mjs'
 
 test('обычному web-пользователю доступна только Точка', () => {
@@ -20,4 +21,11 @@ test('разработчик видит Точку и ЮKassa', () => {
     ),
     ['tochka', 'yookassa']
   )
+})
+
+test('клиент использует только выбранного провайдера оплаты Ведело', () => {
+  assert.deepEqual(getVisibleWebBillingProviders({ paymentProvider: 'ozon-pay' }).map(({ id }) => id), ['ozon-pay'])
+  assert.deepEqual(getVisibleWebBillingProviders({ paymentProvider: 'yookassa' }).map(({ id }) => id), ['yookassa'])
+  assert.equal(getWebBillingProvider('__proto__'), null)
+  assert.equal(getWebBillingProvider('ozon-pay').paymentButtonLabel, 'Оплатить через Ozon Pay')
 })

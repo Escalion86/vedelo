@@ -18,6 +18,7 @@ export type MobileTariff = {
   allowDocuments: boolean
   allowClientReviews?: boolean
   allowTelegramIntegration?: boolean
+  allowOzonPayIntegration?: boolean
   allowProposals?: boolean
   allowTelephony: boolean
   allowAi: boolean
@@ -29,6 +30,8 @@ export type MobileTariff = {
 }
 
 export type MobileBilling = {
+  paymentProvider?: 'tochka' | 'yookassa' | 'ozon-pay'
+  paymentProviderConfigured?: boolean
   pendingTariffChange?: { tariffId: string; startsAt: string; title: string } | null
   aiIncludedRates?: AiIncludedRates
   account: {

@@ -26,6 +26,7 @@ const usersSchema = {
   },
   // Durable receipt written in the same atomic update as the balance.
   pendingBillingReceipt: { type: Schema.Types.Mixed, default: null, select: false },
+  ozonBillingCredits: { type: Schema.Types.Mixed, select: false },
   manualBalanceCharges: { type: Schema.Types.Mixed, default: {}, select: false },
   paymentReversals: { type: Schema.Types.Mixed, default: {}, select: false },
   aiFileImportBudgets: { type: Schema.Types.Mixed, default: {}, select: false },

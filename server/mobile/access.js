@@ -12,6 +12,7 @@ const ACCESS_FLAGS = [
   'allowAvitoIntegration',
   'allowVkIntegration',
   'allowTelegramIntegration',
+  'allowOzonPayIntegration',
   'allowPublicLeadApi',
 ]
 

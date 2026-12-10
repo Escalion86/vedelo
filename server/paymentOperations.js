@@ -23,6 +23,7 @@ const PAYMENT_SOURCES = new Set([
   'system',
   'yookassa',
   'tochka',
+  'ozon-pay',
 ])
 const PAYMENT_DIRECTIONS = new Set(['all', 'in', 'out'])
 const PAYMENT_SORTS = new Set(['newest', 'oldest', 'amount_desc', 'amount_asc'])

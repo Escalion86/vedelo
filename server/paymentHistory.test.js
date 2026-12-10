@@ -7,6 +7,7 @@ import {
   parsePaymentHistoryCursor,
   parsePaymentHistoryLimit,
   serializePaymentHistoryItem,
+  paymentHistoryActions,
   paymentManagementActions,
   buildPaymentReceiptFilter,
   buildReceiptablePaymentFilter,
@@ -219,6 +220,14 @@ test('удаление разрешено только завершённым р
     }),
     { canDelete: false, syncProvider: 'tochka', canEditReceipt: false }
   )
+  const ozonPayment = { type: 'topup', source: 'ozon-pay', purpose: 'tariff', status: 'pending' }
+  assert.equal(serializePaymentHistoryItem(ozonPayment).sourceTitle, 'Ozon Pay')
+  assert.equal(paymentManagementActions(ozonPayment).syncProvider, 'ozon-pay')
+  assert.equal(canAttachPaymentReceipt({ ...ozonPayment, status: 'succeeded' }), true)
+  assert.deepEqual(paymentHistoryActions(ozonPayment, { isSelf: true }), { syncProvider: 'ozon-pay' })
+  assert.equal(paymentHistoryActions(ozonPayment, { isSelf: false }), undefined)
+  assert.equal(paymentHistoryActions({ ...ozonPayment, source: 'tochka' }, { isSelf: true }), undefined)
+  assert.equal(paymentHistoryActions({ ...ozonPayment, status: 'succeeded' }, { isSelf: true }), undefined)
 })
 
 test('ссылку на чек можно прикрепить к проведённому пополнению или оплате тарифа', () => {
@@ -308,7 +317,7 @@ test('счётчик чеков учитывает проведённые пос
   assert.equal(filter.status, 'succeeded')
   assert.deepEqual(
     filter.source.$in.sort(),
-    ['manual', 'tochka', 'yookassa'].sort()
+    ['manual', 'tochka', 'yookassa', 'ozon-pay'].sort()
   )
   assert.deepEqual(filter.$or, [
     { receiptUrl: { $exists: false } },

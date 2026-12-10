@@ -432,6 +432,7 @@ export const DEFAULT_TARIFF = Object.freeze({
   allowAvitoIntegration: false,
   allowVkIntegration: false,
   allowTelegramIntegration: false,
+  allowOzonPayIntegration: false,
   allowPublicLeadApi: false,
   hidden: false,
 })
@@ -746,6 +747,14 @@ export const pages = [
     name: 'Тарифы',
     href: 'tariffs',
     icon: faMoneyBill,
+    accessRoles: ['dev'],
+  },
+  {
+    id: 46,
+    group: 10,
+    name: 'Оплата Ведело',
+    href: 'site-billing-provider',
+    icon: faWallet,
     accessRoles: ['dev'],
   },
   {

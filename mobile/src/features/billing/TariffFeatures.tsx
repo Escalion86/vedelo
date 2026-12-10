@@ -30,11 +30,14 @@ const helps: Record<string, string> = {
     'Сообщения сообщества VK приходят в Ведело: диалог связан с клиентом, отвечать можно из кабинета, не переключаясь на VK.',
   allowTelegramIntegration:
     'Переписка Telegram Business: сообщения вашего Telegram-аккаунта приходят в Ведело, диалог связан с клиентом, отвечать можно из кабинета.',
+  allowOzonPayIntegration:
+    'Создавайте в веб-кабинете ссылки на оплату своих услуг. Клиенты оплачивают их через ваш магазин Ozon Pay и получают чеки на электронную почту при подключении «Онлайн-чеков».',
   allowPublicLeadApi:
     'Публичный API входящих заявок: форма на вашем сайте или Tilda отправляет заявку напрямую в Ведело — она появляется в списке сразу, без ручного переноса.',
 }
 const rows = [
  ['eventsLimit','Лимит работ'],['allowCalendarSync','Google Календарь'],['allowStatistics','Статистика'],['allowDocuments','Документы'],['allowClientReviews','Отзывы клиентов'],['allowProposals','Коммерческие предложения'],['allowTelephony','Телефония'],['allowAi','ИИ-возможности'],['allowAvitoIntegration','Avito'],['allowVkIntegration','VK'],['allowTelegramIntegration','Telegram Business'],['allowPublicLeadApi','Публичный API'],
+ ['allowOzonPayIntegration','Интернет-эквайринг Ozon Pay'],
 ] as const
 export function tariffAiHelp(tariff: MobileTariff) {
   const base = helps.allowAi

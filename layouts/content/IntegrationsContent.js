@@ -735,7 +735,8 @@ const IntegrationsContent = () => {
   const canUsePublicLeadApi = Boolean(tariffAccess?.allowPublicLeadApi)
   const ozonTenantId = loggedUser?.tenantId || loggedUser?._id
   const canManageOzonPay = Boolean(
-    loggedUser?._id && String(ozonTenantId) === String(loggedUser._id) &&
+    tariffAccess?.allowOzonPayIntegration &&
+      loggedUser?._id && String(ozonTenantId) === String(loggedUser._id) &&
       !loggedUser.archive && !loggedUser.impersonation?.active
   )
   const ozonPaySettings = useOzonPaySettings(ozonTenantId, canManageOzonPay)

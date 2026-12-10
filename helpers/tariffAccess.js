@@ -67,6 +67,7 @@ export const getUserTariffAccess = (user, tariffs = []) => {
       (hasTariff && Boolean(tariff?.allowVkIntegration)),
     allowTelegramIntegration:
       hasTariff && Boolean(tariff?.allowTelegramIntegration),
+    allowOzonPayIntegration: hasTariff && tariff?.allowOzonPayIntegration === true,
     allowPublicLeadApi: hasTariff && Boolean(tariff?.allowPublicLeadApi),
     eventsPerMonth: unrestrictedTrialActive
       ? Infinity

@@ -1,6 +1,7 @@
 import Events from '@models/Events'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
+import { getIntegrationAccessError, isTenantIntegrationAllowed } from '@server/integrationAccess'
 import { OzonPayApiError } from './ozonPayClient.mjs'
 import { isOzonPayId, OzonPayError } from './ozonPayDomain.mjs'
 
@@ -75,4 +76,11 @@ export async function ozonEventContext(request, params) {
   const event = await Events.findOne({ _id: id, tenantId }).select('_id status clientId').lean()
   if (!event) throw new OzonPayError('Запись не найдена', 404)
   return { tenantId, event, paymentId }
+}
+
+export const hasOzonPayTariff = (tenantId) => isTenantIntegrationAllowed(tenantId, 'ozon-pay')
+
+export async function requireOzonPayTariff(tenantId) {
+  if (!(await hasOzonPayTariff(tenantId)))
+    throw new OzonPayError(getIntegrationAccessError('ozon-pay'), 403)
 }

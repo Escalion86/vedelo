@@ -152,6 +152,7 @@ const tariffFeatureRows = [
   { label: 'Интеграция с Avito', key: 'allowAvitoIntegration' },
   { label: 'Интеграция с VK', key: 'allowVkIntegration' },
   { label: 'Telegram Business', key: 'allowTelegramIntegration' },
+  { label: 'Интернет-эквайринг Ozon Pay', key: 'allowOzonPayIntegration' },
   { label: 'Подключение сайта по API', key: 'allowPublicLeadApi' },
 ]
 

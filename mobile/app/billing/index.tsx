@@ -23,6 +23,7 @@ import {
 import { useFocusEffect } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import * as WebBrowser from 'expo-web-browser'
+import { randomUUID } from 'expo-crypto'
 import { api } from '../../src/shared/api/client'
 import { useAuth } from '../../src/shared/auth/AuthProvider'
 import {
@@ -48,6 +49,7 @@ import { radius, spacing, type Palette } from '../../src/shared/ui/theme'
 import { TariffFeatures } from '../../src/features/billing/TariffFeatures'
 
 const quickAmounts = [500, 1000, 3000]
+const paymentProviderNames = { tochka: 'Точки', yookassa: 'ЮKassa', 'ozon-pay': 'Ozon Pay' }
 
 export default function BillingScreen() {
  const { user } = useAuth()
@@ -61,6 +63,7 @@ function UserBillingScreen() {
   const terms = useWorkItemTerminology()
   const capture = useScreenLifetime()
   const lock = useRef(false)
+  const ozonAttempt = useRef<{ amount: number; key: string } | null>(null)
   const loadRevision = useRef(0)
   const [uncertain, setUncertain] = useState(false)
   const [billing, setBilling] = useState<MobileBilling | null>(null)
@@ -131,18 +134,44 @@ function UserBillingScreen() {
     await readBilling(current)
     if (!current()) return
     if (response.data.paymentStatus === 'succeeded') { setPendingPaymentId(''); setUncertain(false); setMessage('Платёж подтверждён') }
+    else if (['failed', 'canceled'].includes(response.data.paymentStatus)) {
+      setPendingPaymentId(''); setUncertain(false)
+      setMessage(response.data.paymentStatus === 'failed' ? 'Не удалось провести платёж' : 'Платёж отменён')
+    }
     else setMessage('Платёж не подтверждён. Проверьте его немного позже.')
     await updateUser(current)
   })
-  const topUp = () => run(async (current) => {
-    if (uncertain) return
-    const normalizedAmount = Number(String(amount).replace(',', '.'))
+  const canRetryOzon = uncertain && !pendingPaymentId && billing?.paymentProvider === 'ozon-pay' && Boolean(ozonAttempt.current)
+  const topUp = (retryOzon = false) => run(async (current) => {
+    if ((uncertain && !(retryOzon && canRetryOzon)) || billing?.paymentProviderConfigured === false) return
+    const normalizedAmount = retryOzon && ozonAttempt.current
+      ? ozonAttempt.current.amount
+      : Number(String(amount).replace(',', '.'))
     if (!Number.isFinite(normalizedAmount) || normalizedAmount < 100) { setError('Минимальная сумма пополнения — 100 ₽'); return }
+    const isOzon = billing?.paymentProvider === 'ozon-pay'
+    if (isOzon && ozonAttempt.current?.amount !== normalizedAmount) {
+      ozonAttempt.current = { amount: normalizedAmount, key: randomUUID() }
+    }
+    const body = isOzon && ozonAttempt.current
+      ? { amount: normalizedAmount, idempotenceKey: ozonAttempt.current.key, expectedPaymentProvider: 'ozon-pay' }
+      : { amount: normalizedAmount }
     setUncertain(true)
-    const response = await api.post<{ success: true; data: { paymentId: string; confirmationUrl: string } }>('/mobile/v1/billing/topup', { amount: normalizedAmount }, { skipRefresh: true })
+    let response: { success: true; data: { paymentId: string; confirmationUrl: string } }
+    try {
+      response = await api.post('/mobile/v1/billing/topup', body, { skipRefresh: true })
+    } catch (reason) {
+      if (isOzon && reason instanceof ApiError && [409, 429].includes(reason.status)) {
+        if (reason.code === 'PAYMENT_PROVIDER_CHANGED') await readBilling(current)
+        if (current()) setError(reason.message)
+        return
+      }
+      if (isOzon && reason instanceof ApiError && reason.status < 500 && reason.status !== 408) ozonAttempt.current = null
+      throw reason
+    }
     if (!current()) return
     const url = safeHttps(response.data?.confirmationUrl)
     if (!response.success || !response.data?.paymentId || !url) throw new Error('Unconfirmed')
+    ozonAttempt.current = null
     setPendingPaymentId(response.data.paymentId)
     await WebBrowser.openBrowserAsync(url)
     if (current()) setMessage('Проверьте статус платежа после оплаты')
@@ -208,7 +237,10 @@ function UserBillingScreen() {
       />
       {error ? <ErrorNotice message={error} /> : null}
       {message ? <Notice message={message} /> : null}
-      {uncertain && !pendingPaymentId ? <><Notice tone="warning" message="Платёж мог быть создан. Проверьте историю операций перед новым пополнением; автоматического повтора нет." /><Button title="Разрешить повтор после проверки" variant="secondary" onPress={() => Alert.alert('Создать новый платёж?', 'Проверьте историю операций. Первый платёж мог быть создан; повтор создаст новый платёж.', [{ text: 'Отмена', style: 'cancel' }, { text: 'Разрешить повтор', onPress: () => { if (capture()()) setUncertain(false) } }])} /></> : null}
+      {canRetryOzon ? <>
+        <Notice tone="warning" message="Банк мог получить платёжный запрос. Можно повторить запрос для той же операции." />
+        <Button title="Повторить запрос" variant="secondary" onPress={() => topUp(true)} disabled={busy || loading || billing?.paymentProviderConfigured === false} />
+      </> : uncertain && !pendingPaymentId ? <><Notice tone="warning" message="Платёж мог быть создан. Проверьте историю операций перед новым пополнением; автоматического повтора нет." /><Button title="Разрешить повтор после проверки" variant="secondary" onPress={() => Alert.alert('Создать новый платёж?', 'Проверьте историю операций. Первый платёж мог быть создан; повтор создаст новый платёж.', [{ text: 'Отмена', style: 'cancel' }, { text: 'Разрешить повтор', onPress: () => { if (capture()()) { ozonAttempt.current = null; setUncertain(false) } } }])} /></> : null}
       {error ? <Button title="Обновить тариф и баланс" variant="secondary" onPress={load} disabled={busy || loading} /> : null}
       {loading && !billing ? (
         <ActivityIndicator size="large" color={palette.primary} />
@@ -229,12 +261,19 @@ function UserBillingScreen() {
           <Surface>
             <SectionTitle>Пополнить баланс</SectionTitle>
             <View style={styles.quickAmounts}>
-              {quickAmounts.map((value) => <Pressable key={value} style={[styles.quickAmount, amount === String(value) && styles.quickAmountActive]} accessibilityRole="button" accessibilityLabel={formatRubles(value)} accessibilityState={{ selected: amount === String(value), disabled: busy }} disabled={busy} onPress={() => setAmount(String(value))}><Text style={[styles.quickAmountText, amount === String(value) && styles.quickAmountTextActive]}>{formatRubles(value)}</Text></Pressable>)}
+              {quickAmounts.map((value) => <Pressable key={value} style={[styles.quickAmount, amount === String(value) && styles.quickAmountActive]} accessibilityRole="button" accessibilityLabel={formatRubles(value)} accessibilityState={{ selected: amount === String(value), disabled: busy || canRetryOzon }} disabled={busy || canRetryOzon} onPress={() => setAmount(String(value))}><Text style={[styles.quickAmountText, amount === String(value) && styles.quickAmountTextActive]}>{formatRubles(value)}</Text></Pressable>)}
             </View>
-            <CompactField editable={!loading && !busy} label="Сумма, ₽" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-            <Button title="Перейти к оплате" onPress={topUp} loading={busy} disabled={uncertain || loading} />
+            <CompactField editable={!loading && !busy && !canRetryOzon} label="Сумма, ₽" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+            <Button title="Перейти к оплате" onPress={() => topUp()} loading={busy} disabled={uncertain || loading || billing.paymentProviderConfigured === false} />
             {pendingPaymentId ? <Button title="Проверить последний платёж" variant="secondary" onPress={() => syncPayment()} loading={busy} /> : null}
-            <Text style={styles.muted}>Оплата проходит через СБП на защищённой странице Точки. После подтверждения вернитесь в приложение.</Text>
+            {billing.paymentProviderConfigured === false ? (
+              <Notice tone="warning" message="Пополнение пока недоступно" />
+            ) : (
+              <Text style={styles.muted}>
+                {billing.paymentProvider ? `Для оплаты откроется страница ${paymentProviderNames[billing.paymentProvider]}. ` : ''}
+                После оплаты вернитесь в приложение.
+              </Text>
+            )}
           </Surface>
 
           <Surface>

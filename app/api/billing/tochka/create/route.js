@@ -6,6 +6,7 @@ import getTenantContext from '@server/getTenantContext'
 import Payments from '@models/Payments'
 import Tariffs from '@models/Tariffs'
 import Users from '@models/Users'
+import { canCreateBillingPayment } from '@server/billingConfig'
 import {
   createTochkaPayment,
   getTochkaOperationId,
@@ -36,6 +37,9 @@ export const POST = async (req) => {
       { success: false, error: 'Не авторизован' },
       { status: 401 }
     )
+  }
+  if (!(await canCreateBillingPayment('tochka', user))) {
+    return NextResponse.json({ success: false, error: 'Способ оплаты изменился. Обновите страницу' }, { status: 409 })
   }
   if (!isTochkaConfigured()) {
     return NextResponse.json(

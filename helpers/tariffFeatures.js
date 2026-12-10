@@ -9,6 +9,7 @@ export const TARIFF_FEATURES = Object.freeze([
   { key: 'allowAvitoIntegration', label: 'Интеграция с Avito' },
   { key: 'allowVkIntegration', label: 'Интеграция с VK' },
   { key: 'allowTelegramIntegration', label: 'Интеграция с Telegram' },
+  { key: 'allowOzonPayIntegration', label: 'Интернет-эквайринг Ozon Pay' },
   { key: 'allowPublicLeadApi', label: 'API входящих заявок' },
 ])
 

@@ -20,6 +20,7 @@ const ROW_KEYS = [
   'allowAvitoIntegration',
   'allowVkIntegration',
   'allowTelegramIntegration',
+  'allowOzonPayIntegration',
   'allowPublicLeadApi',
 ]
 

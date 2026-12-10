@@ -193,7 +193,7 @@ export const retryPendingReferralRewards = async (models) => {
     status: 'succeeded',
     type: 'topup',
     purpose: 'balance',
-    source: { $in: ['yookassa', 'tochka', 'manual'] },
+    source: { $in: ['yookassa', 'tochka', 'ozon-pay', 'manual'] },
   })
     .sort({ updatedAt: 1 })
     .limit(100)

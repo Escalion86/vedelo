@@ -38,6 +38,7 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
     scheduled = false,
     admin = false,
     skipCompensation = false,
+    paidOzonOrderId,
   }) => {
     if (!tariff || (!admin && !canSelectTariff(user, tariff)))
       return failure('Тариф недоступен', 403)
@@ -111,8 +112,13 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
         )
       )
     const until = price > 0 ? addMonths(now, 1) : null
+    const creditMarker = paidOzonOrderId ? `ozonBillingCredits.${paidOzonOrderId}` : null
     const updated = await Users.findOneAndUpdate(
-      { ...billingSnapshot(user), pendingBillingReceipt: null },
+      {
+        ...billingSnapshot(user),
+        pendingBillingReceipt: null,
+        ...(creditMarker ? { [creditMarker]: 'credited' } : {}),
+      },
       {
         $set: {
           tariffId: tariff._id,
@@ -122,6 +128,7 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
           billingStatus: 'active',
           pendingTariffChange: null,
           pendingBillingReceipt: entries.length ? { key, entries } : null,
+          ...(creditMarker ? { [creditMarker]: 'tariff' } : {}),
         },
         $inc: { billingRevision: 1 },
       },

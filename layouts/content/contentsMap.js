@@ -17,6 +17,7 @@ import SiteReferralSettingsContent from './SiteReferralSettingsContent'
 import AiUsageAdminContent from './AiUsageAdminContent'
 import RegistrationTrialSettingsContent from './RegistrationTrialSettingsContent'
 import SiteContactsSettingsContent from './SiteContactsSettingsContent'
+import SiteBillingProviderContent from './SiteBillingProviderContent'
 import PhoneAuthSettingsContent from './PhoneAuthSettingsContent'
 import StatisticsContent from './StatisticsContent'
 import ServicesContent from './ServicesContent'
@@ -141,6 +142,10 @@ export const CONTENTS = Object.freeze({
   'site-contacts': {
     Component: SiteContactsSettingsContent,
     name: 'Администрирование / Контакты',
+  },
+  'site-billing-provider': {
+    Component: SiteBillingProviderContent,
+    name: 'Администрирование / Оплата Ведело',
   },
   'phone-auth': {
     Component: PhoneAuthSettingsContent,

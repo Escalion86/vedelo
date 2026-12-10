@@ -1,3 +1,10 @@
+import SiteSettings from '@models/SiteSettings'
+import { BILLING_PROVIDER_OPTIONS, getWebBillingProvider, PRIMARY_WEB_BILLING_PROVIDER } from '@helpers/billingProviders.mjs'
+import dbConnect from '@server/dbConnect'
+import { isOzonBillingConfigured } from './ozonBillingConfig.js'
+import { isTochkaConfigured } from './tochka'
+import { isYookassaConfigured } from './yookassa'
+
 const SBP_BONUS_RATE = 0.02
 
 const isSbpBonusEnabled = () => process.env.BILLING_SBP_BONUS_ENABLED === 'true'
@@ -10,3 +17,36 @@ const getSbpBonusAmount = (amount) => {
 }
 
 export { SBP_BONUS_RATE, getSbpBonusAmount, isSbpBonusEnabled }
+
+const providerChecks = {
+  tochka: isTochkaConfigured,
+  'ozon-pay': isOzonBillingConfigured,
+  yookassa: isYookassaConfigured,
+}
+
+export const isBillingProviderConfigured = (provider) =>
+  Boolean(getWebBillingProvider(provider) && providerChecks[provider]())
+
+export const getBillingProviderOptions = () => BILLING_PROVIDER_OPTIONS.map(({ id, title }) => ({
+  id,
+  title,
+  configured: isBillingProviderConfigured(id),
+}))
+
+export const getBillingConfig = async () => {
+  await dbConnect()
+  const settings = await SiteSettings.findOne({ tenantId: null }).select('billingPaymentProvider').lean()
+  const paymentProvider = (getWebBillingProvider(settings?.billingPaymentProvider) || PRIMARY_WEB_BILLING_PROVIDER).id
+  return {
+    paymentProvider,
+    paymentProviderConfigured: isBillingProviderConfigured(paymentProvider),
+    sbpBonusEnabled: paymentProvider !== 'ozon-pay' && isSbpBonusEnabled(),
+    sbpBonusRate: SBP_BONUS_RATE,
+  }
+}
+
+export const canCreateBillingPayment = async (provider, user) => {
+  const { paymentProvider } = await getBillingConfig()
+  return provider === paymentProvider ||
+    (provider === 'yookassa' && user?.role === 'dev' && !user.impersonation?.active)
+}

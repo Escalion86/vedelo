@@ -73,6 +73,12 @@ const INTEGRATION_ACCESS = Object.freeze({
     error: 'IP-телефония недоступна по тарифу',
     customKeys: ['novofonEnabled', 'novofonWebhookSecret', 'novofonApiKey'],
   },
+  'ozon-pay': {
+    flag: 'allowOzonPayIntegration',
+    label: 'Ozon Банк',
+    error: 'Приём оплаты через Ozon Банк недоступен на текущем тарифе',
+    customKeys: [],
+  },
   ai: {
     flag: 'allowAi',
     label: 'AI',

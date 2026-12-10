@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import { PendingTariffNotice } from '@components/PersonalTariffSettings'
@@ -15,14 +16,16 @@ import { formatAiIncludedRowLabel } from '@helpers/tariffFeatureHelp'
 import SectionCard from '@components/SectionCard'
 import TariffConditions from '@components/TariffConditions'
 import tariffsAtom from '@state/atoms/tariffsAtom'
-import { PRIMARY_WEB_BILLING_PROVIDER } from '@helpers/billingProviders.mjs'
+import { getWebBillingProvider } from '@helpers/billingProviders.mjs'
+import { useWebBillingConfig } from '@helpers/useWebBillingConfig'
+import { apiJson } from '@helpers/apiClient'
 import { isRegistrationOfferTariff } from '@helpers/tariffAccess'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import loggedUserActiveRoleSelector from '@state/selectors/loggedUserActiveRoleSelector'
 import modalsFuncAtom from '@state/atoms/modalsFuncAtom'
 import { useAtom, useAtomValue } from 'jotai'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import useSnackbar from '@helpers/useSnackbar'
 import { reachGoal } from '@helpers/metrikaGoals'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
@@ -42,22 +45,53 @@ const formatEventsLimit = (limit, terms) => {
 
 const TariffSelectContent = () => {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
   const snackbar = useSnackbar()
   const [loggedUser, setLoggedUser] = useAtom(loggedUserAtom)
   const itemsFunc = useAtomValue(itemsFuncAtom)
   const initialTariffs = useAtomValue(tariffsAtom)
-  const preferences = usePersonalTariffs()
-  const tariffs = preferences.data?.tariffs ?? initialTariffs
-  const tariffUser = preferences.data ?? loggedUser
   const loggedUserActiveRole = useAtomValue(loggedUserActiveRoleSelector)
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const [isSaving, setIsSaving] = useState(false)
   const paymentRequestRef = useRef(null)
+  const paymentAttemptKeys = useRef(new Map())
+  const confirmedReturn = useRef(null)
+  const configQuery = useWebBillingConfig()
+  const paymentProvider = configQuery.data?.paymentProviderConfigured
+    ? getWebBillingProvider(configQuery.data.paymentProvider)
+    : null
+  const returnId = searchParams?.get('paymentId')
+  const paymentReturnId = searchParams?.get('payment') === 'ozon-pay' && /^[a-f\d]{24}$/i.test(returnId || '')
+    ? returnId
+    : null
+  const paymentReturn = useQuery({
+    queryKey: ['billing-return', loggedUser?.tenantId, loggedUser?._id, paymentReturnId],
+    queryFn: () => apiJson('/api/billing/ozon-pay/sync', {
+      method: 'POST',
+      body: JSON.stringify({ paymentId: paymentReturnId }),
+    }),
+    enabled: Boolean(loggedUser?._id && paymentReturnId),
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const returnedStatus = paymentReturn.data?.data?.status
+  const returnWarning = paymentReturn.data?.data?.warning
+  const preferences = usePersonalTariffs(undefined, returnedStatus === 'succeeded' ? paymentReturnId : null)
+  const tariffs = preferences.data?.tariffs ?? initialTariffs
+  const tariffUser = preferences.data ?? loggedUser
   const terms = useWorkItemTerminology()
 
   useEffect(() => {
     reachGoal('tariff_page_open')
   }, [])
+
+  useEffect(() => {
+    if (returnedStatus !== 'succeeded' || confirmedReturn.current === paymentReturnId) return
+    confirmedReturn.current = paymentReturnId
+    void queryClient.invalidateQueries({ queryKey: ['paymentHistory'] })
+    router.refresh()
+  }, [paymentReturnId, queryClient, returnedStatus, router])
 
   const addMonths = (date, count) => {
     const next = new Date(date)
@@ -105,15 +139,17 @@ const TariffSelectContent = () => {
     setIsSaving(false)
   }
 
-  const handleTariffPayment = async ({ tariffId, amount }) => {
+  const handleTariffPayment = async ({ tariffId, amount, provider }) => {
     if (!tariffId || paymentRequestRef.current) return
-    const idempotenceKey = crypto.randomUUID()
+    const fingerprint = JSON.stringify([provider, 'tariff', tariffId, amount])
+    const idempotenceKey = paymentAttemptKeys.current.get(fingerprint) || crypto.randomUUID()
+    paymentAttemptKeys.current.set(fingerprint, idempotenceKey)
     paymentRequestRef.current = idempotenceKey
     setIsSaving(true)
     let redirectStarted = false
     try {
       const response = await fetch(
-        `/api/billing/${PRIMARY_WEB_BILLING_PROVIDER.id}/create`,
+        `/api/billing/${provider}/create`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -128,11 +164,18 @@ const TariffSelectContent = () => {
       const payload = await response.json().catch(() => ({}))
       const confirmationUrl = payload?.data?.confirmationUrl
       if (!response.ok || !payload?.success || !confirmationUrl) {
+        if (response.status >= 400 && response.status < 500 && ![408, 409, 429].includes(response.status)) {
+          paymentAttemptKeys.current.delete(fingerprint)
+        }
+        if (response.status === 409 || response.status === 503) void configQuery.refetch()
         snackbar.error(payload?.error || 'Не удалось создать платеж')
         return
       }
+      paymentAttemptKeys.current.delete(fingerprint)
       redirectStarted = true
       window.location.href = confirmationUrl
+    } catch {
+      snackbar.error('Не удалось создать платёж')
     } finally {
       if (!redirectStarted) {
         paymentRequestRef.current = null
@@ -199,6 +242,11 @@ const TariffSelectContent = () => {
 
     if (isTargetPaid) {
       if (!Number.isFinite(availableBalance) || availableBalance < price) {
+        if (!paymentProvider) {
+          snackbar.error(configQuery.isPending ? 'Загружаем настройки оплаты' : 'Оплата пока недоступна')
+          void configQuery.refetch()
+          return
+        }
         const missing = Math.max(price - availableBalance, 0)
         modalsFunc.add({
           title: 'Недостаточно средств',
@@ -209,13 +257,14 @@ const TariffSelectContent = () => {
           onConfirm: true,
           showDecline: false,
           bottomLeftButtonProps: {
-            name: PRIMARY_WEB_BILLING_PROVIDER.paymentButtonLabel,
+            name: paymentProvider.paymentButtonLabel,
             classBgColor: 'bg-general',
             className: 'modal-action-button',
             onClick: () =>
               handleTariffPayment({
                 tariffId,
                 amount: missing,
+                provider: paymentProvider.id,
               }),
           },
         })
@@ -268,6 +317,23 @@ const TariffSelectContent = () => {
         />
       </ContentHeader>
       <SectionCard className="min-h-0 flex-1 overflow-auto p-4">
+        {paymentReturnId ? (
+          <Notice
+            tone={returnWarning ? 'warning' : returnedStatus === 'succeeded' ? 'success' : 'info'}
+            role="status"
+            className="mb-3"
+          >
+            {returnedStatus === 'succeeded' ? (returnWarning || 'Платёж подтверждён') :
+              returnedStatus === 'canceled' ? 'Платёж отменён' : returnedStatus === 'failed' ? 'Не удалось провести платёж' : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{paymentReturn.isFetching || paymentReturn.isPending
+                    ? 'Проверяем платёж' : 'Статус платежа пока не подтверждён'}</span>
+                  <AppButton size="sm" variant="secondary" disabled={paymentReturn.isFetching}
+                    onClick={() => paymentReturn.refetch()}>Проверить оплату</AppButton>
+                </div>
+              )}
+          </Notice>
+        ) : null}
         {preferences.error ? <Notice tone="error" role="alert">{preferences.error}</Notice> : null}
         <PendingTariffNotice pending={preferences.data?.pendingTariffChange} busy={preferences.busy}
           onCancel={() => preferences.mutate({ action: 'cancel' })} />
@@ -365,6 +431,12 @@ const TariffSelectContent = () => {
                   <IconCheckBox
                     checked={tariff.allowTelegramIntegration}
                     label={<TariffFeatureLabel label="Интеграция Telegram" helpKey="allowTelegramIntegration" tariff={tariff} />}
+                    readOnly
+                    noMargin
+                  />
+                  <IconCheckBox
+                    checked={tariff.allowOzonPayIntegration === true}
+                    label={<TariffFeatureLabel label="Интернет-эквайринг Ozon Pay" helpKey="allowOzonPayIntegration" tariff={tariff} />}
                     readOnly
                     noMargin
                   />

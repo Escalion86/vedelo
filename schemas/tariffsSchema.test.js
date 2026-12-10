@@ -41,3 +41,12 @@ test('DEFAULT_TARIFF: лимит включённого ИИ выключен п
   assert.equal(DEFAULT_TARIFF.aiIncludedRubPerMonth, 0)
   assert.equal(DEFAULT_TARIFF.allowAi, false)
 })
+
+test('Интернет-эквайринг Ozon Pay требует явного включения в тарифе', async () => {
+  const legacy = new TariffsSchemaTest({ title: 'Профи' })
+  const enabled = new TariffsSchemaTest({ title: 'Бизнес', allowOzonPayIntegration: true })
+  await Promise.all([legacy.validate(), enabled.validate()])
+  assert.equal(DEFAULT_TARIFF.allowOzonPayIntegration, false)
+  assert.equal(legacy.allowOzonPayIntegration, false)
+  assert.equal(enabled.allowOzonPayIntegration, true)
+})

@@ -41,6 +41,7 @@ const mocks = {
   '@helpers/constants': { DEFAULT_TARIFF },
   // Модалка тарифа в снимке продакшена подключает справку полей — в базовой ветке этих модулей нет.
   '@helpers/fieldHelp.json': { __esModule: true, default: {} },
+  '@helpers/tariffFeatureHelp': { getTariffFeatureHelp: () => 'Оплата услуг клиентов' },
   '@components/FieldHelp': { __esModule: true, default: () => null },
   '@helpers/useErrors': {
     __esModule: true,
@@ -70,7 +71,7 @@ const mocks = {
     __esModule: true,
     default: ({ checked, onClick, label }) =>
       React.createElement(
-        'button',
+        onClick ? 'button' : 'span',
         {
           type: 'button',
           'aria-label': label,
@@ -263,5 +264,16 @@ test('тариф с ИИ без лимита: сохраняется ноль', 
   const [payload] = setCalls.at(-1)
   assert.equal(payload.aiIncludedRubPerMonth, 250)
 
+  await view.unmount()
+})
+
+test('эквайринг Ozon Pay в ранее созданном тарифе выключен и сохраняется после включения', async () => {
+  const view = await mountModal({ _id: 'legacy', ...DEFAULT_TARIFF, title: 'Профи' })
+  const feature = 'Интернет-эквайринг Ozon Pay'
+  assert.equal(view.label(feature).getAttribute('aria-checked'), 'false')
+  await view.click(feature)
+  assert.equal(view.label(feature).getAttribute('aria-checked'), 'true')
+  await view.confirm()
+  assert.equal(setCalls[0][0].allowOzonPayIntegration, true)
   await view.unmount()
 })

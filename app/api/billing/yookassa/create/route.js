@@ -6,6 +6,7 @@ import getTenantContext from '@server/getTenantContext'
 import Payments from '@models/Payments'
 import Tariffs from '@models/Tariffs'
 import Users from '@models/Users'
+import { canCreateBillingPayment } from '@server/billingConfig'
 import {
   createYookassaPayment,
   isYookassaConfigured,
@@ -34,6 +35,9 @@ export const POST = async (req) => {
       { success: false, error: 'Не авторизован' },
       { status: 401 }
     )
+  }
+  if (!(await canCreateBillingPayment('yookassa', user))) {
+    return NextResponse.json({ success: false, error: 'Способ оплаты изменился. Обновите страницу' }, { status: 409 })
   }
   if (!isYookassaConfigured()) {
     return NextResponse.json(

@@ -35,6 +35,7 @@ test(
     const { createPersonalTariffService } =
       await import('./personalTariffService.js')
     const access = await import('../helpers/personalTariffs.mjs')
+    const protectedAuthFields = await import('../helpers/protectedAuthFields.mjs')
     const usersSchema = (
       await load('schemas/usersSchema.js', {
         mongoose,
@@ -222,6 +223,7 @@ test(
             '@server/getTenantContext': async () => context,
             bcryptjs: {},
             '@helpers/maxContact': {},
+            '@helpers/protectedAuthFields.mjs': protectedAuthFields,
             '@helpers/userEventStats': {
               applyUserEventStats: (users) => users,
             },
@@ -251,6 +253,7 @@ test(
             (await call({ allowedTariffIds: [String(secret._id)] })).status,
             400
           )
+          assert.equal((await call({ ozonBillingCredits: {} })).status, 400)
           const allowed = await service.grant({
             user,
             tariff: bro,
@@ -286,6 +289,9 @@ test(
                 '@models/Payments': Payments,
                 '@server/dbConnect': async () => {},
                 '@server/getTenantContext': async () => context,
+                '@server/billingConfig': {
+                  canCreateBillingPayment: async (id) => id === provider,
+                },
                 '@helpers/personalTariffs.mjs': access,
                 ['@server/' + provider]: {
                   isTochkaConfigured: () => true,
