@@ -45,7 +45,7 @@ const isPositiveKopeckAmount = (value) => Number.isSafeInteger(value) && value >
 const isOzonPositionId = (value) => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) &&
   (value.length < 19 || value <= '9223372036854775807')
 
-const readKopeckAmount = (amount) => amount?.currencyCode === OZON_PAY_CURRENCY_CODE &&
+export const readOzonKopecks = (amount) => amount?.currencyCode === OZON_PAY_CURRENCY_CODE &&
   typeof amount.value === 'string' && /^\d+$/.test(amount.value) ? Number(amount.value) : NaN
 
 async function postOzonPay(path, body, fetchImpl) {
@@ -161,7 +161,7 @@ export function getOzonRefundOperationStatus(details, extId, amountKopecks) {
   if (!extId || !isPositiveKopeckAmount(amountKopecks)) return null
   const operations = Array.isArray(details?.operations) ? details.operations : []
   const matching = operations.filter((operation) => operation?.operationType === 'REFUND' &&
-    operation.extId === extId && readKopeckAmount(operation.amount) === amountKopecks)
+    operation.extId === extId && readOzonKopecks(operation.amount) === amountKopecks)
   if (matching.some(({ status }) => status === 'REFUND_SUCCESS')) return 'REFUND_SUCCESS'
   if (matching.some(({ status }) => status === 'REFUND_FAILED')) return 'REFUND_FAILED'
   return null
@@ -169,7 +169,7 @@ export function getOzonRefundOperationStatus(details, extId, amountKopecks) {
 
 export function getOzonFullRefundPositions(details, amountKopecks) {
   if (details?.mode !== 'MODE_FULL' || !Array.isArray(details.items) || !details.items.length ||
-    !isPositiveKopeckAmount(amountKopecks) || readKopeckAmount(details.remainingAmount) !== amountKopecks) {
+    !isPositiveKopeckAmount(amountKopecks) || readOzonKopecks(details.remainingAmount) !== amountKopecks) {
     throw new OzonPayApiError('rejected')
   }
 
@@ -177,8 +177,8 @@ export function getOzonFullRefundPositions(details, amountKopecks) {
     if (!Array.isArray(item?.positions) || !item.positions.length) throw new OzonPayApiError('rejected')
     return item.positions.map((position) => {
       const { id, price, remainingAmount, refundType, markIsMissing } = position || {}
-      const amount = readKopeckAmount(price)
-      if (!isOzonPositionId(id) || !isPositiveKopeckAmount(amount) || readKopeckAmount(remainingAmount) !== amount ||
+      const amount = readOzonKopecks(price)
+      if (!isOzonPositionId(id) || !isPositiveKopeckAmount(amount) || readOzonKopecks(remainingAmount) !== amount ||
         refundType === 'TYPE_RESTRICTED' || markIsMissing) {
         throw new OzonPayApiError('rejected')
       }
@@ -190,6 +190,23 @@ export function getOzonFullRefundPositions(details, amountKopecks) {
     throw new OzonPayApiError('rejected')
   }
   return positions
+}
+
+// Platform orders contain a single service. Do not distribute a partial
+// refund between fiscal items or assume that a bank permits a split.
+export function getOzonSubscriptionRefundPositions(details, original, remaining, amountKopecks) {
+  const item = details?.items?.[0]
+  const position = item?.positions?.[0]
+  if (details?.mode !== 'MODE_FULL' || !Array.isArray(details.items) || details.items.length !== 1 ||
+    (item?.type && item.type !== 'TYPE_SERVICE') || !Array.isArray(item?.positions) || item.positions.length !== 1 ||
+    !isOzonPositionId(position?.id) || position.markIsMissing || position.refundType !== 'TYPE_PARTIAL' ||
+    !isPositiveKopeckAmount(original) || !isPositiveKopeckAmount(remaining) || original < remaining ||
+    !isPositiveKopeckAmount(amountKopecks) || amountKopecks > remaining ||
+    readOzonKopecks(details.remainingAmount) !== remaining || readOzonKopecks(position.remainingAmount) !== remaining ||
+    readOzonKopecks(position.price) !== original) {
+    throw new OzonPayApiError('rejected')
+  }
+  return [{ id: position.id, amountKopecks }]
 }
 
 export async function refundOzonPayOrder({

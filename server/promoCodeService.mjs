@@ -126,7 +126,7 @@ export const createPromoCodeService = ({
         }
         const update = {
           $set: { [path]: receipt },
-          $inc: { balance: promo.amount, billingRevision: 1 },
+          $inc: { balance: promo.amount, bonusBalance: promo.amount, billingRevision: 1 },
         }
         if (tariff) update.$addToSet = { allowedTariffIds: tariff._id }
         // Balance, grant and receipt share one atomic document update on standalone MongoDB.

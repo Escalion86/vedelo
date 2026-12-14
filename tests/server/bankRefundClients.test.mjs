@@ -9,10 +9,22 @@ import {
 } from '../../server/ozonPayClient.mjs'
 import { createTochkaRefund, getTochkaRefundStatus } from '../../server/tochka.js'
 import { createYookassaRefund, getYookassaRefund, listYookassaRefunds } from '../../server/yookassa.js'
+import loader from './loadWithAliases.cjs'
 
 const paymentId = 'c91e24f2-dc54-4b2e-aa94-da202eb7ead4'
 const refundId = '678a07fb-94d2-43fa-83fd-6ecb963a27ca'
 const bankKopecks = (value) => ({ currencyCode: '643', value })
+const subscriptionPayment = (provider) => ({
+  source: provider, provider, providerPaymentId: paymentId, amount: 18.25,
+  bankRefund: { key: '90000000-0000-4000-8000-000000000001', cancellationId: 'request', amountKopecks: 425 },
+})
+const adapters = async (mocks) => (await loader.createLoader({
+  './ozonBillingConfig': { getOzonBillingCredentials: () => ({}) },
+  './ozonBilling': { getOzonBillingOrderIdentity: () =>
+    ({ _id: 'source', bankOrderId: paymentId, isTest: false, amountKopecks: 1825 }) },
+  './tochka': {}, './yookassa': {}, './ozonPayClient.mjs': {},
+  ...mocks,
+})).load('server/platformRefundProviders.js')
 
 function fixtureEnv(t, values) {
   const keys = Object.keys(values)
@@ -183,4 +195,137 @@ test('ЮKassa повторяет тело и UUID, затем проверяет
     fetchImpl: async () => new Response('private response', { status: 500 }),
   }), { kind: 'unavailable', status: 500 })
   assert.equal(sent.length, 2)
+})
+
+test('ЮKassa сверяет исходную сумму и не переиспользует прошлый возврат той же суммы', async () => {
+  const rub = (value) => ({ currency: 'RUB', value })
+  const payment = subscriptionPayment('yookassa')
+  const bank = { id: paymentId, test: false, amount: rub('18.25'), status: 'succeeded', refundable: true }
+  const refunds = { items: [] }
+  const { inspectPlatformRefund: inspect, submitPlatformRefund: submit } = await adapters({
+    './yookassa': {
+      getYookassaPayment: async () => bank,
+      listYookassaRefunds: async () => refunds,
+      createYookassaRefund: async (input) => {
+        assert.deepEqual(input, { paymentId, amountKopecks: 425, idempotenceKey: payment.bankRefund.key })
+        return { id: 'new' }
+      },
+    },
+  })
+  const state = async () => (await inspect(payment)).state
+  bank.payment_method = { type: 'b2b_sberbank' }
+  assert.equal(await state(), 'review')
+  bank.payment_method = { type: 'sbp' }
+  for (const amountKopecks of [99, 1750]) {
+    payment.bankRefund.amountKopecks = amountKopecks
+    assert.equal(await state(), 'review')
+  }
+  payment.bankRefund.amountKopecks = 425
+  bank.amount = rub('4.25')
+  await assert.rejects(inspect(payment))
+  bank.amount = rub('18.25')
+  assert.equal(await state(), 'paid')
+  assert.equal(await submit(payment), 'new')
+  const previous = { id: 'previous', payment_id: paymentId, amount: rub('4.25'), status: 'succeeded' }
+  bank.refunded_amount = rub('4.25')
+  refunds.items.push(previous)
+  payment.subscriptionRefunds = [{ providerRefundId: previous.id, amountKopecks: 425 }]
+  assert.equal(await state(), 'paid')
+  const current = { ...previous, id: 'new', status: 'pending' }
+  refunds.items.push(current)
+  assert.equal(await state(), 'pending')
+  current.status = 'succeeded'
+  assert.equal(await state(), 'review')
+  bank.refunded_amount = rub('8.50')
+  assert.deepEqual(await inspect(payment), { state: 'refunded', providerRefundId: 'new' })
+  payment.bankRefund.providerRefundId = 'different'
+  assert.equal(await state(), 'review')
+  payment.bankRefund.providerRefundId = 'new'
+  refunds.next_cursor = 'more'
+  assert.equal(await state(), 'review')
+  delete refunds.next_cursor
+  refunds.items.push(current)
+  assert.equal(await state(), 'review')
+})
+
+test('Точка подтверждает сумму частичного возврата по Order и статусу исходной операции', async () => {
+  const payment = subscriptionPayment('tochka')
+  const bank = { operationId: paymentId, amount: 18.25, status: 'APPROVED' }
+  const { inspectPlatformRefund: inspect, submitPlatformRefund: submit } = await adapters({
+    './tochka': {
+      getTochkaRefundStatus: async () => bank,
+      createTochkaRefund: async (input) => {
+        assert.deepEqual(input, { operationId: paymentId, amountKopecks: 425 })
+        return { isRefund: true, orderId: 7 }
+      },
+    },
+  })
+  const state = async () => (await inspect(payment)).state
+  bank.paymentType = 'digitalRuble'
+  assert.equal(await state(), 'review')
+  bank.paymentType = 'sbp'
+  assert.equal(await state(), 'paid')
+  assert.equal(await submit(payment), '7')
+  bank.status = 'ON-REFUND'
+  assert.equal(await state(), 'pending')
+  bank.status = 'REFUNDED_PARTIALLY'
+  assert.equal(await state(), 'review')
+  bank.Order = [{ orderId: '7', type: 'refund', amount: 4.26 }]
+  assert.equal(await state(), 'review')
+  bank.Order[0].amount = 4.25
+  assert.deepEqual(await inspect(payment), { state: 'refunded', providerRefundId: '7' })
+  payment.bankRefund.providerRefundId = 'other'
+  assert.equal(await state(), 'review')
+  delete payment.bankRefund.providerRefundId
+  bank.status = 'REFUNDED'
+  assert.equal(await state(), 'review')
+  payment.subscriptionRefunds = [{ providerRefundId: '7', amountKopecks: 425 }]
+  payment.bankRefund.amountKopecks = 1400
+  bank.Order.push({ orderId: '8', type: 'refund', amount: 14 })
+  assert.deepEqual(await inspect(payment), { state: 'refunded', providerRefundId: '8' })
+})
+
+test('Ozon принимает частичный возврат только для явно разрешённой позиции с проверенным остатком', async () => {
+  const payment = subscriptionPayment('ozon-pay')
+  const position = { id: '4', price: bankKopecks('1825'), remainingAmount: bankKopecks('1825'), refundType: 'TYPE_FULL' }
+  const bank = {
+    id: paymentId, extId: 'source', status: 'STATUS_PAID', mode: 'MODE_FULL', isTestMode: false,
+    originalAmount: bankKopecks('1825'), remainingAmount: bankKopecks('1825'),
+    items: [{ type: 'TYPE_SERVICE', positions: [position] }], operations: [],
+  }
+  const sent = []
+  const { inspectPlatformRefund: inspect, preparePlatformRefundSubmission: prepare,
+    submitPlatformRefund: submit } = await adapters({
+    './ozonPayClient.mjs': {
+      ...await import('../../server/ozonPayClient.mjs'),
+      getOzonPayOrderStatus: async () => bank,
+      getOzonPayOrderDetails: async () => bank,
+      refundOzonPayOrder: async (request) => sent.push(request),
+    },
+  })
+  const verified = await inspect(payment)
+  assert.equal(verified.state, 'paid')
+  await assert.rejects(prepare(payment, verified), { kind: 'rejected' })
+  position.refundType = 'TYPE_PARTIAL'
+  position.remainingAmount = bankKopecks('1824')
+  await assert.rejects(prepare(payment, verified), { kind: 'rejected' })
+  position.remainingAmount = bankKopecks('1825')
+  await submit(payment, verified, await prepare(payment, verified))
+  const extId = payment.bankRefund.key.replaceAll('-', '')
+  assert.deepEqual(sent, [{ id: paymentId, extId, amountKopecks: 425, positions: [{ id: '4', amountKopecks: 425 }] }])
+  payment.bankRefund.attemptedAt = new Date()
+  bank.operations.push({ operationType: 'REFUND', extId, status: 'REFUND_SUCCESS', amount: bankKopecks('425') })
+  assert.equal((await inspect(payment)).state, 'review')
+  bank.remainingAmount = position.remainingAmount = bankKopecks('1400')
+  assert.deepEqual(await inspect(payment), { state: 'refunded', providerRefundId: extId })
+  bank.operations[0].extId = 'external'
+  assert.equal((await inspect(payment)).state, 'review')
+  delete payment.bankRefund.attemptedAt
+  assert.deepEqual(await inspect(payment), { state: 'refunded', providerRefundId: 'external' })
+  payment.subscriptionRefunds = [{ providerRefundId: 'external', amountKopecks: 425 }]
+  const remainder = await inspect(payment)
+  assert.equal(remainder.state, 'paid')
+  assert.deepEqual(await prepare(payment, remainder), [{ id: '4', amountKopecks: 425 }])
+  bank.status = 'STATUS_REFUNDED'
+  assert.equal((await inspect(payment)).state, 'review')
 })

@@ -34,6 +34,8 @@ import {
 import type {
   MobileBilling,
   MobileTariff,
+  PurchaseQuote,
+  SubscriptionChange,
 } from '../../src/features/billing/types'
 import {
   Button,
@@ -47,6 +49,8 @@ import {
 import { radius, spacing, type Palette } from '../../src/shared/ui/theme'
 
 import { TariffFeatures } from '../../src/features/billing/TariffFeatures'
+import { TariffPurchase } from '../../src/features/billing/TariffPurchase'
+import { SubscriptionSummary } from '../../src/features/billing/SubscriptionSummary'
 
 const quickAmounts = [500, 1000, 3000]
 const paymentProviderNames = { tochka: 'Точки', yookassa: 'ЮKassa', 'ozon-pay': 'Ozon Pay' }
@@ -73,6 +77,7 @@ function UserBillingScreen() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [feedbackTariffId, setFeedbackTariffId] = useState('')
 
   const load = useCallback(async () => {
     const current = capture()
@@ -102,11 +107,12 @@ function UserBillingScreen() {
     }, [load])
   )
 
-  const run = async (task: (current: () => boolean) => Promise<void>) => {
+  const run = async (task: (current: () => boolean) => Promise<void>, tariffId = '') => {
     if (lock.current) return
     lock.current = true; loadRevision.current++
     const current = capture()
     if (!current()) { lock.current = false; return }
+    setFeedbackTariffId(tariffId)
     setBusy(true); setLoading(false); setError(''); setMessage('')
     try { await task(current) }
     catch (reason) { if (current()) { if (reason instanceof ApiError && reason.status < 500 && reason.status !== 408) setUncertain(false); setError(reason instanceof ApiError && reason.status < 500 ? reason.message : 'Результат не подтверждён. Проверьте баланс и историю операций перед повтором.') } }
@@ -127,7 +133,7 @@ function UserBillingScreen() {
       await completeSignIn({ ...session, user: response.data })
     } catch { if (current()) setError('Баланс проверен, но не удалось обновить профиль. Обновите экран позже.') }
   }
-  const syncPayment = (paymentId = pendingPaymentId) => run(async (current) => {
+  const syncPayment = (paymentId = pendingPaymentId, tariffId = '') => run(async (current) => {
     if (!paymentId) return
     const response = await api.post<{ success: true; data: { billing: MobileBilling; paymentStatus: string } }>(`/mobile/v1/billing/topup/${encodeURIComponent(paymentId)}/sync`, undefined, { skipRefresh: true })
     if (!current()) return
@@ -140,14 +146,17 @@ function UserBillingScreen() {
     }
     else setMessage('Платёж не подтверждён. Проверьте его немного позже.')
     await updateUser(current)
-  })
+  }, tariffId)
   const canRetryOzon = uncertain && !pendingPaymentId && billing?.paymentProvider === 'ozon-pay' && Boolean(ozonAttempt.current)
-  const topUp = (retryOzon = false) => run(async (current) => {
+  const topUp = ({ retryOzon, suggestedAmount, tariffId }: {
+    retryOzon?: boolean; suggestedAmount?: number; tariffId?: string
+  } = {}) => run(async (current) => {
     if ((uncertain && !(retryOzon && canRetryOzon)) || billing?.paymentProviderConfigured === false) return
     const normalizedAmount = retryOzon && ozonAttempt.current
       ? ozonAttempt.current.amount
-      : Number(String(amount).replace(',', '.'))
+      : suggestedAmount ?? Number(String(amount).replace(',', '.'))
     if (!Number.isFinite(normalizedAmount) || normalizedAmount < 100) { setError('Минимальная сумма пополнения — 100 ₽'); return }
+    if (suggestedAmount) setAmount(String(suggestedAmount))
     const isOzon = billing?.paymentProvider === 'ozon-pay'
     if (isOzon && ozonAttempt.current?.amount !== normalizedAmount) {
       ozonAttempt.current = { amount: normalizedAmount, key: randomUUID() }
@@ -175,11 +184,11 @@ function UserBillingScreen() {
     setPendingPaymentId(response.data.paymentId)
     await WebBrowser.openBrowserAsync(url)
     if (current()) setMessage('Проверьте статус платежа после оплаты')
-  })
+  }, tariffId)
 
   const changeSchedule = (tariff?: MobileTariff) => {
     Alert.alert(tariff ? `Запланировать «${tariff.title}»?` : 'Отменить переход?', tariff
-      ? `Текущий тариф действует до ${formatBillingDate(billing?.account.tariffActiveUntil)}. Затем применится цена на день перехода (сейчас ${formatRubles(tariff.price)}/мес). При недостатке средств переход будет ожидать пополнения, прежний тариф не продлится.`
+      ? `Текущий тариф действует до ${formatBillingDate(billing?.account.tariffActiveUntil)}. Затем подключится ${tariff.price ? `тариф на один месяц по цене на день перехода (сейчас ${formatRubles(tariff.price)}/мес)` : 'бесплатный тариф'}. При недостатке средств переход будет ожидать пополнения, прежний тариф не продлится.${billing?.subscription?.autoRenew === false ? ' Автопродление включится.' : ''}`
       : 'Текущий тариф сохранится и будет продлеваться по обычным условиям.', [
       { text: 'Назад', style: 'cancel' },
       { text: tariff ? 'Запланировать' : 'Отменить переход', onPress: () => void run(async (current) => {
@@ -190,44 +199,77 @@ function UserBillingScreen() {
     ])
   }
 
-  const selectTariff = (tariff: MobileTariff) => {
-    if (lock.current) return
-    const quote = tariff.change
-    if (!quote || quote.current || quote.blockedReason) return
-    if (quote.missingAmount > 0) {
-      const missing = Math.ceil(quote.missingAmount)
-      setAmount(String(Math.max(missing, 100)))
-      setMessage(`Для тарифа «${tariff.title}» пополните баланс минимум на ${formatRubles(missing)}.`)
+  const changeSubscription = (body: SubscriptionChange) => run(async (current) => {
+    let postFailed = false
+    try {
+      await api.post('/billing/preferences', body, { skipRefresh: true })
+    } catch (reason) {
+      if (!current()) return
+      if (reason instanceof ApiError && reason.status < 500 && reason.status !== 408) {
+        await readBilling(current)
+        if (current()) setError(reason.status === 409
+          ? 'Условия изменились. Проверьте обновлённый расчёт перед повтором.'
+          : reason.message)
+        return
+      }
+      postFailed = true
+    }
+    if (!current()) return
+    const updated = await readBilling(current)
+    if (!current()) return
+    if (body.action === 'autoRenew') {
+      if (updated.subscription?.autoRenew !== body.enabled) throw new Error('Unconfirmed')
       return
     }
-    const details = [
-      quote.creditAmount > 0
-        ? `Компенсация за текущий тариф: ${formatRubles(quote.creditAmount)}.`
-        : '',
-      tariff.price > 0
-        ? `Будет списано ${formatRubles(tariff.price)}.`
-        : 'Переход бесплатный.',
-      `После смены останется ${formatRubles(quote.balanceAfter)}.`,
-    ]
-      .filter(Boolean)
-      .join(' ')
-    Alert.alert(`Перейти на «${tariff.title}»?`, details, [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Сменить тариф',
-        onPress: () => void run(async (current) => {
-          let postFailed = false
-          try { await api.post('/mobile/v1/billing', { tariffId: tariff._id }, { skipRefresh: true }) }
-          catch { postFailed = true }
-          if (!current()) return
-          const read = await readBilling(current)
-          if (read.currentTariff?._id !== tariff._id) throw new Error('Unconfirmed')
-          if (current()) setMessage(`Тариф «${tariff.title}» подключён${postFailed ? ' (подтверждено повторным чтением)' : ''}`)
-          if (current()) await updateUser(current)
-        }),
-      },
-    ])
-  }
+    await updateUser(current)
+    if (!updated.subscription || updated.subscription.activeUntil || (postFailed && !updated.subscription.lastCancellation)) {
+      throw new Error('Unconfirmed')
+    }
+    if (current()) setMessage('Платная подписка завершена')
+  })
+
+  const selectTariff = (tariff: MobileTariff, quote?: PurchaseQuote) => run(async (current) => {
+    const renew = billing?.currentTariff?._id === tariff._id
+    const previousEnd = new Date(billing?.account.tariffActiveUntil || 0).getTime()
+    const upgrade = quote && 'upgrade' in quote
+    const body = {
+      tariffId: tariff._id,
+      ...(upgrade ? { upgrade: true, quoteKey: quote.quoteKey }
+        : quote ? { months: quote.months, quoteKey: quote.quoteKey } : {}),
+    }
+    let postFailed = false
+    try {
+      await api.post('/mobile/v1/billing', body, { skipRefresh: true })
+    } catch (reason) {
+      if (!current()) return
+      if (reason instanceof ApiError && reason.status < 500 && reason.status !== 408) {
+        await readBilling(current)
+        if (current()) setError(reason.code === 'TARIFF_QUOTE_CHANGED'
+          ? 'Условия оплаты изменились. Проверьте обновлённый расчёт и подтвердите покупку ещё раз.'
+          : reason.message)
+        return
+      }
+      postFailed = true
+    }
+    if (!current()) return
+    const read = await readBilling(current)
+    const newEnd = new Date(read.account.tariffActiveUntil || 0).getTime()
+    if (read.currentTariff?._id !== tariff._id || (renew && !(newEnd > previousEnd)) ||
+        (upgrade && newEnd !== new Date(quote.activeUntil).getTime())) {
+      throw new Error('Unconfirmed')
+    }
+    const result = upgrade ? `подключён до ${formatBillingDate(quote.activeUntil)}`
+      : renew ? `продлён до ${formatBillingDate(read.account.tariffActiveUntil)}` : 'подключён'
+    if (current()) setMessage(`Тариф «${tariff.title}» ${result}${postFailed ? ' (подтверждено повторным чтением)' : ''}`)
+    if (current()) await updateUser(current)
+  }, tariff._id)
+
+  const showFeedbackInCard = billing?.tariffs.some((item) => item._id === feedbackTariffId)
+  const feedback = <>
+    {error ? <ErrorNotice message={error} /> : null}
+    {message ? <Notice message={message} /> : null}
+    {error ? <Button title="Обновить тариф и баланс" variant="secondary" onPress={load} disabled={busy || loading} /> : null}
+  </>
 
   return (
     <Screen>
@@ -235,13 +277,11 @@ function UserBillingScreen() {
         title="Баланс и платежи"
         subtitle="Пополнение, прогноз и доступные тарифы"
       />
-      {error ? <ErrorNotice message={error} /> : null}
-      {message ? <Notice message={message} /> : null}
+      {!showFeedbackInCard ? feedback : null}
       {canRetryOzon ? <>
         <Notice tone="warning" message="Банк мог получить платёжный запрос. Можно повторить запрос для той же операции." />
-        <Button title="Повторить запрос" variant="secondary" onPress={() => topUp(true)} disabled={busy || loading || billing?.paymentProviderConfigured === false} />
+        <Button title="Повторить запрос" variant="secondary" onPress={() => topUp({ retryOzon: true })} disabled={busy || loading || billing?.paymentProviderConfigured === false} />
       </> : uncertain && !pendingPaymentId ? <><Notice tone="warning" message="Платёж мог быть создан. Проверьте историю операций перед новым пополнением; автоматического повтора нет." /><Button title="Разрешить повтор после проверки" variant="secondary" onPress={() => Alert.alert('Создать новый платёж?', 'Проверьте историю операций. Первый платёж мог быть создан; повтор создаст новый платёж.', [{ text: 'Отмена', style: 'cancel' }, { text: 'Разрешить повтор', onPress: () => { if (capture()()) { ozonAttempt.current = null; setUncertain(false) } } }])} /></> : null}
-      {error ? <Button title="Обновить тариф и баланс" variant="secondary" onPress={load} disabled={busy || loading} /> : null}
       {loading && !billing ? (
         <ActivityIndicator size="large" color={palette.primary} />
       ) : billing ? (
@@ -254,8 +294,10 @@ function UserBillingScreen() {
               </View>
               <View style={styles.balanceIcon}><MaterialCommunityIcons name="wallet-outline" size={25} color={palette.primary} /></View>
             </View>
-            <Text style={styles.runway}>{formatBalanceRunway(billing)}</Text>
+            {billing.subscription?.autoRenew !== false && !billing.pendingTariffChange
+              ? <Text style={styles.runway}>{formatBalanceRunway(billing)}</Text> : null}
             {billing.account.tariffActiveUntil ? <Text style={[styles.muted, styles.balanceMeta]}>Текущий период оплачен до {formatBillingDate(billing.account.tariffActiveUntil)}</Text> : null}
+            <SubscriptionSummary billing={billing} disabled={busy || loading} onChange={changeSubscription} />
           </Surface>
 
           <Surface>
@@ -293,27 +335,25 @@ function UserBillingScreen() {
             <Button title="Отменить переход" variant="secondary" disabled={busy || loading} onPress={() => changeSchedule()} />
           </Surface> : null}
           <View style={styles.tariffsSection}>
-            <SectionTitle>Сменить тариф</SectionTitle>
+            <SectionTitle>Тарифы и срок оплаты</SectionTitle>
             {billing.tariffs.map((tariff) => {
-              const quote = tariff.change
-              const disabled = busy || loading || !quote || Boolean(quote?.current || quote?.blockedReason)
-              const buttonTitle = quote?.current
-                ? 'Текущий тариф'
-                : quote?.missingAmount
-                  ? `Пополнить на ${formatRubles(Math.ceil(quote.missingAmount))}`
-                  : 'Выбрать тариф'
+              const isCurrent = tariff._id === billing.currentTariff?._id
               return (
-                <Surface key={tariff._id} style={quote?.current ? styles.currentCard : undefined}>
-                  <View style={styles.titleRow}><View style={styles.grow}><Text style={styles.tariffTitle}>{tariff.title}</Text><Text style={styles.tariffPrice}>{tariff.price > 0 ? `${formatRubles(tariff.price)}/мес` : 'Бесплатно'}</Text></View>{quote?.current ? <StatusChip label="Текущий" tone="success" /> : null}</View>
+                <Surface key={tariff._id} style={isCurrent ? styles.currentCard : undefined}>
+                  <View style={styles.titleRow}><View style={styles.grow}><Text style={styles.tariffTitle}>{tariff.title}</Text><Text style={styles.tariffPrice}>{tariff.price > 0 ? `${formatRubles(tariff.price)}/мес` : 'Бесплатно'}</Text></View>{isCurrent ? <StatusChip label="Текущий" tone="success" /> : null}</View>
                   <Text style={styles.muted}>{tariff.eventsPerMonth > 0 ? `До ${tariff.eventsPerMonth} ${terms.pluralGenitive} в месяц` : `Без ограничений по ${terms.pluralDative}`}</Text>
                   {tariff.personalOffer ? <Text style={styles.muted}>Персональное предложение</Text> : null}
                   <TariffFeatures tariff={tariff} rates={billing.aiIncludedRates} />
-                  {quote?.creditAmount ? <Text style={styles.credit}>Компенсация за текущий тариф: {formatRubles(quote.creditAmount)}</Text> : null}
-                  {quote?.blockedReason ? <Text style={styles.warning}>{quote.blockedReason}</Text> : null}
-                  {!quote?.current && billing.account.tariffActiveUntil && new Date(billing.account.tariffActiveUntil) > new Date() ? <Button
-                    title="Перейти после окончания текущего тарифа" variant="secondary"
-                    disabled={busy || loading || billing.pendingTariffChange?.tariffId === tariff._id} onPress={() => changeSchedule(tariff)} /> : null}
-                  <Button title={buttonTitle} variant={quote?.current ? 'secondary' : 'primary'} disabled={disabled} onPress={() => selectTariff(tariff)} />
+                  <TariffPurchase key={billing.account.tariffActiveUntil} tariff={tariff} billing={billing} disabled={busy || loading}
+                    topUpDisabled={uncertain || billing.paymentProviderConfigured === false}
+                    onTopUp={(suggestedAmount) => void topUp({ suggestedAmount, tariffId: tariff._id })}
+                    onPurchase={(quote) => void selectTariff(tariff, quote)}
+                    onSchedule={() => changeSchedule(tariff)} />
+                  {feedbackTariffId === tariff._id ? <>
+                    {feedback}
+                    {pendingPaymentId ? <Button title="Проверить пополнение" variant="secondary"
+                      onPress={() => syncPayment(pendingPaymentId, tariff._id)} loading={busy} /> : null}
+                  </> : null}
                 </Surface>
               )
             })}
@@ -321,7 +361,7 @@ function UserBillingScreen() {
         </>
       ) : null}
       <FieldHelp label="История операций по балансу" text={getFieldHelp('billing.history')} />
-      <PaymentHistory />
+      <PaymentHistory key={billing?.subscription?.lastCancellation?.status} />
     </Screen>
   )
 }
@@ -349,6 +389,4 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   tariffTitle: { fontFamily: typography.fontFamily, color: palette.text, fontSize: 18, fontWeight: '800' },
   tariffPrice: { fontFamily: typography.fontFamily, color: palette.primary, fontSize: 16, fontWeight: '700', marginTop: spacing.xs },
   features: { fontFamily: typography.fontFamily, color: palette.text, fontSize: 13, lineHeight: 20 },
-  credit: { fontFamily: typography.fontFamily, color: palette.notice.success.text, fontSize: 13, fontWeight: '700' },
-  warning: { fontFamily: typography.fontFamily, color: palette.notice.warning.text, fontSize: 13, fontWeight: '700' },
 })

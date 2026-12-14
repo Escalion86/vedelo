@@ -14,8 +14,8 @@ const { RequestCookies } = require('next/dist/compiled/@edge-runtime/cookies')
 const { encode } = require('next-auth/jwt')
 const mongoose = require('mongoose')
 const { createLoader } = require('../../../tests/server/loadWithAliases.cjs')
-const scratch = '/home/aleksei/.hermes/cache/scratch/vedelo-t-20261012'
-const reports = '/home/aleksei/reports/vedelo/2026-10-11/update/T-api-lock-retry'
+const temporaryDirectory = require('node:os').tmpdir()
+const reports = fs.mkdtempSync(path.join(temporaryDirectory, 'vedelo-api-reports-'))
 const freePort = () => new Promise((resolve) => {
   const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) })
 })
@@ -40,15 +40,18 @@ const routes = [
   ['site/review-page', 'app/api/site/review-page/route.js'],
   ['escalioncloud', 'app/api/escalioncloud/route.js'],
   ['mobile/v1/billing', 'app/api/mobile/v1/billing/route.js'],
+  ['billing/preferences', 'app/api/billing/preferences/route.js'],
   ['mobile/v1/statistics', 'app/api/mobile/v1/statistics/route.js'],
   ['mobile/v1/events/([^/]+)', 'app/api/mobile/v1/events/[id]/route.js'],
   ['services', 'app/api/services/route.js'],
 ]
 async function fixture(run) {
   const mongoPort = await freePort(); assert.notEqual(mongoPort, 27017)
-  const dir = fs.mkdtempSync(path.join(scratch, 'mongo/db-'))
+  const dir = fs.mkdtempSync(path.join(temporaryDirectory, 'vedelo-api-mongo-'))
   const mongoLog = fs.openSync(path.join(dir, 'mongod.log'), 'wx')
-  const mongo = spawn(path.join(scratch, 'mongo/mongod'), ['--dbpath', dir, '--port', String(mongoPort), '--bind_ip', '127.0.0.1', '--nounixsocket'], { stdio: ['ignore', mongoLog, mongoLog] })
+  const mongo = spawn(process.env.MONGOD_BINARY || 'mongod',
+    ['--dbpath', dir, '--port', String(mongoPort), '--bind_ip', '127.0.0.1'],
+    { windowsHide: true, stdio: ['ignore', mongoLog, mongoLog] })
   fs.closeSync(mongoLog)
   let app, cloud, db; const nativeFetch = global.fetch
   const cloudCalls = [], telegramCalls = []; let failMedia = true
@@ -60,7 +63,8 @@ async function fixture(run) {
     if (mongo.exitCode === null) { const exited = once(mongo, 'exit'); mongo.kill('SIGTERM'); await exited }
     const ports = [mongoPort, app?.fixturePort, cloud?.fixturePort].filter(Boolean)
     for (const p of ports) assert.equal(await open(p), false, `Port ${p} closed`)
-    assert.throws(() => process.kill(mongo.pid, 0), /ESRCH/)
+    if (process.platform !== 'win32') assert.throws(() => process.kill(mongo.pid, 0), /ESRCH/)
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
     fs.writeFileSync(path.join(reports, `AUTHOR-${run}-teardown.json`), JSON.stringify({ mongoPID: mongo.pid, ports, closed: true, mongoExit: mongo.exitCode, mongoSignal: mongo.signalCode }), { flag: 'wx' })
   }
   try {

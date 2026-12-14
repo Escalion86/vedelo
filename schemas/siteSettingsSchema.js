@@ -135,6 +135,13 @@ const siteSettingsSchema = {
     enum: BILLING_PROVIDER_OPTIONS.map(({ id }) => id),
     default: undefined,
   },
+  tariffDiscounts: {
+    type: new Schema({
+      6: { type: Number, min: 0, max: 99, validate: Number.isInteger, required: true },
+      12: { type: Number, min: 0, max: 99, validate: Number.isInteger, required: true },
+    }, { _id: false }),
+    default: undefined,
+  },
   registrationTrial: {
     type: {
       enabled: { type: Boolean, default: false },

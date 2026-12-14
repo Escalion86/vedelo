@@ -54,7 +54,7 @@ export const GET = async (req) => {
     Payments.countDocuments(filter),
     Payments.find(filter)
       .select(
-        'userId tenantId amount type source status purpose tariffId paidAt createdAt comment receiptUrl receiptNotRequired paymentMethodType paymentMethodTitle referralReward.percent referralReward.rewardFor referralRewardPending provider providerPaymentId ozonTestMode bankRefundOf bankRefund.status bankRefund.amountKopecks bankRefund.adjustmentRequired'
+        'userId tenantId amount type source status purpose tariffId paidAt createdAt comment receiptUrl receiptNotRequired paymentMethodType paymentMethodTitle referralReward.percent referralReward.rewardFor referralRewardPending provider providerPaymentId ozonTestMode bankRefundOf bankRefund.status bankRefund.amountKopecks bankRefund.adjustmentRequired subscriptionFunding tariffOrder.months walletTracked billingWarning'
       )
       .sort(getPaymentOperationsSort(params.sort))
       .skip((page - 1) * limit)

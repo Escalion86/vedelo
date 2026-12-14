@@ -1,8 +1,19 @@
 import { FileImportError, getFileImportCharge } from '../helpers/fileImport.mjs'
+import {
+  debitWallet,
+  releaseWalletHold,
+  walletFields,
+  walletFunding,
+  walletSnapshot,
+} from './billingWallet.mjs'
 
 // All money movements and response checkpoints share one atomic Mongo document.
 // This works on standalone MongoDB without multi-document transactions.
 export const createFileImportBudgetStore = ({ users, ownerId }) => {
+  const scope = { _id: ownerId, $or: [{ tenantId: ownerId }, { tenantId: null }] }
+  const readWallet = () => users.findOne(scope, {
+    projection: { balance: 1, bonusBalance: 1, walletSources: 1, billingRevision: 1 },
+  })
   const pathFor = (id) => {
     if (!/^[a-f0-9]{24}_[ai]\d+$/.test(id))
       throw new Error('Invalid import budget id')
@@ -11,8 +22,8 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
   const read = async (id) => {
     const path = pathFor(id)
     const user = await users.findOne(
-      { _id: ownerId },
-      { projection: { [path]: 1, balance: 1 } }
+      scope,
+      { projection: { [path]: 1 } }
     )
     return user?.aiFileImportBudgets?.[id] || null
   }
@@ -44,43 +55,52 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       ? Math.min(amountKopecks, Math.ceil(coveredProvider * markupValue))
       : 0
     const holdKopecks = platform ? Math.max(0, amountKopecks - coveredApplied) : 0
-    const result = await users.updateOne(
-      {
-        _id: ownerId,
-        balance: { $gte: holdKopecks / 100 },
-        [path]: { $exists: false },
-      },
-      {
-        $inc: { balance: -(holdKopecks / 100) },
-        $set: {
-          [path]: {
-            amountKopecks,
-            holdKopecks,
-            coveredProviderKopecks: coveredProvider,
-            spentKopecks: 0,
-            spentCoveredProviderKopecks: 0,
-            markup,
-            platform,
-            feature,
-            model,
-            closed: false,
-            operations: {},
-            version: 0,
-            createdAt: new Date(),
-          },
-        },
+    const budget = {
+      amountKopecks,
+      holdKopecks,
+      coveredProviderKopecks: coveredProvider,
+      spentKopecks: 0,
+      spentCoveredProviderKopecks: 0,
+      markup,
+      platform,
+      feature,
+      model,
+      closed: false,
+      operations: {},
+      version: 0,
+      createdAt: new Date(),
+    }
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const owner = await readWallet()
+      const debit = owner && debitWallet(owner, holdKopecks)
+      if (!debit) {
+        const raced = await read(id)
+        if (raced) return raced
+        throw new FileImportError(
+          'Недостаточно средств. Пополните баланс и продолжите импорт.',
+          'AI_BALANCE_INSUFFICIENT',
+          402
+        )
       }
-    )
-    if (!result.matchedCount) {
+      const result = await users.updateOne(
+        {
+          ...scope,
+          ...(holdKopecks ? walletSnapshot(owner) : {}),
+          [path]: { $exists: false },
+        },
+        {
+          ...(holdKopecks ? { $inc: { billingRevision: 1 } } : {}),
+          $set: {
+            ...(holdKopecks ? walletFields(debit) : {}),
+            [path]: { ...budget, walletFunding: walletFunding(debit) },
+          },
+        }
+      )
+      if (result.matchedCount) return read(id)
       const raced = await read(id)
       if (raced) return raced
-      throw new FileImportError(
-        'Недостаточно средств. Пополните баланс и продолжите импорт.',
-        'AI_BALANCE_INSUFFICIENT',
-        402
-      )
     }
-    return read(id)
+    throw new FileImportError('Баланс изменился. Повторите запрос.', 'AI_BUDGET_BUSY', 409)
   }
   const execute = async (id, operationId, request) => {
     if (!/^[a-z0-9_]+$/.test(operationId))
@@ -112,7 +132,7 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       )
     const claimed = await users.updateOne(
       {
-        _id: ownerId,
+        ...scope,
         [`${path}.closed`]: false,
         [operationPath]: { $exists: false },
       },
@@ -141,7 +161,7 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
           : { charged: 0, uncovered: 0 }
         const saved = await users.updateOne(
           {
-            _id: ownerId,
+            ...scope,
             [`${path}.version`]: current.version,
             [`${operationPath}.status`]: 'running',
             [`${path}.closed`]: false,
@@ -171,7 +191,7 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       )
     } catch (error) {
       await users.updateOne(
-        { _id: ownerId, [`${operationPath}.status`]: 'running' },
+        { ...scope, [`${operationPath}.status`]: 'running' },
         {
           $set: {
             [operationPath]: {
@@ -193,16 +213,23 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       if (!budget || budget.closed) return budget
       // Only the job lease owner closes a budget, after its requests have stopped.
       const holdKopecks = Number(budget.holdKopecks ?? budget.amountKopecks ?? 0)
-      const refund = (holdKopecks - budget.spentKopecks) / 100
+      const refund = holdKopecks > budget.spentKopecks
+      const owner = refund ? await readWallet() : null
+      if (refund && !owner) return null
+      const restored = refund
+        ? releaseWalletHold(owner, budget.walletFunding, holdKopecks, budget.spentKopecks)
+        : {}
       const result = await users.updateOne(
         {
-          _id: ownerId,
+          ...scope,
+          ...(refund ? walletSnapshot(owner) : {}),
           [`${path}.version`]: budget.version,
           [`${path}.closed`]: false,
         },
         {
-          $inc: { balance: refund, [`${path}.version`]: 1 },
-          $set: { [`${path}.closed`]: true, [`${path}.closedAt`]: new Date() },
+          $inc: { ...(refund ? { billingRevision: 1 } : {}), [`${path}.version`]: 1 },
+          $set: { ...restored, [`${path}.closed`]: true, [`${path}.closedAt`]: new Date() },
+          $unset: { [`${path}.walletFunding`]: 1 },
         }
       )
       if (result.matchedCount) return read(id)

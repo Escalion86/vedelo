@@ -37,10 +37,12 @@ test(
       { stdio: 'ignore', windowsHide: true }
     )
     t.after(async () => {
-      try {
+      if (mongo.exitCode === null && mongo.signalCode === null) {
+        const stopped = once(mongo, 'exit')
         mongo.kill()
-      } catch {}
-      await rm(directory, { recursive: true, force: true })
+        await stopped
+      }
+      await rm(directory, { recursive: true, force: true, maxRetries: 5 })
     })
 
     const uri = `mongodb://127.0.0.1:${port}`
@@ -199,7 +201,11 @@ test(
         }
       )
 
-      await Users.updateOne({ _id: coveredTenantId }, { $set: { balance: 5 } })
+      const readWallet = () => Users.findById(coveredTenantId).select('+walletSources').lean()
+      const source = (amountKopecks) => [{ paymentId: 'original', amountKopecks }]
+      await Users.updateOne({ _id: coveredTenantId }, {
+        $set: { balance: 5, bonusBalance: 0.25, walletSources: source(475) },
+      })
       const paidReservation = await billing.reservePlatformAiUsage({
         tenantId: coveredTenantId,
         feature: 'event_draft',
@@ -227,6 +233,8 @@ test(
         (await Users.findById(coveredTenantId).select('balance').lean()).balance
       )
       assert.equal(Math.round((5 - balanceAfterPaid) * 100), 150)
+      assert.equal((await readWallet()).bonusBalance, 0)
+      assert.deepEqual((await readWallet()).walletSources, source(350))
 
       const balanceBeforePaidReserve = Number(
         (await Users.findById(coveredTenantId).select('balance').lean()).balance
@@ -240,7 +248,13 @@ test(
           (await Users.findById(coveredTenantId).select('balance').lean()).balance
         ) < balanceBeforePaidReserve
       )
-      await billing.failPlatformAiUsage(failedReservation)
+      await billing.failPlatformAiUsage({ ...failedReservation, tenantId: plainTenantId })
+      assert.equal((await AiUsage.findById(failedReservation.usageId)).status, 'reserved')
+      await Promise.all([
+        billing.failPlatformAiUsage(failedReservation),
+        billing.failPlatformAiUsage(failedReservation),
+      ])
+      assert.deepEqual((await readWallet()).walletSources, source(350))
       const balanceAfterFail = Number(
         (await Users.findById(coveredTenantId).select('balance').lean()).balance
       )
@@ -250,6 +264,14 @@ test(
       )
       const failedUsage = await AiUsage.findById(failedReservation.usageId).lean()
       assert.equal(failedUsage.status, 'failed')
+
+      const cheaper = await billing.reservePlatformAiUsage({
+        tenantId: coveredTenantId,
+        feature: 'event_draft',
+      })
+      const cheaperUsage = await billing.settlePlatformAiUsage(cheaper, { cost_rub: 0.1 })
+      assert.ok(cheaperUsage.chargedKopecks < cheaper.reserveKopecks)
+      assert.deepEqual((await readWallet()).walletSources, source(350 - cheaperUsage.chargedKopecks))
 
       const coveredUsage = await AiUsage.find({
         tenantId: coveredTenantId,

@@ -33,12 +33,20 @@ export const getBillingProviderOptions = () => BILLING_PROVIDER_OPTIONS.map(({ i
   configured: isBillingProviderConfigured(id),
 }))
 
+export const isTariffDiscount = (percent) =>
+  Number.isInteger(percent) && percent >= 0 && percent <= 99
+
 export const getBillingConfig = async () => {
   await dbConnect()
-  const settings = await SiteSettings.findOne({ tenantId: null }).select('billingPaymentProvider').lean()
+  const settings = await SiteSettings.findOne({ tenantId: null }).select('billingPaymentProvider tariffDiscounts').lean()
   const paymentProvider = (getWebBillingProvider(settings?.billingPaymentProvider) || PRIMARY_WEB_BILLING_PROVIDER).id
+  const discounts = settings?.tariffDiscounts
   return {
     paymentProvider,
+    tariffDiscounts: {
+      6: isTariffDiscount(discounts?.[6]) ? discounts[6] : discounts ? 0 : 10,
+      12: isTariffDiscount(discounts?.[12]) ? discounts[12] : discounts ? 0 : 20,
+    },
     paymentProviderConfigured: isBillingProviderConfigured(paymentProvider),
     sbpBonusEnabled: paymentProvider !== 'ozon-pay' && isSbpBonusEnabled(),
     sbpBonusRate: SBP_BONUS_RATE,

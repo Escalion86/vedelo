@@ -20,7 +20,13 @@ test(
       const ownerId = new mongoose.Types.ObjectId()
       const otherId = new mongoose.Types.ObjectId()
       await users.insertMany([
-        { _id: ownerId, balance: 3 },
+        {
+          _id: ownerId,
+          tenantId: ownerId,
+          balance: 3,
+          bonusBalance: 0.75,
+          walletSources: [{ paymentId: 'original', amountKopecks: 200 }],
+        },
         { _id: otherId, balance: 20 },
       ])
       const store = createFileImportBudgetStore({ users, ownerId })
@@ -33,6 +39,11 @@ test(
         feature: 'file_import',
         model: 'test',
       }
+      const foreign = new mongoose.Types.ObjectId()
+      await users.insertOne({ _id: foreign, tenantId: otherId, balance: 20 })
+      const mismatch = createFileImportBudgetStore({ users, ownerId: foreign })
+      await assert.rejects(mismatch.reserve(id, options), { code: 'AI_BALANCE_INSUFFICIENT' })
+      assert.equal((await users.findOne({ _id: foreign })).balance, 20)
       await Promise.all(
         Array.from({ length: 8 }, () => store.reserve(id, options))
       )
@@ -41,6 +52,8 @@ test(
         0,
         'точного баланса хватает, резерв списан один раз'
       )
+      assert.equal((await users.findOne({ _id: ownerId })).bonusBalance, 0)
+      assert.deepEqual((await users.findOne({ _id: ownerId })).walletSources, [])
       assert.equal(
         await other.read(id),
         null,
@@ -67,6 +80,10 @@ test(
       )
       assert.equal((await store.read(id)).spentKopecks, 150)
       await Promise.all(Array.from({ length: 5 }, () => store.close(id)))
+      assert.deepEqual((await users.findOne({ _id: ownerId })).walletSources, [
+        { paymentId: 'original', amountKopecks: 150 },
+      ])
+      assert.equal((await users.findOne({ _id: ownerId })).bonusBalance, 0)
       assert.equal(
         (await users.findOne({ _id: ownerId })).balance,
         1.5,

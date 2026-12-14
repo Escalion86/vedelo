@@ -31,7 +31,10 @@ const resolve = async (req) => {
     (!admin && String(user.tenantId || user._id) !== String(context.tenantId))
   )
     return { error: fail('Нет доступа', 403) }
-  return { user, admin }
+  const self = id === String(context.user._id) &&
+    String(user.tenantId ?? user._id) === String(context.tenantId) &&
+    !context.user.impersonation?.active && !context.session?.user?.impersonation?.active && !user.archive
+  return { user, admin, self }
 }
 
 const response = async (user, admin) => {
@@ -40,6 +43,7 @@ const response = async (user, admin) => {
     all.filter((tariff) => admin || canSelectTariff(user, tariff))
   )
   const pending = user.pendingTariffChange
+  const offers = await personalTariffs.offers({ user, tariffs })
   const pendingTariff = all.find(
     (t) => String(t._id) === String(pending?.tariffId)
   )
@@ -47,7 +51,8 @@ const response = async (user, admin) => {
     {
       success: true,
       data: {
-        tariffs,
+        ...offers,
+        balance: Number(user.balance ?? 0),
         allowedTariffIds: user.allowedTariffIds || [],
         tariffId: user.tariffId,
         tariffActiveUntil: user.tariffActiveUntil,
@@ -74,8 +79,16 @@ export const POST = async (req) => {
   const context = await resolve(req)
   if (context.error) return context.error
   const body = await req.json().catch(() => null)
-  if (!body || !['grant', 'schedule', 'cancel'].includes(body.action))
+  if (!body || !['grant', 'schedule', 'cancel', 'autoRenew', 'terminate'].includes(body.action))
     return fail('Некорректное действие', 400)
+  if (body.action === 'autoRenew' || body.action === 'terminate') {
+    if (!context.self) return fail('Нет доступа', 403)
+    const result = body.action === 'autoRenew'
+      ? await personalTariffs.setAutoRenew({ user: context.user, enabled: body.enabled })
+      : await personalTariffs.terminate({ user: context.user, quoteKey: body.quoteKey })
+    if (!result.ok) return fail(result.error, result.status)
+    return response(result.user, context.admin)
+  }
   if (
     body.action === 'grant' &&
     (!context.admin || typeof body.enabled !== 'boolean')

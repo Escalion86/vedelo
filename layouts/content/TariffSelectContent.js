@@ -5,10 +5,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import { PendingTariffNotice } from '@components/PersonalTariffSettings'
+import SubscriptionSummary from '@components/SubscriptionSummary'
 import usePersonalTariffs from '@helpers/usePersonalTariffs'
 import { canSelectTariff, hasRemainingTariffPeriod } from '@helpers/personalTariffs.mjs'
 import ContentHeader from '@components/ContentHeader'
-import Button from '@components/Button'
 import EmptyState from '@components/EmptyState'
 import IconCheckBox from '@components/IconCheckBox'
 import TariffFeatureLabel from '@components/TariffFeatureLabel'
@@ -19,7 +19,7 @@ import tariffsAtom from '@state/atoms/tariffsAtom'
 import { getWebBillingProvider } from '@helpers/billingProviders.mjs'
 import { useWebBillingConfig } from '@helpers/useWebBillingConfig'
 import { apiJson } from '@helpers/apiClient'
-import { isRegistrationOfferTariff } from '@helpers/tariffAccess'
+import { queryKeys } from '@helpers/queryKeys'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import loggedUserActiveRoleSelector from '@state/selectors/loggedUserActiveRoleSelector'
@@ -31,9 +31,69 @@ import { reachGoal } from '@helpers/metrikaGoals'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import { formatAiIncludedSentence } from '@helpers/aiIncludedEstimate.mjs'
 
-const formatPrice = (price) => {
-  if (!price || Number(price) === 0) return 'Бесплатно'
-  return `${Number(price).toLocaleString('ru-RU')} ₽/мес`
+const formatRubles = (value) => `${Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`
+const upgradeCost = (quote) => Math.max(0, Math.round((quote.chargeAmount - quote.creditAmount) * 100) / 100)
+const formatDate = (value) => new Date(value).toLocaleDateString('ru-RU')
+const periodLabel = (months) => months === 1 ? '1 месяц' : `${months} месяцев`
+
+const PurchaseSummary = ({ quote, pending, activeUntil, autoRenew }) => {
+  const { chargeAmount, creditAmount, missingAmount, paymentAmount, balanceAfter, months, discountPercent } = quote
+  const fromBalance = Math.max(0, chargeAmount - creditAmount - missingAmount)
+  return (
+    <div className="space-y-3 text-sm leading-5">
+      {chargeAmount > 0 && (
+        <dl className="space-y-1 tabular-nums">
+          <div className="flex flex-wrap justify-between gap-x-3">
+            <dt>{quote.upgrade ? `За остаток срока до ${formatDate(quote.activeUntil)}` : `За ${periodLabel(months)}`}
+              {discountPercent > 0 && ` со скидкой ${discountPercent}%`}</dt>
+            <dd>{formatRubles(chargeAmount)}</dd>
+          </div>
+          {creditAmount > 0 && (
+            <div className="flex flex-wrap justify-between gap-x-3">
+              <dt>Зачтём за остаток срока</dt>
+              <dd>{formatRubles(creditAmount)}</dd>
+            </div>
+          )}
+          {quote.upgrade && (
+            <div className="flex flex-wrap justify-between gap-x-3 font-semibold">
+              <dt>Доплата за переход</dt>
+              <dd>{formatRubles(upgradeCost(quote))}</dd>
+            </div>
+          )}
+          {fromBalance > 0 && (
+            <div className="flex flex-wrap justify-between gap-x-3">
+              <dt>Спишем с баланса</dt>
+              <dd>{formatRubles(fromBalance)}</dd>
+            </div>
+          )}
+          {missingAmount > 0 && (
+            <div className="flex flex-wrap justify-between gap-x-3 font-semibold">
+              <dt>К оплате</dt>
+              <dd>{formatRubles(paymentAmount)}</dd>
+            </div>
+          )}
+          <div className="flex flex-wrap justify-between gap-x-3">
+            <dt>Баланс после оплаты</dt>
+            <dd>{formatRubles(balanceAfter)}</dd>
+          </div>
+        </dl>
+      )}
+      {paymentAmount > missingAmount && (
+        <p>Не хватает {formatRubles(missingAmount)}. Минимальный платёж — {formatRubles(paymentAmount)}. Разница останется на балансе.</p>
+      )}
+      {quote.upgrade ? (
+        <p>Остаток зачтём по цене покупки. Дата окончания подписки, скидки каждого оплаченного периода и настройка автопродления сохранятся. Срок продления можно выбрать отдельно.</p>
+      ) : creditAmount > 0 && (
+        <p>Остаток рассчитан по сумме, которую вы заплатили за текущий тариф. Новый срок начнётся сразу после оплаты.</p>
+      )}
+      {quote.current && activeUntil && (
+        <p>Новый срок начнётся после окончания текущего периода {new Date(activeUntil).toLocaleDateString('ru-RU')}.</p>
+      )}
+      {months > 1 && <p>Затем тариф будет продлеваться на месяц по действующей цене.</p>}
+      {!quote.upgrade && chargeAmount > 0 && autoRenew === false && <p>При оплате включится автопродление.</p>}
+      {pending && <p>Запланированный переход на «{pending.title}» {quote.upgrade ? 'сохранится' : 'отменится'}.</p>}
+    </div>
+  )
 }
 
 const formatEventsLimit = (limit, terms) => {
@@ -54,6 +114,9 @@ const TariffSelectContent = () => {
   const loggedUserActiveRole = useAtomValue(loggedUserActiveRoleSelector)
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const [isSaving, setIsSaving] = useState(false)
+  const [months, setMonths] = useState(1)
+  const [revision, setRevision] = useState(0)
+  const refreshQuotes = () => setRevision((value) => value + 1)
   const paymentRequestRef = useRef(null)
   const paymentAttemptKeys = useRef(new Map())
   const confirmedReturn = useRef(null)
@@ -62,12 +125,13 @@ const TariffSelectContent = () => {
     ? getWebBillingProvider(configQuery.data.paymentProvider)
     : null
   const returnId = searchParams?.get('paymentId')
-  const paymentReturnId = searchParams?.get('payment') === 'ozon-pay' && /^[a-f\d]{24}$/i.test(returnId || '')
+  const returnProvider = getWebBillingProvider(searchParams?.get('payment'))?.id
+  const paymentReturnId = returnProvider && /^[a-f\d]{24}$/i.test(returnId || '')
     ? returnId
     : null
   const paymentReturn = useQuery({
-    queryKey: ['billing-return', loggedUser?.tenantId, loggedUser?._id, paymentReturnId],
-    queryFn: () => apiJson('/api/billing/ozon-pay/sync', {
+    queryKey: ['billing-return', loggedUser?.tenantId, loggedUser?._id, returnProvider, paymentReturnId],
+    queryFn: () => apiJson(`/api/billing/${returnProvider}/sync`, {
       method: 'POST',
       body: JSON.stringify({ paymentId: paymentReturnId }),
     }),
@@ -77,9 +141,14 @@ const TariffSelectContent = () => {
   })
   const returnedStatus = paymentReturn.data?.data?.status
   const returnWarning = paymentReturn.data?.data?.warning
-  const preferences = usePersonalTariffs(undefined, returnedStatus === 'succeeded' ? paymentReturnId : null)
+  const preferences = usePersonalTariffs(undefined, `${revision}:${returnedStatus === 'succeeded' ? paymentReturnId : ''}`)
   const tariffs = preferences.data?.tariffs ?? initialTariffs
   const tariffUser = preferences.data ?? loggedUser
+  const subscription = preferences.data?.subscription
+  const paid = Boolean(subscription?.activeUntil)
+  const selectedMonths = paid && months === 1 ? 6 : months
+  const balance = preferences.data?.balance ?? loggedUser?.balance ?? 0
+  const busy = isSaving || preferences.busy
   const terms = useWorkItemTerminology()
 
   useEffect(() => {
@@ -93,16 +162,6 @@ const TariffSelectContent = () => {
     router.refresh()
   }, [paymentReturnId, queryClient, returnedStatus, router])
 
-  const addMonths = (date, count) => {
-    const next = new Date(date)
-    const day = next.getDate()
-    next.setMonth(next.getMonth() + count)
-    if (next.getDate() < day) {
-      next.setDate(0)
-    }
-    return next
-  }
-
   const publicTariffs = useMemo(
     () =>
       tariffs
@@ -115,33 +174,30 @@ const TariffSelectContent = () => {
     [tariffs, tariffUser]
   )
 
-  const handleSelectConfirmed = async (tariffId) => {
-    if (!loggedUser?._id) return
+  const handleSelectConfirmed = async (purchase) => {
+    if (!loggedUser?._id || paymentRequestRef.current) return
+    paymentRequestRef.current = purchase
     setIsSaving(true)
-    const updated = await itemsFunc.user.set({
-      _id: loggedUser._id,
-      tariffId,
-    })
-    if (updated?._id) {
+    try {
+      const updated = await itemsFunc.user.set({ _id: loggedUser._id, ...purchase }, false, true)
+      if (!updated?._id) throw new Error()
       setLoggedUser(updated)
+      refreshQuotes()
+      void queryClient.invalidateQueries({ queryKey: ['paymentHistory'] })
+      snackbar.success('Тариф подключён')
       router.push('/cabinet/eventsUpcoming')
-    } else {
-      const message = 'Не удалось выбрать тариф'
-      snackbar.error(message)
-      modalsFunc.add({
-        title: 'Ошибка',
-        text: message,
-        confirmButtonName: 'Понятно',
-        onConfirm: true,
-        showDecline: false,
-      })
+    } catch {
+      refreshQuotes()
+      snackbar.error('Не удалось подключить тариф. Проверьте обновлённый расчёт')
+    } finally {
+      paymentRequestRef.current = null
+      setIsSaving(false)
     }
-    setIsSaving(false)
   }
 
-  const handleTariffPayment = async ({ tariffId, amount, provider }) => {
-    if (!tariffId || paymentRequestRef.current) return
-    const fingerprint = JSON.stringify([provider, 'tariff', tariffId, amount])
+  const handleTariffPayment = async ({ amount, provider, ...purchase }) => {
+    if (!purchase.tariffId || paymentRequestRef.current) return
+    const fingerprint = JSON.stringify([provider, 'tariff', purchase, amount])
     const idempotenceKey = paymentAttemptKeys.current.get(fingerprint) || crypto.randomUUID()
     paymentAttemptKeys.current.set(fingerprint, idempotenceKey)
     paymentRequestRef.current = idempotenceKey
@@ -155,7 +211,7 @@ const TariffSelectContent = () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             purpose: 'tariff',
-            tariffId,
+            ...purchase,
             amount,
             idempotenceKey,
           }),
@@ -168,6 +224,7 @@ const TariffSelectContent = () => {
           paymentAttemptKeys.current.delete(fingerprint)
         }
         if (response.status === 409 || response.status === 503) void configQuery.refetch()
+        if (response.status === 409) refreshQuotes()
         snackbar.error(payload?.error || 'Не удалось создать платеж')
         return
       }
@@ -184,121 +241,75 @@ const TariffSelectContent = () => {
     }
   }
 
-  const handleSelect = async (tariffId) => {
-    if (!loggedUser?._id) return
-    const selectedTariff = tariffs.find(
-      (item) => String(item?._id) === String(tariffId)
-    )
-    const currentTariff = tariffs.find(
-      (item) => String(item?._id) === String(loggedUser?.tariffId)
-    )
-    const price = Number(selectedTariff?.price ?? 0)
-    const currentPrice = Number(currentTariff?.price ?? 0)
-    const balance = Number(loggedUser?.balance ?? 0)
-    const hasPaidTariff = Number.isFinite(currentPrice) && currentPrice > 0
-    const isTargetFree = !Number.isFinite(price) || price <= 0
-    const isTargetPaid = Number.isFinite(price) && price > 0
-    if (isTargetPaid) {
+  const handleSelect = (tariff, quote) => {
+    if (!loggedUser?._id || !quote?.quoteKey || quote.blockedReason || busy) return
+    const term = quote.upgrade ? { upgrade: true } : { months: quote.months }
+    const purchase = { tariffId: tariff._id, ...term, quoteKey: quote.quoteKey }
+    const needsPayment = quote.missingAmount > 0
+    if (quote.chargeAmount > 0) {
       reachGoal('payment_intent', {
-        tariffId,
-        price,
+        tariffId: tariff._id,
+        price: quote.upgrade ? upgradeCost(quote) : quote.chargeAmount,
+        ...term,
         balance,
       })
     }
-    const now = new Date()
-    const activeUntil = loggedUser?.tariffActiveUntil
-      ? new Date(loggedUser.tariffActiveUntil)
-      : null
-    const isActivePaidTariff =
-      hasPaidTariff &&
-      !isRegistrationOfferTariff(loggedUser) &&
-      activeUntil &&
-      !Number.isNaN(activeUntil.getTime()) &&
-      activeUntil.getTime() > now.getTime()
-
-    if (isActivePaidTariff && isTargetFree) {
-      modalsFunc.add({
-        title: 'Тариф уже оплачен',
-        text: 'У вас уже действует оплаченный тариф. Если не оплачивать его продление, после окончания срока он автоматически перейдет на бесплатный.',
-        confirmButtonName: 'Понятно',
-        onConfirm: true,
-        showDecline: false,
-      })
+    if (needsPayment && !paymentProvider) {
+      snackbar.error(configQuery.isPending ? 'Загружаем настройки оплаты' : 'Оплата пока недоступна')
+      void configQuery.refetch()
       return
     }
+    const action = quote.upgrade ? 'Перейти на' : quote.current ? 'Продлить' : 'Подключить'
+    modalsFunc.add({
+      title: `${action} «${tariff.title || 'Тариф'}»?`,
+      text: (
+        <PurchaseSummary
+          quote={quote}
+          autoRenew={subscription?.autoRenew}
+          activeUntil={hasRemainingTariffPeriod(tariffUser) ? tariffUser.tariffActiveUntil : null}
+          pending={tariffUser.pendingTariffChange}
+        />
+      ),
+      confirmButtonName: needsPayment ? paymentProvider.paymentButtonLabel : quote.upgrade ? 'Повысить тариф' : action,
+      showDecline: true,
+      waitForConfirm: true,
+      onConfirm: () => needsPayment
+        ? handleTariffPayment({
+            ...purchase,
+            amount: quote.paymentAmount,
+            provider: paymentProvider.id,
+          })
+        : handleSelectConfirmed(purchase),
+    })
+  }
 
-    let creditAmount = 0
-    if (isActivePaidTariff) {
-      const periodStart = addMonths(activeUntil, -1)
-      const periodMs = activeUntil.getTime() - periodStart.getTime()
-      const remainingMs = activeUntil.getTime() - now.getTime()
-      if (periodMs > 0 && remainingMs > 0) {
-        creditAmount = Math.floor((currentPrice * remainingMs) / periodMs)
-      }
-    }
-    const availableBalance =
-      (Number.isFinite(balance) ? balance : 0) + creditAmount
-    const netCharge = Math.max(price - creditAmount, 0)
-
-    if (isTargetPaid) {
-      if (!Number.isFinite(availableBalance) || availableBalance < price) {
-        if (!paymentProvider) {
-          snackbar.error(configQuery.isPending ? 'Загружаем настройки оплаты' : 'Оплата пока недоступна')
-          void configQuery.refetch()
-          return
+  const changeSubscription = async (body) => {
+    const result = await preferences.mutate(body)
+    if (body.action !== 'terminate') return
+    if (result) {
+      const update = (user) => {
+        if (!user || user._id !== loggedUser?._id || user.tenantId !== loggedUser.tenantId) return user
+        return {
+          ...user,
+          tariffId: result.tariffId ?? null,
+          tariffActiveUntil: result.tariffActiveUntil ?? null,
+          nextChargeAt: null,
+          pendingTariffChange: null,
+          tariffAutoRenew: false,
+          balance: result.balance,
+          bonusBalance: result.subscription?.bonusBalance,
         }
-        const missing = Math.max(price - availableBalance, 0)
-        modalsFunc.add({
-          title: 'Недостаточно средств',
-          text: `Недостаточно средств для смены тарифа. Не хватает ${missing.toLocaleString(
-            'ru-RU'
-          )} руб.`,
-          confirmButtonName: 'Понятно',
-          onConfirm: true,
-          showDecline: false,
-          bottomLeftButtonProps: {
-            name: paymentProvider.paymentButtonLabel,
-            classBgColor: 'bg-general',
-            className: 'modal-action-button',
-            onClick: () =>
-              handleTariffPayment({
-                tariffId,
-                amount: missing,
-                provider: paymentProvider.id,
-              }),
-          },
-        })
-        return
       }
-
-      if (isActivePaidTariff) {
-        modalsFunc.add({
-          title: 'Смена тарифа',
-          text: `Компенсация за текущий тариф: ${creditAmount.toLocaleString(
-            'ru-RU'
-          )} руб. Со счета будет списано ${netCharge.toLocaleString(
-            'ru-RU'
-          )} руб для перехода на тариф "${selectedTariff?.title ?? 'Тариф'}".`,
-          confirmButtonName: 'Продолжить',
-          onConfirm: () => handleSelectConfirmed(tariffId),
-          showDecline: true,
-        })
-        return
-      }
-
-      modalsFunc.add({
-        title: 'Смена тарифа',
-        text: `Со счета будет списано ${price.toLocaleString(
-          'ru-RU'
-        )} руб для перехода на тариф "${selectedTariff?.title ?? 'Тариф'}".`,
-        confirmButtonName: 'Продолжить',
-        onConfirm: () => handleSelectConfirmed(tariffId),
-        showDecline: true,
-      })
-      return
+      setLoggedUser(update)
+      queryClient.setQueryData(queryKeys.loggedUser, update)
+    } else {
+      // The response can be lost after access was revoked. Re-read before any retry.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loggedUser })
     }
-
-    return handleSelectConfirmed(tariffId)
+    void queryClient.invalidateQueries({ queryKey: ['paymentHistory'] })
+    void queryClient.invalidateQueries({ queryKey: ['tariffs'] })
+    void queryClient.invalidateQueries({ queryKey: ['tariff'] })
+    router.refresh()
   }
 
   const isAdmin = loggedUserActiveRole?.dev || loggedUserActiveRole?.users?.setRole
@@ -307,14 +318,11 @@ const TariffSelectContent = () => {
     <div className="flex h-full flex-col gap-4">
       <ContentHeader>
         <div className="text-sm font-semibold text-gray-700">
-          Баланс:{' '}
-          {Number(loggedUser?.balance ?? 0).toLocaleString('ru-RU')} ₽
+          Баланс {formatRubles(balance)}
         </div>
-        <Button
-          name="История операций"
-          className="h-9 px-4 text-sm"
-          onClick={() => router.push('/cabinet/billing-history')}
-        />
+        <AppButton variant="secondary" onClick={() => router.push('/cabinet/billing-history')}>
+          История операций
+        </AppButton>
       </ContentHeader>
       <SectionCard className="min-h-0 flex-1 overflow-auto p-4">
         {paymentReturnId ? (
@@ -334,21 +342,74 @@ const TariffSelectContent = () => {
               )}
           </Notice>
         ) : null}
-        {preferences.error ? <Notice tone="error" role="alert">{preferences.error}</Notice> : null}
-        <PendingTariffNotice pending={preferences.data?.pendingTariffChange} busy={preferences.busy}
+        {preferences.error ? (
+          <Notice tone="error" role="alert" className="mb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {preferences.error}
+              <AppButton variant="secondary" disabled={busy} onClick={refreshQuotes}>
+                Обновить расчёт
+              </AppButton>
+            </div>
+          </Notice>
+        ) : !preferences.data ? <p role="status">Загружаем тарифы…</p> : null}
+        <SubscriptionSummary
+          subscription={subscription}
+          pending={preferences.data?.pendingTariffChange}
+          disabled={busy || Boolean(preferences.error)}
+          openModal={modalsFunc.add}
+          onChange={changeSubscription}
+        />
+        <PendingTariffNotice pending={preferences.data?.pendingTariffChange} busy={busy}
           onCancel={() => preferences.mutate({ action: 'cancel' })} />
         {publicTariffs.length > 0 ? (
           <TariffConditions tariffs={publicTariffs} className="mb-4" />
         ) : null}
+        {publicTariffs.some((tariff) => tariff.price > 0 && (!paid || tariffUser.tariffId === tariff._id)) && (
+          <div className="mb-5 space-y-2">
+            <h2 className="font-semibold">{paid ? 'Продление текущего тарифа' : 'Срок подписки'}</h2>
+            <div className={paid ? 'grid max-w-sm grid-cols-2 gap-2' : 'grid max-w-lg grid-cols-3 gap-2'}
+              role="group" aria-label={paid ? 'Срок продления' : 'Срок подписки'}>
+              {(paid ? [6, 12] : [1, 6, 12]).map((period) => {
+                const discount = preferences.data?.tariffDiscounts?.[period]
+                return (
+                  <AppButton
+                    key={period}
+                    className="min-h-11 flex-col gap-0.5 px-1 sm:flex-row sm:gap-2"
+                    variant={selectedMonths === period ? 'primary' : 'secondary'}
+                    aria-pressed={selectedMonths === period}
+                    disabled={busy || !preferences.data}
+                    onClick={() => setMonths(period)}
+                  >
+                    {periodLabel(period)}
+                    {discount > 0 && <span className="text-xs">−{discount}%</span>}
+                  </AppButton>
+                )
+              })}
+            </div>
+            {selectedMonths > 1 && (
+              <p className="text-sm text-gray-700">
+                Оплата сразу за {periodLabel(selectedMonths)}. Затем тариф продлевается ежемесячно по действующей цене.
+                {paid && ' При повышении тарифа срок не меняется. Продлить новый тариф можно отдельно.'}
+              </p>
+            )}
+          </div>
+        )}
         {publicTariffs.length > 0 ? (
           <div className="grid gap-4 lg:grid-cols-2">
-            {publicTariffs.map((tariff) => (
-              <div
+            {publicTariffs.map((tariff) => {
+              const current = tariffUser?.tariffId === tariff._id
+              const switching = paid && !current
+              const period = tariff.price > 0 && !switching ? selectedMonths : 1
+              const quote = tariff.upgrade ?? tariff.quotes?.[period]
+              const canBuy = switching ? Boolean(tariff.upgrade) : !current || period > 1
+              return (
+              <SectionCard
+                as="article"
                 key={tariff._id}
-                className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm"
+                className="flex min-w-0 flex-col gap-4 p-4"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 wrap-anywhere">
                     <div className="text-lg font-semibold text-gray-900">
                       {tariff.title || 'Тариф'}
                       {tariff.hidden ? <div className="text-sm font-normal">Персональное предложение</div> : null}
@@ -357,11 +418,27 @@ const TariffSelectContent = () => {
                       {formatEventsLimit(tariff.eventsPerMonth, terms)}
                     </div>
                   </div>
-                  <div className="text-lg font-semibold text-gray-900">
-                    {formatPrice(tariff.price)}
+                  <div className="tabular-nums" aria-live="polite">
+                    <div className="text-lg font-semibold text-gray-900">
+                      {tariff.price > 0 ? formatRubles(switching || quote?.upgrade ? tariff.price : quote?.chargeAmount ?? tariff.price) : 'Бесплатно'}
+                    </div>
+                    {tariff.price > 0 && (
+                      <div className="text-sm text-gray-600">
+                        {quote?.discountPercent > 0 && (
+                          <s className="mr-2">{formatRubles(tariff.price * period)}</s>
+                        )}
+                        за {periodLabel(quote?.months ?? 1)}
+                        {quote?.months > 1 && (
+                          <p>
+                            {formatRubles(quote.chargeAmount / period)} в месяц
+                            {quote.discountPercent > 0 && ` · экономия ${formatRubles(tariff.price * period - quote.chargeAmount)}`}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="mt-4 grid gap-2 text-sm text-gray-700 sm:grid-cols-2">
+                <div className="grid gap-2 text-sm text-gray-700 sm:grid-cols-2">
                   <IconCheckBox
                     checked={tariff.allowCalendarSync}
                     label={<TariffFeatureLabel label="Синхронизация с календарем" helpKey="allowCalendarSync" tariff={tariff} />}
@@ -447,48 +524,52 @@ const TariffSelectContent = () => {
                     noMargin
                   />
                 </div>
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                  {loggedUser?.tariffId === tariff._id && (
-                    <span className="text-xs font-semibold text-general">
-                      Текущий тариф
+                <div className="mt-auto flex flex-wrap items-center gap-2">
+                  {quote?.upgrade && !quote.blockedReason && (
+                    <p className="w-full text-sm font-semibold">
+                      Доплата до {formatDate(quote.activeUntil)} — {formatRubles(upgradeCost(quote))}
+                    </p>
+                  )}
+                  {current && (
+                    <span className="text-sm font-semibold text-gray-700">
+                      Текущий тариф{hasRemainingTariffPeriod(tariffUser) ? ` до ${new Date(tariffUser.tariffActiveUntil).toLocaleDateString('ru-RU')}` : ''}
                     </span>
                   )}
-                  {loggedUser?.tariffId !== tariff._id && (
-                    <Button
-                      name="Выбрать тариф"
-                      className="h-9 px-4 text-sm"
-                      disabled={isSaving || preferences.busy}
-                      loading={isSaving}
-                      onClick={() => handleSelect(tariff._id)}
-                    />
+                  {(canBuy || switching) && quote?.blockedReason ? (
+                    <p className="text-sm text-gray-700">{quote.blockedReason}</p>
+                  ) : canBuy && (
+                    <AppButton
+                      disabled={busy || !quote?.quoteKey || Boolean(preferences.error)}
+                      aria-busy={isSaving}
+                      onClick={() => handleSelect(tariff, quote)}
+                    >
+                      {quote?.upgrade ? 'Повысить тариф' : current ? `Продлить на ${periodLabel(period)}` : 'Выбрать тариф'}
+                    </AppButton>
                   )}
-                  {loggedUser?.tariffId !== tariff._id && hasRemainingTariffPeriod(tariffUser) ? (
-                    <AppButton variant="secondary" disabled={isSaving || preferences.busy || preferences.data?.pendingTariffChange?.tariffId === tariff._id}
+                  {!current && hasRemainingTariffPeriod(tariffUser) ? (
+                    <AppButton variant="secondary" disabled={busy || !preferences.data || preferences.data?.pendingTariffChange?.tariffId === tariff._id}
                       onClick={() => modalsFunc.add({
                         title: 'Переход после окончания периода',
-                        text: `Текущий тариф продолжит действовать до ${new Date(tariffUser.tariffActiveUntil).toLocaleString('ru-RU')}. Затем подключится «${tariff.title}» по действующей на день перехода цене (сейчас ${tariff.price} ₽/мес). При недостатке средств переход будет ожидать пополнения, прежний тариф не продлится.`,
+                        text: `Текущий тариф действует до ${new Date(tariffUser.tariffActiveUntil).toLocaleString('ru-RU')}. Затем подключится «${tariff.title}» с ежемесячной оплатой по цене на день перехода (сейчас ${formatRubles(tariff.price)} в месяц). Если денег не хватит, переход отложится до пополнения баланса. Прежний тариф не продлится.${subscription?.autoRenew === false ? ' Автопродление включится.' : ''}`,
                         confirmButtonName: 'Запланировать', showDecline: true,
                         onConfirm: () => preferences.mutate({ action: 'schedule', tariffId: tariff._id }),
-                      })}>Перейти после окончания текущего тарифа</AppButton>
+                      })}>Перейти после окончания срока</AppButton>
                   ) : null}
                 </div>
-              </div>
-            ))}
+              </SectionCard>
+              )
+            })}
           </div>
-        ) : (
+        ) : preferences.data ? (
           <EmptyState bordered={false}>
             <div className="flex flex-col items-center gap-3">
               <div>Нет доступных тарифов.</div>
               {isAdmin && (
-                <Button
-                  name="Настроить тарифы"
-                  className="h-9 px-4 text-sm"
-                  onClick={() => router.push('/cabinet/tariffs')}
-                />
+                <AppButton onClick={() => router.push('/cabinet/tariffs')}>Настроить тарифы</AppButton>
               )}
             </div>
           </EmptyState>
-        )}
+        ) : null}
       </SectionCard>
     </div>
   )

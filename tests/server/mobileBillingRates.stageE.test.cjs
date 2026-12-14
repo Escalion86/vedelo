@@ -4,6 +4,7 @@ const rates={transcriptionRubPerSecond:0.1,voiceNoteRub:2,eventDraftRub:4,fileRe
 function harness(){
  const calls=[],state={context:{user:{_id:'u'},tenantId:'t'},fail:false}
  const mocks={
+  '@helpers/personalTariffs.mjs':{canSelectTariff:(_user,tariff)=>!!tariff&&!tariff.hidden},
   mongoose:{isValidObjectId:()=>true},'@models/Tariffs':{findOne:()=>({lean:async()=>({_id:'new',price:10})})},'@models/Users':{findOne:async()=>({_id:'u'})},
   '@server/billing':{applyTariffPurchase:async()=>({ok:true})},'@server/dbConnect':async()=>{},'@server/getRequestContext':async()=>state.context,
   '@server/mobile/billingStore':{getMobileBillingUserFilter:scope=>scope,loadMobileBilling:async scope=>{calls.push(scope);if(scope.userId!=='u'||scope.tenantId!=='t')return null;return {account:{balance:100},currentTariff:null,tariffs:[]}}},

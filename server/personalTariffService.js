@@ -6,12 +6,14 @@ import {
   hasRemainingTariffPeriod,
   sameTariffId,
 } from '../helpers/personalTariffs.mjs'
-import { addMonths, calculateTariffCredit } from './billingCalculations.js'
+import { createTariffPricing, stale } from './tariffPricing.js'
+import { fundSubscription } from './subscriptionFunding.mjs'
 import { isRegistrationOfferTariff } from '../helpers/tariffAccess.js'
 
 const failure = (error, status = 409) => ({ ok: false, error, status })
 
-export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
+export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBillingConfig = async () => ({}) }) => {
+  const pricing = createTariffPricing({ Users, Tariffs, Payments, getBillingConfig })
   const flushReceipt = async (user) => {
     const receipt = user.pendingBillingReceipt
     if (!receipt) return
@@ -36,14 +38,18 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
     tariff,
     now = new Date(),
     scheduled = false,
+    renewal = false,
     admin = false,
     skipCompensation = false,
     paidOzonOrderId,
+    bankPaymentId,
+    paidOrder,
+    months = 1,
+    upgrade,
+    quoteKey,
   }) => {
     if (!tariff || (!admin && !canSelectTariff(user, tariff)))
       return failure('Тариф недоступен', 403)
-    if (!scheduled && sameTariffId(user.tariffId, tariff._id))
-      return failure('Этот тариф уже подключён')
     if (
       scheduled &&
       (!user.pendingTariffChange ||
@@ -51,27 +57,40 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
     )
       return failure('Срок перехода ещё не наступил')
     await flushReceipt(user)
-    const currentTariff =
-      !scheduled &&
-      !skipCompensation &&
-      !isRegistrationOfferTariff(user) &&
-      user.tariffId
-        ? await Tariffs.findById(user.tariffId).lean()
-        : null
-    const credit =
-      scheduled || skipCompensation
-        ? 0
-        : calculateTariffCredit({
-            currentTariff,
-            tariffActiveUntil: user.tariffActiveUntil,
-            now,
-          })
-    const price = Number(tariff.price ?? 0)
+    const same = sameTariffId(user.tariffId, tariff._id)
+    if (renewal && (!same || user.pendingTariffChange || user.tariffAutoRenew === false || new Date(user.tariffActiveUntil) > now))
+      return failure('Срок продления ещё не наступил')
+    const prepared = renewal || scheduled
+      ? {
+          ok: true, periods: [],
+          order: {
+            months: 1, monthlyPrice: Number(tariff.price ?? 0), discountPercent: 0,
+            chargeAmount: Number(tariff.price ?? 0), creditAmount: 0,
+          },
+        }
+      : await pricing.prepare({ user, tariff, months, quoteKey, upgrade, now, admin, skipCompensation, paidOrder })
+    if (!prepared.ok) return prepared
+    const { order, periods } = prepared
+    const { chargeAmount: price, creditAmount: credit } = order
     if (!Number.isFinite(price) || price < 0)
       return failure('Некорректная стоимость тарифа', 400)
-    const balance = Number(user.balance ?? 0) + credit
-    if (!Number.isFinite(balance) || balance < price)
-      return failure('Недостаточно средств для подключения тарифа', 402)
+    const account = await Users.findOne(billingSnapshot(user)).select('+walletSources').lean()
+    if (!account) return failure('Данные тарифа изменились. Повторите расчёт')
+    const funding = fundSubscription({ user: account, periods, tariff, same, order, now, bankPaymentId })
+    if (!funding) return failure('Недостаточно средств для подключения тарифа', 402)
+    if (funding.conflict) return stale()
+    const { until, covered } = funding
+    // Reserve the payment against concurrent full-refund requests before
+    // converting a wallet credit into prepaid service time.
+    const paymentIds = funding.sources.map((row) => row.paymentId)
+    if (paymentIds.length) {
+      const reserved = await Payments.updateMany({
+        tenantId: user.tenantId ?? user._id, userId: user._id, type: 'topup',
+        _id: { $in: paymentIds }, $or: [{ bankRefund: null }, { subscriptionFunding: true }],
+      }, { $set: { subscriptionFunding: true } })
+      if (reserved.matchedCount !== paymentIds.length)
+        return failure('Один из платежей уже возвращается. Проверьте баланс')
+    }
     const key = randomUUID()
     const entries = []
     const entry = (suffix, amount, type, selected, comment) => ({
@@ -89,9 +108,14 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
         status: 'succeeded',
         comment,
         paidAt: now,
+        ...(type === 'charge' ? { tariffOrder: order.upgrade
+          ? { upgrade: true, endsAt: until, amount: price, periods: covered }
+          : covered[0] } : {}),
       },
     })
-    if (credit > 0)
+    if (credit > 0) {
+      const currentTariff = await Tariffs.findById(user.tariffId).lean() ??
+        { _id: user.tariffId, title: 'архивный' }
       entries.push(
         entry(
           'refund',
@@ -101,6 +125,7 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
           `Компенсация за неиспользованный период тарифа "${currentTariff.title}"`
         )
       )
+    }
     if (price > 0)
       entries.push(
         entry(
@@ -108,27 +133,33 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
           price,
           'charge',
           tariff,
-          `Оплата тарифа "${tariff.title}"`
+          order.upgrade
+            ? `Повышение до тарифа «${tariff.title}» до ${new Date(until).toLocaleDateString('ru-RU')}`
+            : `${same ? 'Продление' : 'Оплата'} тарифа "${tariff.title}" на ${order.months} мес.` +
+              (order.discountPercent ? ` со скидкой ${order.discountPercent}%` : '')
         )
       )
-    const until = price > 0 ? addMonths(now, 1) : null
     const creditMarker = paidOzonOrderId ? `ozonBillingCredits.${paidOzonOrderId}` : null
+    const bankMarker = bankPaymentId ? `tariffPaymentCredits.${bankPaymentId}` : null
     const updated = await Users.findOneAndUpdate(
       {
         ...billingSnapshot(user),
         pendingBillingReceipt: null,
         ...(creditMarker ? { [creditMarker]: 'credited' } : {}),
+        ...(bankMarker ? { [bankMarker]: { $exists: false } } : {}),
       },
       {
         $set: {
           tariffId: tariff._id,
-          balance: balance - price,
+          ...funding.wallet,
+          tariffPeriods: funding.periods,
           tariffActiveUntil: until,
           nextChargeAt: until,
           billingStatus: 'active',
-          pendingTariffChange: null,
+          ...(!order.upgrade ? { pendingTariffChange: null, tariffAutoRenew: true } : {}),
           pendingBillingReceipt: entries.length ? { key, entries } : null,
           ...(creditMarker ? { [creditMarker]: 'tariff' } : {}),
+          ...(bankMarker ? { [bankMarker]: 'tariff' } : {}),
         },
         $inc: { billingRevision: 1 },
       },
@@ -158,6 +189,7 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
       return failure('Этот тариф уже подключён')
     const update = {
       $set: {
+        tariffAutoRenew: true,
         pendingTariffChange: {
           tariffId: tariff._id,
           startsAt: user.tariffActiveUntil,
@@ -190,6 +222,69 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
     return updated
       ? { ok: true, user: updated }
       : failure('Данные изменились. Обновите страницу и повторите')
+  }
+
+  const setAutoRenew = async ({ user, enabled, now = new Date() }) => {
+    if (typeof enabled !== 'boolean') return failure('Укажите режим продления', 400)
+    if (!hasRemainingTariffPeriod(user, now) || isRegistrationOfferTariff(user) || !user.nextChargeAt)
+      return failure('Нет оплаченной подписки')
+    if (user.pendingTariffChange) return failure('Сначала отмените запланированный переход')
+    const updated = await Users.findOneAndUpdate(
+      billingSnapshot(user),
+      { $set: { tariffAutoRenew: enabled }, $inc: { billingRevision: 1 } },
+      { returnDocument: 'after' },
+    ).lean()
+    return updated ? { ok: true, user: updated } : stale()
+  }
+
+  const terminate = async ({ user, quoteKey, now = new Date() }) => {
+    const prepared = await pricing.prepareCancellation({ user, quoteKey, now })
+    if (!prepared.ok) return prepared
+    const { unused, cancellation } = prepared
+    const { refundAmount, bonusAmount, manualAmount } = cancellation
+    const [free, old] = await Promise.all([
+      Tariffs.findOne({ hidden: { $ne: true }, price: 0 }).lean(),
+      Tariffs.findById(user.tariffId).lean(),
+    ])
+    const id = randomUUID()
+    const request = {
+      id, requestedAt: now, tariffId: user.tariffId, tariffTitle: old?.title || 'Тариф',
+      refundAmount, bonusAmount, manualAmount, activeUntil: user.tariffActiveUntil,
+      status: refundAmount ? 'requested' : manualAmount ? 'review' : 'succeeded',
+      parts: unused.walletSources.map((row) => ({ ...row, status: 'requested' })),
+    }
+    const entries = bonusAmount ? [{
+      identity: {
+        tenantId: user.tenantId ?? user._id, userId: user._id,
+        idempotenceKey: `tariff:${id}:bonus`,
+      },
+      values: {
+        tariffId: user.tariffId, amount: bonusAmount, type: 'refund',
+        source: 'system', purpose: 'tariff', status: 'succeeded', paidAt: now,
+        comment: 'Возврат бонусов за неиспользованный срок подписки',
+      },
+    }] : []
+    // End access and save the exact breakdown before the developer can send
+    // money. A retry of the original request fails the subscription snapshot.
+    const updated = await Users.findOneAndUpdate(
+      { ...billingSnapshot(user), pendingBillingReceipt: null },
+      {
+        $set: {
+          tariffId: free?._id ?? null, tariffActiveUntil: null, nextChargeAt: null,
+          pendingTariffChange: null, tariffAutoRenew: false, tariffPeriods: [],
+          billingStatus: 'active', pendingBillingReceipt: entries.length ? { key: id, entries } : null,
+          balance: Math.round((Number(user.balance ?? 0) + bonusAmount) * 100) / 100,
+          bonusBalance: Math.round((Number(user.bonusBalance ?? 0) + bonusAmount) * 100) / 100,
+        },
+        $push: { subscriptionCancellations: request },
+        $inc: { billingRevision: 1 },
+      },
+      { returnDocument: 'after' },
+    ).select('+pendingBillingReceipt').lean()
+    if (!updated) return stale()
+    await flushReceipt(updated)
+    delete updated.pendingBillingReceipt
+    return { ok: true, user: updated }
   }
 
   const grant = async ({ user, tariff, enabled }) => {
@@ -244,6 +339,7 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
       await Users.updateOne(billingSnapshot(user), {
         $set: {
           tariffId: free?._id ?? null,
+          tariffPeriods: [],
           tariffActiveUntil: null,
           nextChargeAt: null,
           billingStatus: 'debt',
@@ -253,5 +349,5 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments }) => {
     }
     return changed
   }
-  return { change, schedule, cancel, grant, renewScheduled, flushReceipt }
+  return { ...pricing, change, schedule, cancel, grant, renewScheduled, flushReceipt, setAutoRenew, terminate }
 }

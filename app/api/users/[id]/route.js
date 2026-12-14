@@ -94,12 +94,17 @@ export const PUT = async (req, { params }) => {
     )
   }
 
-  const protectedKeys = ['promoRedemptions', 'allowedTariffIds', 'pendingTariffChange', 'pendingBillingReceipt', 'ozonBillingCredits', 'billingRevision', 'bankRefundAdjustments']
+  const protectedKeys = [
+    'promoRedemptions', 'allowedTariffIds', 'pendingTariffChange', 'pendingBillingReceipt',
+    'ozonBillingCredits', 'tariffPaymentCredits', 'billingRevision', 'bankRefundAdjustments',
+    'tariffPeriods', 'walletSources', 'walletCredits', 'bonusBalance', 'tariffAutoRenew', 'subscriptionCancellations',
+    'manualBalanceCharges', 'paymentReversals', 'referralRewardCredits', 'aiFileImportBudgets',
+  ]
   if (Object.keys(body).some((key) => key.startsWith('$') || key.includes('.') || protectedKeys.includes(key))) {
     return NextResponse.json({ success: false, error: 'Используйте управление доступом к тарифам' }, { status: 400 })
   }
   const update = {}
-  const allowedTariffKeys = ['_id', 'tariffId']
+  const allowedTariffKeys = ['_id', 'tariffId', 'months', 'quoteKey', 'upgrade']
   const bodyKeys = Object.keys(body ?? {})
   const isTariffSelection =
     Object.prototype.hasOwnProperty.call(body, 'tariffId') &&
@@ -110,7 +115,10 @@ export const PUT = async (req, { params }) => {
       return { error: NextResponse.json({ success: false, error: 'Тариф не найден' }, { status: 400 }) }
     }
     const tariff = await Tariffs.findById(tariffId).lean()
-    const result = await personalTariffs.change({ user: existing.toObject(), tariff, admin: isAdmin, ...options })
+    const result = await personalTariffs.change({
+      user: existing.toObject(), tariff, admin: isAdmin && !isSelf,
+      months: body.months, quoteKey: body.quoteKey, upgrade: body.upgrade, ...options,
+    })
     return result.ok ? {} : { error: NextResponse.json({ success: false, error: result.error }, { status: result.status || 409 }) }
   }
 
@@ -208,6 +216,10 @@ export const PUT = async (req, { params }) => {
     Object.assign(update, body)
     delete update._id
     delete update.skipCompensation
+    delete update.months
+    delete update.upgrade
+    delete update.balance
+    delete update.quoteKey
     if (shouldApplyTariff) {
       for (const key of ['tariffId', 'balance', 'tariffActiveUntil', 'nextChargeAt', 'billingStatus']) delete update[key]
     }

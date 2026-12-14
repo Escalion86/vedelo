@@ -3,6 +3,8 @@ import { Schema } from 'mongoose'
 const paymentsSchema = {
   // Actual entry time for backdated manual charges; createdAt is the ledger date.
   recordedAt: { type: Date, default: null },
+  // Server-calculated terms for a bank payment or a settled subscription charge.
+  tariffOrder: { type: Schema.Types.Mixed },
   tenantId: {
     type: Schema.Types.ObjectId,
     ref: 'Users',
@@ -83,10 +85,25 @@ const paymentsSchema = {
   },
   ozonTestMode: { type: Boolean },
   billingWarning: { type: String },
+  walletTracked: Boolean,
+  subscriptionFunding: Boolean,
+  // Completed subscription refunds for this one original charge. Retain all
+  // cancellation IDs even after the active bank operation has been replaced.
+  subscriptionRefunds: {
+    type: [new Schema({
+      cancellationId: { type: String, required: true },
+      amountKopecks: { type: Number, required: true },
+      providerRefundId: String,
+      bankConfirmedAt: Date,
+    }, { _id: false })],
+    default: undefined,
+    select: false,
+  },
   bankRefundOf: { type: Schema.Types.ObjectId, ref: 'Payments' },
   bankRefund: {
     type: new Schema({
       key: { type: String, required: true },
+      cancellationId: String,
       status: { type: String, enum: ['pending', 'succeeded', 'failed', 'reconciliation_required'], required: true },
       amountKopecks: { type: Number, required: true },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'Users', required: true },

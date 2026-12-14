@@ -168,7 +168,10 @@ export const createReferralRewardForBalanceTopup = async ({
       tenantId: referrer.tenantId ?? null,
       [creditPath]: { $ne: true },
     },
-    { $inc: { balance: reward.amount }, $set: { [creditPath]: true } }
+    {
+      $inc: { balance: reward.amount, bonusBalance: reward.amount, billingRevision: 1 },
+      $set: { [creditPath]: true, [`referralRewardCredits.bonus_${reward._id}`]: true },
+    }
   )
   if (!credited.matchedCount) {
     const receipt = await UsersModel.findOne({

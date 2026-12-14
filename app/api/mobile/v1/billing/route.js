@@ -60,39 +60,23 @@ export const POST = async (req) => {
   ])
   if (!user) return mobileError('USER_NOT_FOUND', 'Пользователь не найден', 404)
   if (!canSelectTariff(user, tariff)) return mobileError('TARIFF_NOT_FOUND', 'Тариф не найден', 404)
-  if (String(user.tariffId || '') === tariffId) {
+  if (String(user.tariffId || '') === tariffId && (body.months === undefined || body.months === 1)) {
     return mobileError('TARIFF_CURRENT', 'Этот тариф уже подключён', 409)
-  }
-  const currentTariff = user.tariffId
-    ? await Tariffs.findById(user.tariffId).lean()
-    : null
-  const activeUntil = user.tariffActiveUntil
-    ? new Date(user.tariffActiveUntil)
-    : null
-  if (
-    Number(currentTariff?.price ?? 0) > 0 &&
-    Number(tariff.price ?? 0) <= 0 &&
-    activeUntil &&
-    !Number.isNaN(activeUntil.getTime()) &&
-    activeUntil > new Date()
-  ) {
-    return mobileError(
-      'TARIFF_PAID_ACTIVE',
-      'Оплаченный тариф действует до окончания текущего периода',
-      409
-    )
   }
   const result = await applyTariffPurchase({
     userId: user._id,
-    tenantId: user.tenantId,
+    tenantId: context.tenantId,
     tariffId: tariff._id,
+    months: body.months,
+    upgrade: body.upgrade,
+    quoteKey: body.quoteKey,
   })
   if (!result.ok) {
     const insufficient = String(result.error || '').startsWith('Недостаточно средств')
     return mobileError(
-      insufficient ? 'BALANCE_INSUFFICIENT' : 'TARIFF_CHANGE_FAILED',
+      result.code || (insufficient ? 'BALANCE_INSUFFICIENT' : 'TARIFF_CHANGE_FAILED'),
       result.error || 'Не удалось сменить тариф',
-      insufficient ? 402 : 400
+      result.status || (insufficient ? 402 : 400)
     )
   }
   const billing = await loadMobileBilling({

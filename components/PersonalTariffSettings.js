@@ -4,7 +4,6 @@ import { useState } from 'react'
 import AppButton from '@components/AppButton'
 import ComboBox from '@components/ComboBox'
 import Notice from '@components/Notice'
-import usePersonalTariffs from '@helpers/usePersonalTariffs'
 import {
   hasRemainingTariffPeriod,
   sameTariffId,
@@ -37,8 +36,8 @@ export function PendingTariffNotice({ pending, busy, onCancel }) {
   )
 }
 
-export default function PersonalTariffSettings({ userId }) {
-  const { data, busy, error, mutate } = usePersonalTariffs(userId)
+export default function PersonalTariffSettings({ preferences }) {
+  const { data, busy, error, mutate } = preferences
   const [selected, setSelected] = useState('')
   if (!data)
     return (

@@ -7,6 +7,13 @@ import Tariffs from '@models/Tariffs'
 import Users from '@models/Users'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import dbConnect from '@server/dbConnect'
+import {
+  debitWallet,
+  releaseWalletHold,
+  walletFields,
+  walletFunding,
+  walletSnapshot,
+} from './billingWallet.mjs'
 
 export const DEFAULT_AI_MARKUP_COEFFICIENT = 1.5
 export const DEFAULT_AI_RESERVE_KOPECKS = 100
@@ -30,6 +37,29 @@ const rublesToKopecks = (value) =>
   Math.max(0, Math.round(toNonNegativeNumber(value) * 100))
 
 const kopecksToRubles = (value) => normalizeKopecks(value) / 100
+
+const ownerScope = (tenantId) => ({
+  _id: tenantId,
+  $or: [{ tenantId }, { tenantId: null }],
+})
+
+const updateAiWallet = async (tenantId, calculate) => {
+  const scope = ownerScope(tenantId)
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const before = await Users.findOne(scope)
+      .select('balance bonusBalance billingRevision walletSources')
+      .lean()
+    if (!before) throw new Error('Владелец баланса не найден')
+    const after = calculate(before)
+    if (!after) return null
+    const result = await Users.updateOne(
+      { ...scope, ...walletSnapshot(before) },
+      { $set: walletFields(after), $inc: { billingRevision: 1 } }
+    )
+    if (result.matchedCount) return { before, after }
+  }
+  throw new Error('Не удалось изменить баланс из-за параллельных операций')
+}
 
 const toObjectId = (value) =>
   mongoose.Types.ObjectId.isValid(String(value || ''))
@@ -107,7 +137,7 @@ export const getTenantAiIncludedState = async ({
   const tenantObjectId = toObjectId(tenantId)
   if (!tenantObjectId)
     return { ...buildAiIncludedState(), operations: 0, monthStart, tariffTitle: '' }
-  const user = await Users.findById(tenantObjectId)
+  const user = await Users.findOne(ownerScope(tenantObjectId))
     .select('tariffId trialEndsAt registrationOffer nextChargeAt balance')
     .lean()
   const tariff = user?.tariffId
@@ -226,7 +256,7 @@ export const getPlatformAiAccessQuote = async ({
   await dbConnect()
   const [{ markupCoefficient }, user] = await Promise.all([
     getAiBillingSettings(),
-    Users.findById(tenantId).select('balance').lean(),
+    Users.findOne(ownerScope(tenantId)).select('balance').lean(),
   ])
   const averageChargeKopecks = await getAverageAiChargeKopecks(
     feature,
@@ -286,14 +316,15 @@ export const reservePlatformAiUsage = async ({
     reservedKopecks: coveredByTariff ? 0 : reserveKopecks,
     markupCoefficient,
   })
+  const usageScope = { _id: usage._id, tenantId }
 
   // Тариф платит за запрос: баланс не трогаем, лимит месяца спишется по факту.
   if (coveredByTariff) {
-    const currentUser = await Users.findById(tenantId)
+    const currentUser = await Users.findOne(ownerScope(tenantId))
       .select('balance')
       .lean()
     const balance = toNonNegativeNumber(currentUser?.balance)
-    await AiUsage.findByIdAndUpdate(usage._id, {
+    await AiUsage.findOneAndUpdate(usageScope, {
       status: 'reserved',
       balanceBefore: balance,
       balanceAfter: balance,
@@ -311,15 +342,13 @@ export const reservePlatformAiUsage = async ({
     }
   }
 
-  const userBefore = await Users.findOneAndUpdate(
-    { _id: tenantId, balance: { $gt: reserveRub } },
-    { $inc: { balance: -reserveRub } },
-    { returnDocument: 'before' }
-  ).lean()
+  const hold = await updateAiWallet(tenantId, (user) =>
+    rublesToKopecks(user.balance) > reserveKopecks ? debitWallet(user, reserveKopecks) : null
+  )
 
-  if (!userBefore) {
-    const currentUser = await Users.findById(tenantId).select('balance').lean()
-    await AiUsage.findByIdAndUpdate(usage._id, {
+  if (!hold) {
+    const currentUser = await Users.findOne(ownerScope(tenantId)).select('balance').lean()
+    await AiUsage.findOneAndUpdate(usageScope, {
       status: 'failed',
       errorCode: 'AI_BALANCE_INSUFFICIENT',
       balanceBefore: toNonNegativeNumber(currentUser?.balance),
@@ -332,11 +361,11 @@ export const reservePlatformAiUsage = async ({
     })
   }
 
-  const balanceBefore = toNonNegativeNumber(userBefore.balance)
-  await AiUsage.findByIdAndUpdate(usage._id, {
+  const balanceBefore = toNonNegativeNumber(hold.before.balance)
+  await AiUsage.findOneAndUpdate(usageScope, {
     status: 'reserved',
     balanceBefore,
-    balanceAfter: Math.max(0, balanceBefore - reserveRub),
+    balanceAfter: hold.after.balance,
   })
 
   return {
@@ -347,6 +376,7 @@ export const reservePlatformAiUsage = async ({
     feature,
     model,
     reserveKopecks,
+    walletFunding: walletFunding(hold.after),
     markupCoefficient,
     coveredByTariff: false,
   }
@@ -365,13 +395,14 @@ const getUsageNumbers = (providerUsage = {}) => ({
 
 export const settlePlatformAiUsage = async (reservation, providerUsage = {}) => {
   if (!reservation?.usageId) return null
+  const scope = { _id: reservation.usageId, tenantId: reservation.tenantId }
   const claimedUsage = await AiUsage.findOneAndUpdate(
-    { _id: reservation.usageId, status: 'reserved' },
+    { ...scope, status: 'reserved' },
     { $set: { status: 'settling' } },
     { returnDocument: 'after' }
   ).lean()
   if (!claimedUsage) {
-    return AiUsage.findById(reservation.usageId).lean()
+    return AiUsage.findOne(scope).lean()
   }
   const rawCostRub = Number(providerUsage?.cost_rub)
   const costKnown = Number.isFinite(rawCostRub) && rawCostRub >= 0
@@ -382,11 +413,11 @@ export const settlePlatformAiUsage = async (reservation, providerUsage = {}) => 
 
   // Запрос оплачивает тариф: баланс не трогаем, себестоимость уходит в лимит месяца.
   if (claimedUsage.coveredByTariff) {
-    const currentUser = await Users.findById(reservation.tenantId)
+    const currentUser = await Users.findOne(ownerScope(reservation.tenantId))
       .select('balance')
       .lean()
-    return AiUsage.findByIdAndUpdate(
-      reservation.usageId,
+    return AiUsage.findOneAndUpdate(
+      scope,
       {
         status: 'succeeded',
         coveredByTariff: true,
@@ -404,48 +435,34 @@ export const settlePlatformAiUsage = async (reservation, providerUsage = {}) => 
   const targetChargeKopecks = costKnown
     ? Math.max(
         rawCostRub > 0 ? 1 : 0,
-        Math.ceil(rawCostRub * reservation.markupCoefficient * 100)
+        Math.ceil(rawCostRub * claimedUsage.markupCoefficient * 100)
       )
-    : reservation.reserveKopecks
-  const differenceKopecks = targetChargeKopecks - reservation.reserveKopecks
-  let chargedKopecks = reservation.reserveKopecks
+    : claimedUsage.reservedKopecks
+  const differenceKopecks = targetChargeKopecks - claimedUsage.reservedKopecks
+  let chargedKopecks = claimedUsage.reservedKopecks
   let uncoveredKopecks = 0
 
   if (differenceKopecks < 0) {
-    const refundKopecks = Math.abs(differenceKopecks)
-    await Users.findByIdAndUpdate(reservation.tenantId, {
-      $inc: { balance: kopecksToRubles(refundKopecks) },
-    })
+    await updateAiWallet(reservation.tenantId, (user) =>
+      releaseWalletHold(
+        user, reservation.walletFunding, claimedUsage.reservedKopecks, targetChargeKopecks
+      )
+    )
     chargedKopecks = targetChargeKopecks
   } else if (differenceKopecks > 0) {
-    const extraRub = kopecksToRubles(differenceKopecks)
-    const userBefore = await Users.findOneAndUpdate(
-      { _id: reservation.tenantId, balance: { $gte: extraRub } },
-      { $inc: { balance: -extraRub } },
-      { returnDocument: 'before' }
-    ).lean()
-    if (userBefore) {
-      chargedKopecks = targetChargeKopecks
-    } else {
-      const userWithRemainingBalance = await Users.findOneAndUpdate(
-        { _id: reservation.tenantId, balance: { $gt: 0 } },
-        { $set: { balance: 0 } },
-        { returnDocument: 'before' }
-      ).lean()
-      const availableKopecks = rublesToKopecks(
-        userWithRemainingBalance?.balance
-      )
-      const collectedExtra = Math.min(availableKopecks, differenceKopecks)
-      chargedKopecks += collectedExtra
-      uncoveredKopecks = differenceKopecks - collectedExtra
-    }
+    const extra = await updateAiWallet(reservation.tenantId, (user) =>
+      debitWallet(user, Math.min(differenceKopecks, rublesToKopecks(user.balance)))
+    )
+    const collected = Math.min(differenceKopecks, rublesToKopecks(extra.before.balance))
+    chargedKopecks += collected
+    uncoveredKopecks = differenceKopecks - collected
   }
 
-  const currentUser = await Users.findById(reservation.tenantId)
+  const currentUser = await Users.findOne(ownerScope(reservation.tenantId))
     .select('balance')
     .lean()
-  const usage = await AiUsage.findByIdAndUpdate(
-    reservation.usageId,
+  const usage = await AiUsage.findOneAndUpdate(
+    scope,
     {
       status: 'succeeded',
       providerCostMicrorubles,
@@ -488,7 +505,7 @@ export const failPlatformAiUsage = async (
 ) => {
   if (!reservation?.usageId) return
   const usage = await AiUsage.findOneAndUpdate(
-    { _id: reservation.usageId, status: 'reserved' },
+    { _id: reservation.usageId, tenantId: reservation.tenantId, status: 'reserved' },
     {
       $set: {
         status: 'failed',
@@ -501,10 +518,9 @@ export const failPlatformAiUsage = async (
   if (!usage) return
   // У запроса, оплаченного тарифом, баланс не трогали, поэтому возвращать нечего.
   if (usage.coveredByTariff) return
-  const refundRub = kopecksToRubles(reservation.reserveKopecks)
-  await Users.findByIdAndUpdate(reservation.tenantId, {
-    $inc: { balance: refundRub },
-  })
+  await updateAiWallet(reservation.tenantId, (user) =>
+    releaseWalletHold(user, reservation.walletFunding, usage.reservedKopecks)
+  )
 }
 
 export const isAiBalanceError = (error) =>

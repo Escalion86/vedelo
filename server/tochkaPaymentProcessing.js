@@ -2,7 +2,8 @@ import crypto from 'crypto'
 import Payments from '@models/Payments'
 import SiteSettings from '@models/SiteSettings'
 import Users from '@models/Users'
-import { applyTariffPurchase } from '@server/billing'
+import { applyTariffPurchase, settleTariffPayment } from '@server/billing'
+import { settleBankWalletCredit } from './billingWallet.mjs'
 import { SBP_BONUS_RATE, getSbpBonusAmount } from '@server/billingConfig'
 import { createReferralRewardForBalanceTopup } from '@server/referralRewards'
 import {
@@ -103,7 +104,7 @@ const completeReferralReward = async (payment) => {
 const processSucceededTochkaPayment = async ({ payment, providerPayment }) => {
   if (payment.status === 'succeeded') {
     await completeReferralReward(payment)
-    return { ok: true, alreadyProcessed: true }
+    return { ok: true, status: 'succeeded', alreadyProcessed: true, warning: payment.billingWarning }
   }
 
   const expected = normalizeAmount(payment.amount)
@@ -116,72 +117,33 @@ const processSucceededTochkaPayment = async ({ payment, providerPayment }) => {
     return { ok: false, error: 'amount_mismatch' }
   }
 
-  const user = await Users.findById(payment.userId)
-  if (!user) {
-    payment.status = 'failed'
-    payment.rawProviderStatus = providerPayment?.status || ''
-    payment.comment = `${payment.comment || 'Платеж'}: пользователь не найден`
-    await payment.save()
-    return { ok: false, error: 'user_not_found' }
+  if (payment.purpose === 'tariff' && payment.tariffOrder) {
+    const paidAt = new Date(providerPayment?.date || Date.now())
+    const result = await settleTariffPayment({
+      payment, method: getPaymentMethodInfo(providerPayment), status: providerPayment.status, paidAt,
+    })
+    if (result.ok && !result.alreadyProcessed)
+      await recordPaymentSucceeded(payment.userId, paidAt).catch(() => console.error('Не удалось учесть оплату тарифа'))
+    return result
   }
 
-  const lockedPayment = await Payments.findOneAndUpdate(
-    { _id: payment._id, status: 'pending' },
-    {
-      $set: {
-        status: 'succeeded',
-        rawProviderStatus: providerPayment?.status || '',
-      },
-    },
-    { new: true }
-  )
-  if (!lockedPayment) {
-    const freshPayment = await Payments.findById(payment._id).lean()
-    if (freshPayment?.status === 'succeeded') {
-      await completeReferralReward(freshPayment)
-      return { ok: true, alreadyProcessed: true }
-    }
-    return {
-      ok: false,
-      error: 'payment_not_pending',
-      status: freshPayment?.status || '',
-    }
-  }
-  payment = lockedPayment
-
-  const methodInfo = getPaymentMethodInfo(providerPayment)
-  const bonusAmount =
-    payment.purpose === 'balance' && methodInfo.type === 'sbp'
+  const tenantId = payment.tenantId ?? payment.userId
+  const method = getPaymentMethodInfo(providerPayment)
+  const credit = await settleBankWalletCredit({
+    Users, Payments, payment, method,
+    rawProviderStatus: providerPayment?.status || '',
+    paidAt: new Date(providerPayment?.date || Date.now()),
+    bonusAmount: payment.purpose === 'balance' && method.type === 'sbp'
       ? getSbpBonusAmount(payment.amount)
-      : 0
-
-  // Баланс может одновременно меняться другим платежом или списанием.
-  await Users.updateOne(
-    { _id: user._id },
-    [
-      {
-        $set: {
-          balance: {
-            $add: [
-              { $ifNull: ['$balance', 0] },
-              Number(payment.amount ?? 0) + bonusAmount,
-            ],
-          },
-        },
-      },
-    ],
-    { updatePipeline: true }
-  )
-
-  payment.rawProviderStatus = providerPayment?.status || ''
-  payment.paymentMethodType = methodInfo.type
-  payment.paymentMethodTitle = methodInfo.title
-  payment.paymentMethodDetails = methodInfo.details
-  payment.paidAt = providerPayment?.date
-    ? new Date(providerPayment.date)
-    : new Date()
-  payment.referralRewardPending = payment.purpose === 'balance'
-  await payment.save()
+      : 0,
+  })
+  if (credit.error) return { ok: false, error: credit.error, status: credit.status }
+  payment = credit.payment
+  if (credit.alreadyProcessed) {
+    await completeReferralReward(payment)
+    return { ok: true, status: 'succeeded', alreadyProcessed: true, warning: payment.billingWarning }
+  }
+  const { bonusAmount } = credit
   recordPaymentSucceeded(payment.userId, payment.paidAt).catch((error) =>
     console.error('[acquisition] tochka payment funnel update failed', {
       paymentId: String(payment._id),
@@ -189,37 +151,24 @@ const processSucceededTochkaPayment = async ({ payment, providerPayment }) => {
     })
   )
 
-  if (bonusAmount > 0) {
-    await Payments.create({
-      userId: payment.userId,
-      tenantId: payment.tenantId,
-      tariffId: null,
-      amount: bonusAmount,
-      type: 'topup',
-      source: 'system',
-      status: 'succeeded',
-      purpose: 'balance',
-      comment: `Бонус 2% за оплату через СБП по платежу ${payment.providerPaymentId}`,
-      paymentMethodType: methodInfo.type,
-      paymentMethodTitle: methodInfo.title,
-    })
-  }
-
   await completeReferralReward(payment)
 
   if (payment.purpose === 'tariff' && payment.tariffId) {
     const result = await applyTariffPurchase({
       userId: payment.userId,
       tariffId: payment.tariffId,
+      tenantId,
+      legacyAmount: payment.amount,
     })
     if (!result.ok) {
       payment.comment = `${payment.comment || 'Платеж'}: баланс пополнен, но тариф не активирован (${result.error})`
+      payment.billingWarning = 'Платёж зачислен на баланс. Проверьте текущий тариф и остаток средств.'
       await payment.save()
-      return { ok: false, error: result.error }
+      return { ok: true, status: 'succeeded', warning: payment.billingWarning }
     }
   }
 
-  return { ok: true, bonusAmount }
+  return { ok: true, status: 'succeeded', bonusAmount }
 }
 
 const syncTochkaPayment = async ({

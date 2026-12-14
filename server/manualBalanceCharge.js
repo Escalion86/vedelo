@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { debitWallet, walletFields, walletFunding, walletSnapshot } from './billingWallet.mjs'
 
 const fail = (message, status = 400) => {
   const error = new Error(message)
@@ -22,7 +23,7 @@ export const parseManualCharge = (body, now = new Date()) => {
   if (
     !['number', 'string'].includes(typeof body.amount) ||
     !Number.isFinite(amount) ||
-    amount <= 0 ||
+    Math.round(amount * 100) <= 0 ||
     amount > 100000000 ||
     Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001
   )
@@ -116,16 +117,27 @@ export const createManualCharge = async ({
   )
     fail('Ключ операции уже использован с другими данными', 409)
 
-  let updatedUser = await UsersModel.findOneAndUpdate(
-    {
-      ...userFilter,
-      [receipt]: { $ne: true },
-      [reversal]: { $ne: true },
-      balance: { $gte: input.amount },
-    },
-    { $inc: { balance: -input.amount }, $set: { [receipt]: true } },
-    { returnDocument: 'after' }
-  )
+  let updatedUser
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const filter = { ...userFilter, [receipt]: { $ne: true }, [reversal]: { $ne: true } }
+    const wallet = await UsersModel.findOne(filter).select('balance bonusBalance billingRevision walletSources').lean()
+    if (!wallet) break
+    const debit = debitWallet(wallet, Math.round(input.amount * 100))
+    if (!debit) break
+    updatedUser = await UsersModel.findOneAndUpdate(
+      { ...filter, ...walletSnapshot(wallet) },
+      {
+        $inc: { billingRevision: 1 },
+        $set: {
+          ...walletFields(debit),
+          [receipt]: true,
+          [`manualBalanceCharges.funding_${id}`]: walletFunding(debit),
+        },
+      },
+      { returnDocument: 'after' }
+    )
+    if (updatedUser) break
+  }
   if (!updatedUser) {
     updatedUser = await UsersModel.findOne({
       ...userFilter,

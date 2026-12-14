@@ -186,6 +186,8 @@ test(
           assert.equal(results.filter((r) => !r.data.alreadyUsed).length, 1)
           const current = await Users.findById(user._id).lean()
           assert.equal(current.balance, 35.5)
+          assert.equal(current.bonusBalance, 25.5)
+          assert.equal(current.walletSources, undefined)
           assert.deepEqual(current.allowedTariffIds.map(String), [
             String(bro._id),
           ])

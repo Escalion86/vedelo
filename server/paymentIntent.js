@@ -62,6 +62,11 @@ export const getReusablePaymentIntentData = (payment, expected = {}) => {
   if (
     (expected.provider && payment.provider !== expected.provider) ||
     (expected.purpose && payment.purpose !== expected.purpose) ||
+    (expected.tariffOrder && (
+      payment.tariffOrder?.months !== expected.tariffOrder.months ||
+      payment.tariffOrder?.quoteKey !== expected.tariffOrder.quoteKey ||
+      payment.tariffOrder?.sourceKey !== expected.tariffOrder.sourceKey
+    )) ||
     (expected.tariffId !== undefined &&
       String(payment.tariffId || '') !== String(expected.tariffId || '')) ||
     (expected.amount !== undefined &&

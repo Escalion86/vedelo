@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const mongoose = require('mongoose')
 const { loadBindings, transformSync } = require('next/dist/build/swc')
+const { createLoader } = require('../tests/server/loadWithAliases.cjs')
 
 async function load(file, mocks) {
   const { code } = transformSync(await fs.readFile(file, 'utf8'), {
@@ -89,7 +90,10 @@ test(
       ps.index({ tenantId: 1, userId: 1, idempotenceKey: 1 }, { unique: true })
       const Payments = connection.model('Payments', ps)
       await Promise.all([Users.init(), Tariffs.init(), Payments.init()])
-      const service = createPersonalTariffService({ Users, Tariffs, Payments })
+      const discounts = { 6: 10, 12: 20 }
+      const service = createPersonalTariffService({
+        Users, Tariffs, Payments, getBillingConfig: async () => ({ tariffDiscounts: discounts }),
+      })
       const [business, bro, secret, free] = await Tariffs.create([
         { title: 'БИЗНЕС', price: 1000 },
         { title: 'BRO', price: 200, hidden: true },
@@ -112,6 +116,27 @@ test(
         ).toObject()
       }
       const read = (id) => Users.findById(id).lean()
+      await t.test('developer discounts persist globally and do not overwrite workspace settings', async () => {
+        const schema = (await import('../schemas/siteSettingsSchema.js')).default
+        const Settings = connection.model('SiteSettings', new mongoose.Schema(schema))
+        const tenantId = new mongoose.Types.ObjectId()
+        await Settings.create({ tenantId, tariffDiscounts: { 6: 1, 12: 2 } })
+        const { load } = await createLoader({
+          '@models/SiteSettings': Settings, '@server/dbConnect': async () => {},
+          '@server/getTenantContext': async () => ({ user: { _id: tenantId, role: 'dev' }, tenantId }),
+          './tochka': { isTochkaConfigured: () => false },
+          './yookassa': { isYookassaConfigured: () => false },
+          './ozonBillingConfig.js': { isOzonBillingConfigured: () => false },
+        })
+        const api = load('app/api/site/billing-provider/route.js')
+        assert.deepEqual((await (await api.GET()).json()).data.tariffDiscounts, { 6: 10, 12: 20 })
+        const saved = await api.PUT(new Request('https://example.test/api/site/billing-provider', {
+          method: 'PUT', body: JSON.stringify({ tariffDiscounts: discounts, tenantId }),
+        }))
+        assert.equal(saved.status, 200)
+        assert.deepEqual((await (await api.GET()).json()).data.tariffDiscounts, discounts)
+        assert.deepEqual((await Settings.findOne({ tenantId }).lean()).tariffDiscounts, { 6: 1, 12: 2 })
+      })
       let context
       const routes = await load('app/api/billing/preferences/route.js', {
         'next/server': {
@@ -254,16 +279,31 @@ test(
             400
           )
           assert.equal((await call({ ozonBillingCredits: {} })).status, 400)
+          assert.equal((await call({ tariffPeriods: [{ amount: 10000 }] })).status, 400)
+          assert.equal((await call({ tariffId: String(business._id), months: '6' })).status, 400)
           const allowed = await service.grant({
             user,
             tariff: bro,
             enabled: true,
           })
           context.user = allowed.user
-          const result = await call({ tariffId: String(bro._id) })
+          await Users.updateOne({ _id: user._id }, {
+            $set: { tariffId: null, tariffActiveUntil: null, nextChargeAt: null, balance: 3000 },
+          })
+          const offers = (await (await routes.GET(request())).json()).data
+          const quote = offers.tariffs.find((t) => t.title === 'BRO').quotes[12]
+          assert.equal(quote.chargeAmount, 1920)
+          const purchase = { tariffId: String(bro._id), months: 12, quoteKey: quote.quoteKey }
+          assert.equal((await call({ ...purchase, months: 6 })).status, 409)
+          assert.equal((await call({ ...purchase, tenantId: 'foreign' })).status, 403)
+          const result = await call(purchase)
           assert.equal(result.status, 200)
           const payload = await result.json()
           assert.equal(payload.data.tariffId, String(bro._id))
+          assert.equal(payload.data.balance, 1080)
+          assert.equal('tariffPeriods' in payload.data, false)
+          assert.equal((await call(purchase)).status, 409)
+          assert.equal((await read(user._id)).balance, 1080)
           assert.equal('password' in payload.data, false)
           assert.equal('pendingBillingReceipt' in payload.data, false)
         }
@@ -272,6 +312,7 @@ test(
         'both payment providers enforce exact grant before creating a payment',
         async () => {
           let user = await fresh()
+          await Users.updateOne({ _id: user._id }, { $set: { tariffId: null, tariffActiveUntil: null, nextChargeAt: null } })
           context = { user, tenantId: String(user.tenantId) }
           for (const provider of ['tochka', 'yookassa']) {
             let claims = 0
@@ -287,6 +328,7 @@ test(
                 '@models/Users': Users,
                 '@models/Tariffs': Tariffs,
                 '@models/Payments': Payments,
+                '@server/personalTariffs': service,
                 '@server/dbConnect': async () => {},
                 '@server/getTenantContext': async () => context,
                 '@server/billingConfig': {
@@ -437,8 +479,20 @@ test(
           })
           const req = () =>
             new Request('http://test/api/billing/renew', { method: 'POST' })
+          const stopped = await fresh()
+          await Users.updateOne({ _id: stopped._id }, { $set: { tariffActiveUntil: expired, nextChargeAt: expired } })
+          const paused = await service.setAutoRenew({
+            user: await read(stopped._id), enabled: false, now: new Date(+expired - 1000),
+          })
+          assert.equal(+paused.user.tariffActiveUntil, +expired)
+          assert.equal(String(paused.user.tariffId), String(business._id))
           assert.equal((await route.POST(req())).status, 200)
           assert.equal((await route.POST(req())).status, 200)
+          const after = await read(stopped._id)
+          assert.equal(after.balance, 1000)
+          assert.equal(String(after.tariffId), String(free._id))
+          assert.equal(after.nextChargeAt, null)
+          assert.equal(await Payments.countDocuments({ userId: stopped._id }), 0)
           assert.equal((await read(user._id)).balance, 800)
           assert.equal(
             await Payments.countDocuments({
@@ -563,26 +617,359 @@ test(
         }
       )
       await t.test(
-        'immediate switch uses compensation, clears schedule and rejects injected tenant',
+        'mobile quote and POST use the same tenant, prices and revision',
+        async () => {
+          const id = new mongoose.Types.ObjectId()
+          const account = await Users.create({ _id: id, tenantId: id, balance: 6000 })
+          let tenantId = String(id)
+          const { load } = await createLoader({
+            '@models/Users': Users, '@models/Tariffs': Tariffs, '@models/Payments': Payments,
+            '@server/personalTariffs': service,
+            '@server/getRequestContext': async () => ({ user: account, tenantId }),
+            '@server/dbConnect': async () => {},
+            '@server/aiIncludedEstimate': { getAiIncludedExampleRates: async () => ({}) },
+            '@server/billingConfig': { getBillingConfig: async () => ({ tariffDiscounts: discounts }) },
+          })
+          const endpoint = load('app/api/mobile/v1/billing/route.js')
+          const before = (await (await endpoint.GET(request())).json()).data
+          const quote = before.tariffs.find((t) => t.title === 'БИЗНЕС').quotes[6]
+          assert.equal(quote.chargeAmount, 5400)
+          const payload = {
+            tariffId: String(business._id), months: 6, quoteKey: quote.quoteKey,
+            price: 1, discountPercent: 99, tariffPeriods: [{ amount: 50000 }],
+          }
+          tenantId = String(new mongoose.Types.ObjectId())
+          assert.equal((await endpoint.POST(request(null, payload))).status, 404)
+          tenantId = String(id)
+          const result = await endpoint.POST(request(null, payload))
+          assert.equal(result.status, 200)
+          const after = (await result.json()).data
+          assert.equal(after.account.balance, 600)
+          assert.equal(after.currentTariff._id, String(business._id))
+          assert.equal((await endpoint.POST(request(null, payload))).status, 409)
+          assert.equal((await read(id)).balance, 600)
+        }
+      )
+      for (const provider of ['tochka', 'yookassa']) await t.test(
+        `${provider} applies discounted six-month order once, with server amounts and a fixed price`,
+        async () => {
+          const id = new mongoose.Types.ObjectId()
+          const account = await Users.create({ _id: id, tenantId: id, balance: 250 })
+          const target = await Tariffs.create({ title: provider, price: 500 })
+          const confirmationUrl = 'https://example.test/checkout'
+          const normalizeAmount = (value) => Number(value).toFixed(2)
+          const { load } = await createLoader({
+            '@models/Users': Users, '@models/Tariffs': Tariffs, '@models/Payments': Payments,
+            '@models/SiteSettings': {}, '@server/dbConnect': async () => {},
+            '@server/getTenantContext': async () => ({ user: account, tenantId: String(id) }),
+            '@server/personalTariffs': service,
+            '@server/billingConfig': { canCreateBillingPayment: async () => true },
+            '@server/trustedOrigin': { resolveTrustedRequestOrigin: () => 'https://example.test' },
+            '@server/acquisitionFunnel': { recordPaymentSucceeded: async () => {} },
+            '@server/referralRewards': {},
+            '@server/tochka': {
+              isTochkaConfigured: () => true, normalizeAmount, createTochkaPayment: async () => ({}),
+              getTochkaOperationId: () => String(id), getTochkaPaymentUrl: () => confirmationUrl,
+            },
+            '@server/yookassa': {
+              isYookassaConfigured: () => true, normalizeAmount,
+              createYookassaPayment: async () => ({
+                id: String(id), status: 'pending', confirmation: { confirmation_url: confirmationUrl },
+              }),
+            },
+          })
+          const { POST } = load(`app/api/billing/${provider}/create/route.js`)
+          const methods = load(`server/${provider}PaymentProcessing.js`)
+          const settle = methods.processSucceededTochkaPayment ?? methods.processSucceededYookassaPayment
+          const { tariffs } = await service.offers({ user: account, tariffs: [target.toObject()] })
+          const body = {
+            purpose: 'tariff', tariffId: String(target._id), amount: 999, months: 6,
+            quoteKey: tariffs[0].quotes[6].quoteKey, idempotenceKey: require('node:crypto').randomUUID(),
+          }
+          const created = await POST(request(null, body))
+          assert.equal(created.status, 201)
+          const paymentId = (await created.json()).data.paymentId
+          assert.equal((await (await POST(request(null, body))).json()).data.paymentId, paymentId)
+          const filter = { tenantId: id, userId: id, _id: paymentId }
+          const payment = await Payments.findOne(filter)
+          assert.equal(payment.amount, 2450)
+          assert.equal(payment.tariffOrder.chargeAmount, 2700)
+          target.price = 800
+          await target.save()
+          const providerPayment = {
+            amount: { value: '2450.00', currency: 'RUB' },
+            status: provider === 'tochka' ? 'APPROVED' : 'succeeded',
+          }
+          const updatePayment = Payments.updateOne
+          Payments.updateOne = function (match, update, options) {
+            if (match._id && String(match._id) === String(payment._id) && update.$set?.status === 'succeeded')
+              throw new Error('simulated outage before payment status update')
+            return updatePayment.call(this, match, update, options)
+          }
+          try {
+            await assert.rejects(settle({ payment, providerPayment }), /simulated outage/)
+          } finally {
+            Payments.updateOne = updatePayment
+          }
+          assert.equal((await Payments.findOne(filter)).status, 'pending')
+          assert.equal((await settle({ payment: await Payments.findOne(filter), providerPayment })).ok, true)
+          assert.equal((await settle({ payment: await Payments.findOne(filter), providerPayment })).alreadyProcessed, true)
+          assert.equal(await Payments.countDocuments({ tenantId: id, userId: id, type: 'charge' }), 1)
+          const saved = await Users.findById(id).select('+tariffPeriods').lean()
+          assert.equal(saved.balance, 0)
+          assert.equal(saved.tariffPeriods[0].amount, 2700)
+          assert.equal(saved.tariffPeriods[0].monthlyPrice, 500)
+          assert.equal(saved.tariffPeriods[0].months, 6)
+          const next = await service.offers({ user: saved, tariffs: [target.toObject()] })
+          const later = await POST(request(null, {
+            ...body, quoteKey: next.tariffs[0].quotes[6].quoteKey, idempotenceKey: require('node:crypto').randomUUID(),
+          }))
+          assert.equal(later.status, 201)
+          const secondId = (await later.json()).data.paymentId
+          const latePayment = await Payments.findOne({ ...filter, _id: secondId })
+          assert.equal(latePayment.amount, 4320)
+          await service.schedule({ user: saved, tariff: free })
+          const lateBank = { ...providerPayment, amount: { value: '4320.00', currency: 'RUB' } }
+          const late = await settle({ payment: latePayment, providerPayment: lateBank })
+          assert.match(late.warning, /зачислен на баланс/)
+          const unchanged = await read(id)
+          assert.equal(unchanged.balance, 4320)
+          assert.equal(+unchanged.nextChargeAt, +saved.nextChargeAt)
+          assert.equal(String(unchanged.pendingTariffChange.tariffId), String(free._id))
+          assert.equal(unchanged.tariffPaymentCredits, undefined)
+          assert.equal(unchanged.tariffPeriods, undefined)
+          const higher = await Tariffs.create({ title: provider + ' Pro', price: 1700 })
+          const offer = await service.offers({ user: unchanged, tariffs: [target.toObject(), higher.toObject()] })
+          const upgrade = offer.tariffs[1].upgrade
+          const invoice = await POST(request(null, {
+            purpose: 'tariff', tariffId: String(higher._id), upgrade: true, quoteKey: upgrade.quoteKey,
+            amount: 1, idempotenceKey: require('node:crypto').randomUUID(),
+          }))
+          assert.equal(invoice.status, 201)
+          const extra = await Payments.findOne({ ...filter, _id: (await invoice.json()).data.paymentId })
+          assert.equal(extra.tariffOrder.upgrade, true)
+          assert.ok(Math.abs(extra.amount - 2160) < 0.1)
+          assert.equal(extra.amount, upgrade.paymentAmount)
+          higher.price = 2100
+          await higher.save()
+          const extraBank = { ...providerPayment, amount: { value: extra.amount.toFixed(2), currency: 'RUB' } }
+          assert.equal((await settle({ payment: extra, providerPayment: extraBank })).ok, true)
+          const upgraded = await Users.findOne({ _id: id, tenantId: id }).select('+tariffPeriods').lean()
+          assert.equal(upgraded.balance, 0)
+          assert.equal(+upgraded.nextChargeAt, +saved.nextChargeAt)
+          assert.equal(upgraded.tariffPeriods[0].monthlyPrice, 1700)
+          assert.equal(upgraded.tariffPeriods[0].discountPercent, 10)
+          assert.equal(upgraded.tariffPeriods[0].funding.sources.length, 3)
+          assert.equal(String(upgraded.pendingTariffChange.tariffId), String(free._id))
+        }
+      )
+      await t.test(
+        'discounted prepayments keep exact prices through extensions, repricing, upgrade and monthly renewal',
+        async () => {
+          const standard = await Tariffs.create({ title: 'Стандарт', price: 500 })
+          const pro = await Tariffs.create({ title: 'Про', price: 900 })
+          const id = new mongoose.Types.ObjectId()
+          const user = (await Users.create({ _id: id, tenantId: id, balance: 20000 })).toObject()
+          const start = new Date('2026-01-31T12:00:00Z')
+          const offers = async (account, date) =>
+            (await service.offers({ user: account, tariffs: await Tariffs.find({}).lean(), now: date })).tariffs
+          const initial = (await offers(user, start)).find((v) => v.title === 'Стандарт')
+          const buy = { user, tariff: standard, now: start, months: 6, quoteKey: initial.quotes[6].quoteKey }
+          discounts[6] = 20
+          assert.equal((await service.change(buy)).code, 'TARIFF_QUOTE_CHANGED')
+          discounts[6] = 10
+          assert.equal((await service.change({ ...buy, now: new Date(+start + 901000) })).status, 409)
+          assert.equal((await service.change({ ...buy, months: 2 })).status, 400)
+          const first = await service.change(buy)
+          assert.equal(first.ok, true)
+          assert.equal(first.user.balance, 17300)
+          assert.equal(first.user.nextChargeAt.toISOString(), '2026-07-31T12:00:00.000Z')
+          standard.price = 600
+          await standard.save()
+          const secondQuote = (await offers(first.user, start)).find((v) => v.title === 'Стандарт').quotes[12]
+          const renew = { user: first.user, now: start, tariff: standard, months: 12, quoteKey: secondQuote.quoteKey }
+          const repeated = await Promise.all([service.change(renew), service.change(renew)])
+          assert.equal(repeated.filter((r) => r.ok).length, 1)
+          const second = await read(id)
+          assert.equal(second.balance, 11540)
+          assert.equal(second.nextChargeAt.toISOString(), '2027-07-31T12:00:00.000Z')
+          standard.price = 800
+          await standard.save()
+          const middle = new Date((+start + +first.user.nextChargeAt) / 2)
+          discounts[6] = 0
+          discounts[12] = 0
+          const offer = (await offers(second, middle)).find((v) => v.title === 'Про')
+          discounts[6] = 10
+          discounts[12] = 20
+          const quote = offer.upgrade
+          assert.equal(offer.quotes[6], undefined)
+          assert.equal(quote.creditAmount, 1350 + 5760)
+          assert.equal(quote.chargeAmount, 2430 + 8640)
+          const upgrade = await service.change({ user: second, tariff: pro, upgrade: true, quoteKey: quote.quoteKey, now: middle })
+          assert.equal(upgrade.ok, true)
+          assert.equal(upgrade.user.balance, 7580)
+          assert.equal((await Payments.findOne({ userId: id, type: 'refund' })).amount, 7110)
+          const due = upgrade.user.nextChargeAt
+          assert.equal(+due, +second.nextChargeAt)
+          assert.equal((await service.change({ user: upgrade.user, tariff: pro, renewal: true, now: middle })).ok, false)
+          const monthly = await service.change({ user: upgrade.user, tariff: pro, renewal: true, now: due })
+          assert.equal(monthly.user.balance, 6680)
+          const snapshots = (await Users.findById(id).select('+tariffPeriods').lean()).tariffPeriods
+          assert.equal(snapshots.length, 1)
+          assert.equal(snapshots[0].months, 1)
+          assert.equal(snapshots[0].amount, 900)
+        }
+      )
+      await t.test('cancellation after upgrade splits two bank sources, legacy money and bonus exactly once', async () => {
+        const standard = await Tariffs.create({ title: 'Годовой', price: 500 })
+        const higher = await Tariffs.create({ title: 'Старший', price: 900 })
+        const id = new mongoose.Types.ObjectId()
+        const topups = await Payments.create([4000, 1920].map((amount, i) => ({
+          tenantId: id, userId: id, type: 'topup', purpose: 'balance', source: 'yookassa',
+          amount, walletTracked: true, status: 'succeeded', idempotenceKey: 'deposit-' + i,
+        })))
+        await Users.create({
+          _id: id, tenantId: id, balance: 6720, bonusBalance: 400,
+          walletSources: topups.map((p) => ({ paymentId: String(p._id), amountKopecks: p.amount * 100 })),
+        })
+        const user = await read(id)
+        const start = new Date('2026-01-01T00:00:00Z')
+        const get = (user, now) => service.offers({ user, tariffs: [standard.toObject(), higher.toObject()], now })
+        const initial = await get(user, start)
+        assert.equal(initial.subscription.ownBalance, 5920)
+        const first = await service.change({ user, tariff: standard, now: start,
+          months: 12, quoteKey: initial.tariffs[0].quotes[12].quoteKey })
+        assert.equal(first.user.balance, 1920)
+        const mid = new Date((+start + +first.user.nextChargeAt) / 2)
+        const paused = await service.setAutoRenew({ user: first.user, enabled: false, now: mid })
+        standard.price = 700
+        await standard.save()
+        const quote = (await get(paused.user, mid)).tariffs[1].upgrade
+        assert.equal(quote.creditAmount, 2400)
+        assert.equal(quote.chargeAmount, 4320)
+        const up = await service.change({ user: paused.user, tariff: higher, upgrade: true, now: mid, quoteKey: quote.quoteKey })
+        assert.equal(up.user.balance, 0)
+        assert.equal(up.user.tariffAutoRenew, false)
+        assert.equal(+up.user.nextChargeAt, +first.user.nextChargeAt)
+        assert.equal(await Payments.countDocuments({ userId: id, subscriptionFunding: true }), 2)
+        const late = new Date((+mid + +up.user.nextChargeAt) / 2)
+        const { subscription } = await get(up.user, late)
+        assert.equal(subscription.prepaidAmount, 2160)
+        const { quoteKey, ...amounts } = subscription.cancellation
+        assert.deepEqual(amounts, { refundAmount: 1960, bonusAmount: 100, manualAmount: 100 })
+        const args = { user: up.user, quoteKey, now: late }
+        assert.equal((await service.terminate({ ...args, quoteKey: quoteKey + 'x' })).status, 409)
+        assert.equal((await service.terminate({ ...args, now: new Date(+late + 901000) })).status, 409)
+        const both = await Promise.all([service.terminate(args), service.terminate(args)])
+        assert.equal(both.filter((v) => v.ok).length, 1)
+        const closed = await read(id)
+        assert.equal(closed.balance, 100)
+        assert.equal(closed.bonusBalance, 100)
+        assert.equal(closed.subscriptionCancellations, undefined)
+        assert.equal(String(closed.tariffId), String(free._id))
+        assert.equal(closed.nextChargeAt, null)
+        assert.equal((await get(closed, late)).subscription.lastCancellation.status, 'requested')
+        const calls = []
+        const api = await load('app/api/billing/cancellations/route.js', {
+          'node:crypto': require('node:crypto'),
+          '@models/Users': Users,
+          '@server/getTenantContext': async () => context,
+          '@server/dbConnect': async () => {},
+          '@server/platformRefunds': {
+            PlatformRefundError: Error,
+            processSubscriptionRefund: async (data) => {
+              calls.push(data)
+              return { status: calls.length === 1 ? 'pending' : 'succeeded', amountKopecks: data.amountKopecks }
+            },
+          },
+        })
+        const actor = await fresh()
+        context = { user: { ...actor, role: 'admin' }, tenantId: String(actor.tenantId) }
+        const list = () => api.GET(request())
+        assert.equal((await list()).status, 403)
+        context.user.role = 'dev'
+        context.session = { user: { impersonation: { active: true } } }
+        assert.equal((await list()).status, 403)
+        delete context.session
+        assert.equal((await routes.POST(request(id, { action: 'terminate', quoteKey }))).status, 403)
+        assert.equal((await routes.POST(request(id, { action: 'autoRenew', enabled: true }))).status, 403)
+        const [row] = (await (await list()).json()).data
+        assert.deepEqual(row.parts.map((v) => v.amountKopecks), [100000, 96000])
+        const base = { userId: row.userId, tenantId: row.tenantId, cancellationId: row.cancellationId }
+        const post = (values) => api.POST(request(null, { ...base, ...values }))
+        const send = { action: 'start', paymentId: row.parts[0].paymentId, amountKopecks: 999999 }
+        assert.equal((await post({ ...send, tenantId: context.tenantId })).status, 404)
+        assert.equal((await post({ ...send, paymentId: String(actor._id) })).status, 404)
+        assert.equal((await post({ ...send, userId: { $ne: null } })).status, 400)
+        assert.equal((await post({ ...send, action: 'sync' })).status, 409)
+        assert.equal(calls.length, 0)
+        assert.equal((await post(send)).status, 200)
+        assert.equal(calls[0].amountKopecks, 100000)
+        assert.equal((await post({ ...send, action: 'sync' })).status, 200)
+        assert.equal((await post(send)).status, 200)
+        assert.equal(calls.length, 2)
+        const send2 = { ...send, paymentId: row.parts[1].paymentId }
+        await Promise.all([post(send2), post(send2)])
+        assert.equal(calls.length, 3)
+        assert.equal(calls[2].amountKopecks, 96000)
+        assert.equal((await get(closed, late)).subscription.lastCancellation.status, 'review')
+        assert.equal((await post({ action: 'resolveManual' })).status, 400)
+        assert.equal((await post({ action: 'resolveManual', confirmed: true })).status, 200)
+        assert.equal((await get(closed, late)).subscription.lastCancellation.status, 'succeeded')
+        assert.equal((await (await list()).json()).data.length, 0)
+        assert.equal((await read(id)).balance, 100)
+      })
+      await t.test(
+        'unconfirmed legacy terms cannot be credited from another tenant or an unrelated charge',
+        async () => {
+          const user = await fresh()
+          const higher = await Tariffs.create({ title: 'Премиум', price: 1800 })
+          await Payments.create({
+            tenantId: new mongoose.Types.ObjectId(), userId: user._id, tariffId: business._id,
+            type: 'charge', source: 'system', purpose: 'tariff', amount: 1000,
+            paidAt: new Date('2026-09-20T00:00:00Z'),
+          })
+          await Payments.create({
+            tenantId: user.tenantId, userId: user._id, tariffId: business._id,
+            type: 'charge', source: 'system', purpose: 'tariff', amount: 1000,
+            paidAt: new Date('2026-08-20T00:00:00Z'),
+          })
+          const { tariffs } = await service.offers({ user, tariffs: [business.toObject(), higher.toObject()], now })
+          assert.equal(tariffs[1].quotes[1].creditAmount, 0)
+          assert.match(tariffs[1].quotes[1].blockedReason, /подтвердить стоимость/)
+          assert.match(tariffs[0].quotes[6].blockedReason, /подтвердить стоимость/)
+          assert.equal((await service.change({ user, tariff: higher, now })).status, 409)
+          assert.equal((await read(user._id)).balance, 1000)
+        }
+      )
+      await t.test(
+        'legacy upgrade uses historical payment, keeps schedule and rejects injected tenant',
         async () => {
           let user = await fresh()
           user = (
             await service.schedule({ user, tariff: bro, admin: true, now })
           ).user
           const forged = { ...user, tenantId: new mongoose.Types.ObjectId() }
+          const higher = await Tariffs.create({ title: 'Выше', price: 1050 })
+          await Payments.create({
+            tenantId: user.tenantId, userId: user._id, tariffId: business._id,
+            type: 'charge', source: 'system', purpose: 'tariff', amount: 800,
+            paidAt: new Date('2026-09-20T00:00:00Z'), idempotenceKey: 'legacy',
+          })
           assert.equal(
-            (await service.change({ user: forged, tariff: bro, now })).ok,
+            (await service.change({ user: forged, tariff: higher, now })).ok,
             false
           )
+          assert.equal((await service.change({ user, tariff: bro, now })).status, 409)
           const results = await Promise.all([
-            service.change({ user, tariff: bro, now }),
-            service.change({ user, tariff: bro, now }),
+            service.change({ user, tariff: higher, now }),
+            service.change({ user, tariff: higher, now }),
           ])
           assert.equal(results.filter((x) => x.ok).length, 1)
           const after = await read(user._id)
-          assert.equal(after.pendingTariffChange, null)
-          assert.equal(after.balance, 900)
-          assert.equal(await Payments.countDocuments({ userId: user._id }), 2)
+          assert.equal(String(after.pendingTariffChange.tariffId), String(bro._id))
+          assert.equal(after.balance, 975)
+          assert.equal(await Payments.countDocuments({ userId: user._id }), 3)
         }
       )
     } finally {

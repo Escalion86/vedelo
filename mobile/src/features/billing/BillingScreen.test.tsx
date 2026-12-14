@@ -3,6 +3,7 @@ import { Alert } from 'react-native'
 import { act, fireEvent, render } from '@testing-library/react-native'
 import BillingScreen from '../../../app/billing'
 import { api } from '../../shared/api/client'
+import { ApiError } from '../../shared/api/errors'
 import * as WebBrowser from 'expo-web-browser'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 let mockUser={_id:'u1',tenantId:'t1',role:'dev'}
@@ -106,4 +107,247 @@ it('персональный BRO: планирование без немедле
  await act(async()=>{await alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.()})
  expect(api.post).toHaveBeenLastCalledWith('/billing/preferences',{action:'cancel'},{skipRefresh:true})
  alert.mockRestore()
+})
+
+const quotes = {
+  1: { ...next.change, months: 1, discountPercent: 0, quoteKey: 'month' },
+  6: { ...next.change, months: 6, discountPercent: 10, chargeAmount: 2700, balanceAfter: 2400, quoteKey: 'six' },
+  12: { ...next.change, months: 12, discountPercent: 20, chargeAmount: 4800, balanceAfter: 300, quoteKey: 'year' },
+}
+const activeUntil = '2099-01-15T12:00:00Z'
+const paid = {
+  ...billing,
+  account: { ...billing.account, tariffActiveUntil: activeUntil, balance: 5000, unlimited: false },
+  currentTariff: { ...tariff, price: 250 },
+  tariffDiscounts: { 6: 10, 12: 20 },
+  tariffs: [{ ...next, quotes }],
+}
+
+const refund = { refundAmount: 330, bonusAmount: 50, manualAmount: 20 }
+const subscription = {
+  ownBalance: 4900, bonusBalance: 90, untrackedBalance: 10, prepaidAmount: 400, activeUntil,
+  autoRenew: true, cancellation: { ...refund, quoteKey: 'refund' },
+}
+const upgrade = {
+  upgrade: true, chargeAmount: 534, creditAmount: 400, balanceAfter: 4866,
+  missingAmount: 0, quoteKey: 'upgrade', activeUntil,
+}
+const subscribed = { ...paid, subscription, tariffs: [{ ...next, quotes, upgrade }] }
+const showBilling = (data: unknown) => (api.get as jest.Mock).mockResolvedValue({ success: true, data })
+
+describe('Управление оплаченной подпиской', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it.each(['light', 'dark'] as const)('%s: повышение сохраняет срок, скидки и отложенный переход', async (mode) => {
+    const alert = jest.spyOn(Alert, 'alert')
+    showBilling({ ...subscribed, pendingTariffChange: { tariffId: 'old', title: 'Другой', startsAt: activeUntil } })
+    const screen = render(<ThemeProvider forcedMode={mode} storage={null}><BillingScreen /></ThemeProvider>)
+    fireEvent.press(await screen.findByText('Повысить тариф'))
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByText('Отключить автопродление')).toBeNull()
+    expect(screen.getByText('Зачтём по цене покупки 400 ₽')).toBeTruthy()
+    const summary = alert.mock.calls.at(-1)?.[1]
+    expect(summary).toContain('Доплата до 15.01.2099 — 134 ₽')
+    expect(summary).toContain('скидки каждого периода')
+    expect(summary).toContain('Запланированный переход на «Другой» сохранится')
+    expect(summary).not.toContain('Новый срок')
+    expect(api.post).not.toHaveBeenCalled()
+    showBilling({ ...subscribed, currentTariff: next })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText('Тариф «Платный» подключён до 15.01.2099')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing', { tariffId: 'next', upgrade: true, quoteKey: 'upgrade' }, { skipRefresh: true })
+  })
+
+  it('продление своего тарифа доступно на полгода или год, другой тариф без расчёта повышения можно только отложить', async () => {
+    showBilling({ ...subscribed, currentTariff: next, tariffs: [{ ...next, quotes }, { ...paid.currentTariff, quotes }] })
+    const screen = render(<BillingScreen />)
+    await screen.findByText('Продлить на 6 месяцев')
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    expect(screen.queryByText('Выбрать тариф')).toBeNull()
+    expect(screen.getByText('Перейти после окончания текущего тарифа')).toBeTruthy()
+    fireEvent.press(screen.getByRole('radio', { name: '12 месяцев, скидка 20%' }))
+    expect(screen.getByText('Продлить на 12 месяцев')).toBeTruthy()
+  })
+
+  it('можно отключить и снова включить автопродление без завершения подписки', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    showBilling(subscribed)
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByText('Отключить автопродление'))
+    expect(alert.mock.calls.at(-1)?.[1]).toContain('подключится бесплатный тариф')
+    expect(api.post).not.toHaveBeenCalled()
+    showBilling({ ...subscribed, subscription: { ...subscription, autoRenew: false } })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    fireEvent.press(await screen.findByText('Включить автопродление'))
+    expect(api.post).toHaveBeenCalledWith('/billing/preferences', { action: 'autoRenew', enabled: false }, { skipRefresh: true })
+    showBilling(subscribed)
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText('Автопродление включено.')
+    expect(api.post).toHaveBeenLastCalledWith('/billing/preferences', { action: 'autoRenew', enabled: true }, { skipRefresh: true })
+  })
+
+  it('предупреждает об отключении доступа и показывает три суммы до подтверждения возврата', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    showBilling(subscribed)
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByText('Завершить подписку досрочно'))
+    for (const label of ['Собственные средства', 'Бонусы', 'Без подтверждённого источника', 'Остаток предоплаты']) {
+      expect(screen.getByText(label)).toBeTruthy()
+    }
+    const summary = alert.mock.calls.at(-1)?.[1]
+    expect(summary).toContain('Платные функции отключатся сразу')
+    expect(summary).toContain('На исходные способы оплаты — 330 ₽')
+    expect(summary).toContain('Бонусами на баланс — 50 ₽')
+    expect(summary).toContain('Сумма для ручной проверки — 20 ₽')
+    expect(api.post).not.toHaveBeenCalled()
+    showBilling({ ...billing, subscription: { ...subscription, activeUntil: null, lastCancellation: { ...refund, status: 'requested' } } })
+    ;(api.post as jest.Mock).mockRejectedValue(new Error('lost'))
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText(/Заявка на возврат принята/)
+    expect(screen.queryByText('Завершить подписку досрочно')).toBeNull()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/billing/preferences', { action: 'terminate', quoteKey: 'refund' }, { skipRefresh: true })
+    expect(api.get).toHaveBeenCalledWith('/mobile/v1/auth/me')
+  })
+
+  it('при устаревшем расчёте перечитывает данные и не отправляет повторный запрос во время проверки возврата', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    showBilling(subscribed)
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByText('Завершить подписку досрочно'))
+    showBilling({ ...subscribed, subscription: { ...subscription, lastCancellation: { ...refund, status: 'review' } } })
+    ;(api.post as jest.Mock).mockRejectedValue(new ApiError('Цена изменилась', 409))
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText(/Возврат на ручной проверке/)
+    expect(screen.getByText(/Проверьте обновлённый расчёт/)).toBeTruthy()
+    expect(screen.queryByText('Завершить подписку досрочно')).toBeNull()
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Оплата периода с баланса', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it.each(['light', 'dark'] as const)('%s: показывает расчёт сервера и отправляет выбранный срок после подтверждения', async (mode) => {
+    const alert = jest.spyOn(Alert, 'alert')
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: paid })
+    const screen = render(<ThemeProvider forcedMode={mode} storage={null}><BillingScreen /></ThemeProvider>)
+    fireEvent.press(await screen.findByRole('radio', { name: '6 месяцев, скидка 10%' }))
+    expect(screen.getByText('За 6 месяцев со скидкой 10% — 2 700 ₽')).toBeTruthy()
+    fireEvent.press(screen.getByRole('radio', { name: '12 месяцев, скидка 20%' }))
+    expect(screen.getByText('За 12 месяцев со скидкой 20% — 4 800 ₽')).toBeTruthy()
+    expect(screen.getByText('После оплаты на балансе останется 300 ₽')).toBeTruthy()
+    fireEvent.press(screen.getByText('Выбрать тариф'))
+    const details = alert.mock.calls.at(-1)?.[1]?.replace(/\s/g, ' ')
+    expect(details).toContain('4 800 ₽')
+    expect(details).toContain('Компенсация за текущий тариф: 100 ₽')
+    expect(details).toContain('ежемесячно')
+    expect(api.post).not.toHaveBeenCalled()
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: { ...paid, currentTariff: next } })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText('Тариф «Платный» подключён')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing', { tariffId: 'next', months: 12, quoteKey: 'year' }, { skipRefresh: true })
+  })
+
+  it.each([true, false])('продление после потери ответа проверяет новую дату — срок вырос %s', async (extended) => {
+    const alert = jest.spyOn(Alert, 'alert')
+    const renewal = {
+      ...paid,
+      currentTariff: next,
+      tariffs: [{ ...next, quotes: { ...quotes, 6: { ...quotes[6], current: true, creditAmount: 0 } } }],
+      pendingTariffChange: { tariffId: 'old', title: 'Другой', startsAt: activeUntil },
+    }
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: renewal })
+    ;(api.post as jest.Mock).mockRejectedValue(new Error('lost'))
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByRole('radio', { name: '6 месяцев, скидка 10%' }))
+    fireEvent.press(screen.getByText('Продлить на 6 месяцев'))
+    expect(alert.mock.calls.at(-1)?.[1]).toContain('Запланированный переход на «Другой» отменится')
+    if (extended) {
+      ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+        ...renewal, account: { ...renewal.account, tariffActiveUntil: '2099-07-15T12:00:00Z' },
+      } })
+    }
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText(extended ? /продлён.*подтверждено/ : /Результат не подтверждён/)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing', { tariffId: 'next', months: 6, quoteKey: 'six' }, { skipRefresh: true })
+  })
+
+  it('при устаревшей цене обновляет расчёт без повторного списания', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: paid })
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByRole('radio', { name: '6 месяцев, скидка 10%' }))
+    fireEvent.press(screen.getByText('Выбрать тариф'))
+    const changed = new ApiError('Цена изменилась', 409)
+    changed.code = 'TARIFF_QUOTE_CHANGED'
+    ;(api.post as jest.Mock).mockRejectedValue(changed)
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+      ...paid, tariffs: [{ ...next, quotes: { ...quotes, 6: { ...quotes[6], quoteKey: 'new', chargeAmount: 2880 } } }],
+    } })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText(/Проверьте обновлённый расчёт/)
+    expect(screen.getByText('За 6 месяцев со скидкой 10% — 2 880 ₽')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('нельзя перейти сразу на тариф дешевле, можно запланировать на конец срока', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    const blockedReason = 'Сейчас можно перейти только на более дорогой тариф'
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+      ...paid, tariffs: [{ ...next, quotes: { ...quotes, 12: { ...quotes[12], blockedReason, missingAmount: 900 } } }],
+    } })
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByRole('radio', { name: '12 месяцев, скидка 20%' }))
+    expect(screen.getByText(blockedReason)).toBeTruthy()
+    fireEvent.press(screen.getByText('Выбрать тариф'))
+    expect(alert).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByText('Перейти после окончания текущего тарифа'))
+    expect(alert.mock.calls.at(-1)?.[1]).toContain('на один месяц')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('для бесплатного тарифа доступна только месячная заявка без выбора срока', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    const free = { ...tariff, _id: 'free', title: 'Бесплатный' }
+    const quote = { ...quotes[1], quoteKey: 'free-month', creditAmount: 0, chargeAmount: 0 }
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+      ...billing, tariffs: [{ ...free, quotes: { 1: quote } }],
+    } })
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByText('Выбрать тариф'))
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(alert.mock.calls.at(-1)?.[1]).toContain('Переход бесплатный')
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: { ...billing, currentTariff: free } })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing', { tariffId: 'free', months: 1, quoteKey: 'free-month' }, { skipRefresh: true })
+  })
+
+  it.each([[40, 100], [150.4, 151]])('при нехватке %s ₽ отдельно подтверждает пополнение на %s ₽', async (missingAmount, amount) => {
+    const alert = jest.spyOn(Alert, 'alert')
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: {
+      ...paid, tariffs: [{ ...next, quotes: { ...quotes, 6: { ...quotes[6], missingAmount } } }],
+    } })
+    ;(api.post as jest.Mock).mockResolvedValue({ success: true, data: { paymentId: 'p1', confirmationUrl: 'https://pay.test/confirm' } })
+    const screen = render(<BillingScreen />)
+    fireEvent.press(await screen.findByRole('radio', { name: '6 месяцев, скидка 10%' }))
+    fireEvent.press(screen.getByText(`Пополнить на ${amount} ₽`))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(alert.mock.calls.at(-1)?.[1]).toContain('отдельно подтвердите покупку')
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText('Проверьте статус платежа после оплаты')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing/topup', { amount }, { skipRefresh: true })
+    ;(api.post as jest.Mock).mockResolvedValue({ success: true, data: { paymentStatus: 'succeeded' } })
+    ;(api.get as jest.Mock).mockResolvedValue({ success: true, data: paid })
+    fireEvent.press(screen.getByText('Проверить пополнение'))
+    await screen.findByText('Платёж подтверждён')
+    expect(screen.getByText('За 6 месяцев со скидкой 10% — 2 700 ₽')).toBeTruthy()
+    expect(screen.getByText('Выбрать тариф')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(api.post).toHaveBeenLastCalledWith('/mobile/v1/billing/topup/p1/sync', undefined, { skipRefresh: true })
+  })
 })

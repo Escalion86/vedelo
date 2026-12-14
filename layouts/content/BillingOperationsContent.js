@@ -13,6 +13,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import cn from 'classnames'
 import AppButton from '@components/AppButton'
 import BankRefundControls from '@components/BankRefundControls'
+import SubscriptionRefundQueue from '@components/SubscriptionRefundQueue'
 import EmptyState from '@components/EmptyState'
 import Input from '@components/Input'
 import PeriodPicker from '@components/PeriodPicker'
@@ -258,6 +259,7 @@ const BillingOperationsContent = () => {
   return (
     <div className="laptop:p-4 flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+        <SubscriptionRefundQueue />
         <SectionCard className="p-4">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>

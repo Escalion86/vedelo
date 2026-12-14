@@ -15,16 +15,6 @@ import {
   isExpiredRegistrationOffer,
 } from '@server/billingRenewalState'
 
-const addMonths = (date, count) => {
-  const next = new Date(date)
-  const day = next.getDate()
-  next.setMonth(next.getMonth() + count)
-  if (next.getDate() < day) {
-    next.setDate(0)
-  }
-  return next
-}
-
 const getUserIdentityFilter = (user) => ({ ...billingSnapshot(user), pendingTariffChange: null, pendingBillingReceipt: null })
 
 const canRun = async (req) => {
@@ -105,6 +95,7 @@ export const POST = async (req) => {
       {
         $set: {
           tariffId: null,
+          tariffPeriods: [],
           tariffActiveUntil: null,
           billingStatus: 'active',
         },
@@ -115,17 +106,33 @@ export const POST = async (req) => {
 
   for (const user of dueUsers) {
     processed += 1
-    if (!user?.tariffId) {
+    if (!user?.tariffId || new Date(user.tariffActiveUntil) > now) {
       skipped += 1
       continue
     }
     const tariff = findAssignedTariff(tariffs, user.tariffId)
+    if (user.tariffAutoRenew === false) {
+      const stopped = await Users.updateOne(getUserIdentityFilter(user), {
+        $set: {
+          tariffId: freeTariff?._id ?? null,
+          tariffPeriods: [],
+          tariffActiveUntil: null,
+          nextChargeAt: null,
+          billingStatus: 'active',
+        },
+        $inc: { billingRevision: 1 },
+      })
+      if (stopped.modifiedCount) movedToFree++
+      else skipped++
+      continue
+    }
     if (!tariff) {
       await Users.updateOne(
         { ...getUserIdentityFilter(user), tariffId: user.tariffId },
         {
           $set: {
             tariffId: freeTariff?._id ?? null,
+            tariffPeriods: [],
             tariffActiveUntil: null,
             nextChargeAt: null,
             billingStatus: 'debt',
@@ -141,6 +148,7 @@ export const POST = async (req) => {
       await Users.updateOne(getUserIdentityFilter(user), {
         $set: {
           tariffActiveUntil: null,
+          tariffPeriods: [],
           nextChargeAt: null,
           billingStatus: 'active',
         },
@@ -155,6 +163,7 @@ export const POST = async (req) => {
         await Users.updateOne(getUserIdentityFilter(user), {
           $set: {
             tariffId: freeTariff._id,
+            tariffPeriods: [],
             tariffActiveUntil: null,
             nextChargeAt: null,
             billingStatus: 'debt',
@@ -169,43 +178,11 @@ export const POST = async (req) => {
       continue
     }
 
-    const baseDate =
-      user.tariffActiveUntil && new Date(user.tariffActiveUntil) > now
-        ? new Date(user.tariffActiveUntil)
-        : now
-    const nextChargeAt = addMonths(baseDate, 1)
-
-    const renewal = await Users.updateOne(
-      {
-        ...getUserIdentityFilter(user),
-        tariffId: user.tariffId,
-        balance: user.balance,
-        nextChargeAt: { $lte: now },
-      },
-      {
-        $set: {
-          balance: balance - price,
-          tariffActiveUntil: nextChargeAt,
-          nextChargeAt,
-          billingStatus: 'active',
-        },
-      }
-    )
-
-    if (Number(renewal?.modifiedCount ?? 0) !== 1) {
+    const renewal = await personalTariffs.change({ user, tariff, renewal: true, now })
+    if (!renewal.ok) {
       skipped += 1
       continue
     }
-
-    await Payments.create({
-      userId: user._id,
-      tenantId: user.tenantId ?? user._id,
-      tariffId: tariff._id,
-      amount: price,
-      type: 'charge',
-      source: 'system',
-      comment: `Продление тарифа "${tariff.title}"`,
-    })
 
     renewed += 1
   }

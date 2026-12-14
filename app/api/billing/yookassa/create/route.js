@@ -7,6 +7,7 @@ import Payments from '@models/Payments'
 import Tariffs from '@models/Tariffs'
 import Users from '@models/Users'
 import { canCreateBillingPayment } from '@server/billingConfig'
+import personalTariffs from '@server/personalTariffs'
 import {
   createYookassaPayment,
   isYookassaConfigured,
@@ -22,15 +23,15 @@ import {
 const MIN_TOPUP_AMOUNT = 100
 const MAX_TOPUP_AMOUNT = 300000
 
-const resolveReturnUrl = (req) => {
+const resolveReturnUrl = (req, paymentId) => {
   const origin = resolveTrustedRequestOrigin(req)
-  return `${origin.replace(/\/$/, '')}/cabinet/tariff-select?payment=yookassa`
+  return `${origin.replace(/\/$/, '')}/cabinet/tariff-select?payment=yookassa&paymentId=${paymentId}`
 }
 
 export const POST = async (req) => {
   const body = await req.json().catch(() => ({}))
-  const { user } = await getTenantContext()
-  if (!user?._id) {
+  const { user, tenantId } = await getTenantContext()
+  if (!user?._id || !tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
       { status: 401 }
@@ -48,7 +49,9 @@ export const POST = async (req) => {
 
   await dbConnect()
 
-  const dbUser = await Users.findById(user._id)
+  const dbUser = await Users.findOne({
+    _id: user._id, $or: [{ tenantId }, { tenantId: null, _id: tenantId }],
+  })
   if (!dbUser) {
     return NextResponse.json(
       { success: false, error: 'Пользователь не найден' },
@@ -58,6 +61,7 @@ export const POST = async (req) => {
 
   const purpose = body?.purpose === 'tariff' ? 'tariff' : 'balance'
   let tariff = null
+  let tariffOrder
   let amount = Number(body?.amount ?? 0)
   let description = 'Пополнение баланса Ведело'
 
@@ -70,8 +74,16 @@ export const POST = async (req) => {
         { status: 404 }
       )
     }
-    amount = Number(tariff.price ?? 0)
-    description = `Оплата тарифа ${tariff.title}`
+    const prepared = await personalTariffs.prepare({
+      user: dbUser, tariff, months: body.months, quoteKey: body.quoteKey, upgrade: body.upgrade,
+    })
+    if (!prepared.ok)
+      return NextResponse.json({ success: false, error: prepared.error }, { status: prepared.status })
+    tariffOrder = prepared.order
+    amount = tariffOrder.paymentAmount
+    description = tariffOrder.upgrade
+      ? `Доплата за повышение тарифа до «${tariff.title}»`
+      : `Оплата тарифа ${tariff.title} на ${tariffOrder.months} мес.`
   }
 
   if (!Number.isFinite(amount) || amount < MIN_TOPUP_AMOUNT || amount > MAX_TOPUP_AMOUNT) {
@@ -92,7 +104,6 @@ export const POST = async (req) => {
     )
   }
   const idempotenceKey = resolvedKey.key
-  const tenantId = dbUser.tenantId ?? dbUser._id
   const { payment, claimed } = await claimPaymentIntent({
     PaymentsModel: Payments,
     tenantId,
@@ -100,6 +111,7 @@ export const POST = async (req) => {
     idempotenceKey,
     values: {
       tariffId: tariff?._id ?? null,
+      tariffOrder,
       amount,
       type: 'topup',
       source: 'yookassa',
@@ -115,6 +127,7 @@ export const POST = async (req) => {
       provider: 'yookassa',
       purpose,
       tariffId: tariff?._id ?? null,
+      tariffOrder,
       amount,
     })
     return reusable
@@ -130,7 +143,7 @@ export const POST = async (req) => {
       amount,
       description,
       idempotenceKey,
-      returnUrl: resolveReturnUrl(req),
+      returnUrl: resolveReturnUrl(req, payment._id),
       user: dbUser,
       metadata: {
         paymentId: String(payment._id),

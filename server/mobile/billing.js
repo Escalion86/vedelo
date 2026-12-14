@@ -24,6 +24,8 @@ const serializeTariff = (tariff, quote = null) => ({
   allowOzonPayIntegration: tariff.allowOzonPayIntegration === true,
   allowPublicLeadApi: Boolean(tariff.allowPublicLeadApi),
   ...(quote ? { change: quote } : {}),
+  ...(tariff.quotes ? { quotes: tariff.quotes } : {}),
+  ...(tariff.upgrade ? { upgrade: tariff.upgrade } : {}),
 })
 
 export const serializeMobileBilling = ({
@@ -35,7 +37,7 @@ export const serializeMobileBilling = ({
 }) => {
   const balance = Math.max(Number(user?.balance ?? 0), 0)
   const runway = calculateBalanceRunway({
-    balance,
+    balance: user?.tariffAutoRenew === false ? 0 : balance,
     tariffPrice: currentTariff?.price,
     tariffActiveUntil: user?.tariffActiveUntil,
     now,
@@ -58,7 +60,7 @@ export const serializeMobileBilling = ({
     tariffs: tariffs.map((tariff) =>
       serializeTariff(
         tariff,
-        calculateTariffChangeQuote({
+        tariff.quotes?.[1] ?? calculateTariffChangeQuote({
           balance,
           currentTariff,
           tariffActiveUntil: user?.tariffActiveUntil,

@@ -7,12 +7,15 @@ export default function usePersonalTariffs(userId, refreshKey = null) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
+  const pendingRead = useRef(null)
   const url = `/api/billing/preferences${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`
   useEffect(() => {
     const controller = new AbortController()
+    pendingRead.current = controller
     fetch(url, { signal: controller.signal, cache: 'no-store' })
       .then(async (res) => {
         const payload = await res.json()
+        if (controller.signal.aborted) return
         if (!res.ok)
           throw new Error(payload.error || 'Не удалось загрузить тарифы')
         setData(payload.data)
@@ -27,6 +30,7 @@ export default function usePersonalTariffs(userId, refreshKey = null) {
     async (body) => {
       if (lock.current) return false
       lock.current = true
+      pendingRead.current?.abort()
       setBusy(true)
       setError('')
       try {
@@ -39,7 +43,7 @@ export default function usePersonalTariffs(userId, refreshKey = null) {
         if (!res.ok)
           throw new Error(payload.error || 'Не удалось сохранить изменения')
         setData(payload.data)
-        return true
+        return payload.data
       } catch (reason) {
         setError(reason.message || 'Не удалось сохранить изменения')
         return false

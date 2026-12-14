@@ -17,6 +17,27 @@ const usersSchema = {
   promoRedemptions: { type: Schema.Types.Mixed, default: {}, select: false },
   allowedTariffIds: { type: [Schema.Types.ObjectId], ref: 'Tariffs', default: [] },
   billingRevision: { type: Number, default: 0 },
+  bonusBalance: { type: Number, default: 0, min: 0 },
+  walletSources: { type: [Schema.Types.Mixed], default: undefined, select: false },
+  walletCredits: { type: Schema.Types.Mixed, select: false },
+  tariffAutoRenew: { type: Boolean, default: true },
+  subscriptionCancellations: { type: [Schema.Types.Mixed], default: undefined, select: false },
+  // Only periods with unused time. Early renewals retain their own purchase prices.
+  tariffPeriods: {
+    type: [new Schema({
+      tariffId: { type: Schema.Types.ObjectId, required: true },
+      startsAt: { type: Date, required: true },
+      originalStartsAt: Date,
+      funding: Schema.Types.Mixed,
+      endsAt: { type: Date, required: true },
+      months: { type: Number, enum: [1, 6, 12], required: true },
+      monthlyPrice: Number,
+      discountPercent: Number,
+      amount: { type: Number, required: true, min: 0 },
+    }, { _id: false })],
+    default: undefined,
+    select: false,
+  },
   pendingTariffChange: {
     type: new Schema({
       tariffId: { type: Schema.Types.ObjectId, ref: 'Tariffs', required: true },
@@ -27,6 +48,7 @@ const usersSchema = {
   // Durable receipt written in the same atomic update as the balance.
   pendingBillingReceipt: { type: Schema.Types.Mixed, default: null, select: false },
   ozonBillingCredits: { type: Schema.Types.Mixed, select: false },
+  tariffPaymentCredits: { type: Schema.Types.Mixed, select: false },
   manualBalanceCharges: { type: Schema.Types.Mixed, default: {}, select: false },
   paymentReversals: { type: Schema.Types.Mixed, default: {}, select: false },
   bankRefundAdjustments: { type: Schema.Types.Mixed, select: false },

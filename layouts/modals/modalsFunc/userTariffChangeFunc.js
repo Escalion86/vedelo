@@ -10,6 +10,7 @@ import { modalsFuncAtom } from '@state/atoms'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useMemo, useState } from 'react'
 import useSnackbar from '@helpers/useSnackbar'
+import usePersonalTariffs from '@helpers/usePersonalTariffs'
 import getPersonFullName from '@helpers/getPersonFullName'
 
 const userTariffChangeFunc = (userId, onSuccess) => {
@@ -33,29 +34,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
         ? `${Number(price ?? 0).toLocaleString('ru-RU')} руб.`
         : 'Бесплатно'
 
-    const addMonths = (date, count) => {
-      const next = new Date(date)
-      const day = next.getDate()
-      next.setMonth(next.getMonth() + count)
-      if (next.getDate() < day) {
-        next.setDate(0)
-      }
-      return next
-    }
-
-    const calcCompensation = () => {
-      const currentPrice = Number(currentTariff?.price ?? 0)
-      if (!currentTariff || currentPrice <= 0) return 0
-      if (!user?.tariffActiveUntil) return 0
-      const activeUntil = new Date(user.tariffActiveUntil)
-      const now = new Date()
-      if (Number.isNaN(activeUntil.getTime()) || activeUntil <= now) return 0
-      const periodStart = addMonths(activeUntil, -1)
-      const periodMs = activeUntil.getTime() - periodStart.getTime()
-      const remainingMs = activeUntil.getTime() - now.getTime()
-      if (periodMs <= 0 || remainingMs <= 0) return 0
-      return Math.floor((currentPrice * remainingMs) / periodMs)
-    }
+    const preferences = usePersonalTariffs(userId)
 
     const options = useMemo(
       () =>
@@ -128,7 +107,8 @@ const userTariffChangeFunc = (userId, onSuccess) => {
         nextPrice < currentPrice
 
       if (isDowngrade) {
-        const compensationAmount = calcCompensation()
+        const compensationAmount = preferences.data?.tariffs
+          ?.find((item) => String(item._id) === String(tariffId))?.quotes?.[1]?.creditAmount
         modalsFunc.add({
           title: 'Смена тарифа',
           text: `Компенсировать неиспользованный срок текущего тарифа${
@@ -192,7 +172,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
             {isSaving ? 'Сохранение…' : 'Сохранить'}
           </AppButton>
         </div>
-        <PersonalTariffSettings userId={user._id} />
+        <PersonalTariffSettings preferences={preferences} />
       </FormWrapper>
     )
   }

@@ -37,3 +37,15 @@ test('mobile billing возвращает безопасные тарифы и �
   assert.equal('internalNote' in result.currentTariff, false)
   assert.equal('hidden' in result.currentTariff, false)
 })
+
+test('при отключённом продлении прогноз ограничен оплаченной датой', () => {
+  const tariffActiveUntil = '2027-01-31T12:00:00.000Z'
+  const { account } = serializeMobileBilling({
+    user: { balance: 800, tariffAutoRenew: false, tariffActiveUntil },
+    currentTariff: { _id: 'paid', price: 200 }, tariffs: [],
+    now: new Date('2026-07-31T12:00:00.000Z'),
+  })
+  assert.equal(account.balance, 800)
+  assert.equal(account.fundedMonths, 0)
+  assert.equal(account.fundedUntil, tariffActiveUntil)
+})

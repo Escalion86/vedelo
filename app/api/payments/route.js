@@ -9,6 +9,7 @@ import {
   getReferralRewardId,
 } from '@server/referralRewards'
 import { supportsMongoTransactions } from '@server/mongoCapabilities'
+import { releaseWalletHold, reverseWalletCredit, walletSnapshot } from '@server/billingWallet.mjs'
 import mongoose from 'mongoose'
 
 const sanitizeUser = (user) => {
@@ -61,7 +62,9 @@ export const GET = async (req) => {
   await dbConnect()
 
   const query = isAdmin ? { userId } : { userId, tenantId }
-  const payments = await Payments.find(query).sort({ createdAt: -1 }).lean()
+  const payments = await Payments.find(query)
+    .select('-tariffOrder -walletTracked -subscriptionFunding')
+    .sort({ createdAt: -1 }).lean()
   return NextResponse.json({ success: true, data: payments }, { status: 200 })
 }
 
@@ -81,7 +84,8 @@ export const POST = async (req) => {
     )
   }
 
-  const amount = Number(body.amount ?? 0)
+  const rawAmount = Number(body.amount ?? 0)
+  const amount = Math.round(rawAmount * 100) / 100
   if (
     typeof body.userId !== 'string' ||
     !mongoose.Types.ObjectId.isValid(body.userId)
@@ -91,7 +95,12 @@ export const POST = async (req) => {
       { status: 400 }
     )
   }
-  if (!Number.isFinite(amount) || amount <= 0) {
+  if (
+    !['string', 'number'].includes(typeof body.amount) ||
+    !Number.isSafeInteger(Math.round(rawAmount * 100)) ||
+    amount <= 0 ||
+    Math.abs(rawAmount * 100 - Math.round(rawAmount * 100)) > 0.00001
+  ) {
     return NextResponse.json(
       { success: false, error: 'Некорректная сумма' },
       { status: 400 }
@@ -110,9 +119,15 @@ export const POST = async (req) => {
 
   const updatedUser = await Users.findOneAndUpdate(
     { _id: userToUpdate._id, tenantId: userToUpdate.tenantId ?? null },
-    { $inc: { balance: amount } },
+    { $inc: { balance: amount, billingRevision: 1 } },
     { returnDocument: 'after' }
   )
+  if (!updatedUser) {
+    return NextResponse.json(
+      { success: false, error: 'Данные пользователя изменились. Повторите операцию.' },
+      { status: 409 }
+    )
+  }
 
   const payment = await Payments.create({
     userId: userToUpdate._id,
@@ -232,7 +247,10 @@ export const DELETE = async (req) => {
     const balanceUpdates = []
     for (const item of paymentsToDelete) {
       const balanceUser = await withSession(
-        Users.findById(item.userId).select('+paymentReversals'),
+        Users.findOne({
+          _id: item.userId,
+          $or: [{ tenantId: item.tenantId }, { tenantId: null, _id: item.tenantId }],
+        }).select('+paymentReversals +walletSources +manualBalanceCharges +referralRewardCredits').lean(),
         session
       )
       if (
@@ -244,22 +262,26 @@ export const DELETE = async (req) => {
         error.status = 404
         throw error
       }
-      const amount =
-        (item.type === 'charge' ? -1 : 1) * Number(item.amount ?? 0)
       if (balanceUser.paymentReversals?.[String(item._id)]) continue
-      if (amount > 0 && Number(balanceUser.balance ?? 0) < amount) {
+      const amount = Math.round(Number(item.amount) * 100)
+      const charged = balanceUser.manualBalanceCharges?.[`funding_${item._id}`]
+      const bonus = balanceUser.referralRewardCredits?.[`bonus_${item._id}`] === true
+      const wallet = item.type === 'charge'
+        ? releaseWalletHold(balanceUser, charged, amount)
+        : reverseWalletCredit(balanceUser, amount, bonus)
+      if (!wallet) {
         const error = new Error(
           'Недостаточно средств для отката пополнения или связанного бонуса'
         )
         error.status = 409
         throw error
       }
-      balanceUpdates.push({ balanceUser, amount, item })
+      balanceUpdates.push({ balanceUser, wallet, item })
     }
 
     for (const {
       balanceUser,
-      amount,
+      wallet,
       item: reversedPayment,
     } of balanceUpdates) {
       const reversalKey = `paymentReversals.${reversedPayment._id}`
@@ -279,12 +301,12 @@ export const DELETE = async (req) => {
           {
             _id: balanceUser._id,
             tenantId: balanceUser.tenantId ?? null,
-            ...(amount > 0 ? { balance: { $gte: amount } } : {}),
+            ...walletSnapshot(balanceUser),
             [reversalKey]: { $ne: true },
           },
           {
-            $inc: { balance: -amount },
-            ...(Object.keys(receipts).length ? { $set: receipts } : {}),
+            $inc: { billingRevision: 1 },
+            $set: { ...wallet, ...receipts },
           },
           { returnDocument: 'after' }
         ),

@@ -70,6 +70,7 @@ test(
       await db.asPromise()
       await loadBindings()
       const usersSchema = compile('schemas/usersSchema.js', {
+        '@helpers/maxContact': { isValidMaxContact: () => true },
         '@helpers/constants': {
           DEFAULT_USERS_NOTIFICATIONS: {},
           DEFAULT_GOOGLE_CALENDAR_REMINDERS: {
@@ -135,10 +136,12 @@ test(
         })
       const balance = async (id) => (await Users.findById(id)).balance
 
-      const charges = compile('server/manualBalanceCharge.js')
+      const wallet = await import('../../server/billingWallet.mjs')
+      const charges = compile('server/manualBalanceCharge.js', { './billingWallet.mjs': wallet })
       const adminId = new mongoose.Types.ObjectId()
       let billingContext = { user: { _id: adminId, role: 'admin' }, tenantId: adminId }
       const paymentRoutes = compile('app/api/payments/route.js', {
+        '@server/billingWallet.mjs': wallet,
         '@server/dbConnect': async () => {},
         '@server/getTenantContext': async () => billingContext,
         '@models/Users': Users, '@models/Payments': Payments, '@models/SiteSettings': SiteSettings,
@@ -154,6 +157,27 @@ test(
       })
       const charge = (body, overrides = {}) => charges.createManualCharge({
         context: billingContext, body, UsersModel: Users, PaymentsModel: Payments, ...overrides,
+      })
+
+      const funds = async (id) => wallet.walletFields(
+        await Users.findById(id).select('+walletSources').lean()
+      )
+
+      await t.test('отмена ручного списания возвращает бонусы и остаток исходного платежа ровно один раз', async () => {
+        const { otherId } = await invite()
+        const paymentId = String(new mongoose.Types.ObjectId())
+        const before = {
+          balance: 77, bonusBalance: 10, walletSources: [{ paymentId, amountKopecks: 6000 }],
+        }
+        await Users.updateOne({ _id: otherId }, { $set: before })
+        const { payment } = await charge(chargeInput(otherId, { amount: 27 }))
+        assert.deepEqual(await funds(otherId), {
+          balance: 50, bonusBalance: 0, walletSources: [{ paymentId, amountKopecks: 5000 }],
+        })
+        assert.equal((await removePayment(payment._id)).status, 200)
+        assert.deepEqual(await funds(otherId), before)
+        assert.equal((await removePayment(payment._id)).status, 404)
+        assert.deepEqual(await funds(otherId), before)
       })
 
       await t.test('manual charge: concurrent retries debit once; target tenant and historical date are preserved', async () => {
@@ -239,10 +263,24 @@ test(
         assert.equal(payload.data.payment.tenantId, String(referredId))
         assert.equal(await balance(referredId), 100)
         assert.equal(await balance(referrerId), 105)
+        assert.equal((await funds(referrerId)).bonusBalance, 5)
         await Promise.all(Array.from({ length: 6 }, () => removePayment(payload.data.payment._id)))
         assert.equal(await balance(referredId), 0)
         assert.equal(await balance(referrerId), 100)
+        assert.equal((await funds(referrerId)).bonusBalance, 0)
         assert.equal(await Payments.countDocuments({ 'referralReward.sourcePaymentId': payload.data.payment._id }), 0)
+      })
+
+      await t.test('отмена потраченного реферального бонуса не списывает деньги с баланса', async () => {
+        const { payment, referrerId } = await invite()
+        await award(payment)
+        await charge(chargeInput(referrerId, { amount: 25 }))
+        const before = await funds(referrerId)
+        assert.equal(before.bonusBalance, 25)
+        assert.equal(before.balance, 125)
+        const reward = await Payments.findOne({ 'referralReward.sourcePaymentId': payment._id })
+        assert.equal((await removePayment(reward._id)).status, 409)
+        assert.deepEqual(await funds(referrerId), before)
       })
 
       // Clear only the manual-billing fixtures in this disposable test database.
@@ -378,6 +416,7 @@ test(
           const { payment, referrerId } = await invite()
           const admin = { _id: new mongoose.Types.ObjectId(), role: 'dev' }
           const { DELETE } = compile('app/api/payments/route.js', {
+            '@server/billingWallet.mjs': wallet,
             '@server/dbConnect': async () => {},
             '@server/getTenantContext': async () => ({
               user: admin,
@@ -436,14 +475,24 @@ test(
             payment.referralRewardPending = false
             await payment.save()
             let fail = true
+            let failFinalization = true
             const fn = compile(`server/${provider}PaymentProcessing.js`, {
               '@models/Users': Users,
-              '@models/Payments': Payments,
+              '@models/Payments': new Proxy(Payments, {
+                get(target, key) {
+                  if (key === 'findOneAndUpdate' && failFinalization) {
+                    return async () => { throw new Error('test finalization failure') }
+                  }
+                  const value = target[key]
+                  return typeof value === 'function' ? value.bind(target) : value
+                },
+              }),
+              './billingWallet.mjs': wallet,
               '@models/SiteSettings': SiteSettings,
               '@server/billing': {
                 applyTariffPurchase: async () => ({ ok: true }),
               },
-              '@server/billingConfig': { getSbpBonusAmount: () => 0 },
+              '@server/billingConfig': { getSbpBonusAmount: () => 20 },
               '@server/acquisitionFunnel': {
                 recordPaymentSucceeded: async () => {},
               },
@@ -464,15 +513,23 @@ test(
             const providerPayment = {
               status: provider === 'yookassa' ? 'succeeded' : 'APPROVED',
               amount: { value: '1000.00', currency: 'RUB' },
+              paymentType: 'sbp',
+              payment_method: { type: 'sbp' },
             }
+            await assert.rejects(fn({ payment, providerPayment }), /test finalization failure/)
+            assert.equal((await Payments.findById(payment._id)).status, 'pending')
+            assert.equal(await balance(referredId), 1020)
+            assert.equal((await Users.findById(referredId).lean()).walletCredits, undefined)
+            failFinalization = false
             const log = console.error
             try {
               console.error = () => {}
-              await fn({ payment, providerPayment })
+              await Promise.all(Array.from({ length: 4 }, () => fn({ payment, providerPayment })))
             } finally {
               console.error = log
             }
-            assert.equal(await balance(referredId), 1000)
+            assert.equal(await balance(referredId), 1020)
+            assert.equal((await funds(referredId)).bonusBalance, 20)
             assert.equal(await balance(referrerId), 100)
             assert.equal(
               (await Payments.findById(payment._id)).referralRewardPending,
@@ -487,8 +544,45 @@ test(
               payment: await Payments.findById(payment._id),
               providerPayment,
             })
-            assert.equal(await balance(referredId), 1000)
+            assert.equal(await balance(referredId), 1020)
+            assert.equal((await funds(referredId)).bonusBalance, 20)
             assert.equal(await balance(referrerId), 150)
+            assert.equal((await funds(referrerId)).bonusBalance, 50)
+            assert.equal((await Payments.findById(payment._id)).walletTracked, true)
+            assert.equal(await Payments.countDocuments({
+              userId: referredId, tenantId: referredId, source: 'system', amount: 20,
+            }), 1)
+            assert.deepEqual((await funds(referredId)).walletSources, [
+              { paymentId: String(payment._id), amountKopecks: 100000 },
+            ])
+
+            const card = await invite()
+            card.payment.status = 'pending'
+            card.payment.source = provider
+            card.payment.referralRewardPending = false
+            await card.payment.save()
+            const cardProviderPayment = {
+              ...providerPayment, paymentType: 'card', payment_method: { type: 'bank_card' },
+            }
+            await Promise.all(Array.from({ length: 4 }, () =>
+              fn({ payment: card.payment, providerPayment: cardProviderPayment })
+            ))
+            assert.deepEqual(await funds(card.referredId), {
+              balance: 1000, bonusBalance: 0,
+              walletSources: [{ paymentId: String(card.payment._id), amountKopecks: 100000 }],
+            })
+            assert.equal((await funds(card.referrerId)).bonusBalance, 50)
+
+            const mismatched = await invite()
+            mismatched.payment.status = 'pending'
+            mismatched.payment.source = provider
+            mismatched.payment.tenantId = mismatched.otherId
+            mismatched.payment.referralRewardPending = false
+            await mismatched.payment.save()
+            const rejected = await fn({ payment: mismatched.payment, providerPayment })
+            assert.equal(rejected.error, 'user_not_found')
+            assert.equal(await balance(mismatched.referredId), 0)
+            assert.equal(await balance(mismatched.otherId), 77)
           }
         }
       )
@@ -519,6 +613,7 @@ test(
             },
           })
           const { POST } = compile('app/api/vk-id/auth/route.js', {
+            '@server/socialAuthSettings': { getSocialAuthSettings: async () => ({ allowVkAuth: true }) },
             '@server/dbConnect': async () => {},
             '@server/ensureVkUser': { ensureVkUser },
             '@server/vkIdAuth': {

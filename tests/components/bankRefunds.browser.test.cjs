@@ -88,6 +88,7 @@ test('банковский возврат в администрировании 
         const pathname = new URL(request.url()).pathname
         if (['/operations', '/event'].includes(pathname)) return route.fulfill({ contentType: 'text/html; charset=utf-8', body:
           `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Возвраты Ведело</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body class="${dark ? 'theme-dark' : ''}"><main></main></body></html>` })
+        if (pathname === '/api/billing/cancellations') return route.fulfill({ json: { success: true, data: [], hasMore: false } })
         if (pathname === '/api/billing/operations') return route.fulfill({ json: { data: [{
           id: paymentId, title: 'Оплата тарифа', amount: 499.5, sourceTitle: 'Точка', status: 'succeeded', direction: 'in',
           management: { canRefund: !bankRefundStatus || bankRefundStatus === 'failed', refundTenantId: tenantId, ...bankRefund() },

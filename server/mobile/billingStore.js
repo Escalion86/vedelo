@@ -2,6 +2,7 @@ import { canSelectTariff } from '../../helpers/personalTariffs.mjs'
 import Tariffs from '@models/Tariffs'
 import Users from '@models/Users'
 import { getBillingConfig } from '@server/billingConfig'
+import personalTariffs from '@server/personalTariffs'
 import { serializeMobileBilling } from './billing.js'
 
 export const getMobileBillingUserFilter = ({ userId, tenantId }) => ({
@@ -22,8 +23,13 @@ export const loadMobileBilling = async ({ userId, tenantId }) => {
     Tariffs.find({}).sort({ price: 1, title: 1 }).lean(),
     getBillingConfig().catch(() => null),
   ])
+  const offers = await personalTariffs.offers({
+    user, tariffs: tariffs.filter((tariff) => canSelectTariff(user, tariff)), config: billingConfig,
+  })
   return {
-    ...serializeMobileBilling({ user, currentTariff, tariffs: tariffs.filter((tariff) => canSelectTariff(user, tariff)) }),
+    ...serializeMobileBilling({ user, currentTariff, tariffs: offers.tariffs }),
+    tariffDiscounts: offers.tariffDiscounts,
+    subscription: offers.subscription,
     ...(billingConfig ? {
       paymentProvider: billingConfig.paymentProvider,
       paymentProviderConfigured: billingConfig.paymentProviderConfigured,

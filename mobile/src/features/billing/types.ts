@@ -7,6 +7,45 @@ export type TariffChangeQuote = {
   blockedReason: string
 }
 
+export type TariffMonths = 1 | 6 | 12
+
+export type TariffPeriodQuote = TariffChangeQuote & {
+  months: TariffMonths
+  discountPercent: number
+  quoteKey: string
+}
+
+export type TariffUpgradeQuote = Omit<TariffChangeQuote, 'current'> & {
+  upgrade: true
+  activeUntil: string
+  quoteKey: string
+}
+
+export type PurchaseQuote = TariffPeriodQuote | TariffUpgradeQuote
+
+type RefundAmounts = {
+  refundAmount: number
+  bonusAmount: number
+  manualAmount: number
+}
+
+export type Subscription = {
+  ownBalance: number
+  bonusBalance: number
+  untrackedBalance: number
+  prepaidAmount: number
+  autoRenew: boolean
+  activeUntil: string | null
+  cancellation?: (RefundAmounts & { quoteKey: string }) | null
+  lastCancellation?: (RefundAmounts & {
+    status: 'requested' | 'pending' | 'succeeded' | 'review'
+  }) | null
+}
+
+export type SubscriptionChange =
+  | { action: 'autoRenew'; enabled: boolean }
+  | { action: 'terminate'; quoteKey: string }
+
 export type MobileTariff = {
   personalOffer?: boolean
   _id: string
@@ -27,9 +66,13 @@ export type MobileTariff = {
   allowVkIntegration: boolean
   allowPublicLeadApi: boolean
   change?: TariffChangeQuote
+  quotes?: Partial<Record<TariffMonths, TariffPeriodQuote>>
+  upgrade?: TariffUpgradeQuote | null
 }
 
 export type MobileBilling = {
+  subscription?: Subscription
+  tariffDiscounts?: Record<6 | 12, number>
   paymentProvider?: 'tochka' | 'yookassa' | 'ozon-pay'
   paymentProviderConfigured?: boolean
   pendingTariffChange?: { tariffId: string; startsAt: string; title: string } | null

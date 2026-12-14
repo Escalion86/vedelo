@@ -30,6 +30,9 @@ test('Банковский возврат проверяет права, не о
     const Users = mongoose.model('RefundTestUsers', new mongoose.Schema({
       tenantId: { type: objectId, default: null },
       balance: Number,
+      bonusBalance: Number,
+      walletSources: { type: [mongoose.Schema.Types.Mixed], select: false, default: undefined },
+      subscriptionCancellations: { type: [mongoose.Schema.Types.Mixed], select: false, default: undefined },
       billingRevision: Number,
       referrerId: objectId,
       bankRefundAdjustments: { type: mongoose.Schema.Types.Mixed, select: false },
@@ -63,6 +66,8 @@ test('Банковский возврат проверяет права, не о
     })
     const Payments = loader.load('models/Payments.js').default
     const { POST } = loader.load('app/api/billing/refunds/[paymentId]/route.js')
+    const { processSubscriptionRefund } = loader.load('server/platformRefunds.js')
+    const { bankRefundManagement } = loader.load('helpers/bankRefunds.mjs')
     const { serializePaymentHistoryItem } = loader.load('server/paymentHistory.js')
     await Payments.init()
     const createPayment = (fields = {}) => Payments.create({
@@ -80,6 +85,10 @@ test('Банковский возврат проверяет права, не о
       return (await response.json()).data
     }
     const balance = async () => (await Users.findById(customer._id)).balance
+    const refund = (payment, fields = {}) => processSubscriptionRefund({
+      tenantId, userId: customer._id, actorId: actor, paymentId: payment._id, action: 'start',
+      amountKopecks: 4132, cancellationId: 'contract-1', ...fields,
+    })
 
     await t.test('отклоняет чужой tenant, пользователя, подмену и сверку до создания', async () => {
       const payment = await createPayment()
@@ -166,6 +175,157 @@ test('Банковский возврат проверяет права, не о
       assert.equal((await data(payment, 'sync')).bankRefundStatus, 'succeeded')
       assert.equal(await balance(), 119.75)
       assert.equal(await Payments.countDocuments({ bankRefundOf: payment._id, tenantId }), 1)
+    })
+
+    await t.test('отмена подписки проверяет владельца, tenant, источник и сумму в копейках', async () => {
+      const topup = await createPayment({ walletTracked: true })
+      await assert.rejects(refund(topup), { status: 409 })
+      for (const fields of [
+        { subscriptionFunding: true, walletTracked: true },
+        { purpose: 'tariff', tariffOrder: { months: 6 } },
+      ]) {
+        const payment = await createPayment(fields)
+        const before = submissions.length
+        assert.equal(bankRefundManagement(payment).canRefund, false)
+        assert.equal((await request(payment)).status, 409)
+        for (const filter of [{ tenantId: foreign }, { userId: foreign }, { action: 'sync' }])
+          await assert.rejects(refund(payment, filter), { status: 404 })
+        for (const input of [{ amountKopecks: 0 }, { amountKopecks: 1.5 }, { userId: { $ne: null } },
+          { actorId: null }, { cancellationId: '' }]) await assert.rejects(refund(payment, input), { status: 400 })
+        await assert.rejects(refund(payment, { amountKopecks: 12526 }), { status: 409 })
+        assert.equal(submissions.length, before)
+      }
+    })
+
+    await t.test('остаток одного платежа можно вернуть по двум подпискам без повторного списания', async () => {
+      const payment = await createPayment({ subscriptionFunding: true, walletTracked: true })
+      const before = await Users.findById(customer._id).select('+walletSources').lean()
+      const success = { status: 'succeeded', amountKopecks: 4132 }
+      await Promise.all([refund(payment), refund(payment)])
+      assert.deepEqual(await refund(payment, { action: 'sync' }), success)
+      assert.equal((await request(payment)).status, 409)
+      await assert.rejects(refund(payment, { amountKopecks: 4133 }), { status: 409 })
+      await assert.rejects(refund(payment, { amountKopecks: 8394, cancellationId: 'next' }), { status: 409 })
+      bank.delete(String(payment._id))
+      assert.deepEqual(await refund(payment, { amountKopecks: 8393, cancellationId: 'next' }),
+        { status: 'succeeded', amountKopecks: 8393 })
+      assert.deepEqual(await refund(payment), success)
+      await assert.rejects(refund(payment, { amountKopecks: 1, cancellationId: 'extra' }), { status: 409 })
+      assert.equal(submissions.filter((id) => id === String(payment._id)).length, 2)
+      assert.deepEqual(await Users.findById(customer._id).select('+walletSources').lean(), before)
+      const entries = await Payments.find({ bankRefundOf: payment._id, tenantId, purpose: 'tariff' }).sort({ amount: 1 })
+      assert.deepEqual(entries.map(({ amount }) => amount), [41.32, 83.93])
+      assert.equal((await Payments.findById(payment._id)).subscriptionRefunds, undefined)
+    })
+
+    await t.test('потерянный ответ, ручной возврат и отказ банка требуют сверки без повторной отправки', async () => {
+      const payment = await createPayment({ purpose: 'tariff', tariffOrder: { months: 12 } })
+      loseResponse = true
+      assert.equal((await refund(payment)).status, 'reconciliation_required')
+      loseResponse = false
+      assert.equal((await refund(payment)).status, 'reconciliation_required')
+      await assert.rejects(refund(payment, { cancellationId: 'next' }), { status: 409 })
+      bank.set(String(payment._id), 'refunded')
+      assert.equal((await refund(payment, { action: 'sync' })).status, 'succeeded')
+      assert.equal(submissions.filter((id) => id === String(payment._id)).length, 1)
+      const manual = await createPayment({ subscriptionFunding: true, paymentMethodType: 'sbp' })
+      bank.set(String(manual._id), 'review')
+      assert.equal((await refund(manual)).status, 'reconciliation_required')
+      bank.set(String(manual._id), 'refunded')
+      assert.equal((await refund(manual, { action: 'sync' })).status, 'succeeded')
+      assert.equal((await data(manual, 'sync')).bankRefundAdjustmentRequired, true)
+      assert.equal(submissions.includes(String(manual._id)), false)
+      const failed = await createPayment({ subscriptionFunding: true })
+      rejectRefund = true
+      assert.equal((await refund(failed)).status, 'failed')
+      assert.equal((await refund(failed)).status, 'failed')
+      rejectRefund = false
+      assert.equal(submissions.filter((id) => id === String(failed._id)).length, 1)
+    })
+
+    await t.test('после сбоя записи подтверждённая сумма восстанавливается без повторного вызова банка', async () => {
+      const payment = await createPayment({ purpose: 'tariff', tariffOrder: { months: 6 } })
+      const originalUpdate = Payments.updateOne
+      Payments.updateOne = function (filter, patch, options) {
+        if (String(filter._id) === String(payment._id) && patch?.$addToSet?.subscriptionRefunds)
+          throw new Error('partial ledger interrupted')
+        return originalUpdate.call(this, filter, patch, options)
+      }
+      try {
+        await assert.rejects(refund(payment), /partial ledger interrupted/)
+      } finally {
+        Payments.updateOne = originalUpdate
+      }
+      bank.set(String(payment._id), 'review')
+      assert.equal((await refund(payment, { action: 'sync' })).status, 'succeeded')
+      assert.equal(submissions.filter((id) => id === String(payment._id)).length, 1)
+      assert.equal(await Payments.countDocuments({ bankRefundOf: payment._id, tenantId }), 1)
+      const record = await Payments.findById(payment._id).select('+subscriptionRefunds').lean()
+      assert.equal(record.subscriptionRefunds.length, 1)
+      assert.equal(record.subscriptionRefunds[0].amountKopecks, 4132)
+    })
+
+    await t.test('API заявок передаёт в банк только сохранённую сумму и не подтверждает потерянный ответ', async () => {
+      const { POST: approve } = loader.load('app/api/billing/cancellations/route.js')
+      const payment = await createPayment({ purpose: 'tariff', tariffOrder: { months: 12 }, subscriptionFunding: true })
+      const before = await balance()
+      const cancellationId = '374dcda5-0540-460e-9af0-42e02653de41'
+      const paymentId = String(payment._id)
+      const userId = customer._id
+      await Users.updateOne({ _id: userId, tenantId }, { $set: { subscriptionCancellations: [{
+        id: cancellationId, status: 'requested', parts: [{ status: 'requested', amountKopecks: 3507, paymentId }],
+      }] } })
+      const run = (input = {}) => approve(new Request('https://vedelo.test/api/billing/cancellations', {
+        method: 'POST', body: JSON.stringify({
+          action: 'start', tenantId, userId, paymentId, cancellationId, amountKopecks: 12525, ...input,
+        }),
+      }))
+      assert.equal((await run({ tenantId: foreign })).status, 404)
+      assert.equal((await run({ paymentId: foreign })).status, 404)
+      assert.equal((await run({ action: 'sync' })).status, 409)
+      assert.equal(submissions.includes(paymentId), false)
+      loseResponse = true
+      const pending = await run()
+      loseResponse = false
+      assert.equal((await pending.json()).data.status, 'review')
+      assert.equal((await Payments.findById(paymentId).select('+bankRefund')).bankRefund.amountKopecks, 3507)
+      assert.equal(await Payments.countDocuments({ bankRefundOf: paymentId, tenantId }), 0)
+      bank.set(paymentId, 'refunded')
+      const synced = await run({ action: 'sync' })
+      assert.equal((await synced.json()).data.status, 'succeeded')
+      assert.equal((await run()).status, 200)
+      assert.equal(submissions.filter((id) => id === paymentId).length, 1)
+      assert.equal(await Payments.countDocuments({ bankRefundOf: paymentId, tenantId, amount: 35.07 }), 1)
+      assert.equal(await balance(), before)
+    })
+
+    await t.test('возврат повторной покупки списывает только собственное неиспользованное пополнение', async () => {
+      const payment = await createPayment({
+        purpose: 'tariff', tariffOrder: { months: 6 }, walletTracked: true, billingWarning: 'changed-order',
+      })
+      const spent = await createPayment({ walletTracked: true })
+      const other = { paymentId: String(spent._id), amountKopecks: 10000 }
+      const revision = 25
+      await Users.updateOne({ _id: customer._id, tenantId }, { $set: {
+        balance: 350.25, bonusBalance: 125, billingRevision: revision,
+        walletSources: [other, { paymentId: String(payment._id), amountKopecks: 12525 }],
+      } })
+      assert.equal((await request(spent)).status, 409)
+      assert.equal(submissions.includes(String(spent._id)), false)
+      assert.equal((await Payments.findById(spent._id).select('+bankRefund')).bankRefund, undefined)
+      assert.equal(bankRefundManagement(payment).canRefund, true)
+      assert.equal((await data(payment)).bankRefundAdjustmentRequired, false)
+      assert.equal((await data(payment)).bankRefundStatus, 'succeeded')
+      const user = await Users.findById(customer._id).select('+walletSources').lean()
+      assert.deepEqual(user.walletSources, [other])
+      assert.equal(user.balance, 225)
+      assert.equal(user.bonusBalance, 125)
+      assert.equal(user.billingRevision, revision + 1)
+      // Older payments may require manual reconciliation but must not take
+      // a different deposit's remaining cash or a promotional balance.
+      const legacy = await createPayment({ amount: 60 })
+      assert.equal((await data(legacy)).bankRefundAdjustmentRequired, true)
+      assert.equal(await balance(), 225)
     })
   } finally {
     await mongoose.disconnect()

@@ -54,6 +54,9 @@ test('Биллинг Ozon проверяет владельца, сверяет 
       tariffId: { type: objectId, default: null }, allowedTariffIds: [objectId],
       billingRevision: { type: Number, default: 0 }, tariffActiveUntil: Date, nextChargeAt: Date,
       billingStatus: String, pendingTariffChange: mongoose.Schema.Types.Mixed,
+      tariffPeriods: { type: [mongoose.Schema.Types.Mixed], select: false, default: undefined },
+      walletSources: { type: [mongoose.Schema.Types.Mixed], select: false, default: undefined },
+      bonusBalance: { type: Number, default: 0 }, tariffAutoRenew: Boolean,
       pendingBillingReceipt: { type: mongoose.Schema.Types.Mixed, select: false, default: null },
       ozonBillingCredits: { type: mongoose.Schema.Types.Mixed, select: false },
     }))
@@ -94,7 +97,7 @@ test('Биллинг Ozon проверяет владельца, сверяет 
       '@server/getTenantContext': async () => context,
       '@server/dbConnect': async () => {},
       '@server/getUserTariffAccess': async () => ({}),
-      '@server/billingConfig': { getBillingConfig: async () => ({ paymentProvider: provider }) },
+      '@server/billingConfig': { getBillingConfig: async () => ({ paymentProvider: provider, tariffDiscounts: { 6: 10, 12: 20 } }) },
       '@server/acquisitionFunnel': { recordPaymentSucceeded: async () => {} },
       '@server/referralRewards': { createReferralRewardForBalanceTopup: async () => {} },
       './ozonPayClient.mjs': { ...adapter,
@@ -199,6 +202,38 @@ test('Биллинг Ozon проверяет владельца, сверяет 
       assert.equal(row.status, 'canceled')
       assert.equal(row.rawProviderStatus, 'TEST_PAID')
       assert.equal(await ownBalance(), 135.25)
+    })
+
+    await t.test('годовое продление оплачивается за вычетом баланса по цене заказа даже после подорожания', async () => {
+      const readBilling = loader.load('server/mobile/billingStore.js').loadMobileBilling
+      const billing = await readBilling({ userId: author._id, tenantId })
+      const plan = billing.tariffs.find((t) => t._id === String(tariff._id))
+      const annual = plan.quotes[12]
+      assert.equal(annual.chargeAmount, 5762.4)
+      assert.equal(annual.paymentAmount, 5627.15)
+      const body = {
+        purpose: 'tariff', tariffId: plan._id, months: 12, amount: 1, discountPercent: 99,
+        quoteKey: annual.quoteKey, idempotenceKey: randomUUID(),
+      }
+      const payment = await issue(body)
+      assert.equal(payment.amount, '5627.15')
+      assert.equal((await create(request('create', { ...body, months: 6, quoteKey: plan.quotes[6].quoteKey }))).status, 409)
+      const bankOrder = bank.get(issued.at(-1).extId)
+      tariff.price = 1300
+      await tariff.save()
+      bankOrder.status = 'STATUS_PAID'
+      for (let attempt = 0; attempt < 2; attempt++)
+        assert.equal((await sync(request('sync', { paymentId: payment.paymentId }))).status, 200)
+      const account = await Users.findById(author._id).select('+tariffPeriods').lean()
+      assert.equal(account.balance, 0)
+      assert.equal(account.tariffPeriods.length, 2)
+      const extension = account.tariffPeriods[1]
+      assert.equal(extension.months, 12)
+      assert.equal(extension.amount, 5762.4)
+      assert.equal(extension.monthlyPrice, 600.25)
+      assert.equal(+extension.startsAt, +billing.account.tariffActiveUntil)
+      assert.equal(+account.nextChargeAt, +extension.endsAt)
+      assert.equal(await Payments.countDocuments({ tenantId, userId: author._id, type: 'charge' }), 2)
     })
   } finally {
     await mongoose.disconnect()
