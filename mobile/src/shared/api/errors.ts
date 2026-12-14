@@ -6,6 +6,7 @@ export class ApiError extends Error {
   status: number
   field?: string
   conflictData?: unknown
+  responseData?: unknown
 
   constructor(message: string, status = 500) {
     super(message)
@@ -14,7 +15,7 @@ export class ApiError extends Error {
   }
 }
 
-export const parseApiError = async (res: Response) => {
+export const parseApiError = async (res: Response, includeErrorData = false) => {
   const contentType = res.headers?.get?.('content-type') || ''
   const fallbackMessage =
     res.status === 404 && !contentType.includes('application/json')
@@ -32,6 +33,7 @@ export const parseApiError = async (res: Response) => {
     err.type = json?.error?.type || 'unknown'
     err.field = json?.error?.field
     if (res.status === 409 && json && 'data' in json) err.conflictData = json.data
+    if (includeErrorData && json?.success === false && 'data' in json) err.responseData = json.data
     return err
   } catch (error) {
     return fallback

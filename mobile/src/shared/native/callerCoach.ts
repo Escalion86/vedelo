@@ -1,14 +1,11 @@
-type CoachUser = {
-  _id: string
-  tenantId?: string
-  role?: string
-  archive?: boolean
-  impersonation?: { active?: boolean }
-}
+import type { MobileUser } from '../auth/types'
+
+export type CoachUser = Pick<MobileUser, '_id' | 'allowCallCoach' | 'archive' | 'impersonation' | 'registrationType'> &
+  Partial<Pick<MobileUser, 'tenantId' | 'role'>>
 
 export const canUseCallerCoach = (user: CoachUser | null | undefined) =>
-  user?.role === 'dev' && typeof user._id === 'string' && !!user._id.trim() &&
-  user.tenantId === user._id && !user.archive && !user.impersonation?.active
+  user?.allowCallCoach === true && typeof user._id === 'string' && !!user._id.trim() &&
+  user.tenantId === user._id && user.registrationType !== 'demo' && !user.archive && !user.impersonation?.active
 
 export const defaultCallerScript = [
   'Здравствуйте! Как я могу к вам обращаться? Чем могу помочь?',

@@ -22,6 +22,8 @@ const helps: Record<string, string> = {
     'Персональное коммерческое предложение из заявки: собираете состав работ и цены, отправляете клиенту секретной ссылкой. Отправленная версия сохраняется как снимок.',
   allowTelephony:
     'Звонки через вашу IP-телефонию: история и записи привязаны к заказу и клиенту, запись можно послушать из карточки. При включённых ИИ-возможностях запись можно расшифровать в текст.',
+  allowCallCoach:
+    'Подсказывает вопросы по вашему сценарию во время звонка. Для подсказок ИИ в Android подключите линию Novofon. Прямые звонки на мобильный не передают звук помощнику.',
   allowAi:
     'ИИ-помощник: расшифровка звонков и голосовых заметок, черновик заявки из голосовой заметки, импорт заказов из файла или Google Календаря.',
   allowAvitoIntegration:
@@ -36,7 +38,7 @@ const helps: Record<string, string> = {
     'Публичный API входящих заявок: форма на вашем сайте или Tilda отправляет заявку напрямую в Ведело — она появляется в списке сразу, без ручного переноса.',
 }
 const rows = [
- ['eventsLimit','Лимит работ'],['allowCalendarSync','Google Календарь'],['allowStatistics','Статистика'],['allowDocuments','Документы'],['allowClientReviews','Отзывы клиентов'],['allowProposals','Коммерческие предложения'],['allowTelephony','Телефония'],['allowAi','ИИ-возможности'],['allowAvitoIntegration','Avito'],['allowVkIntegration','VK'],['allowTelegramIntegration','Telegram Business'],['allowPublicLeadApi','Публичный API'],
+ ['eventsLimit','Лимит работ'],['allowCalendarSync','Google Календарь'],['allowStatistics','Статистика'],['allowDocuments','Документы'],['allowClientReviews','Отзывы клиентов'],['allowProposals','Коммерческие предложения'],['allowTelephony','Телефония'],['allowCallCoach','Помощник разговора'],['allowAi','ИИ-возможности'],['allowAvitoIntegration','Avito'],['allowVkIntegration','VK'],['allowTelegramIntegration','Telegram Business'],['allowPublicLeadApi','Публичный API'],
  ['allowOzonPayIntegration','Интернет-эквайринг Ozon Pay'],
 ] as const
 export function tariffAiHelp(tariff: MobileTariff) {

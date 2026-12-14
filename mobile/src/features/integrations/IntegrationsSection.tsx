@@ -29,7 +29,7 @@ const rows = [
 const noReload = async () => {}
 export function IntegrationsSection() {
   const { user, authenticated, loading } = useAuth()
-  const coachOwner = authenticated && !loading && user && user.registrationType !== 'demo' && canUseCallerCoach(user)
+  const coachOwner = authenticated && !loading && user && canUseCallerCoach(user)
     ? user._id : undefined
   return <AccountIntegrations key={coachOwner} coachOwner={coachOwner} />
 }

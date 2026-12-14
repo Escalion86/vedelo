@@ -1,4 +1,4 @@
-import { typography } from '../../shared/ui/theme'
+import { spacing, typography } from '../../shared/ui/theme'
 import type { PropsWithChildren } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import { router } from 'expo-router'
@@ -9,18 +9,23 @@ import type { Palette, TemporalStatus } from '../../shared/ui/theme'
 import type { selectAttention } from './selectors'
 
 /** The section root is a direct child of the main scroll content, so its y is a scroll target. */
-export function AttentionSection({ id, title, count, tone = 'neutral', accent, help, layered, onLayout, children }: PropsWithChildren<{
-  id: string; title: string; count?: number; tone?: TemporalStatus; accent?: string; help?: string
+export function AttentionSection({ id, title, count, tone = 'neutral', accent, help, layered, onLayout, children, rowIndex }: PropsWithChildren<{
+  id: string; title: string; count?: number; tone?: TemporalStatus | 'completed'; accent?: string; help?: string
   layered?: boolean; onLayout?: (event: LayoutChangeEvent) => void
+  /** For virtualized lists, draw the heading and outer edges only once per group. */
+  rowIndex?: number
 }>) {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
-  const role = palette.status[tone]
-  const titleColor = tone === 'today' ? palette.attentionTodayTitle : tone === 'overdue' || tone === 'tomorrow' ? role.text : undefined
-  return <View testID={`attention-section-${id}`} onLayout={onLayout}
+  const role = tone === 'completed' ? palette.notice.success : palette.status[tone]
+  const titleColor = tone === 'today' ? palette.attentionTodayTitle : tone === 'overdue' || tone === 'tomorrow' || tone === 'completed' ? role.text : undefined
+  const first = rowIndex == null || rowIndex === 0
+  return <View testID={first ? `attention-section-${id}` : undefined} onLayout={onLayout}
     style={[styles.section, accent ? { borderLeftWidth: 3, borderLeftColor: accent } : null,
+      rowIndex === 0 && styles.groupStart, !first && styles.continuation,
+      rowIndex != null && rowIndex + 1 !== count && styles.continues,
       layered && (tone === 'overdue' || tone === 'today') ? { backgroundColor: palette.attentionSurface[tone], borderColor: role.border } : null]}>
-    <View style={styles.heading}>
+    {first ? <View style={styles.heading}>
       <View style={styles.headingLabel}>
         <Text accessibilityRole="header" style={[styles.title, titleColor ? { color: titleColor } : null]}>{title}</Text>
         {help ? <FieldHelp label={title} text={help} /> : null}
@@ -29,7 +34,7 @@ export function AttentionSection({ id, title, count, tone = 'neutral', accent, h
         style={[styles.count, { backgroundColor: role.background, borderColor: role.border }]}>
         <Text style={[styles.countText, { color: role.text }]}>{count}</Text>
       </View> : null}
-    </View>
+    </View> : null}
     {children}
   </View>
 }
@@ -108,6 +113,9 @@ export function ClientDateRow({ item }: { item: ClientDate }) {
 
 const createStyles = (p: Palette) => StyleSheet.create({
   section: { borderWidth: 1, borderColor: p.border, borderRadius: 8, padding: 12, gap: 8, backgroundColor: p.attentionSurface.section },
+  groupStart: { marginTop: spacing.md },
+  continuation: { borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: spacing.sm },
+  continues: { borderBottomWidth: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: 0 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headingLabel: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
   title: { fontFamily: typography.fontFamily, color: p.cardTitle, fontSize: 14, fontWeight: '600', flexShrink: 1 },

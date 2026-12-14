@@ -28,7 +28,7 @@ export default function SubscriptionSummary({ subscription, pending, disabled, o
   if (!subscription) return null
   const {
     ownBalance, bonusBalance, untrackedBalance, prepaidAmount,
-    activeUntil, autoRenew, cancellation, lastCancellation,
+    activeUntil, autoRenew, autoRenewAvailable = true, cancellation, lastCancellation,
   } = subscription
   const end = activeUntil && new Date(activeUntil).toLocaleDateString('ru-RU')
   const allowTermination = cancellation?.quoteKey && (!lastCancellation || lastCancellation.status === 'succeeded')
@@ -81,10 +81,12 @@ export default function SubscriptionSummary({ subscription, pending, disabled, o
       {end && (
         <div className="space-y-2">
           <p>Подписка оплачена до {end}. {pending
-            ? 'Чтобы изменить автопродление, сначала отмените запланированный переход.'
-            : autoRenew ? 'Автопродление включено.' : 'Автопродление отключено.'}</p>
+            ? 'После окончания срока запланирована смена тарифа.'
+            : !autoRenewAvailable
+              ? 'Продление только вручную. Без новой оплаты платный доступ завершится.'
+              : autoRenew ? 'Автопродление включено.' : 'Автопродление отключено.'}</p>
           <div className="flex flex-wrap gap-2">
-            {!pending && (
+            {!pending && autoRenewAvailable && (
               <AppButton size="sm" variant="secondary" disabled={disabled} onClick={toggleRenewal}>
                 {toggleLabel}
               </AppButton>

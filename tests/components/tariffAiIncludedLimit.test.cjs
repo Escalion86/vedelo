@@ -115,14 +115,15 @@ const loadModal = () => {
 
 test.before(async () => {
   await loadBindings()
+  mocks['@helpers/tariffMonths.mjs'] = await import('../../helpers/tariffMonths.mjs')
 })
 
 test.after(() => dom.window.close())
 
-const mountModal = async (tariff) => {
+const mountModal = async (tariff, clone = false) => {
   currentTariff = tariff
   setCalls.length = 0
-  const TariffModal = loadModal()().Children
+  const TariffModal = loadModal()(tariff?._id, clone).Children
   const state = { confirm: null, disables: [] }
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -183,6 +184,21 @@ const mountModal = async (tariff) => {
 }
 
 const AI_FIELD = 'ИИ включён на сумму (₽/мес)'
+
+test('редактор сохраняет тариф на полгода и не передаёт пустой список сроков', async () => {
+  const view = await mountModal({ ...DEFAULT_TARIFF, _id: 'six', title: 'Профи', price: 500 })
+  await view.click('1 месяц')
+  await view.click('12 месяцев')
+  assert.equal(view.state.disables.at(-1), false)
+  await view.click('6 месяцев')
+  assert.equal(view.state.disables.at(-1), true)
+  await view.confirm()
+  assert.equal(setCalls.length, 0)
+  await view.click('6 месяцев')
+  await view.confirm()
+  assert.deepEqual(setCalls[0][0].allowedMonths, [6])
+  await view.unmount()
+})
 
 test('тариф с ИИ: поле лимита появляется под флагом и сохраняет введённую сумму', async () => {
   const view = await mountModal({
@@ -265,6 +281,33 @@ test('тариф с ИИ без лимита: сохраняется ноль', 
   assert.equal(payload.aiIncludedRubPerMonth, 250)
 
   await view.unmount()
+})
+
+test('при копировании помощник включён только для тарифа с явным разрешением', async () => {
+  const legacy = { ...DEFAULT_TARIFF, _id: 'legacy', title: 'Профи', allowTelephony: true, allowAi: true }
+  const feature = 'Помощник разговора'
+  for (const plan of [legacy, { ...legacy, allowCallCoach: false }, { ...legacy, allowCallCoach: true }]) {
+    const copy = await mountModal(plan, true)
+    assert.equal(copy.label(feature).getAttribute('aria-checked'), String(plan.allowCallCoach === true))
+    await copy.confirm()
+    assert.equal(setCalls[0][1], true)
+    assert.equal(setCalls[0][0].allowCallCoach, plan.allowCallCoach === true)
+    await copy.unmount()
+  }
+  const fresh = await mountModal(null)
+  assert.equal(fresh.label(feature).getAttribute('aria-checked'), 'false')
+  await fresh.click(feature)
+  await fresh.confirm()
+  const [created] = setCalls[0]
+  assert.equal(created.allowCallCoach, true)
+  assert.equal(created.allowTelephony, false)
+  assert.equal(created.allowAi, false)
+  await fresh.unmount()
+  const edit = await mountModal({ ...created, _id: 'personal', hidden: true })
+  await edit.click(feature)
+  await edit.confirm()
+  assert.equal(setCalls[0][0].allowCallCoach, false)
+  await edit.unmount()
 })
 
 test('эквайринг Ozon Pay в ранее созданном тарифе выключен и сохраняется после включения', async () => {

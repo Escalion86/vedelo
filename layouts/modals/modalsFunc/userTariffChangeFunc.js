@@ -11,11 +11,12 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useMemo, useState } from 'react'
 import useSnackbar from '@helpers/useSnackbar'
 import usePersonalTariffs from '@helpers/usePersonalTariffs'
+import { hasMonthlyTariff } from '@helpers/tariffMonths.mjs'
 import getPersonFullName from '@helpers/getPersonFullName'
 
 const userTariffChangeFunc = (userId, onSuccess) => {
   const UserTariffChangeModal = ({ closeModal }) => {
-    const tariffs = useAtomValue(tariffsAtom)
+    const initialTariffs = useAtomValue(tariffsAtom)
     const user = useAtomValue(userSelector(userId))
     const setUser = useSetAtom(userEditSelector)
     const modalsFunc = useAtomValue(modalsFuncAtom)
@@ -35,10 +36,11 @@ const userTariffChangeFunc = (userId, onSuccess) => {
         : 'Бесплатно'
 
     const preferences = usePersonalTariffs(userId)
+    const tariffs = preferences.data?.tariffs ?? initialTariffs
 
     const options = useMemo(
       () =>
-        tariffs.map((tariff) => ({
+        tariffs.filter((tariff) => hasMonthlyTariff(tariff) || String(tariff._id) === String(user?.tariffId)).map((tariff) => ({
           name: `${
             tariff?.hidden
               ? `${tariff.title || 'Тариф'} (скрытый)`
@@ -46,7 +48,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
           } (${formatPrice(tariff?.price)})`,
           value: tariff._id,
         })),
-      [tariffs]
+      [tariffs, user?.tariffId]
     )
 
     const currentTariff = useMemo(
@@ -63,7 +65,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
     )
 
     const submitChange = async (skipCompensation = false) => {
-      if (!user?._id) return
+      if (!user?._id || !selectedTariff || !hasMonthlyTariff(selectedTariff)) return
       setError('')
       setIsSaving(true)
       try {
@@ -148,6 +150,13 @@ const userTariffChangeFunc = (userId, onSuccess) => {
           onChange={(value) => setTariffId(value || null)}
           fullWidth
         />
+        {tariffs.some((tariff) => !hasMonthlyTariff(tariff)) && (
+          <p className="text-sm">
+            Вручную можно назначить только тарифы с оплатой за месяц.
+            Тарифы с предоплатой за полный срок пользователь подключает сам.
+            Для скрытого тарифа разрешите доступ ниже.
+          </p>
+        )}
         {error && (
           <Notice tone="error" role="alert" className="rounded-md">
             {error}
@@ -165,6 +174,8 @@ const userTariffChangeFunc = (userId, onSuccess) => {
             disabled={
               isSaving ||
               !tariffId ||
+              !selectedTariff ||
+              !hasMonthlyTariff(selectedTariff) ||
               String(user?.tariffId ?? '') === String(tariffId ?? '')
             }
             aria-busy={isSaving}

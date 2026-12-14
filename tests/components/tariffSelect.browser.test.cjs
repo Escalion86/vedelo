@@ -77,6 +77,11 @@ const preferences = {
 }
 
 const refund = { refundAmount: 330, bonusAmount: 50, manualAmount: 20 }
+const special = {
+  _id: 'six', title: 'На полгода', price: 200, allowedMonths: [6],
+  quotes: { 6: { months: 6, quoteKey: 'six-only', discountPercent: 10,
+    chargeAmount: 1080, creditAmount: 0, balanceAfter: 420, missingAmount: 0 } },
+}
 const paidSubscription = (shortage = false) => ({
   ...preferences,
   balance: shortage ? 100 : 1500,
@@ -239,11 +244,126 @@ test('Подписка на 6/12 месяцев, продление, зачёт,
         { action: 'cancel' }, { action: 'autoRenew', enabled: false }, { action: 'autoRenew', enabled: true },
         { action: 'terminate', quoteKey: 'refund' },
       ])
+      const revisit = async () => {
+        await page.goto(harness.origin)
+        await page.evaluate((value) => document.body.classList.toggle('theme-dark', value), dark)
+        await page.getByText('На полгода', { exact: true }).waitFor()
+      }
+      data = {
+        ...preferences, tariffId: 'free', tariffActiveUntil: null, pendingTariffChange: null,
+        tariffs: [...preferences.tariffs, special],
+      }
+      await revisit()
+      const specialCard = page.getByRole('article').filter({ hasText: 'На полгода' })
+      assert.equal(await button('1 месяц').getAttribute('aria-pressed'), 'true')
+      await specialCard.getByText('1 080 ₽', { exact: true }).waitFor()
+      await specialCard.getByText('Этот тариф можно оплатить только на 6 месяцев.').waitFor()
+      await button(/12 месяцев.*20%/).click()
+      await checkWidth()
+      await button('Подключить на 6 месяцев').click()
+      await page.getByText('За 6 месяцев со скидкой 10%').waitFor()
+      await page.getByText(/Продление только вручную/).waitFor()
+      assert.equal(await page.getByText(/будет продлеваться на месяц/).count(), 0)
+      await button('Подключить').click()
+      await page.waitForFunction(() => window.purchases.length === 1)
+      assert.deepEqual(await page.evaluate(() => window.purchases[0]), {
+        _id: 'owner', tariffId: 'six', months: 6, quoteKey: 'six-only',
+      })
+      data = paidSubscription()
+      data.pendingTariffChange = null
+      data.tariffs.push({ ...special, quotes: { 6: { ...special.quotes[6], blockedReason: 'Покупка только после окончания срока' } } })
+      await revisit()
+      await specialCard.getByText(/Купить этот тариф можно после окончания текущей подписки/).waitFor()
+      assert.equal(await specialCard.getByRole('button', { name: /Подключить|Повысить|Перейти/ }).count(), 0)
+      data.tariffId = 'six'
+      data.subscription.autoRenew = false
+      data.subscription.autoRenewAvailable = false
+      data.tariffs = [{ ...special, quotes: { 6: { ...special.quotes[6], current: true } } }]
+      await revisit()
+      await button('Продлить на 6 месяцев').waitFor()
+      assert.equal(await page.getByRole('group', { name: 'Срок продления' }).count(), 0)
+      assert.equal(await button(/автопродление/).count(), 0)
+      await button('Продлить на 6 месяцев').click()
+      assert.equal(await page.getByText(/При оплате включится автопродление/).count(), 0)
+      await button('Отмена').click()
+      data.tariffs = [{ ...special, allowedMonths: [1, 6], quotes: {
+        1: { months: 1, quoteKey: 'one', current: true, chargeAmount: 200, creditAmount: 0, balanceAfter: 1300, missingAmount: 0 },
+        6: { ...special.quotes[6], current: true },
+      } }]
+      data.subscription.autoRenewAvailable = true
+      await revisit()
+      await button('Продлить на 1 месяц').waitFor()
+      assert.equal(await button(/12 месяцев.*20%/).count(), 0)
+      await button(/6 месяцев.*10%/).click()
+      await button('Продлить на 6 месяцев').waitFor()
       await checkWidth()
       assert.deepEqual(errors, [])
       await page.close()
     }
   } finally {
     await harness.close()
+  }
+})
+
+test('Ограниченный тариф на главной и в ручном назначении', { timeout: 120000 }, async (t) => {
+  const harness = await startHarness(`
+    import { createRoot } from 'react-dom/client'
+    import HomePage from './app/page'
+    import userTariffChange from './layouts/modals/modalsFunc/userTariffChangeFunc'
+    const root = createRoot(document.getElementById('root'))
+    if (location.pathname === '/admin') {
+      const { Children } = userTariffChange('owner')
+      root.render(<Children />)
+    } else {
+      HomePage().then(page => root.render(page))
+    }
+  `, {
+    ...mocks,
+    'next-auth': 'export const getServerSession = async () => null',
+    'next/navigation': 'export const redirect = () => {}',
+    './api/auth/[...nextauth]/_options': 'export default {}',
+    '@server/dbConnect': 'export default async () => {}',
+    '@server/aiIncludedEstimate': 'export const withAiIncludedEstimates = list => list',
+    '@server/billingConfig': 'export const getBillingConfig = async () => ({ tariffDiscounts: { 6: 10, 12: 20 } })',
+    '@server/billingCalculations': "export { calculateTariffChangeQuote } from './server/billingCalculations.js'",
+    '@models/Tariffs': `export default { find(filter) {
+      if (filter?.hidden?.$ne !== true) throw Error('Must exclude hidden tariffs')
+      return { sort: () => ({lean: async () => [${JSON.stringify(special)}]}) }
+    } }`,
+    '@components/FieldHelp': 'export default () => null',
+    '@components/MetrikaLink': 'export default ({ children, href }) => <a href={href}>{children}</a>',
+    '@components/home/HomeLanding': 'export default ({children, schemas}) => { window.offers = schemas[2].offers; return <main className="landing-page">{children}</main> }',
+    '@state/selectors/userSelector': "import { atom } from 'jotai'; const user = atom({ _id: 'owner', tariffId: 'start' }); export default () => user",
+    '@state/selectors/userEditSelector': "import { atom } from 'jotai'; export default atom(null)",
+    '@components/ComboBox': 'export default ({items, label}) => <select aria-label={label}>{items.map(({name, value}) => <option key={value} value={value}>{name}</option>)}</select>',
+  })
+  t.after(() => harness.close())
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await harness.browser.newPage({ viewport: { width, height: 844 } })
+    const errors = []
+    page.setDefaultTimeout(5000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+    await page.route('**/api/billing/preferences*', (route) => route.fulfill({
+      json: { data: {
+        ...preferences, allowedTariffIds: [],
+        tariffs: [...preferences.tariffs, { ...special, hidden: true }],
+      } },
+    }))
+    await page.goto(harness.origin)
+    await page.evaluate((value) => document.body.classList.toggle('theme-dark', value), dark)
+    await page.getByText('1 080 ₽ за 6 мес.', { exact: true }).filter({ visible: true }).first().waitFor()
+    assert.deepEqual(await page.evaluate(() => window.offers), [
+      { '@type': 'Offer', name: 'На полгода на 6 месяцев', price: 1080, priceCurrency: 'RUB' },
+    ])
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await page.goto(harness.origin + '/admin')
+    await page.evaluate((value) => document.body.classList.toggle('theme-dark', value), dark)
+    await page.getByRole('checkbox', { name: /На полгода/ }).waitFor()
+    assert.equal(await page.locator('select').count(), 2)
+    assert.equal(await page.locator('option[value="six"]').count(), 0)
+    assert.equal(await page.locator('option[value="pro"]').count(), 2)
+    assert.deepEqual(errors, [])
+    await page.close()
   }
 })

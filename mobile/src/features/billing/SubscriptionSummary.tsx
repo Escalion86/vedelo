@@ -30,7 +30,7 @@ export function SubscriptionSummary({ billing, disabled, onChange }: Props) {
   if (!subscription) return null
   const {
     ownBalance, bonusBalance, untrackedBalance, prepaidAmount,
-    activeUntil, autoRenew, cancellation, lastCancellation,
+    activeUntil, autoRenew, autoRenewAvailable, cancellation, lastCancellation,
   } = subscription
   const end = formatBillingDate(activeUntil)
   const allowTermination = cancellation?.quoteKey && (!lastCancellation || lastCancellation.status === 'succeeded')
@@ -76,10 +76,16 @@ export function SubscriptionSummary({ billing, disabled, onChange }: Props) {
       ))}
     </View>
     {end ? <>
-      <Text style={styles.label}>{pending
-        ? 'Чтобы изменить автопродление, сначала отмените запланированный переход.'
-        : autoRenew ? 'Автопродление включено.' : 'Автопродление отключено.'}</Text>
-      {!pending ? <Button title={toggleLabel} variant="secondary" disabled={disabled} onPress={toggleRenewal} /> : null}
+      {autoRenewAvailable === false ? (
+        <Text style={styles.label}>{pending
+          ? 'После оплаченного срока запланирован переход на другой тариф.'
+          : 'Продление вручную. Если не продлить подписку, платный доступ завершится в указанную дату.'}</Text>
+      ) : <>
+        <Text style={styles.label}>{pending
+          ? 'Чтобы изменить автопродление, сначала отмените запланированный переход.'
+          : autoRenew ? 'Автопродление включено.' : 'Автопродление отключено.'}</Text>
+        {!pending ? <Button title={toggleLabel} variant="secondary" disabled={disabled} onPress={toggleRenewal} /> : null}
+      </>}
       {allowTermination ? <Button title="Завершить подписку досрочно" variant="secondary" disabled={disabled} onPress={terminate} /> : null}
     </> : null}
     {lastCancellation ? <Notice tone={lastCancellation.status === 'review' ? 'warning' : 'info'}

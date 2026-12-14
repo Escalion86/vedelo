@@ -20,7 +20,7 @@ jest.mock('./device', () => ({
   deviceSession: () => mockSession(),
 }))
 
-const user = { _id: 'owner', tenantId: 'owner', role: 'dev' } as MobileUser
+const user = { _id: 'owner', tenantId: 'owner', role: 'user', allowCallCoach: true } as MobileUser
 const session = { generation: 'current', identity: JSON.stringify(['owner', 'owner']) }
 const listenerId = 'c0d0a599-526b-4eab-a17a-45b920c8477c'
 const request = { action: 'read', listenerId, phone: '79000000000', script: 'Уточните дату\nУточните время' }
@@ -36,11 +36,24 @@ beforeEach(() => {
   mockRead.mockResolvedValue({ success: true, active: true, tip: 'Уточните дату', expiresInMs: 12000 })
 })
 
-it('does not subscribe when locked, signed out, non-dev or using another workspace', () => {
-  for (const actor of [null, { ...user, role: 'admin' }, { ...user, tenantId: 'other' }]) {
+it('не подписывается без разрешения тарифа, в демо, архиве, при подмене или в чужом пространстве', () => {
+  for (const actor of [null, { ...user, allowCallCoach: false }, { ...user, role: 'dev', allowCallCoach: undefined },
+    { ...user, registrationType: 'demo' }, { ...user, archive: true }, { ...user, impersonation: { active: true } },
+    { ...user, tenantId: 'other' }]) {
     renderHook(() => useCallerCoach(actor))
   }
   expect(mockSubscribe).not.toHaveBeenCalled()
+})
+
+it('прерывает чтение и отключает помощника при отзыве опции у текущего владельца', async () => {
+  const { rerender } = renderHook((actor: MobileUser) => useCallerCoach(actor), { initialProps: user })
+  const pending = poll()
+  rerender({ ...user, allowCallCoach: false })
+  await pending
+  expect(mockRemove).toHaveBeenCalledTimes(1)
+  expect(mockRead.mock.calls[0][2].signal.aborted).toBe(true)
+  expect(mockRead).toHaveBeenLastCalledWith('/calls/coach/live', { action: 'detach', listenerId }, expect.anything())
+  expect(mockReceive).not.toHaveBeenCalled()
 })
 
 it('only reads the current owner’s advice on an explicit native poll', async () => {

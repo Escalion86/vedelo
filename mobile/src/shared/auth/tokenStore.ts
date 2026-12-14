@@ -12,6 +12,9 @@ const listeners = new Set<(user: AuthSession['user'] | null) => void>()
 let authRevision = 0
 let sessionEpoch = 0
 let sessionIdentity = ''
+// A cached profile can restore login, but only the server can grant the coach
+// in this process. A change of owner or logout advances the session epoch.
+let coachEpoch: number | null = null
 const identityOf = (user: AuthSession['user']) => JSON.stringify([user._id, user.tenantId || user._id])
 const setIdentity = (identity: string) => { if (identity !== sessionIdentity) { sessionIdentity = identity; sessionEpoch++ }; setNativeIntentIdentity(identity || null) }
 export const getAuthSessionEpoch = () => sessionEpoch
@@ -57,13 +60,33 @@ const readStoredUser = async (): Promise<AuthSession['user'] | null> => {
   if (!raw) return null
   try {
     const user = JSON.parse(raw) as AuthSession['user'] | null
-    return typeof user?._id === 'string' && user._id ? user : null
+    if (!user || typeof user._id !== 'string' || !user._id) return null
+    if (coachEpoch === sessionEpoch && identityOf(user) === sessionIdentity) user.allowCallCoach = true
+    else delete user.allowCallCoach
+    return user
   } catch {
     return null
   }
 }
 
 export const getStoredUser = () => readCredentials(readStoredUser)
+
+// Keep token refresh, logout and account switches serialized with pull results.
+// Updating a feature must not rotate credentials or interrupt unrelated requests.
+export const syncCallCoachAccess = (epoch: number, allowed: boolean) => {
+  const revision = authRevision
+  const current = () => !clearing && epoch === sessionEpoch && revision === authRevision
+  return writeAuth(async () => {
+    if (!current() || (coachEpoch === epoch) === allowed) return
+    const user = await readStoredUser()
+    if (!current() || !user || identityOf(user) !== sessionIdentity) return
+    const next = { ...user, allowCallCoach: allowed }
+    await activateDeviceSession(next)
+    if (!current()) return
+    coachEpoch = allowed ? epoch : null
+    listeners.forEach((listener) => listener(next))
+  })
+}
 
 export const getAuthSession = async (): Promise<AuthSession | null> => {
   const revision = authRevision
@@ -112,9 +135,10 @@ export const setAuthSession = async (session: AuthSession) => {
       await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, session.accessToken, secureOptions)
       await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, session.refreshToken, secureOptions)
       await SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY)
-      await SecureStore.setItemAsync(USER_KEY, JSON.stringify(session.user), secureOptions)
+      await SecureStore.setItemAsync(USER_KEY, JSON.stringify({ ...session.user, allowCallCoach: undefined }), secureOptions)
     })
     if (revision === authRevision) {
+      coachEpoch = session.user.allowCallCoach === true ? sessionEpoch : null
       clearing = false
       listeners.forEach((listener) => listener(session.user))
     }

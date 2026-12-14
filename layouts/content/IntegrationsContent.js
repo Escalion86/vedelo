@@ -750,7 +750,8 @@ const IntegrationsContent = () => {
       !loggedUser.archive && !loggedUser.impersonation?.active
   )
   const canManageCoachLine =
-    canUseCallCoach(loggedUser) && !resolveServerSyncDisabled(siteSettings)
+    canUseCallCoach(loggedUser, loggedUser?.tenantId || loggedUser?._id, tariffAccess) &&
+    !resolveServerSyncDisabled(siteSettings)
   const localAiQueryKey = ['local-ai-settings', loggedUser?._id]
   const localAiQuery = useQuery({
     queryKey: localAiQueryKey,
@@ -2131,6 +2132,14 @@ const IntegrationsContent = () => {
             title="Помощник разговора"
             description="Переадресация звонков Novofon на ваш мобильный и подсказки в приложении."
           >
+            {savedAiIntegrationEnabled === false && (
+              <Notice tone="warning" className="mb-3">
+                ИИ отключён. Для подсказок во время звонка{' '}
+                {canUseAi
+                  ? 'включите ИИ в разделе «ИИ-провайдер».'
+                  : 'нужно включить ИИ. Настройка доступна с опцией «ИИ-возможности».'}
+              </Notice>
+            )}
             <CallCoachLineSettings ownerId={String(loggedUser._id)} />
           </IntegrationAccordion>
         ) : null}
@@ -2155,8 +2164,7 @@ const IntegrationsContent = () => {
               </div>
               {!canUseTelephony && (
                 <Notice tone="warning" className="rounded-md">
-                  AI-обработка звонков будет работать после подключения тарифа с
-                  IP-телефонией.
+                  Для анализа записей из журнала звонков нужна опция «IP-телефония».
                 </Notice>
               )}
               <IconCheckBox

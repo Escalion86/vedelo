@@ -2,7 +2,7 @@ import React from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 import { IntegrationsSection } from './IntegrationsSection'
-import { prepareLine, readCoachLine } from './callCoachLine'
+import { lineError, prepareLine, readCoachLine } from './callCoachLine'
 
 const mockGet = jest.fn()
 const mockPut = jest.fn()
@@ -25,7 +25,7 @@ jest.mock('./CredentialIntegrationForm', () => ({ CredentialIntegrationForm: () 
 jest.mock('./TelegramSection', () => ({ TelegramSection: () => null }))
 
 const endpoint = '/calls/coach/line'
-const owner = { _id: 'owner-a', tenantId: 'owner-a', role: 'dev', tariffId: null }
+const owner = { _id: 'owner-a', tenantId: 'owner-a', role: 'user', tariffId: 'plan', allowCallCoach: true }
 const empty = { did: '', mobile: '', callerId: '', displayMode: 'company', enabled: false, status: 'off' }
 const fields = { did: '70000000001', mobile: '70000000002', callerId: '70000000001', displayMode: 'caller' as const }
 const pending = { ...fields, enabled: true, status: 'pending' }
@@ -48,9 +48,10 @@ beforeEach(() => {
   })
 })
 
-test('Обычный пользователь, администратор, демо, архив, подмена и чужой tenant не получают строку или запрос линии', async () => {
+test('Без опции тарифа, в демо, архиве, при подмене и в чужом tenant нет строки и запроса линии', async () => {
   for (const blocked of [
-    { role: 'user' }, { role: 'admin' }, { registrationType: 'demo' }, { archive: true },
+    { allowCallCoach: undefined }, { role: 'dev', allowCallCoach: false }, { allowCallCoach: 'true' },
+    { registrationType: 'demo' }, { archive: true },
     { impersonation: { active: true } }, { tenantId: 'another' }, { tenantId: undefined },
   ]) {
     mockUser = { ...owner, ...blocked }
@@ -63,7 +64,7 @@ test('Обычный пользователь, администратор, де�
   expect(mockPut).not.toHaveBeenCalled()
 })
 
-test.each(['light', 'dark'] as const)('Личная линия без тарифных опций, подтверждение и отключение (%s)', async mode => {
+test.each(['light', 'dark'] as const)('Личная линия владельца с опцией помощника, подтверждение и отключение (%s)', async mode => {
   const screen = render(draw(mode))
   const row = await screen.findByLabelText(label)
   expect(mockGet.mock.calls.some(([path]) => path === endpoint)).toBe(false)
@@ -115,6 +116,17 @@ test('Не отображает содержимое ошибок и не счи
   await screen.findByLabelText(incoming)
 })
 
+test('Отзыв опции при том же владельце скрывает уже раскрытые номера и форму', async () => {
+  const screen = render(draw())
+  fireEvent.press(await screen.findByLabelText(label))
+  await screen.findByLabelText(incoming)
+  mockUser = { ...owner, allowCallCoach: false }
+  screen.rerender(draw())
+  await screen.findByTestId('integrations-list')
+  expect(screen.queryByLabelText(incoming)).toBeNull()
+  expect(screen.queryByLabelText(label)).toBeNull()
+})
+
 test('Смена пользователя прерывает сохранение и исключает показ старых номеров и статуса', async () => {
   const screen = render(draw())
   fireEvent.press(await screen.findByLabelText(label))
@@ -136,6 +148,11 @@ test('Смена пользователя прерывает сохранени�
   mockFocus = false
   screen.rerender(draw())
   await waitFor(() => expect(screen.queryByLabelText(incoming)).toBeNull())
+})
+
+test('Отказ в доступе предлагает проверить тариф и, при включении линии, настройки ИИ', () => {
+  expect(lineError({ status: 403 }, false)).toMatch(/в тарифе включён «Помощник разговора»/)
+  expect(lineError({ status: 403 }, true)).toMatch(/в тарифе и ИИ в интеграциях/)
 })
 
 test('Ответ не переносит секреты или неизвестные статусы в форму', () => {

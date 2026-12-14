@@ -1,5 +1,8 @@
 import * as SecureStore from 'expo-secure-store'
-import { clearAuthSession, getAuthSession, getAuthRevision, getStoredUser, setAuthSession } from './tokenStore'
+import {
+  clearAuthSession, getAuthSession, getAuthRevision, getAuthSessionEpoch, getStoredUser,
+  setAuthSession, subscribeAuthSession, syncCallCoachAccess,
+} from './tokenStore'
 import { clearDeviceSession, activateDeviceSession } from '../native/device'
 import { clearLocalData } from '../storage/database'
 import { withLocalDataClear, withLocalEntityWrite } from '../storage/localEntityCoordination'
@@ -15,6 +18,43 @@ const session = { accessToken: 'test-access', refreshToken: 'test-refresh', expi
   user: { _id: 'user', tenantId: 'tenant', role: 'user', firstName: '', secondName: '', phone: '', email: '', tariffId: null } }
 const nextSession = { ...session, user: { ...session.user, tenantId: 'next-tenant' } }
 beforeEach(async () => { await clearAuthSession(); jest.clearAllMocks() })
+it('не восстанавливает право помощника из устаревшего профиля на диске', async () => {
+  const cached = { ...session.user, tenantId: 'user', role: 'dev', allowCallCoach: true }
+  mockValues.set('artistcrm_mobile_user', JSON.stringify(cached))
+  mockValues.set('artistcrm_access_token', session.accessToken)
+  expect((await getAuthSession())?.user.allowCallCoach).not.toBe(true)
+  expect(jest.mocked(activateDeviceSession).mock.calls.at(-1)?.[0].allowCallCoach).not.toBe(true)
+})
+it('обновляет право текущей сессии из ответа сервера без записи ключей и очистки кэша', async () => {
+  const owner = { ...session.user, tenantId: 'user', allowCallCoach: true }
+  await setAuthSession({ ...session, user: owner })
+  expect((await getStoredUser())?.allowCallCoach).toBe(true)
+  expect(JSON.parse(mockValues.get('artistcrm_mobile_user')!)).not.toHaveProperty('allowCallCoach')
+  const listener = jest.fn(), unsubscribe = subscribeAuthSession(listener)
+  const revision = getAuthRevision(), epoch = getAuthSessionEpoch()
+  jest.clearAllMocks()
+  try {
+    await syncCallCoachAccess(epoch, false)
+    expect(activateDeviceSession).toHaveBeenLastCalledWith({ ...owner, allowCallCoach: false })
+    expect(listener).toHaveBeenLastCalledWith({ ...owner, allowCallCoach: false })
+    expect((await getAuthSession())?.user.allowCallCoach).not.toBe(true)
+    await syncCallCoachAccess(epoch, true)
+    expect((await getStoredUser())?.allowCallCoach).toBe(true)
+    expect(listener).toHaveBeenLastCalledWith(owner)
+    expect(getAuthRevision()).toBe(revision)
+    expect(clearLocalData).not.toHaveBeenCalled()
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled()
+  } finally { unsubscribe() }
+})
+it('не применяет право старого владельца к новому аккаунту', async () => {
+  await setAuthSession({ ...session, user: { ...session.user, tenantId: 'user', allowCallCoach: true } })
+  const old = getAuthSessionEpoch()
+  await setAuthSession(nextSession)
+  jest.clearAllMocks()
+  await syncCallCoachAccess(old, true)
+  expect(await getStoredUser()).toEqual(nextSession.user)
+  expect(activateDeviceSession).not.toHaveBeenCalled()
+})
 it('clears the native projection before waiting for credential removal', async () => {
   await setAuthSession(session)
   let release!: () => void

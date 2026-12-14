@@ -34,6 +34,47 @@ test('billing POST preserves purchase/readback and additive DTO for every client
       } catch (e) { row.status = 'failed'; row.error = e.message; throw e }
       finally { fs.writeFileSync(`${reports}/AUTHOR-${run}-cell-${client}.json`, JSON.stringify(row), { flag: 'wx' }) }
     })
+    await t.test('six-month offer is consistent across clients and cannot be purchased or renewed monthly', async () => {
+      const owner = { _id: f.user._id, tenantId: f.user._id }
+      await f.model('Users').updateOne(owner, {
+        $set: { balance: 10000, bonusBalance: 0, tariffId: null, tariffPeriods: [], tariffActiveUntil: null, nextChargeAt: null },
+      })
+      const plan = await f.model('Tariffs').create({ title: 'Six only', price: 500, allowedMonths: [6] })
+      const tariffId = String(plan._id)
+      const endpoint = '/mobile/v1/billing'
+      const find = (data) => data.tariffs.find((t) => t._id === tariffId)
+      for (const client of ['old', 'new', 'web']) {
+        const get = await f.request(client, endpoint)
+        const offer = find(get.body.data)
+        assert.deepEqual(offer.allowedMonths, [6])
+        assert.deepEqual(Object.keys(offer.quotes), ['6'])
+        assert.equal(offer.quotes[6].chargeAmount, 2700)
+        assert.equal(offer.upgrade, undefined)
+        for (const payload of [{}, { months: 1 }, { months: 12, quoteKey: offer.quotes[6].quoteKey }]) {
+          const denied = await f.request(client, endpoint, 'POST', { tariffId, allowedMonths: [1, 6, 12], ...payload })
+          assert.equal(denied.status, 409)
+        }
+      }
+      const before = (await f.request('new', '/billing/preferences')).body.data
+      assert.equal(before.balance, 10000)
+      const quoteKey = find(before).quotes[6].quoteKey
+      const paid = await f.request('new', endpoint, 'POST', { tariffId, months: 6, quoteKey })
+      assert.equal(paid.status, 200)
+      const data = paid.body.data
+      assert.equal(data.account.balance, 7300)
+      assert.deepEqual(data.currentTariff.allowedMonths, [6])
+      assert.equal(data.subscription.autoRenewAvailable, false)
+      assert.equal(data.subscription.autoRenew, false)
+      assert.equal(data.account.fundedUntil, data.account.tariffActiveUntil)
+      const toggle = await f.request('new', '/billing/preferences', 'POST', { action: 'autoRenew', enabled: true })
+      assert.equal(toggle.status, 409)
+      const extension = await f.request('new', endpoint, 'POST', {
+        tariffId, months: 6, quoteKey: find(data).quotes[6].quoteKey,
+      })
+      assert.equal(extension.status, 200)
+      assert.equal(extension.body.data.account.balance, 4600)
+      assert.ok(extension.body.data.account.tariffActiveUntil > data.account.tariffActiveUntil)
+    })
     await t.test('annual purchase, opt-out, upgrade and prorated cancellation over HTTP', async () => {
       const owner = { _id: f.user._id, tenantId: f.user._id }
       await f.model('Users').updateOne(owner, {

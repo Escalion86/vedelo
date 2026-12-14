@@ -8,6 +8,7 @@ const ACCESS_FLAGS = [
   'allowProposals',
   'allowClientReviews',
   'allowTelephony',
+  'allowCallCoach',
   'allowAi',
   'allowAvitoIntegration',
   'allowVkIntegration',

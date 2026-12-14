@@ -12,13 +12,17 @@ import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import type { Palette } from '../../shared/ui/theme'
 import { callStatusLabel, checkedCall, clientLabel, communicationError, directionLabel, durationLabel, localDateLabel, parseContactDate, phoneDigits, record, safeHttpUrl, serverId, successfulData, suggestedClient, tomorrowAtTen } from './communication'
 import { useCommunicationSession } from './useCommunicationSession'
+import { CallAudioUpload, useCallsAccount } from './CallAudioUpload'
+import { canAttachAudio } from './callAudio'
 
 type Result = Exclude<NonNullable<Call['callResult']>, ''>
 type Action = 'link' | 'decision' | 'result' | 'ignore' | 'process-recording' | 'analyze'
 type Pending = { matches: (call: Call) => boolean; sync: boolean; eventId?: string; taskId?: string; taskDate?: string; navigate?: boolean; note?: string; revision: number }
 const results: Record<Result, string> = { answered: 'Ответил', no_answer: 'Не ответил', callback: 'Перезвонить', follow_up: 'Создана задача' }
 
-export const CallDetail = ({ id }: { id: string }) => {
+export const CallDetail = ({ id }: { id: string }) => <CallView key={`${useCallsAccount()}:${id}`} id={id} />
+
+const CallView = ({ id }: { id: string }) => {
   const session = useCommunicationSession()
   const navigation = useNavigation()
   const terms = useWorkItemTerminology()
@@ -30,6 +34,8 @@ export const CallDetail = ({ id }: { id: string }) => {
   const [clientsError, setClientsError] = useState('')
   const [eventsError, setEventsError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [canUpload, setCanUpload] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [verified, setVerified] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -54,7 +60,13 @@ export const CallDetail = ({ id }: { id: string }) => {
       { text: 'Выйти без сохранения', style: 'destructive', onPress: () => { if (session.valid(token) && !session.busy() && revision === draft.current.revision) navigation.dispatch(data.action) } },
     ])
   })
-  const readCall = useCallback(async () => checkedCall(successfulData(await api.get<unknown>(path)), id), [id, path])
+  const readCall = useCallback(async () => {
+    const token = session.token()
+    const response = await api.get<unknown>(path)
+    const next = checkedCall(successfulData(response), id)
+    if (session.valid(token)) setCanUpload(record(response) && response.canUploadAudio === true && canAttachAudio(next))
+    return next
+  }, [id, path, session])
   const applyCall = useCallback((next: Call) => {
     setCall(next); setVerified(true)
     if (!draft.current.edited) { draft.current.note = next.callResultNote || ''; setNote(draft.current.note) }
@@ -67,7 +79,11 @@ export const CallDetail = ({ id }: { id: string }) => {
     const all = await Promise.allSettled([path ? readCall() : Promise.reject(new Error('invalid_id')), listCachedEntities<Client>('clients'), listCachedEntities<Event>('events')])
     if (session.valid(token)) {
       if (all[0].status === 'fulfilled') applyCall(all[0].value)
-      else { setCall(null); setError(path ? communicationError(all[0].reason, 'Не удалось загрузить звонок. Повторите чтение.') : 'Некорректный ID звонка.') }
+      else {
+        const reason = all[0].reason
+        if (record(reason) && [401, 403, 404].includes(Number(reason.status))) setCanUpload(false)
+        setCall(null); setError(path ? communicationError(reason, 'Не удалось загрузить звонок. Повторите чтение.') : 'Некорректный ID звонка.')
+      }
       if (all[1].status === 'fulfilled') { setClients(all[1].value); setClientsError('') }
       else { setClients([]); setClientsError('Не удалось прочитать клиентов. Связи с клиентом недоступны.') }
       if (all[2].status === 'fulfilled') { setEvents(all[2].value); setEventsError('') }
@@ -215,20 +231,30 @@ export const CallDetail = ({ id }: { id: string }) => {
   const phone = phoneDigits(call?.phone)
   const recording = safeHttpUrl(call?.recordingUrl)
   const fields = call?.aiExtractedFields || {}
-  const disabled = loading || !verified || needsCheck
+  const audio = call?.provider === 'upload'
+  const disabled = loading || uploading || !verified || needsCheck
   return <Screen keyboardShouldPersistTaps="handled">
-    <PageHeader title={call ? matched ? clientLabel(matched) : fields.clientName || call.phone || 'Звонок' : 'Звонок'} subtitle={call ? localDateLabel(call.startedAt) : undefined} action={call ? <StatusChip label={callStatusLabel(call.status)} tone={call.status === 'failed' ? 'danger' : call.status === 'ready' || call.status === 'linked' ? 'success' : 'neutral'} /> : null} />
+    <PageHeader title={call ? matched ? clientLabel(matched) : fields.clientName || call.phone || (audio ? 'Аудиофайл' : 'Звонок') : 'Звонок'} subtitle={call ? localDateLabel(call.startedAt) : undefined} action={call ? <StatusChip label={callStatusLabel(call.status)} tone={call.status === 'failed' ? 'danger' : call.status === 'ready' || call.status === 'linked' ? 'success' : 'neutral'} /> : null} />
     {loading ? <Notice message={call ? 'Проверяем звонок…' : 'Загружаем звонок…'} /> : null}
     {error ? <Notice tone="danger" message={error} /> : null}
     {message ? <Notice tone="success" message={message} /> : null}
-    <Button title={error ? 'Повторить чтение звонка' : 'Обновить звонок'} variant="secondary" onPress={() => void load()} disabled={loading || !path} />
+    <Button title={error ? 'Повторить чтение звонка' : 'Обновить звонок'} variant="secondary" onPress={() => void load()} disabled={loading || uploading || !path} />
     {needsCheck ? <Button title="Проверить результат и синхронизацию" onPress={() => void check()} disabled={loading} /> : null}
     {clientsError ? <Notice tone="warning" message={clientsError} /> : null}
     {eventsError ? <Notice tone="warning" message={eventsError} /> : null}
+    {canUpload && (!call || canAttachAudio(call)) ? <CallAudioUpload session={session} callId={id} disabled={disabled || !call}
+      uploading={uploading} setUploading={setUploading} refresh={load} onResult={next => {
+        applyCall(next); setError(''); setMessage(next.aiSummary ? 'Разбор готов.' : '')
+      }} /> : null}
     {call ? <>
       <View style={styles.actions}><Button title="Позвонить" variant="secondary" disabled={disabled || !phone} onPress={() => { if (phone) void openUrl(`tel:+${phone}`) }} />{call.recordingUrl ? <Button title="Открыть запись" variant="secondary" disabled={disabled || !recording} onPress={() => { if (recording) void openUrl(recording) }} /> : null}</View>
       {call.recordingUrl && !recording ? <Notice tone="warning" message="Ссылка на запись недоступна или имеет небезопасный формат." /> : null}
-      <Surface><SectionTitle>Информация</SectionTitle><Text style={styles.text}>{directionLabel(call.direction)} · {durationLabel(call.durationSec)}</Text><Text style={styles.muted}>{call.provider || 'Телефония'}</Text>{call.callResult ? <Text style={styles.text}>Результат: {results[call.callResult]}</Text> : null}</Surface>
+      <Surface>
+        <SectionTitle>Информация</SectionTitle>
+        <Text style={styles.text}>{audio ? 'Аудиофайл' : directionLabel(call.direction)}{!audio || call.durationSec ? ' · ' + durationLabel(call.durationSec) : ''}</Text>
+        {!audio ? <Text style={styles.muted}>{call.provider || 'Телефония'}</Text> : null}
+        {call.callResult ? <Text style={styles.text}>Результат: {results[call.callResult]}</Text> : null}
+      </Surface>
       {matched ? <Surface><SectionTitle>{call.linkedClientId ? 'Клиент' : 'Найденный клиент — проверьте совпадение'}</SectionTitle><Button title={clientLabel(matched)} variant="secondary" disabled={disabled} onPress={() => void openEntity('clients', matched._id)} />{!call.linkedClientId ? <Button title="Привязать найденного клиента" variant="secondary" disabled={disabled || !serverId(matched._id)} onPress={() => confirmAction('Привязать клиента?', 'link', { clientId: matched._id }, { kind: 'clients', id: matched._id })} /> : null}</Surface> : call.linkedClientId && !clientsError ? <Notice tone="warning" message="Связанный клиент отсутствует в текущих данных. Переход недоступен." /> : null}
       {linkedEvent ? <Surface><SectionTitle>{terms.labelCapitalized}</SectionTitle><Button title={`${linkedEvent.eventType || terms.labelCapitalized} · ${localDateLabel(linkedEvent.eventDate)}`} variant="secondary" disabled={disabled} onPress={() => void openEntity('events', linkedEvent._id)} /></Surface> : call.linkedEventId && !eventsError ? <Notice tone="warning" message="Связанная работа отсутствует в текущих данных. Обновите синхронизацию." /> : candidates.length ? <Surface><SectionTitle>Привязать к работе</SectionTitle>{candidates.map((event) => <Button key={event._id} title={`${event.eventType || terms.labelCapitalized} · ${localDateLabel(event.eventDate)}`} variant="secondary" disabled={disabled} onPress={() => confirmAction('Привязать работу?', 'link', { eventId: event._id, ...(event.clientId ? { clientId: event.clientId } : {}) }, { kind: 'events', id: event._id, clientId: event.clientId })} />)}</Surface> : null}
       {call.aiSummary ? <Surface><SectionTitle>Кратко по разговору</SectionTitle><Text style={styles.text}>{call.aiSummary}</Text></Surface> : null}
@@ -236,7 +262,9 @@ export const CallDetail = ({ id }: { id: string }) => {
         ['Клиент', fields.clientName], ['Тип', fields.eventType], ['Дата', fields.eventDate ? localDateLabel(fields.eventDate) : ''], ['Город', fields.eventCity], ['Место', fields.eventLocation], ['Гостей', fields.guestCount], ['Бюджет', fields.budget != null ? `${fields.budget} ₽` : ''], ['Следующий контакт', fields.nextContactAt ? localDateLabel(fields.nextContactAt) : ''], ['Причина', fields.nextContactReason], ['Возражения', fields.objections?.join(', ')],
       ].map(([label, value]) => value ? <Text key={label} style={styles.text}>{label}: {value}</Text> : null)}</Surface> : null}
       {call.transcript ? <Surface><SectionTitle>Текст разговора</SectionTitle><Text style={styles.text}>{call.transcript}</Text></Surface> : null}
-      {call.processingError ? <Notice tone="danger" message="Обработка звонка не завершена. Проверьте состояние и доступность ИИ в интеграциях." /> : null}
+      {call.status === 'failed' && call.transcript && !call.aiSummary
+        ? <Notice tone="warning" message="Текст сохранён. Нажмите «Сделать AI-разбор», чтобы повторить только анализ." />
+        : call.processingError || call.status === 'failed' ? <Notice tone="danger" message="Обработка звонка не завершена. Проверьте состояние и доступность ИИ в интеграциях." /> : null}
       {call.recordingUrl && !call.transcript ? <Button title="Распознать запись" disabled={disabled || call.status === 'processing' || blocked.includes('process-recording')} onPress={() => confirmAction('Распознать запись?', 'process-recording')} /> : null}
       {call.transcript && !call.aiSummary ? <Button title="Сделать AI-разбор" disabled={disabled || call.status === 'processing' || blocked.includes('analyze')} onPress={() => confirmAction('Сделать AI-разбор?', 'analyze')} /> : null}
       {!call.linkedEventId ? <><Button title="Создать заявку из звонка" disabled={disabled || call.status === 'processing' || blocked.includes('create_event')} onPress={() => confirmAction('Создать заявку из звонка?', 'decision', { decision: 'create_event' })} /><Button title="Без заявки" variant="secondary" disabled={disabled || blocked.includes('no_event')} onPress={() => confirmAction('Отметить звонок без заявки?', 'decision', { decision: 'no_event' })} /></> : null}

@@ -3,12 +3,14 @@ import {
   calculateTariffChangeQuote,
 } from '../billingCalculations.js'
 import { isProposalTariffEnabled } from '../../helpers/tariffAccess.js'
+import { allowedTariffMonths, hasMonthlyTariff } from '../../helpers/tariffMonths.mjs'
 
 const serializeTariff = (tariff, quote = null) => ({
   _id: String(tariff._id),
   title: String(tariff.title || 'Тариф'),
   personalOffer: Boolean(tariff.hidden),
   price: Math.max(Number(tariff.price ?? 0), 0),
+  allowedMonths: allowedTariffMonths(tariff),
   eventsPerMonth: Math.max(Number(tariff.eventsPerMonth ?? 0), 0),
   allowCalendarSync: Boolean(tariff.allowCalendarSync),
   allowStatistics: Boolean(tariff.allowStatistics),
@@ -16,6 +18,7 @@ const serializeTariff = (tariff, quote = null) => ({
   allowProposals: isProposalTariffEnabled(tariff),
   allowClientReviews: tariff.allowClientReviews === true,
   allowTelephony: Boolean(tariff.allowTelephony),
+  allowCallCoach: tariff.allowCallCoach === true,
   allowAi: Boolean(tariff.allowAi),
   aiIncludedRubPerMonth: Math.max(Number(tariff.aiIncludedRubPerMonth ?? 0), 0),
   allowAvitoIntegration: Boolean(tariff.allowAvitoIntegration),
@@ -37,7 +40,7 @@ export const serializeMobileBilling = ({
 }) => {
   const balance = Math.max(Number(user?.balance ?? 0), 0)
   const runway = calculateBalanceRunway({
-    balance: user?.tariffAutoRenew === false ? 0 : balance,
+    balance: user?.tariffAutoRenew === false || !hasMonthlyTariff(currentTariff) ? 0 : balance,
     tariffPrice: currentTariff?.price,
     tariffActiveUntil: user?.tariffActiveUntil,
     now,
@@ -60,7 +63,7 @@ export const serializeMobileBilling = ({
     tariffs: tariffs.map((tariff) =>
       serializeTariff(
         tariff,
-        tariff.quotes?.[1] ?? calculateTariffChangeQuote({
+        tariff.quotes?.[allowedTariffMonths(tariff)[0]] ?? calculateTariffChangeQuote({
           balance,
           currentTariff,
           tariffActiveUntil: user?.tariffActiveUntil,

@@ -8,6 +8,7 @@ test('mobile access содержит только тарифные флаги и
     hasTariff: true,
     allowDocuments: true,
     allowTelephony: true,
+    allowCallCoach: true,
     eventsPerMonth: 120,
     user: { password: 'secret', googleCalendar: { refreshToken: 'token' } },
     tariff: { title: 'Внутренний тариф', price: 1000 },
@@ -15,6 +16,9 @@ test('mobile access содержит только тарифные флаги и
 
   assert.equal(result.hasTariff, true)
   assert.equal(result.allowDocuments, true)
+  assert.equal(result.allowCallCoach, true)
+  assert.equal(sanitizeMobileAccess({ allowAi: true, allowTelephony: true }).allowCallCoach, false)
+  assert.equal(sanitizeMobileAccess({ allowCallCoach: 'true' }).allowCallCoach, false)
   assert.equal(result.eventsPerMonth, 120)
   assert.equal('user' in result, false)
   assert.equal('tariff' in result, false)

@@ -1,12 +1,16 @@
-// Временный доступ к пилоту. Опции ИИ и телефонии сами по себе его не дают.
-export function canUseCallCoach(user, tenantId = user?.tenantId || user?._id) {
+// Линия и сценарий принадлежат владельцу, а не всему рабочему пространству.
+export function isCallCoachOwner(user, tenantId = user?.tenantId || user?._id) {
   return Boolean(
-    user?.role === 'dev' &&
-      user._id &&
+    user?._id &&
       tenantId &&
       String(user._id) === String(tenantId) &&
+      (!user.tenantId || String(user.tenantId) === String(tenantId)) &&
       user.registrationType !== 'demo' &&
       !user.archive &&
       !user.impersonation?.active
   )
+}
+
+export function canUseCallCoach(user, tenantId, access) {
+  return isCallCoachOwner(user, tenantId) && access?.allowCallCoach === true
 }

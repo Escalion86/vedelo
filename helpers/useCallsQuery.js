@@ -5,8 +5,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiJson } from '@helpers/apiClient'
 import { queryKeys } from '@helpers/queryKeys'
 
-const normalizeCallsPayload = (payload) => ({
-  data: Array.isArray(payload?.data) ? payload.data : [],
+const normalizeCallsPayload = (payload, tenantId) => ({
+  // Another tab can switch the session while this tab still shows the old cabinet.
+  data: Array.isArray(payload?.data)
+    ? payload.data.filter((call) => call?.tenantId === tenantId)
+    : [],
   meta: payload?.meta && typeof payload.meta === 'object' ? payload.meta : {},
 })
 
@@ -23,7 +26,8 @@ const upsertById = (items = [], nextItem) => {
 const setCallInQueries = (queryClient, call) => {
   if (!call?._id) return
   queryClient.setQueryData(queryKeys.call(call._id), call)
-  queryClient.setQueriesData({ queryKey: ['calls'] }, (prev) => {
+  const queryKey = queryKeys.calls({ tenantId: call.tenantId })
+  queryClient.setQueriesData({ queryKey }, (prev) => {
     if (!prev || !Array.isArray(prev?.data)) return prev
     return {
       ...prev,
@@ -32,16 +36,17 @@ const setCallInQueries = (queryClient, call) => {
   })
 }
 
-export const useCallsQuery = ({ status = 'all', limit = 80, ...options } = {}) =>
+export const useCallsQuery = ({ tenantId, status = 'all', limit = 80, ...options } = {}) =>
   useQuery({
-    queryKey: queryKeys.calls({ status, limit }),
+    queryKey: queryKeys.calls({ tenantId, status, limit }),
     queryFn: async () => {
       const search = new URLSearchParams()
       if (status) search.set('status', status)
       if (limit) search.set('limit', String(limit))
-      return normalizeCallsPayload(await apiJson(`/api/calls?${search}`))
+      return normalizeCallsPayload(await apiJson(`/api/calls?${search}`), tenantId)
     },
     ...options,
+    enabled: Boolean(tenantId) && options.enabled !== false,
   })
 
 export const useCallActions = () => {

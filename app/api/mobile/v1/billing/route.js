@@ -60,7 +60,7 @@ export const POST = async (req) => {
   ])
   if (!user) return mobileError('USER_NOT_FOUND', 'Пользователь не найден', 404)
   if (!canSelectTariff(user, tariff)) return mobileError('TARIFF_NOT_FOUND', 'Тариф не найден', 404)
-  if (String(user.tariffId || '') === tariffId && (body.months === undefined || body.months === 1)) {
+  if (String(user.tariffId || '') === tariffId && (body.months === undefined || (body.months === 1 && !body.quoteKey))) {
     return mobileError('TARIFF_CURRENT', 'Этот тариф уже подключён', 409)
   }
   const result = await applyTariffPurchase({

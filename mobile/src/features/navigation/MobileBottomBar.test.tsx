@@ -153,6 +153,14 @@ it.each([
   expect(screen.queryByText('Создать/Ред. свободным текстом')).toBeNull()
 })
 
+it.each([['Задачи', 'task'], ['События', 'event']])('центральный плюс на вкладке задач открывает «%s»', (title, kind) => {
+  mockPath = '/tasks'
+  const screen = render(shell(props('tasks')))
+  fireEvent.press(screen.getByTestId('bottom-slot-create'))
+  fireEvent.press(screen.getByRole('button', { name: title }))
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/tasks/[id]', params: { id: 'new', kind } })
+})
+
 it('ручное создание доступно offline, ИИ скрыт без тарифа и заблокирован без сети', () => {
   mockAllowAi = false
   const screen = render(shell(props()))

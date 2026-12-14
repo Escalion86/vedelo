@@ -162,7 +162,7 @@ it('keeps the previous count-only projection if optional widget dates exceed the
   expect(decoded.events[0]).not.toHaveProperty('widgetStartDay')
   expect(decoded.events[0]).toMatchObject({ start: event.start, end: event.end })
   expect(decoded.calendarDays).toEqual(projection.calendarDays)
-  expect(serializeDeviceProjection({ ...projection, coach: { owner: 'dev', steps: ['Уточнить сроки'] } })).toBe(serialized)
+  expect(serializeDeviceProjection({ ...projection, coach: { owner: 'owner', steps: ['Уточнить сроки'] } })).toBe(serialized)
 })
 
 it('projects only the resolved work item terminology from settings', () => {

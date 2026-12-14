@@ -23,6 +23,17 @@ const open = (port) => new Promise((resolve) => {
   const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); resolve(true) }); s.once('error', () => resolve(false))
 })
 const routes = [
+  ['mobile/v1/auth/me', 'app/api/mobile/v1/auth/me/route.js'],
+  ['mobile/v1/bootstrap', 'app/api/mobile/v1/bootstrap/route.js'],
+  ['mobile/v1/sync/pull', 'app/api/mobile/v1/sync/pull/route.js'],
+  ['calls/coach/line', 'app/api/calls/coach/line/route.js'],
+  ['calls/coach/live', 'app/api/calls/coach/live/route.js'],
+  ['calls/upload-audio', 'app/api/calls/upload-audio/route.js'],
+  ['calls/([^/]+)/analyze', 'app/api/calls/[id]/analyze/route.js'],
+  ['telephony/novofon/webhook', 'app/api/telephony/novofon/webhook/route.js'],
+  ['mobile/v1/calls/upload-audio', 'app/api/mobile/v1/calls/upload-audio/route.js'],
+  ['mobile/v1/calls', 'app/api/mobile/v1/calls/route.js'],
+  ['mobile/v1/calls/([^/]+)', 'app/api/mobile/v1/calls/[id]/route.js'],
   ['proposal-templates/defaults', 'app/api/proposal-templates/defaults/route.js'],
   ['proposal-templates/([^/]+)/preview', 'app/api/proposal-templates/[id]/preview/route.js'],
   ['proposals/([^/]+)/preview', 'app/api/proposals/[id]/preview/route.js'],
@@ -45,7 +56,7 @@ const routes = [
   ['mobile/v1/events/([^/]+)', 'app/api/mobile/v1/events/[id]/route.js'],
   ['services', 'app/api/services/route.js'],
 ]
-async function fixture(run) {
+async function fixture(run, { transcribeAudioBlob, analyzeCallTranscript } = {}) {
   const mongoPort = await freePort(); assert.notEqual(mongoPort, 27017)
   const dir = fs.mkdtempSync(path.join(temporaryDirectory, 'vedelo-api-mongo-'))
   const mongoLog = fs.openSync(path.join(dir, 'mongod.log'), 'wx')
@@ -89,7 +100,15 @@ async function fixture(run) {
     global.fetch = (url, options) => { assert.equal(new URL(String(url)).hostname, '127.0.0.1', 'No remote fetch'); return nativeFetch(url, options) }
     // Only the actual Telegram HTTP transport is replaced; business functions run.
     const undici = require('undici')
-    const loader = await createLoader({ undici: { ...undici, fetch: async (url, options) => {
+    const aiMocks = {
+      ...(transcribeAudioBlob && {
+        '@server/callTranscription': { transcribeAudioBlob, isCallTranscriptionConfigured: () => true },
+      }),
+      ...(analyzeCallTranscript && {
+        '@server/callAiAnalysis': { analyzeCallTranscript },
+      }),
+    }
+    const loader = await createLoader({ ...aiMocks, undici: { ...undici, fetch: async (url, options) => {
       assert.equal(new URL(url).hostname, 'api.telegram.org')
       const body = JSON.parse(options.body); const method = new URL(url).pathname.split('/').pop()
       telegramCalls.push({ method, body })

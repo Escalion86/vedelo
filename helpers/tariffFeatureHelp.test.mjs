@@ -16,6 +16,7 @@ const ROW_KEYS = [
   'allowClientReviews',
   'allowProposals',
   'allowTelephony',
+  'allowCallCoach',
   'allowAi',
   'allowAvitoIntegration',
   'allowVkIntegration',

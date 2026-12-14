@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createLoader } = require('./loadWithAliases.cjs')
 
-const owner = { _id: 'owner-a', role: 'dev' }
+const owner = { _id: 'owner-a', role: 'user' }
 const context = { tenantId: owner._id, user: owner }
 const input = {
   script: 'Уточни время и площадку',
@@ -47,8 +47,13 @@ async function fixture(options = {}) {
         return query({ custom: options.custom })
       },
     },
-    '@server/getUserTariffAccess': async () => {
-      throw new Error('Проверка тарифа не нужна для пилота')
+    '@server/getUserTariffAccess': async (id) => {
+      assert.equal(id, owner._id)
+      return {
+        user: options.owner ?? owner,
+        allowCallCoach: true,
+        ...options.access,
+      }
     },
     '@server/aiBilling': {
       isAiBalanceError: (error) => error?.code === 'AI_BALANCE_INSUFFICIENT',
@@ -99,11 +104,17 @@ async function fixture(options = {}) {
   return { post, ai, audio, writes }
 }
 
-test('Все операции требуют актуальной dev-роли владельца, своей сессии и включённого ИИ', async () => {
+test('Все операции требуют функцию тарифа, свою сессию и включённый ИИ', async () => {
   for (const options of [
     { context: {}, status: 401 },
-    { context: { ...context, user: { ...owner, role: 'user' } } },
-    { context: { ...context, user: { ...owner, role: 'admin' } } },
+    { access: { allowCallCoach: false, allowAi: true, allowTelephony: true } },
+    { access: { allowCallCoach: 'true' } },
+    { access: { user: null } },
+    {
+      context: { ...context, user: { ...owner, role: 'dev', allowCallCoach: true } },
+      owner: { ...owner, role: 'dev' },
+      access: { allowCallCoach: undefined },
+    },
     { context: { ...context, user: { ...owner, registrationType: 'demo' } } },
     {
       context: {
@@ -113,7 +124,8 @@ test('Все операции требуют актуальной dev-роли �
     },
     { context: { ...context, tenantId: 'owner-b' } },
     { owner: { ...owner, archive: true } },
-    { owner: { ...owner, role: 'user' } },
+    { owner: { ...owner, tenantId: 'owner-b' } },
+    { owner: { ...owner, registrationType: 'demo' } },
     { header: '' },
     { header: 'owner-b' },
     { custom: { aiIntegrationEnabled: false } },
@@ -160,7 +172,12 @@ test('Подсказка учитывает только сценарий и к�
 
 test('Распознавание передаёт один WAV без имени пользователя, учитывает выбор Fu02', async () => {
   for (const localAiFu02Selected of [false, true]) {
-    const { post, audio } = await fixture({ custom: { localAiFu02Selected } })
+    const actor = localAiFu02Selected ? { ...owner, role: 'dev' } : owner
+    const { post, audio } = await fixture({
+      owner: actor,
+      context: { ...context, user: actor },
+      custom: { localAiFu02Selected: true },
+    })
     const body = fragment()
     body.set('tenantId', 'other')
     const response = await post('/transcribe', body)
@@ -171,7 +188,7 @@ test('Распознавание передаёт один WAV без имени
     assert.equal(audio[0].file.size, 512)
     assert.equal(audio[0].name, 'fragment.wav')
     assert.equal(audio[0].settings.tenantId, owner._id)
-    assert.equal(audio[0].settings.localAiFu02Selected, localAiFu02Selected)
+    assert.equal(audio[0].settings.localAiFu02Selected === true, localAiFu02Selected)
     assert.deepEqual(audio[0].params, {
       feature: localAiFu02Selected
         ? 'voice_transcription'

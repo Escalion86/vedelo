@@ -1,5 +1,6 @@
 import personalTariffs from '@server/personalTariffs'
 import { billingSnapshot } from '@helpers/personalTariffs.mjs'
+import { hasMonthlyTariff } from '@helpers/tariffMonths.mjs'
 import { NextResponse } from 'next/server'
 import dbConnect from '@server/dbConnect'
 import Users from '@models/Users'
@@ -111,10 +112,11 @@ export const POST = async (req) => {
       continue
     }
     const tariff = findAssignedTariff(tariffs, user.tariffId)
-    if (user.tariffAutoRenew === false) {
+    if (user.tariffAutoRenew === false || (tariff && !hasMonthlyTariff(tariff))) {
       const stopped = await Users.updateOne(getUserIdentityFilter(user), {
         $set: {
           tariffId: freeTariff?._id ?? null,
+          tariffAutoRenew: false,
           tariffPeriods: [],
           tariffActiveUntil: null,
           nextChargeAt: null,

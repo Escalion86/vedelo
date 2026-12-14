@@ -14,6 +14,7 @@ import { api } from '../api/client'
 import {
   clearAuthSession,
   getAuthSession,
+  getAuthSessionEpoch,
   getRefreshToken,
   setAuthSession,
   subscribeAuthSession,
@@ -181,12 +182,15 @@ export const AuthProvider = ({ children }: PropsWithChildren) => {
   }, [queryClient])
 
   const refreshUser = useCallback(async () => {
+    const epoch = getAuthSessionEpoch()
     const response = await api.get<{ success: true; data: MobileUser }>(
       '/mobile/v1/auth/me'
     )
     const session = await getAuthSession()
-    if (session) await setAuthSession({ ...session, user: response.data })
-    setUser(response.data)
+    if (!session || epoch !== getAuthSessionEpoch() || response.data?._id !== session.user._id ||
+        response.data?.tenantId !== session.user.tenantId) return
+    // The session subscriber updates this provider only after the write commits.
+    await setAuthSession({ ...session, user: response.data })
   }, [])
 
   const value = useMemo<AuthContextValue>(

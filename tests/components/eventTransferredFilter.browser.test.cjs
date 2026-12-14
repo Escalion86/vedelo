@@ -92,7 +92,7 @@ test('Переданы: выключение исключает переданн
         await transferred.click()
         await openFilters()
         await page.getByRole('button', { name: 'active-true', exact: true }).waitFor()
-        const personal = page.getByRole('button', { name: /Личное · Встреча в студии/ })
+        const personal = page.getByRole('button', { name: 'Событие · Встреча в студии', exact: true })
         assert.equal(await personal.count(), 2)
         await personal.last().click()
         assert.equal(await page.evaluate(() => window.openedItem?._id), 'personal')

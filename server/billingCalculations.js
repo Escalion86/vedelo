@@ -1,3 +1,7 @@
+import {
+  acceptsRemainingPeriods, allowedTariffMonths, tariffMonthsMessage, TARIFF_MONTHS,
+} from '../helpers/tariffMonths.mjs'
+
 const addMonths = (date, count) => {
   const next = new Date(date)
   const day = next.getDate()
@@ -6,7 +10,7 @@ const addMonths = (date, count) => {
   return next
 }
 
-export const TARIFF_MONTHS = [1, 6, 12]
+export { TARIFF_MONTHS }
 export const kopecks = (amount) => Math.round(Number(amount) * 100)
 
 export const prorate = (amount, start, end, now) => {
@@ -91,8 +95,10 @@ const calculateTariffChangeQuote = ({
   const raw = kopecks(monthlyPrice) * months * (100 - discountPercent)
   const active = !trial && new Date(tariffActiveUntil) > now &&
     (periods.length > 0 || Number(currentTariff?.price) > 0)
-  const upgrade = active && !current && !skipCompensation && periods.length > 0 &&
+  const allowed = allowedTariffMonths(targetTariff)
+  const higher = active && !current && !skipCompensation && periods.length > 0 &&
     monthlyPrice > Number(currentTariff?.price ?? 0)
+  const upgrade = higher && acceptsRemainingPeriods(targetTariff, periods)
   let charge = Math.round(raw / 100)
   if (upgrade && Number.isSafeInteger(raw * 12)) {
     charge = upgradePeriods(periods, monthlyPrice, now)
@@ -104,12 +110,18 @@ const calculateTariffChangeQuote = ({
   let blockedReason = ''
   if (!TARIFF_MONTHS.includes(months) || (months !== 1 && monthlyPrice === 0))
     blockedReason = 'Недоступный срок подписки'
+  else if (!allowed.includes(months))
+    blockedReason = tariffMonthsMessage(targetTariff)
   else if (!Number.isSafeInteger(upgrade ? raw * 12 : raw) || monthlyPrice < 0 ||
     !Number.isInteger(discountPercent) || discountPercent < 0 || discountPercent > 99 ||
     (monthlyPrice > 0 && charge < 1))
     blockedReason = 'Некорректная стоимость тарифа'
-  else if (current && months === 1)
+  else if (current && months === 1 && (allowed.length === TARIFF_MONTHS.length || monthlyPrice === 0))
     blockedReason = 'Этот тариф уже подключён'
+  else if (active && !current && monthlyPrice > 0 && !allowed.includes(1))
+    blockedReason = 'Этот тариф доступен только на полный срок после окончания оплаченной подписки'
+  else if (higher && !upgrade)
+    blockedReason = 'Срок действующей подписки недоступен на этом тарифе. Запланируйте переход после окончания подписки'
   else if (active && !current && !admin && monthlyPrice <= Number(currentTariff?.price ?? 0))
     blockedReason = 'До конца оплаченного периода можно перейти только на более дорогой тариф'
   else if (active && !skipCompensation && !periods.length)

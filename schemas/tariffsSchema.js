@@ -1,4 +1,5 @@
 import { Schema } from 'mongoose'
+import { TARIFF_MONTHS, isValidTariffMonths } from '../helpers/tariffMonths.mjs'
 
 const tariffsSchema = {
   title: {
@@ -15,6 +16,18 @@ const tariffsSchema = {
     type: Number,
     default: 0,
     min: 0,
+  },
+  allowedMonths: {
+    type: [Number],
+    required: true,
+    default: () => [...TARIFF_MONTHS],
+    castNonArrays: false,
+    set: (value) => {
+      // Check the raw input before Mongoose can coerce strings to numbers.
+      if (!isValidTariffMonths(value)) throw new TypeError('Недопустимый срок оплаты')
+      return TARIFF_MONTHS.filter((months) => value.includes(months))
+    },
+    validate: isValidTariffMonths,
   },
   allowCalendarSync: {
     type: Boolean,
@@ -37,6 +50,7 @@ const tariffsSchema = {
     type: Boolean,
     default: false,
   },
+  allowCallCoach: { type: Boolean, default: false },
   allowAi: {
     type: Boolean,
     default: false,

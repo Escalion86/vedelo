@@ -5,12 +5,15 @@ import Screen from '../../../app/calls/[id]'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 import { darkPalette, lightPalette } from '../../shared/ui/theme'
 const mockGet = jest.fn(); const mockPost = jest.fn(); const mockList = jest.fn(); const mockCache = jest.fn(); const mockSync = jest.fn(); const mockPush = jest.fn(); const mockDispatch = jest.fn()
+const mockUpload = jest.fn()
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: async () => ({ canceled: false, assets: [{ uri: 'content://recordings/1', name: 'Звонок.wav', size: 1024 }] }) }))
+jest.mock('expo-crypto', () => ({ randomUUID: () => '59fe2863-11d3-4fbb-bac5-30ed43489bef' }))
 let mockParams: any; let mockCall: any; let mockEntities: Record<string, any[]>; let mockFocus = 0; let mockPrevented = false; let mockBack: any
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }))
 jest.mock('expo-router', () => ({ router: { push: (...args: any[]) => mockPush(...args) }, useLocalSearchParams: () => mockParams, useFocusEffect: (fn: any) => require('react').useEffect(fn, [fn, mockFocus]), useNavigation: () => ({ dispatch: mockDispatch }) }))
 jest.mock('@react-navigation/native', () => ({ usePreventRemove: (value: boolean, callback: any) => { mockPrevented = value; mockBack = callback } }))
 jest.mock('../../shared/hooks/useWorkItemTerminology', () => ({ useWorkItemTerminology: () => ({ labelCapitalized: 'Заказ' }) }))
-jest.mock('../../shared/api/client', () => ({ api: { get: (...args: any[]) => mockGet(...args), post: (...args: any[]) => mockPost(...args) } }))
+jest.mock('../../shared/api/client', () => ({ api: { get: (...args: any[]) => mockGet(...args), post: (...args: any[]) => mockPost(...args), upload: (...args: any[]) => mockUpload(...args) } }))
 jest.mock('../../shared/storage/cache', () => ({ listCachedEntities: (...args: any[]) => mockList(...args), getCachedEntity: (...args: any[]) => mockCache(...args) }))
 jest.mock('../../shared/sync/syncEngine', () => ({ runSync: (...args: any[]) => mockSync(...args) }))
 const id = '111111111111111111111111'; const clientId = '222222222222222222222222'; const eventId = '333333333333333333333333'; const otherId = '444444444444444444444444'
@@ -36,6 +39,38 @@ beforeEach(() => {
   jest.spyOn(Alert, 'alert').mockImplementation(() => {}); jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined)
 })
 afterEach(() => jest.restoreAllMocks())
+it('после сбоя анализа показывает расшифровку и позволяет повторить только анализ текста', async () => {
+  const append = jest.spyOn(FormData.prototype, 'append')
+  mockCall = { ...mockCall, transcript: '', aiExtractedFields: { objections: [], budget: null, confidence: 0 }, recordingUrl: 'https://example.test/recording' }
+  mockGet.mockImplementation(async () => ({ success: true, data: mockCall, canUploadAudio: true }))
+  mockUpload.mockImplementationOnce(async () => {
+    mockCall = { ...mockCall, transcript: 'Сохранившийся текст', status: 'failed', processingError: 'raw-secret' }
+    throw Object.assign(new Error('raw-secret'), { responseData: mockCall, status: 502 })
+  })
+  const screen = render(draw('dark'))
+  fireEvent.press(await screen.findByText('Загрузить аудио'))
+  fireEvent.press(await screen.findByText('Распознать и разобрать'))
+  expect(screen.queryByLabelText('Телефон клиента (необязательно)')).toBeNull()
+  await act(async () => (Alert.alert as jest.Mock).mock.calls.at(-1)[2][1].onPress())
+  const parts = Object.fromEntries(append.mock.calls)
+  expect(parts.callId).toBe(id)
+  expect(parts.phone).toBeUndefined()
+  await screen.findByText('Сохранившийся текст')
+  expect(screen.queryByText(/raw-secret/)).toBeNull()
+  expect(screen.queryByText('Распознать запись')).toBeNull()
+  expect(screen.queryByText('Загрузить аудио')).toBeNull()
+  fireEvent.press(screen.getByText('Сделать AI-разбор'))
+  await confirm()
+  await screen.findByText('Итог')
+  expect(mockPost).toHaveBeenCalledWith('/mobile/v1/calls/' + id + '/analyze', {}, { skipRefresh: true })
+  expect(mockUpload).toHaveBeenCalledTimes(1)
+})
+it('без разрешения на загрузку в карточке нет выбора файла', async () => {
+  mockCall = { ...mockCall, transcript: '', aiExtractedFields: {} }
+  const screen = render(draw())
+  await screen.findByLabelText('Комментарий')
+  expect(screen.queryByText('Загрузить аудио')).toBeNull()
+})
 it.each(['light', 'dark'] as const)('Y: call %s, transcript/AI fields и compact result', async (mode) => {
   const screen = render(draw(mode)); await screen.findByText(mockCall.transcript)
   expect(StyleSheet.flatten(screen.getByText(mockCall.transcript).props.style).color).toBe((mode === 'dark' ? darkPalette : lightPalette).text)

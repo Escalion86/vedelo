@@ -20,11 +20,16 @@ const entry = `
   import loggedUserAtom from '@state/atoms/loggedUserAtom'
   import tariffsAtom from '@state/atoms/tariffsAtom'
   const store = createStore()
-  store.set(tariffsAtom, [{ _id: 'plan', allowAi: true, allowTelephony: true }])
+  store.set(tariffsAtom, [
+    { _id: 'plan', allowCallCoach: true, allowAi: true, allowTelephony: true },
+    { _id: 'coach', allowCallCoach: true },
+    { _id: 'disabled', allowCallCoach: false, allowAi: true, allowTelephony: true },
+    { _id: 'legacy', allowAi: true, allowTelephony: true },
+  ])
   window.setUser = (overrides = {}) => store.set(loggedUserAtom, {
-    _id: 'owner', role: 'dev', tenantId: 'owner', tariffId: 'plan', ...overrides
+    _id: 'owner', role: 'user', tenantId: 'owner', tariffId: 'coach', ...overrides
   })
-  window.setUser({role: 'user'})
+  window.setUser({tariffId: 'legacy'})
   document.title = 'Ведело · Звонки'
   createRoot(document.getElementById('root')).render(<Provider store={store}><CallsContent /></Provider>)
 `
@@ -38,7 +43,11 @@ const mocks = {
   '@helpers/useClientsQuery':
     'export const useClientsQuery = () => ({}), useClientQuery = () => ({}), useClientActions = () => ({})',
   '@helpers/useCallsQuery':
-    'export const useCallsQuery = () => ({}), useCallActions = () => ({})',
+    `export const useCallsQuery = ({enabled}) => {
+      window.journalEnabled = enabled
+      return { data: { data: [{ _id: 'cached' }] } }
+    }, useCallActions = () => ({})`,
+  '@components/CardWrapper': 'export default () => <div data-testid="journal-call" />',
   ...Object.fromEntries(
     [
       'AndroidCallResults',
@@ -47,7 +56,6 @@ const mocks = {
       'AudioPlayer',
       'Input',
       'CardActions',
-      'CardWrapper',
     ].map((name) => ['@components/' + name, 'export default () => null'])
   ),
 }
@@ -173,13 +181,18 @@ test(
             assert.equal(await page.title(), 'Ведело · Звонки')
             assert.equal(page.url(), harness.origin + '/cabinet/calls')
             await button('Добавить вручную').waitFor()
+            await page.getByTestId('journal-call').waitFor({ state: 'attached' })
+            assert.equal(await coach.count(), 0)
             if (dark)
               await page.evaluate(() =>
                 document.body.classList.add('theme-dark')
               )
             for (const overrides of [
-              { role: 'user' },
-              { role: 'admin' },
+              { role: 'user', tariffId: 'disabled' },
+              { role: 'dev', tariffId: 'disabled' },
+              { role: 'admin', tariffId: 'legacy' },
+              { role: 'dev', tariffId: null },
+              { registrationOffer: { tariffId: 'coach', endsAt: '2020-01-01' } },
               { tenantId: 'other' },
               { impersonation: { active: true } },
               { registrationType: 'demo' },
@@ -189,8 +202,12 @@ test(
               await page.evaluate(() => new Promise(requestAnimationFrame))
               assert.equal(await coach.count(), 0)
             }
-            await page.evaluate(() => window.setUser({ tariffId: null }))
+            await page.evaluate(() => window.setUser({ role: 'dev', tariffId: 'plan' }))
             await coach.waitFor()
+            await page.evaluate(() => window.setUser())
+            await page.getByTestId('journal-call').waitFor({ state: 'detached' })
+            await coach.waitFor()
+            assert.equal(await page.evaluate(() => window.journalEnabled), false)
             assert.equal(await button('Добавить вручную').isDisabled(), true)
             await coach.click()
             const prompt = page.getByRole('textbox', {
@@ -308,8 +325,9 @@ test(
               await start.click()
               await button('Остановить').waitFor()
             }
-            await page.evaluate(() => window.setUser({ role: 'admin' }))
+            await page.evaluate(() => window.setUser({ tariffId: 'disabled' }))
             await button('Добавить вручную').waitFor()
+            assert.equal(await coach.count(), 0)
             await page.waitForFunction(() =>
               window.tracks.every((track) => track.readyState === 'ended')
             )

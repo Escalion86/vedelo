@@ -5,6 +5,7 @@ import PersonalItems from '@models/PersonalItems'
 import ServiceGroups from '@models/ServiceGroups'
 import Services from '@models/Services'
 import Transactions from '@models/Transactions'
+import { hasCallCoachAccess } from '@server/callCoachAccess'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 import { personalItemDto } from '@server/personalItems'
@@ -129,6 +130,9 @@ export const GET = async (req) => {
       ? encodeSyncCursor({ upperBound: cursor.upperBound, positions })
       : cursor.upperBound.toISOString(),
     hasMore,
+    ...(!hasMore && {
+      access: { allowCallCoach: await hasCallCoachAccess(context.user, context.tenantId) },
+    }),
     entities,
     tombstones: tombstones.map((item) => ({
       entityType: item.entityType,

@@ -58,6 +58,7 @@ export const getUserTariffAccess = (user, tariffs = []) => {
     allowClientReviews: hasTariff && tariff?.allowClientReviews === true,
     allowProposals: hasTariff && isProposalTariffEnabled(tariff),
     allowTelephony: hasTariff && Boolean(tariff?.allowTelephony),
+    allowCallCoach: hasTariff && tariff?.allowCallCoach === true,
     allowAi: hasTariff && Boolean(tariff?.allowAi),
     allowAvitoIntegration:
       unrestrictedTrialActive ||

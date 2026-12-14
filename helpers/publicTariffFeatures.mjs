@@ -14,6 +14,7 @@ export const getVisibleTariffFeatureRows = (featureRows, tariffs) => {
 }
 export const isPublicTariffFeatureAvailable = (tariff, feature) => {
   if (feature?.included) return true
+  if (feature?.key === 'allowCallCoach') return tariff?.allowCallCoach === true
   if (feature?.key === 'allowProposals') {
     return Boolean(tariff?.allowProposals ?? tariff?.allowDocuments)
   }

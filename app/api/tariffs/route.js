@@ -3,6 +3,7 @@ import Tariffs from '@models/Tariffs'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
 import { withAiIncludedEstimates } from '@server/aiIncludedEstimate'
+import { readTariffInput } from './tariffInput'
 
 const canManageTariffs = (user) => ['admin', 'dev'].includes(user?.role)
 
@@ -29,8 +30,9 @@ export const POST = async (req) => {
       { status: 403 }
     )
   }
-  const body = await req.json()
+  const { fields, error } = await readTariffInput(req)
+  if (error) return error
   await dbConnect()
-  const tariff = await Tariffs.create(body)
+  const tariff = await Tariffs.create(fields)
   return NextResponse.json({ success: true, data: tariff }, { status: 201 })
 }

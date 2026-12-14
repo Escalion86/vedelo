@@ -11,7 +11,7 @@ import {
   ONBOARDING_ACTIVITY_PRESETS,
 } from '@helpers/onboardingPresets.mjs'
 import { mobileError, mobileSuccess } from '@server/mobile/routeHelpers'
-import { sanitizeMobileUser } from '@server/mobile/sessions'
+import { serializeMobileUserWithTariff } from '@server/mobile/tariff'
 import { sanitizeMobileSettings } from '@server/mobile/settings'
 import {
   ACTIVITY_PROFILE_VERSION,
@@ -186,7 +186,7 @@ export const POST = async (req) => {
   }
 
   return mobileSuccess({
-    user: sanitizeMobileUser(user),
+    user: await serializeMobileUserWithTariff(user),
     settings: sanitizeMobileSettings(settings),
     activityProfile: getActivityProfile(settings, canEdit),
     services: createdServices,

@@ -26,7 +26,7 @@ function lineFor(id) {
 }
 
 async function fixture(overrides = {}) {
-  const account = (_id) => ({ _id, tenantId: _id, role: 'dev' })
+  const account = (_id) => ({ _id, tenantId: _id, role: 'user' })
   const { load } = await createLoader({
     '@server/callCoachPbxState': { pbxScopes: new Map() },
     '@server/callCoachLine': {
@@ -59,7 +59,9 @@ async function fixture(overrides = {}) {
       },
     },
     '@server/aiBilling': { isAiBalanceError: () => false },
-    '@server/getUserTariffAccess': async () => ({
+    '@server/getUserTariffAccess': async (id) => ({
+      user: account(id),
+      allowCallCoach: true,
       allowAi: false,
       allowTelephony: false,
     }),
@@ -344,7 +346,7 @@ test('От явного подключения в APK до совета по с�
   await post(stop)
 })
 
-test('Другой tenant, неверные поля и отозванная роль dev не открывают поток АТС', async (t) => {
+test('Другой tenant, неверные поля и тариф без помощника не открывают поток АТС', async (t) => {
   const { post, connections } = await pbx(t)
   await post(listener, 'expired', 401)
   await post(listener, 'b', 403, 'a')
@@ -363,14 +365,36 @@ test('Другой tenant, неверные поля и отозванная р�
   await post({ ...listener, script: 'x'.repeat(23000) }, 'a', 413)
   assert.equal(connections.length, 0)
   const disabled = await pbx(t, {
-    '@models/Users': {
-      findById(_id) {
-        return { select: () => ({ lean: () => ({ _id, role: 'user' }) }) }
-      },
-    },
+    '@server/getUserTariffAccess': async (_id) => ({
+      user: { _id, role: 'dev' }, allowCallCoach: false,
+    }),
   })
   await disabled.post(listener, 'a', 403)
   assert.equal(disabled.connections.length, 0)
+})
+
+test('Снятие опции прерывает звук и удаляет подсказку только у своего владельца', async (t) => {
+  let allowed = true
+  const { post, connections } = await pbx(t, {
+    '@server/getUserTariffAccess': async (_id) => ({
+      user: { _id }, allowCallCoach: _id !== 'a' || allowed,
+    }),
+  })
+  await post(start, 'a')
+  await post(publish, 'a')
+  await post(start, 'b')
+  await post(listener, 'a')
+  assert.equal(connections[0].signal.aborted, false)
+  await post(listener, 'b', 403, 'a')
+  assert.equal(connections[0].signal.aborted, false)
+  allowed = false
+  await post(listener, 'a', 403)
+  assert.equal(connections[0].signal.aborted, true)
+  assert.equal((await post(read, 'b')).active, true)
+  allowed = true
+  assert.deepEqual(await post(read, 'a'), empty)
+  assert.equal((await post(listener, 'a')).issue, 'ended')
+  await post(stop, 'b')
 })
 
 test('Отписка прерывает обработку, конкурент не перехватывает и не останавливает сеанс', async (t) => {

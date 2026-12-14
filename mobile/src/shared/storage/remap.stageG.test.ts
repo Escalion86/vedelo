@@ -34,6 +34,7 @@ jest.mock('expo-file-system', () => ({ Directory: class { exists = false }, Path
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: async () => mockDb }))
 jest.mock('../auth/tokenStore', () => ({
  getAuthSessionEpoch: () => mockAuthEpoch,
+ syncCallCoachAccess: async () => undefined,
  getStoredUser: async () => mockUser,
  subscribeAuthSession: (listener: any) => { mockSessionListener = listener; return () => {} },
 }))

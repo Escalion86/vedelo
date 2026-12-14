@@ -2,6 +2,26 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { getUserTariffAccess } from './tariffAccess.js'
+import { getTariffFeatureKeys, getTariffFeatureLabels } from './tariffFeatures.js'
+
+test('помощника даёт только выбранный тариф с явным разрешением вне зависимости от роли', () => {
+  const enabled = { _id: 'personal', hidden: true, allowCallCoach: true }
+  const ordinary = { _id: 'ordinary', allowTelephony: true, allowAi: true }
+  const trialEndsAt = new Date(Date.now() + 60_000).toISOString()
+  for (const role of ['user', 'dev', 'admin']) {
+    const user = { role, tariffId: 'ordinary', trialEndsAt }
+    assert.equal(getUserTariffAccess(user, [enabled]).allowCallCoach, false)
+    for (const allowCallCoach of [false, null, undefined, 'true', 1]) {
+      const plans = [{ ...ordinary, allowCallCoach }, enabled]
+      assert.equal(getUserTariffAccess(user, plans).allowCallCoach, false)
+    }
+    const owner = { role, tariffId: 'personal' }
+    assert.equal(getUserTariffAccess(owner, [ordinary, enabled]).allowCallCoach, true)
+  }
+  assert.deepEqual(getTariffFeatureKeys(enabled), ['allowCallCoach'])
+  assert.deepEqual(getTariffFeatureLabels(enabled), ['Помощник разговора'])
+  assert.deepEqual(getTariffFeatureLabels({ allowCallCoach: 'false' }), [])
+})
 
 test('getUserTariffAccess exposes integration flags from tariff', () => {
   const user = { tariffId: 'paid' }
@@ -76,13 +96,14 @@ test('expired registration offer no longer grants tariff access', () => {
       trialEndsAt: endsAt,
       registrationOffer: { tariffId: 'pro', endsAt },
     },
-    [{ _id: 'pro', allowDocuments: true, allowOzonPayIntegration: true, eventsPerMonth: 50 }]
+    [{ _id: 'pro', allowDocuments: true, allowOzonPayIntegration: true, allowCallCoach: true, eventsPerMonth: 50 }]
   )
 
   assert.equal(access.registrationOfferActive, false)
   assert.equal(access.hasTariff, false)
   assert.equal(access.allowDocuments, false)
   assert.equal(access.allowOzonPayIntegration, false)
+  assert.equal(access.allowCallCoach, false)
   assert.equal(access.eventsPerMonth, 0)
 })
 

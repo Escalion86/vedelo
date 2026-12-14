@@ -13,10 +13,22 @@ import { useAtomValue } from 'jotai'
 import CardWrapper from '@components/CardWrapper'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import { formatAiIncludedSentence } from '@helpers/aiIncludedEstimate.mjs'
+import { allowedTariffMonths } from '@helpers/tariffMonths.mjs'
 
 const formatPrice = (price) => {
   if (!price || Number(price) === 0) return 'Бесплатно'
   return `${Number(price).toLocaleString('ru-RU')} ₽/мес`
+}
+
+const joinMonths = new Intl.ListFormat('ru-RU', { type: 'disjunction' })
+
+const formatPaymentTerms = (tariff) => {
+  const months = allowedTariffMonths(tariff)
+  if (!months.length) return 'Нет доступных сроков оплаты'
+  if (months.length === 1) return months[0] === 1
+    ? 'Только помесячная оплата'
+    : `Оплата только за ${months[0]} месяцев`
+  return `Оплата за ${joinMonths.format(months.map(String))} месяцев`
 }
 
 const formatEventsLimit = (limit, terms) => {
@@ -61,6 +73,11 @@ const TariffCard = ({ tariff, style, onEdit, onDelete }) => {
             <div className="card-muted mt-1 text-sm">
               {formatEventsLimit(tariff.eventsPerMonth, terms)}
             </div>
+            {tariff.price > 0 && (
+              <div className="card-muted mt-1 text-sm">
+                {formatPaymentTerms(tariff)}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {tariff.hidden && (
@@ -95,6 +112,12 @@ const TariffCard = ({ tariff, style, onEdit, onDelete }) => {
           <IconCheckBox
             checked={tariff.allowTelephony}
             label={<TariffFeatureLabel label="IP-телефония" helpKey="allowTelephony" tariff={tariff} />}
+            readOnly
+            noMargin
+          />
+          <IconCheckBox
+            checked={tariff.allowCallCoach === true}
+            label={<TariffFeatureLabel label="Помощник разговора" helpKey="allowCallCoach" tariff={tariff} />}
             readOnly
             noMargin
           />
@@ -170,12 +193,14 @@ TariffCard.propTypes = {
     title: PropTypes.string,
     eventsPerMonth: PropTypes.number,
     price: PropTypes.number,
+    allowedMonths: PropTypes.arrayOf(PropTypes.number),
     allowCalendarSync: PropTypes.bool,
     allowStatistics: PropTypes.bool,
     allowDocuments: PropTypes.bool,
     allowProposals: PropTypes.bool,
     allowClientReviews: PropTypes.bool,
     allowTelephony: PropTypes.bool,
+    allowCallCoach: PropTypes.bool,
     allowAi: PropTypes.bool,
     aiIncludedRubPerMonth: PropTypes.number,
     aiIncludedEstimate: PropTypes.shape({

@@ -8,6 +8,7 @@ import { PendingTariffNotice } from '@components/PersonalTariffSettings'
 import SubscriptionSummary from '@components/SubscriptionSummary'
 import usePersonalTariffs from '@helpers/usePersonalTariffs'
 import { canSelectTariff, hasRemainingTariffPeriod } from '@helpers/personalTariffs.mjs'
+import { TARIFF_MONTHS, allowedTariffMonths, hasMonthlyTariff, tariffMonthsMessage } from '@helpers/tariffMonths.mjs'
 import ContentHeader from '@components/ContentHeader'
 import EmptyState from '@components/EmptyState'
 import IconCheckBox from '@components/IconCheckBox'
@@ -36,7 +37,7 @@ const upgradeCost = (quote) => Math.max(0, Math.round((quote.chargeAmount - quot
 const formatDate = (value) => new Date(value).toLocaleDateString('ru-RU')
 const periodLabel = (months) => months === 1 ? '1 месяц' : `${months} месяцев`
 
-const PurchaseSummary = ({ quote, pending, activeUntil, autoRenew }) => {
+const PurchaseSummary = ({ quote, pending, activeUntil, autoRenew, monthly }) => {
   const { chargeAmount, creditAmount, missingAmount, paymentAmount, balanceAfter, months, discountPercent } = quote
   const fromBalance = Math.max(0, chargeAmount - creditAmount - missingAmount)
   return (
@@ -89,8 +90,10 @@ const PurchaseSummary = ({ quote, pending, activeUntil, autoRenew }) => {
       {quote.current && activeUntil && (
         <p>Новый срок начнётся после окончания текущего периода {new Date(activeUntil).toLocaleDateString('ru-RU')}.</p>
       )}
-      {months > 1 && <p>Затем тариф будет продлеваться на месяц по действующей цене.</p>}
-      {!quote.upgrade && chargeAmount > 0 && autoRenew === false && <p>При оплате включится автопродление.</p>}
+      {months > 1 && <p>{monthly
+        ? 'Затем тариф будет продлеваться на месяц по действующей цене.'
+        : 'Продление только вручную. После окончания срока без новой оплаты платный доступ завершится.'}</p>}
+      {monthly && !quote.upgrade && chargeAmount > 0 && autoRenew === false && <p>При оплате включится автопродление.</p>}
       {pending && <p>Запланированный переход на «{pending.title}» {quote.upgrade ? 'сохранится' : 'отменится'}.</p>}
     </div>
   )
@@ -146,7 +149,6 @@ const TariffSelectContent = () => {
   const tariffUser = preferences.data ?? loggedUser
   const subscription = preferences.data?.subscription
   const paid = Boolean(subscription?.activeUntil)
-  const selectedMonths = paid && months === 1 ? 6 : months
   const balance = preferences.data?.balance ?? loggedUser?.balance ?? 0
   const busy = isSaving || preferences.busy
   const terms = useWorkItemTerminology()
@@ -173,6 +175,15 @@ const TariffSelectContent = () => {
         }),
     [tariffs, tariffUser]
   )
+
+  const selectablePeriods = TARIFF_MONTHS.filter((period) =>
+    publicTariffs.some((tariff) => {
+      if (!(tariff.price > 0) || (paid && tariffUser.tariffId !== tariff._id)) return false
+      const available = allowedTariffMonths(tariff)
+      return available.includes(period) && !(paid && period === 1 && available.length === TARIFF_MONTHS.length)
+    })
+  )
+  const selectedMonths = selectablePeriods.includes(months) ? months : selectablePeriods[0]
 
   const handleSelectConfirmed = async (purchase) => {
     if (!loggedUser?._id || paymentRequestRef.current) return
@@ -265,6 +276,7 @@ const TariffSelectContent = () => {
       text: (
         <PurchaseSummary
           quote={quote}
+          monthly={hasMonthlyTariff(tariff)}
           autoRenew={subscription?.autoRenew}
           activeUntil={hasRemainingTariffPeriod(tariffUser) ? tariffUser.tariffActiveUntil : null}
           pending={tariffUser.pendingTariffChange}
@@ -364,12 +376,12 @@ const TariffSelectContent = () => {
         {publicTariffs.length > 0 ? (
           <TariffConditions tariffs={publicTariffs} className="mb-4" />
         ) : null}
-        {publicTariffs.some((tariff) => tariff.price > 0 && (!paid || tariffUser.tariffId === tariff._id)) && (
+        {selectablePeriods.length > 1 && (
           <div className="mb-5 space-y-2">
             <h2 className="font-semibold">{paid ? 'Продление текущего тарифа' : 'Срок подписки'}</h2>
-            <div className={paid ? 'grid max-w-sm grid-cols-2 gap-2' : 'grid max-w-lg grid-cols-3 gap-2'}
+            <div className={selectablePeriods.length === 2 ? 'grid max-w-sm grid-cols-2 gap-2' : 'grid max-w-lg grid-cols-3 gap-2'}
               role="group" aria-label={paid ? 'Срок продления' : 'Срок подписки'}>
-              {(paid ? [6, 12] : [1, 6, 12]).map((period) => {
+              {selectablePeriods.map((period) => {
                 const discount = preferences.data?.tariffDiscounts?.[period]
                 return (
                   <AppButton
@@ -388,7 +400,7 @@ const TariffSelectContent = () => {
             </div>
             {selectedMonths > 1 && (
               <p className="text-sm text-gray-700">
-                Оплата сразу за {periodLabel(selectedMonths)}. Затем тариф продлевается ежемесячно по действующей цене.
+                Для выбранного срока оплата сразу за {periodLabel(selectedMonths)}.
                 {paid && ' При повышении тарифа срок не меняется. Продлить новый тариф можно отдельно.'}
               </p>
             )}
@@ -399,9 +411,13 @@ const TariffSelectContent = () => {
             {publicTariffs.map((tariff) => {
               const current = tariffUser?.tariffId === tariff._id
               const switching = paid && !current
-              const period = tariff.price > 0 && !switching ? selectedMonths : 1
+              const available = allowedTariffMonths(tariff)
+              const monthly = available.includes(1)
+              const restricted = tariff.price > 0 && available.length < TARIFF_MONTHS.length
+              const period = !switching && available.includes(selectedMonths) ? selectedMonths : available[0]
               const quote = tariff.upgrade ?? tariff.quotes?.[period]
-              const canBuy = switching ? Boolean(tariff.upgrade) : !current || period > 1
+              const canBuy = period && (switching ? Boolean(tariff.upgrade) : !current || period > 1 || restricted)
+              const price = quote?.upgrade ? tariff.price : quote?.chargeAmount ?? (period === 1 ? tariff.price : null)
               return (
               <SectionCard
                 as="article"
@@ -420,14 +436,15 @@ const TariffSelectContent = () => {
                   </div>
                   <div className="tabular-nums" aria-live="polite">
                     <div className="text-lg font-semibold text-gray-900">
-                      {tariff.price > 0 ? formatRubles(switching || quote?.upgrade ? tariff.price : quote?.chargeAmount ?? tariff.price) : 'Бесплатно'}
+                      {tariff.price > 0 ? price == null ? '—' : formatRubles(price) : 'Бесплатно'}
                     </div>
-                    {tariff.price > 0 && (
+                    {tariff.price > 0 && period && (
                       <div className="text-sm text-gray-600">
                         {quote?.discountPercent > 0 && (
                           <s className="mr-2">{formatRubles(tariff.price * period)}</s>
                         )}
-                        за {periodLabel(quote?.months ?? 1)}
+                        за {periodLabel(quote?.months ?? period)}
+                        {quote?.discountPercent > 0 && ` · скидка ${quote.discountPercent}%`}
                         {quote?.months > 1 && (
                           <p>
                             {formatRubles(quote.chargeAmount / period)} в месяц
@@ -438,6 +455,9 @@ const TariffSelectContent = () => {
                     )}
                   </div>
                 </div>
+                {restricted && (
+                  <p className="text-sm font-medium">{tariffMonthsMessage(tariff)}.</p>
+                )}
                 <div className="grid gap-2 text-sm text-gray-700 sm:grid-cols-2">
                   <IconCheckBox
                     checked={tariff.allowCalendarSync}
@@ -460,6 +480,12 @@ const TariffSelectContent = () => {
                   <IconCheckBox
                     checked={tariff.allowTelephony}
                     label={<TariffFeatureLabel label="IP-телефония" helpKey="allowTelephony" tariff={tariff} />}
+                    readOnly
+                    noMargin
+                  />
+                  <IconCheckBox
+                    checked={tariff.allowCallCoach === true}
+                    label={<TariffFeatureLabel label="Помощник разговора" helpKey="allowCallCoach" tariff={tariff} />}
                     readOnly
                     noMargin
                   />
@@ -535,7 +561,11 @@ const TariffSelectContent = () => {
                       Текущий тариф{hasRemainingTariffPeriod(tariffUser) ? ` до ${new Date(tariffUser.tariffActiveUntil).toLocaleDateString('ru-RU')}` : ''}
                     </span>
                   )}
-                  {(canBuy || switching) && quote?.blockedReason ? (
+                  {switching && !monthly && period ? (
+                    <p className="text-sm text-gray-700">
+                      Купить этот тариф можно после окончания текущей подписки {formatDate(subscription.activeUntil)}.
+                    </p>
+                  ) : (canBuy || switching) && quote?.blockedReason ? (
                     <p className="text-sm text-gray-700">{quote.blockedReason}</p>
                   ) : canBuy && (
                     <AppButton
@@ -543,10 +573,11 @@ const TariffSelectContent = () => {
                       aria-busy={isSaving}
                       onClick={() => handleSelect(tariff, quote)}
                     >
-                      {quote?.upgrade ? 'Повысить тариф' : current ? `Продлить на ${periodLabel(period)}` : 'Выбрать тариф'}
+                      {quote?.upgrade ? 'Повысить тариф' : current ? `Продлить на ${periodLabel(period)}`
+                        : restricted ? `Подключить на ${periodLabel(period)}` : 'Выбрать тариф'}
                     </AppButton>
                   )}
-                  {!current && hasRemainingTariffPeriod(tariffUser) ? (
+                  {monthly && !current && hasRemainingTariffPeriod(tariffUser) ? (
                     <AppButton variant="secondary" disabled={busy || !preferences.data || preferences.data?.pendingTariffChange?.tariffId === tariff._id}
                       onClick={() => modalsFunc.add({
                         title: 'Переход после окончания периода',

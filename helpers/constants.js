@@ -428,6 +428,7 @@ export const DEFAULT_TARIFF = Object.freeze({
   allowProposals: false,
   allowClientReviews: false,
   allowTelephony: false,
+  allowCallCoach: false,
   allowAi: false,
   aiIncludedRubPerMonth: 0,
   allowAvitoIntegration: false,

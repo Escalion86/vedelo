@@ -280,6 +280,8 @@ test(
           )
           assert.equal((await call({ ozonBillingCredits: {} })).status, 400)
           assert.equal((await call({ tariffPeriods: [{ amount: 10000 }] })).status, 400)
+          const limited = await Tariffs.create({ title: 'Год без помесячной оплаты', price: 2500, allowedMonths: [12] })
+          assert.equal((await call({ tariffId: String(limited._id) })).status, 409)
           assert.equal((await call({ tariffId: String(business._id), months: '6' })).status, 400)
           const allowed = await service.grant({
             user,
@@ -468,6 +470,7 @@ test(
             '@server/getTenantContext': async () => context,
             '@server/personalTariffs': service,
             '@helpers/personalTariffs.mjs': access,
+            '@helpers/tariffMonths.mjs': await import('../helpers/tariffMonths.mjs'),
             '@server/billingRenewalState':
               await import('./billingRenewalState.js'),
             '@server/referralRewards': {
@@ -480,6 +483,19 @@ test(
           const req = () =>
             new Request('http://test/api/billing/renew', { method: 'POST' })
           const stopped = await fresh()
+          const special = await Tariffs.create({ title: 'Смена условий', price: 200 })
+          const scheduled = await fresh()
+          const assigned = await service.schedule({ user: scheduled, tariff: special, now })
+          assert.equal(assigned.ok, true)
+          await Users.updateOne({ _id: scheduled._id }, { $set: {
+            tariffActiveUntil: expired, nextChargeAt: expired, 'pendingTariffChange.startsAt': expired,
+          } })
+          const limited = await fresh()
+          await Users.updateOne({ _id: limited._id }, { $set: {
+            tariffId: special._id, tariffActiveUntil: expired, nextChargeAt: expired, tariffAutoRenew: true,
+          } })
+          special.allowedMonths = [6]
+          await special.save()
           await Users.updateOne({ _id: stopped._id }, { $set: { tariffActiveUntil: expired, nextChargeAt: expired } })
           const paused = await service.setAutoRenew({
             user: await read(stopped._id), enabled: false, now: new Date(+expired - 1000),
@@ -489,6 +505,14 @@ test(
           assert.equal((await route.POST(req())).status, 200)
           assert.equal((await route.POST(req())).status, 200)
           const after = await read(stopped._id)
+          for (const account of [scheduled, limited]) {
+            const ended = await read(account._id)
+            assert.equal(ended.balance, 1000)
+            assert.equal(String(ended.tariffId), String(free._id))
+            assert.equal(ended.pendingTariffChange, null)
+            assert.equal(ended.nextChargeAt, null)
+            assert.equal(await Payments.countDocuments({ userId: account._id }), 0)
+          }
           assert.equal(after.balance, 1000)
           assert.equal(String(after.tariffId), String(free._id))
           assert.equal(after.nextChargeAt, null)
@@ -679,6 +703,15 @@ test(
             },
           })
           const { POST } = load(`app/api/billing/${provider}/create/route.js`)
+          const sixOnly = await Tariffs.create({ title: provider + ' 6', price: 500, allowedMonths: [6] })
+          for (const months of [undefined, 1, 12]) {
+            const denied = await POST(request(null, {
+              purpose: 'tariff', tariffId: String(sixOnly._id), months,
+              allowedMonths: [1, 6, 12], idempotenceKey: require('node:crypto').randomUUID(),
+            }))
+            assert.equal(denied.status, 409)
+          }
+          assert.equal(await Payments.countDocuments({ userId: id }), 0)
           const methods = load(`server/${provider}PaymentProcessing.js`)
           const settle = methods.processSucceededTochkaPayment ?? methods.processSucceededYookassaPayment
           const { tariffs } = await service.offers({ user: account, tariffs: [target.toObject()] })
@@ -761,8 +794,70 @@ test(
           assert.equal(upgraded.tariffPeriods[0].discountPercent, 10)
           assert.equal(upgraded.tariffPeriods[0].funding.sources.length, 3)
           assert.equal(String(upgraded.pendingTariffChange.tariffId), String(free._id))
+          higher.allowedMonths = [6]
+          await higher.save()
+          const extension = (await service.offers({ user: upgraded, tariffs: [higher.toObject()] })).tariffs[0]
+          const specialInvoice = await POST(request(null, {
+            purpose: 'tariff', tariffId: String(higher._id), months: 6,
+            quoteKey: extension.quotes[6].quoteKey, idempotenceKey: require('node:crypto').randomUUID(),
+          }))
+          assert.equal(specialInvoice.status, 201)
+          const specialFilter = { ...filter, _id: (await specialInvoice.json()).data.paymentId }
+          const charge = await Payments.findOne(specialFilter)
+          assert.equal(charge.tariffOrder.autoRenewAvailable, false)
+          assert.equal(charge.amount, 11340)
+          higher.allowedMonths = [12]
+          await higher.save()
+          const paid = { ...providerPayment, amount: { value: '11340.00', currency: 'RUB' } }
+          const credited = await settle({ payment: charge, providerPayment: paid })
+          assert.match(credited.warning, /зачислен на баланс/)
+          assert.equal((await settle({ payment: await Payments.findOne(specialFilter), providerPayment: paid })).alreadyProcessed, true)
+          const accountAfter = await read(id)
+          assert.equal(accountAfter.balance, 11340)
+          assert.equal(+accountAfter.nextChargeAt, +upgraded.nextChargeAt)
+          assert.equal(String(accountAfter.pendingTariffChange.tariffId), String(free._id))
         }
       )
+      await t.test('a special offer requires a full term even when upgrading, scheduling or replaying an invoice', async () => {
+        const standard = await Tariffs.create({ title: 'Обычный', price: 300 })
+        const special = await Tariffs.create({ title: 'Спецпредложение', price: 500, allowedMonths: [6] })
+        const id = new mongoose.Types.ObjectId()
+        const user = (await Users.create({ _id: id, tenantId: id, balance: 20000 })).toObject()
+        const list = async (account) => (await service.offers({
+          user: account, tariffs: [standard.toObject(), special.toObject()], now,
+        })).tariffs
+        const first = await list(user)
+        const six = { user, tariff: special, months: 6, now, quoteKey: first[1].quotes[6].quoteKey }
+        assert.deepEqual(Object.keys(first[1].quotes), ['6'])
+        assert.equal(first[1].quotes[6].chargeAmount, 2700)
+        const pending = await service.prepare(six)
+        assert.equal(pending.ok, true)
+        special.allowedMonths = [12]
+        await special.save()
+        assert.equal((await service.change(six)).code, 'TARIFF_QUOTE_CHANGED')
+        assert.equal((await service.change({ user, tariff: special, now, paidOrder: pending.order })).code, 'TARIFF_QUOTE_CHANGED')
+        special.allowedMonths = [6]
+        await special.save()
+        const active = await service.change({ user, tariff: standard, now, months: 12, quoteKey: first[0].quotes[12].quoteKey })
+        assert.equal(active.ok, true)
+        const blocked = (await list(active.user))[1]
+        assert.equal(blocked.upgrade, undefined)
+        assert.match(blocked.quotes[6].blockedReason, /полный срок/)
+        const attempt = { user: active.user, tariff: special, now }
+        for (const admin of [false, true]) {
+          assert.equal((await service.schedule({ ...attempt, admin })).status, 409)
+          assert.equal((await service.change({ ...attempt, admin })).status, 409)
+          assert.equal((await service.change({ ...attempt, admin, months: 6, quoteKey: blocked.quotes[6].quoteKey })).status, 409)
+        }
+        special.allowedMonths = [1, 6]
+        await special.save()
+        const incompatible = (await list(active.user))[1]
+        assert.equal(incompatible.upgrade, undefined)
+        assert.match(incompatible.quotes[1].blockedReason, /Срок действующей/)
+        assert.equal((await service.change(attempt)).status, 409)
+        assert.equal((await read(id)).balance, active.user.balance)
+        assert.equal((await service.schedule(attempt)).ok, true)
+      })
       await t.test(
         'discounted prepayments keep exact prices through extensions, repricing, upgrade and monthly renewal',
         async () => {

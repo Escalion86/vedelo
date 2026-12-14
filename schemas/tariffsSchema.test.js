@@ -12,6 +12,24 @@ const TariffsSchemaTest =
     new mongoose.Schema(tariffsSchema, { timestamps: true })
   )
 
+test('сроки оплаты по умолчанию открыты, выбранные сроки сохраняются по возрастанию', async () => {
+  const legacy = TariffsSchemaTest.hydrate({ title: 'Базовый', price: 250 })
+  assert.deepEqual([...legacy.allowedMonths], [1, 6, 12])
+  const paid = new TariffsSchemaTest({ title: 'Профи', price: 500, allowedMonths: [12, 6] })
+  await paid.validate()
+  assert.deepEqual([...paid.allowedMonths], [6, 12])
+  paid.allowedMonths = [6]
+  await paid.validate()
+  assert.deepEqual([...paid.allowedMonths], [6])
+})
+
+test('схема отклоняет несуществующие, дублирующиеся и пустые сроки оплаты', async () => {
+  for (const allowedMonths of [[], [3], [6, 6], [1, '6'], 6, null, [true], { $in: [1] }]) {
+    const paid = new TariffsSchemaTest({ title: 'Профи', price: 500, allowedMonths })
+    await assert.rejects(paid.validate(), /allowedMonths/)
+  }
+})
+
 test('tariffsSchema: лимит включённого ИИ по умолчанию равен нулю', async () => {
   const doc = new TariffsSchemaTest({ title: 'Профи' })
   await doc.validate()
@@ -40,6 +58,15 @@ test('tariffsSchema: отрицательный лимит включённог�
 test('DEFAULT_TARIFF: лимит включённого ИИ выключен по умолчанию', () => {
   assert.equal(DEFAULT_TARIFF.aiIncludedRubPerMonth, 0)
   assert.equal(DEFAULT_TARIFF.allowAi, false)
+})
+
+test('помощник разговора по умолчанию отключён, включая тарифы с ИИ и телефонией', async () => {
+  assert.equal(DEFAULT_TARIFF.allowCallCoach, false)
+  const legacy = TariffsSchemaTest.hydrate({ title: 'Профи', allowTelephony: true, allowAi: true })
+  assert.equal(legacy.allowCallCoach, false)
+  const personal = new TariffsSchemaTest({ title: 'Персональный', hidden: true, allowCallCoach: true })
+  await personal.validate()
+  assert.equal(personal.toObject().allowCallCoach, true)
 })
 
 test('Интернет-эквайринг Ozon Pay требует явного включения в тарифе', async () => {

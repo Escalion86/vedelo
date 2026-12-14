@@ -5,7 +5,7 @@ import Calls from '@models/Calls'
 import Services from '@models/Services'
 import SiteSettings from '@models/SiteSettings'
 import { analyzeCallTranscript } from '@server/callAiAnalysis'
-import { transcribeCallRecording } from '@server/callTranscription'
+import { transcribeAudioBlob, transcribeCallRecording } from '@server/callTranscription'
 import {
   getAiBalanceErrorMessage,
   isAiBalanceError,
@@ -284,27 +284,37 @@ export const processCallRecording = async (callId, tenantId, actor) => {
   if (!call) throw new Error('CALL_NOT_FOUND')
   if (!call.recordingUrl) throw new Error('RECORDING_URL_REQUIRED')
 
-  await Calls.findOneAndUpdate(
-    { _id: callId, tenantId },
+  const claimed = await Calls.findOneAndUpdate(
+    { _id: callId, tenantId, status: { $ne: 'processing' }, updatedAt: call.updatedAt ?? null },
     { status: 'processing', processingError: '' }
-  )
+  ).lean()
+  if (!claimed) throw new Error('CALL_BUSY')
+  return processClaimedCallRecording({ call, tenantId, actor })
+}
 
+// Both sources share billing, service matching, transcript recovery and AI extraction.
+export const processClaimedCallRecording = async ({ call, tenantId, actor, upload }) => {
+  const callId = call._id
+  const scope = {
+    _id: callId, tenantId, status: 'processing',
+    ...(upload && { 'audioUpload.operationId': upload.operationId }),
+  }
+  let transcriptSaved = false
   try {
     const [aiSettings, services] = await Promise.all([
-      getTenantAiSettings(tenantId, actor),
+      upload?.settings ?? getTenantAiSettings(tenantId, actor),
       Services.find({ tenantId }).select('title').lean(),
     ])
     aiSettings.services = services
       .map((service) => service.title)
       .filter(Boolean)
     const groupId = `call:${callId}`
-    const { transcript, provider: transcriptionProvider, model: transcriptionModel } = await transcribeCallRecording(
-      call.recordingUrl,
-      aiSettings,
-      { feature: 'call_transcription', groupId, includeProvider: true }
-    )
-    await Calls.findOneAndUpdate(
-      { _id: callId, tenantId },
+    const options = { feature: 'call_transcription', groupId, includeProvider: true }
+    const { transcript, provider: transcriptionProvider, model: transcriptionModel } = upload
+      ? await transcribeAudioBlob(upload.audio, upload.name, aiSettings, options)
+      : await transcribeCallRecording(call.recordingUrl, aiSettings, options)
+    const saved = await Calls.findOneAndUpdate(
+      scope,
       {
         transcript,
         transcriptionProvider,
@@ -312,14 +322,16 @@ export const processCallRecording = async (callId, tenantId, actor) => {
         status: 'processing',
         processingError: '',
       }
-    )
+    ).lean()
+    if (!saved) throw new Error('CALL_CHANGED')
+    transcriptSaved = true
     const analysis = await analyzeCallTranscript(transcript, aiSettings, {
       feature: 'call_analysis',
       groupId,
       referenceDate: call.startedAt ?? new Date(),
     })
-    return Calls.findOneAndUpdate(
-      { _id: callId, tenantId },
+    const ready = await Calls.findOneAndUpdate(
+      { ...scope, transcript },
       {
         status: 'ready',
         transcript,
@@ -331,14 +343,18 @@ export const processCallRecording = async (callId, tenantId, actor) => {
       },
       { returnDocument: 'after' }
     ).lean()
+    if (!ready) throw new Error('CALL_CHANGED')
+    return ready
   } catch (error) {
     await Calls.findOneAndUpdate(
-      { _id: callId, tenantId },
+      scope,
       {
         status: 'failed',
         processingError:
           isAiBalanceError(error)
             ? getAiBalanceErrorMessage(error)
+            : transcriptSaved
+            ? 'Текст сохранён. Не удалось завершить ИИ-разбор. Повторите разбор текста'
             : error?.message === 'TRANSCRIPTION_API_KEY_REQUIRED'
             ? 'Не настроен провайдер распознавания аудио'
             : 'Не удалось распознать запись звонка',

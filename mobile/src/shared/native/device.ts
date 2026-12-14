@@ -1,7 +1,7 @@
 import { Platform } from 'react-native'
 import { requireOptionalNativeModule } from 'expo-modules-core'
 import { clearSharedDraft } from './shareDraft'
-import { canUseCallerCoach } from './callerCoach'
+import { canUseCallerCoach, type CoachUser } from './callerCoach'
 
 export type DeviceStatus = {
   roleAvailable: boolean; roleHeld: boolean; overlayAllowed: boolean; callerEnabled: boolean
@@ -60,7 +60,7 @@ export const device = Platform.OS === 'android' ? requireOptionalNativeModule<{
 
 let session: { identity: string; generation: string } | null = null
 let epoch = 0
-export const activateDeviceSession = async (user: { _id: string; tenantId?: string; role?: string }) => {
+export const activateDeviceSession = async (user: CoachUser) => {
   if (!device) return
   const identity = JSON.stringify([user._id, user.tenantId || user._id])
   if (session?.identity === identity) {

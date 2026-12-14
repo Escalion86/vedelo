@@ -4,6 +4,9 @@ import MetrikaLink from '@components/MetrikaLink'
 import dbConnect from '@server/dbConnect'
 import Tariffs from '@models/Tariffs'
 import { withAiIncludedEstimates } from '@server/aiIncludedEstimate'
+import { getBillingConfig } from '@server/billingConfig'
+import { calculateTariffChangeQuote } from '@server/billingCalculations'
+import { allowedTariffMonths, TARIFF_MONTHS } from '@helpers/tariffMonths.mjs'
 import { formatAiIncludedSentence } from '@helpers/aiIncludedEstimate.mjs'
 import {
   formatAiIncludedRowLabel,
@@ -83,10 +86,11 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic'
 
-const formatPrice = (price) => {
-  if (!price || Number(price) === 0) return '0 ₽'
-  return `${Number(price).toLocaleString('ru-RU')} ₽/мес`
-}
+const TariffPrices = ({ prices }) => prices.map(({ months, amount }) => (
+  <span className="block" key={months}>
+    {amount.toLocaleString('ru-RU')} ₽{amount > 0 && (months === 1 ? '/мес' : ` за ${months} мес.`)}
+  </span>
+))
 
 const formatEventsLimit = (limit) => {
   if (!Number.isFinite(limit) || Number(limit) === 0) {
@@ -148,6 +152,7 @@ const tariffFeatureRows = [
   { label: 'Отзывы клиентов', key: 'allowClientReviews' },
   { label: 'Коммерческие предложения', key: 'allowProposals' },
   { label: 'IP-телефония', key: 'allowTelephony' },
+  { label: 'Помощник разговора', key: 'allowCallCoach' },
   { label: 'ИИ-возможности', key: 'allowAi' },
   { label: 'Интеграция с Avito', key: 'allowAvitoIntegration' },
   { label: 'Интеграция с VK', key: 'allowVkIntegration' },
@@ -282,12 +287,12 @@ function TariffComparison({ tariffs }) {
           </tbody>
           <tfoot>
             <tr>
-              <th scope="row">Стоимость в месяц</th>
+              <th scope="row">Стоимость</th>
               {tariffs.map((tariff) => {
                 const isFree = Number(tariff?.price ?? 0) === 0
                 return (
                   <td key={String(tariff._id)}>
-                    <strong>{formatPrice(tariff.price)}</strong>
+                    <strong><TariffPrices prices={tariff.prices} /></strong>
                     <MetrikaLink
                       href={tariffRegisterUrl}
                       className={`landing-button ${
@@ -331,7 +336,7 @@ function TariffComparison({ tariffs }) {
                   {tariff.title || 'Тариф'}
                 </span>
                 <span className="landing-tariff-mobile-price">
-                  {formatPrice(tariff.price)}
+                  <TariffPrices prices={tariff.prices} />
                 </span>
                 <KeyboardArrowDownRoundedIcon aria-hidden="true" />
               </summary>
@@ -418,6 +423,21 @@ export default async function HomePage() {
         .sort({ price: 1, title: 1 })
         .lean()
     )
+    // Keep the monthly comparison for regular tariffs. Where terms are
+    // restricted, display the total for each available purchase instead.
+    const needsDiscounts = tariffs.some((tariff) => {
+      const terms = allowedTariffMonths(tariff)
+      return terms.length < TARIFF_MONTHS.length && terms.some((n) => n > 1)
+    })
+    const { tariffDiscounts } = needsDiscounts ? await getBillingConfig() : {}
+    tariffs = tariffs.map((tariff) => {
+      const terms = allowedTariffMonths(tariff)
+      const prices = (terms.length === TARIFF_MONTHS.length ? [1] : terms).map((months) => {
+        const quote = calculateTariffChangeQuote({ targetTariff: tariff, months, tariffDiscounts, balance: 0 })
+        return { months, amount: quote.chargeAmount }
+      })
+      return { ...tariff, prices }
+    }).filter((tariff) => tariff.prices.length)
   } catch (error) {
     tariffs = []
   }
@@ -438,12 +458,12 @@ export default async function HomePage() {
     image: ogImageUrl,
     offers:
       publicTariffs.length > 0
-        ? publicTariffs.map((tariff) => ({
+        ? publicTariffs.flatMap((tariff) => tariff.prices.map(({ months, amount }) => ({
             '@type': 'Offer',
-            name: tariff?.title || 'Тариф',
-            price: Number(tariff?.price ?? 0),
+            name: (tariff.title || 'Тариф') + (months > 1 ? ` на ${months} месяцев` : ''),
+            price: amount,
             priceCurrency: 'RUB',
-          }))
+          })))
         : [
             {
               '@type': 'Offer',

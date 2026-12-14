@@ -16,7 +16,7 @@ type Advice = {
 
 const endpoint = '/calls/coach/live'
 
-// Android drives the polling clock only while the developer is viewing live tips.
+// Android drives the polling clock only while the owner is viewing live tips.
 // Authentication and token refresh stay inside the usual mobile API client.
 export function useCallerCoach(user: MobileUser | null) {
   const owner = user && canUseCallerCoach(user) ? user._id : null

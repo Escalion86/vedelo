@@ -17,6 +17,7 @@ import {
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import AppButton from '@components/AppButton'
 import AudioPlayer from '@components/AudioPlayer'
+import CallAudioUpload from '@components/CallAudioUpload'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
 import Input from '@components/Input'
 import NativeSelect from '@components/NativeSelect'
@@ -43,6 +44,7 @@ import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { getCallActionButtonState } from '@helpers/callActionButtonState.mjs'
 import { canOpenCallEventDraft } from '@helpers/callEventDraft.mjs'
+import { canUploadCallAudio } from '@helpers/callAudioUpload.mjs'
 
 const LiveCallCoach = dynamic(() => import('@components/LiveCallCoach'), {
   ssr: false,
@@ -63,6 +65,14 @@ const DIRECTION_LABELS = {
   outgoing: 'Исходящий',
   unknown: 'Неизвестно',
 }
+
+const callDirectionLabel = (call) =>
+  call.provider === 'upload' ? 'Аудиофайл' : DIRECTION_LABELS[call.direction] || 'Звонок'
+
+const callDurationLabel = (call) =>
+  call.provider === 'upload' && !Number(call.durationSec)
+    ? '—'
+    : `${Number(call.durationSec || 0)} сек`
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'Все' },
@@ -219,10 +229,18 @@ const CallActionButtonContent = ({ icon, isLoading, children }) => (
   </>
 )
 
+const callScope = (user) =>
+  JSON.stringify([user?._id, user?.tenantId || user?._id])
+
 const CallDetailsModalContent = ({
-  call,
+  initialCall,
   client,
-  canUseAi,
+  scope,
+  closeModal,
+  setTitle,
+  setTopLeftComponent,
+  setCloseButtonShow,
+  onUploaded,
   onOpenEditor,
   onAnalyze,
   onProcessRecording,
@@ -230,14 +248,69 @@ const CallDetailsModalContent = ({
   onOpenEventDraft,
   onOpenClientView,
 }) => {
+  const [call, setCall] = useState(initialCall)
+  const [uploading, setUploading] = useState(!initialCall)
   const [activeAction, setActiveAction] = useState(null)
+  const [issue, setIssue] = useState('')
+  const user = useAtomValue(loggedUserAtom)
+  const tariffs = useAtomValue(tariffsAtom)
+  const siteSettings = useAtomValue(siteSettingsAtom)
+  const access = getUserTariffAccess(user, tariffs)
+  const canView = Boolean(user?._id && scope === callScope(user) && access.allowTelephony)
+  const canUseAi = access.allowAi && !resolveServerSyncDisabled(siteSettings)
+  const canUpload = canView && canUseAi && (!call || canUploadCallAudio(call))
   const fields = call?.aiExtractedFields ?? {}
   const callId = normalizeId(call?._id)
 
+  useEffect(() => {
+    setTitle(uploading ? 'Загрузить аудио' : 'Звонок')
+    setCloseButtonShow(!uploading || !canUpload)
+    setTopLeftComponent(canView && call && !uploading ? (
+      <CardButtons
+        item={call}
+        typeOfItem="call"
+        minimalActions
+        alwaysCompact
+        showCloneButton={false}
+        showDeleteButton={false}
+        showHistoryButton={false}
+        showStatusButton={false}
+        onEdit={() => onOpenEditor(call)}
+      />
+    ) : null)
+  }, [call, canUpload, canView, onOpenEditor, setCloseButtonShow, setTitle, setTopLeftComponent, uploading])
+
+  if (!canView || (uploading && !canUpload)) {
+    return <Notice tone="warning">Доступ изменился. Откройте журнал звонков заново.</Notice>
+  }
+
+  if (uploading) {
+    return (
+      <CallAudioUpload
+        ownerId={String(user.tenantId || user._id)}
+        callId={callId}
+        onCancel={call ? () => setUploading(false) : closeModal}
+        onResult={(result, error) => {
+          setCall(result)
+          setIssue(error)
+          setUploading(false)
+          onUploaded()
+        }}
+      />
+    )
+  }
+
   const runCallAction = async (type, action) => {
+    if (activeAction) return
     setActiveAction({ callId, type })
+    setIssue('')
     try {
-      await action()
+      const result = await action(call)
+      if (type === 'analyze' || type === 'processRecording') {
+        if (normalizeId(result?._id) === callId) setCall(result)
+      }
+    } catch (error) {
+      setIssue(error?.message || 'Не удалось выполнить действие. Проверьте журнал звонков.')
     } finally {
       setActiveAction((current) =>
         current?.callId === callId && current?.type === type ? null : current
@@ -249,7 +322,7 @@ const CallDetailsModalContent = ({
     activeAction,
     callId,
     type: 'analyze',
-    idleLabel: 'Разобрать текст',
+    idleLabel: call.status === 'failed' ? 'Повторить анализ текста' : 'Разобрать текст',
     loadingLabel: 'Разбирается...',
     disabled: !canUseAi || call.status === 'processing',
   })
@@ -283,14 +356,14 @@ const CallDetailsModalContent = ({
         <CallInfoRow label="Номер">
           {call.phone || call.normalizedPhone || 'Без номера'}
         </CallInfoRow>
-        <CallInfoRow label="Направление">
-          {DIRECTION_LABELS[call.direction] || 'Звонок'}
+        <CallInfoRow label={call.provider === 'upload' ? 'Источник' : 'Направление'}>
+          {callDirectionLabel(call)}
         </CallInfoRow>
         <CallInfoRow label="Время">
           {formatDateTime(call.startedAt)}
         </CallInfoRow>
         <CallInfoRow label="Длительность">
-          {Number(call.durationSec || 0)} сек
+          {callDurationLabel(call)}
         </CallInfoRow>
         <CallInfoRow label="Статус">
           {STATUS_LABELS[call.status] || 'Новый'}
@@ -312,7 +385,7 @@ const CallDetailsModalContent = ({
       ) : null}
 
       {call.aiSummary ? (
-        <div className="card-meta rounded border border-gray-200 p-3 leading-5">
+        <div className="card-meta rounded border border-gray-200 p-3 leading-5 [overflow-wrap:anywhere]">
           <div className="card-muted mb-1 text-xs font-semibold">
             Кратко по разговору
           </div>
@@ -350,19 +423,36 @@ const CallDetailsModalContent = ({
           <div className="card-muted mb-1 text-xs font-semibold">
             Текст разговора
           </div>
-          <div className="whitespace-pre-wrap">{call.transcript}</div>
+          <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{call.transcript}</div>
         </div>
       ) : null}
 
-      {call.processingError ? (
-        <div className="text-sm text-red-600">{call.processingError}</div>
+      {issue || call.processingError ? (
+        <Notice tone="error" role="alert">
+          {issue || call.processingError}
+          {call.transcript && !call.aiSummary && (
+            <p>Текст сохранён. Повторите только анализ текста, загружать запись заново не нужно.</p>
+          )}
+        </Notice>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
-        <AppButton size="sm" variant="secondary" onClick={onOpenEditor}>
+        <AppButton size="sm" variant="secondary" onClick={() => onOpenEditor(call)}>
           Редактировать
         </AppButton>
-        {!call.recordingUrl && call.transcript && !call.aiSummary ? (
+        {canUpload && (
+          <AppButton
+            size="sm"
+            variant="secondary"
+            disabled={Boolean(activeAction)}
+            onClick={() => setUploading(true)}
+            className="gap-2"
+          >
+            <FontAwesomeIcon icon={faFileAudio} className="h-4 w-4" />
+            Загрузить аудио
+          </AppButton>
+        )}
+        {call.transcript && !call.aiSummary ? (
           <AppButton
             size="sm"
             variant="secondary"
@@ -575,17 +665,22 @@ const CallsContent = () => {
   )
   const canUseTelephony = Boolean(tariffAccess?.allowTelephony)
   const canUseAi = Boolean(tariffAccess?.allowAi)
+  const tenantId = normalizeId(loggedUser?.tenantId || loggedUser?._id)
+  const canUpload = canUseTelephony && canUseAi && !resolveServerSyncDisabled(siteSettings)
   const canUseCoach =
-    canUseCallCoach(loggedUser) && !resolveServerSyncDisabled(siteSettings)
+    canUseCallCoach(loggedUser, tenantId, tariffAccess) &&
+    !resolveServerSyncDisabled(siteSettings)
   const {
     data: callsPayload,
     isLoading,
     refetch,
   } = useCallsQuery({
+    tenantId,
     status,
     enabled: canUseTelephony,
   })
-  const calls = callsPayload?.data ?? []
+  // A disabled query can still return the previous tariff's cached journal.
+  const calls = canUseTelephony ? callsPayload?.data ?? [] : []
   const { data: clients = [] } = useClientsQuery()
   const callActions = useCallActions()
   const clientActions = useClientActions()
@@ -659,15 +754,20 @@ const CallsContent = () => {
   }
 
   const analyzeCall = async (call) => {
-    await callActions.analyze(call._id)
-    snackbar.success('Текст разговора разобран')
-    refetch()
+    try {
+      const result = await callActions.analyze(call._id)
+      snackbar.success('Текст разговора разобран')
+      return result
+    } finally {
+      refetch()
+    }
   }
 
   const processRecording = async (call) => {
-    await callActions.processRecording(call._id)
+    const result = await callActions.processRecording(call._id)
     snackbar.success('Запись распознана, текст разговора разобран')
     refetch()
+    return result
   }
 
   const openClientView = (client) => {
@@ -675,35 +775,22 @@ const CallsContent = () => {
     modalsFunc.client?.view(client._id)
   }
 
-  const openCallDetails = (call, client = null) => {
+  const openCallDetails = (call = null, client = null) => {
     modalsFunc.add({
-      title: 'Звонок',
-      TopLeftComponent: (
-        <CardButtons
-          item={call}
-          typeOfItem="call"
-          minimalActions
-          alwaysCompact
-          showCloneButton={false}
-          showDeleteButton={false}
-          showHistoryButton={false}
-          showStatusButton={false}
-          onEdit={() => openCallEditor(call)}
-        />
-      ),
-      confirmButtonName: 'Закрыть',
-      showDecline: false,
-      onConfirm: true,
-      Children: () => (
+      title: call ? 'Звонок' : 'Загрузить аудио',
+      closeButtonShow: Boolean(call),
+      Children: (props) => (
         <CallDetailsModalContent
-          call={call}
+          {...props}
+          initialCall={call}
           client={client}
-          canUseAi={canUseAi}
-          onOpenEditor={() => openCallEditor(call)}
-          onAnalyze={() => analyzeCall(call)}
-          onProcessRecording={() => processRecording(call)}
-          onCreateClient={() => createClientFromCall(call)}
-          onOpenEventDraft={() => openEventDraft(call)}
+          scope={callScope(loggedUser)}
+          onUploaded={() => setStatus('all')}
+          onOpenEditor={openCallEditor}
+          onAnalyze={analyzeCall}
+          onProcessRecording={processRecording}
+          onCreateClient={createClientFromCall}
+          onOpenEventDraft={openEventDraft}
           onOpenClientView={openClientView}
         />
       ),
@@ -722,10 +809,12 @@ const CallsContent = () => {
         <div>
           <div className="text-xl font-semibold text-gray-900">Звонки</div>
           <div className="text-sm text-gray-600">
-            Журнал разговоров и AI-черновики заявок
+            {canUseCoach && !canUseTelephony
+              ? 'Подсказки по вашему сценарию во время разговора'
+              : 'Журнал разговоров и AI-черновики заявок'}
           </div>
         </div>
-        <div className={canUseCoach ? 'flex flex-wrap gap-2 [&_button.ui-btn]:min-h-10' : 'contents'}>
+        <div className="flex flex-wrap gap-2 [&_button.ui-btn]:min-h-10">
           {canUseCoach && (
             <AppButton
               variant="secondary"
@@ -734,6 +823,12 @@ const CallsContent = () => {
             >
               <FontAwesomeIcon icon={faHeadset} className="h-4 w-4" />
               Помощник разговора
+            </AppButton>
+          )}
+          {canUpload && (
+            <AppButton variant="secondary" onClick={() => openCallDetails()} className="gap-2">
+              <FontAwesomeIcon icon={faFileAudio} className="h-4 w-4" />
+              Загрузить аудио
             </AppButton>
           )}
           <AppButton
@@ -768,14 +863,12 @@ const CallsContent = () => {
         <AndroidCallResults user={loggedUser} />
         {!canUseTelephony && (
           <Notice tone="warning" className="rounded-md p-5">
-            IP-телефония, журнал звонков и AI-заявки доступны на тарифе с
-            включенной опцией IP-телефония.
+            Для журнала звонков и ручного добавления нужна опция «IP-телефония».
           </Notice>
         )}
         {canUseTelephony && !canUseAi && (
           <Notice tone="warning" className="mb-3 rounded-md p-5">
-            AI-анализ звонков и распознавание записей доступны на тарифе с
-            включенной опцией ИИ-возможности.
+            Для анализа записей из журнала нужна опция «ИИ-возможности».
           </Notice>
         )}
         {canUseTelephony && isLoading && (
@@ -822,7 +915,7 @@ const CallsContent = () => {
                       </span>
                     </div>
                     <div className="card-muted mt-1 text-sm">
-                      {DIRECTION_LABELS[call.direction] || 'Звонок'} ·{' '}
+                      {callDirectionLabel(call)} ·{' '}
                       {formatDateTime(call.startedAt)}
                     </div>
                   </div>
@@ -849,7 +942,7 @@ const CallsContent = () => {
                   </div>
                   <div>
                     <span className="card-muted">Длительность: </span>
-                    {Number(call.durationSec || 0)} сек
+                    {callDurationLabel(call)}
                   </div>
                 </div>
 

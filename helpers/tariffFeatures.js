@@ -5,6 +5,7 @@ export const TARIFF_FEATURES = Object.freeze([
   { key: 'allowClientReviews', label: 'Отзывы клиентов' },
   { key: 'allowProposals', label: 'Коммерческие предложения' },
   { key: 'allowTelephony', label: 'Телефония' },
+  { key: 'allowCallCoach', label: 'Помощник разговора' },
   { key: 'allowAi', label: 'ИИ-функции' },
   { key: 'allowAvitoIntegration', label: 'Интеграция с Avito' },
   { key: 'allowVkIntegration', label: 'Интеграция с VK' },
@@ -32,13 +33,16 @@ export const getAiFeatureLabel = (tariff, baseLabel = 'ИИ-функции') => 
   return `${baseLabel} (включено до ${formatAiIncludedRubles(includedRub)} в месяц)`
 }
 
-export const getTariffFeatureKeys = (tariff) =>
-  TARIFF_FEATURES.filter(({ key }) => Boolean(tariff?.[key])).map(
-    ({ key }) => key
+const enabledFeatures = (tariff) =>
+  TARIFF_FEATURES.filter(({ key }) =>
+    key === 'allowCallCoach' ? tariff?.allowCallCoach === true : Boolean(tariff?.[key])
   )
 
+export const getTariffFeatureKeys = (tariff) =>
+  enabledFeatures(tariff).map(({ key }) => key)
+
 export const getTariffFeatureLabels = (tariff, terms = { pluralGenitive: 'заказов' }) => {
-  const labels = TARIFF_FEATURES.filter(({ key }) => Boolean(tariff?.[key])).map(
+  const labels = enabledFeatures(tariff).map(
     ({ key, label }) =>
       key === 'allowAi' ? getAiFeatureLabel(tariff, label) : label
   )

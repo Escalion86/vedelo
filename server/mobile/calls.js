@@ -46,7 +46,7 @@ export const serializeMobileCall = (call = {}) => {
       eventCity: asText(fields.eventCity, 200),
       eventLocation: asText(fields.eventLocation, 500),
       guestCount: asText(fields.guestCount, 100),
-      budget: Number.isFinite(Number(fields.budget)) ? Number(fields.budget) : null,
+      budget: fields.budget != null && Number.isFinite(Number(fields.budget)) ? Number(fields.budget) : null,
       nextContactAt: asDate(fields.nextContactAt),
       nextContactReason: asText(fields.nextContactReason, 500),
       objections: Array.isArray(fields.objections)

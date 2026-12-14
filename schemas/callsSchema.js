@@ -56,6 +56,14 @@ const callsSchema = {
     type: Date,
     default: null,
   },
+  audioUpload: {
+    type: {
+      operationId: { type: String, required: true },
+      fingerprint: { type: String, required: true },
+    },
+    default: undefined,
+    select: false,
+  },
   transcript: {
     type: String,
     default: '',

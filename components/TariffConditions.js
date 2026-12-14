@@ -15,7 +15,7 @@ const TariffConditions = ({ tariffs = [], className }) => (
           ИИ-провайдера.
         </p>
       ) : null}
-      {tariffs.some((tariff) => tariff?.allowTelephony) ? (
+      {tariffs.some((tariff) => tariff?.allowTelephony || tariff?.allowCallCoach === true) ? (
         <p>Номер и звонки оплачиваются отдельно оператору телефонии.</p>
       ) : null}
       {tariffs.some((tariff) => tariff?.allowAvitoIntegration) ? (

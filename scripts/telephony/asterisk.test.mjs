@@ -189,16 +189,15 @@ async function fixture(t, channels = [markedChannel], mode = '') {
 
 test('mobile poll → Novofon trunk → two-way AudioSocket → STT and advice → detach', async (t) => {
   const f = await fixture(t, [markedChannel])
-  const user = { _id: 'owner', role: 'dev', tenantId: 'owner' }
-  const settings = { tenantId: 'owner', userId: 'owner', isDeveloper: true }
+  const user = { _id: 'owner', role: 'user', tenantId: 'owner' }
+  const settings = { tenantId: 'owner', userId: 'owner', isDeveloper: false }
   const script = 'Уточните время встречи'
   const phrase = 'Давайте встретимся завтра'
   const tip = 'Какое время вам удобно?'
   let audioRate, prompt
   const { load } = await createLoader({
-    '@server/localAiAccess': {
-      getLocalAiDeveloperContext: async () => ({ user, tenantId: 'owner' }),
-    },
+    '@server/getRequestContext': async () => ({ user, tenantId: 'owner' }),
+    '@server/getUserTariffAccess': async () => ({ user, allowCallCoach: true }),
     '@server/aiSettings': { getTenantAiSettings: async () => settings },
     '@server/aiBilling': { isAiBalanceError: () => false },
     '@server/callCoachLine': {

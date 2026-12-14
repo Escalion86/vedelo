@@ -60,7 +60,9 @@ test('Биллинг Ozon проверяет владельца, сверяет 
       pendingBillingReceipt: { type: mongoose.Schema.Types.Mixed, select: false, default: null },
       ozonBillingCredits: { type: mongoose.Schema.Types.Mixed, select: false },
     }))
-    const Tariffs = mongoose.model('OzonBillingTestTariffs', new mongoose.Schema({ title: String, price: Number, hidden: Boolean }))
+    const Tariffs = mongoose.model('OzonBillingTestTariffs', new mongoose.Schema({
+      title: String, price: Number, hidden: Boolean, allowedMonths: { type: [Number], default: undefined },
+    }))
     const author = await Users.create({ email: 'fixture@example.test' })
     const tenantId = String(author._id)
     const other = await Users.create({})
@@ -115,6 +117,14 @@ test('Биллинг Ozon проверяет владельца, сверяет 
 
     await t.test('сервер берёт цену доступного тарифа и восстанавливает потерянный ответ', async () => {
       const forbidden = await create(request('create', { purpose: 'tariff', tariffId: String(privateTariff._id) }))
+      const semiannual = await Tariffs.create({ title: 'Только полгода', price: 400, allowedMonths: [6] })
+      for (const months of [undefined, 1, 12]) {
+        const invalid = await create(request('create', {
+          purpose: 'tariff', tariffId: String(semiannual._id), months, idempotenceKey: randomUUID(),
+        }))
+        assert.equal(invalid.status, 409)
+      }
+      assert.equal(issued.length, 0)
       assert.equal(forbidden.status, 404)
       const body = { purpose: 'tariff', tariffId: String(tariff._id), amount: 100, idempotenceKey: randomUUID() }
       loseResponse = true

@@ -27,7 +27,7 @@ const transcript = 'Хотим заказать выступление'
 const phrase = 'В следующую субботу'
 const previousTip = 'Когда пройдёт праздник?'
 const tip = 'Во сколько начинается праздник?'
-const owner = { tenantId: 'owner', userId: 'owner', isDeveloper: true }
+const owner = { tenantId: 'owner', userId: 'owner', allowCallCoach: true }
 
 async function fixture(options = {}) {
   const audio = []
@@ -104,7 +104,9 @@ test('Чужие настройки, запрет ИИ и битые WAV отк�
   const { analyze, isPbxWav, ai, audio } = await fixture()
   for (const settings of [
     { ...owner, tenantId: 'other' },
-    { ...owner, isDeveloper: false },
+    { ...owner, isDeveloper: true, allowCallCoach: false },
+    { ...owner, allowCallCoach: 'true' },
+    { ...owner, allowCallCoach: undefined },
     { ...owner, aiIntegrationEnabled: false },
   ]) {
     await assert.rejects(analyze({ settings }), { stage: 'transcribe' })

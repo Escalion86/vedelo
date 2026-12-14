@@ -3,11 +3,12 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Button, Notice } from '../../shared/ui/components'
 import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { radius, spacing, typography, type Palette } from '../../shared/ui/theme'
-import { formatBillingDate, formatRubles } from './format'
-import type { MobileBilling, MobileTariff, TariffMonths, PurchaseQuote } from './types'
+import { allowedTariffMonths, formatBillingDate, formatRubles, tariffTerms } from './format'
+import type { MobileBilling, MobileTariff, TariffMonths, PurchaseQuote, TariffPeriodQuote } from './types'
 
-const terms = [1, 6, 12] as const
 const period = (months: TariffMonths) => months === 1 ? '1 месяц' : `${months} месяцев`
+const cost = (months: TariffMonths, charge: number, discount?: number) =>
+  `За ${period(months)}${discount ? ` со скидкой ${discount}%` : ''} — ${formatRubles(charge)}`
 
 type Props = {
   tariff: MobileTariff
@@ -25,23 +26,33 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
   const current = billing.currentTariff?._id === tariff._id
   const paid = Boolean(billing.subscription?.activeUntil)
   const switching = paid && !current
-  const upgrade = tariff.upgrade
-  const hasTerms = !switching && !upgrade && tariff.price > 0 && Boolean(tariff.quotes)
-  const months = !hasTerms ? 1 : paid && selected === 1 ? 6 : selected
-  const offer = switching || upgrade ? undefined : tariff.quotes?.[months]
-  // Only servers without period quotes accept the legacy monthly request.
-  const quote = upgrade ?? (tariff.quotes ? tariff.quotes[months] : tariff.change)
-  const renew = current && months > 1
+  const allowed = allowedTariffMonths(tariff)
+  const restricted = tariff.price > 0 && allowed.length < tariffTerms.length
+  const monthly = allowed.includes(1)
+  const upgrade = monthly ? tariff.upgrade : null
+  const choices = allowed.filter((months) => !paid || restricted || months > 1)
+    .map((months) => {
+      const option = tariff.quotes?.[months]
+      return option?.months === months && option.quoteKey ? option : undefined
+    })
+    .filter((option): option is TariffPeriodQuote => Boolean(option))
+  const offer = switching || upgrade ? undefined : choices.find((q) => q.months === selected) ?? choices[0]
+  const months = offer?.months ?? 1
+  // Old servers return just a monthly change. Never fall back to that request
+  // when the server also declares restrictions or requires a fresh quote.
+  const legacy = tariff.allowedMonths === undefined && !tariff.quotes
+  const quote = upgrade ?? offer ?? (legacy ? tariff.change : undefined)
+  const renew = current && tariff.price > 0 && (months > 1 || (restricted && Boolean(offer)))
   const active = Boolean(billing.account.tariffActiveUntil && new Date(billing.account.tariffActiveUntil) > new Date())
   const deferredOnly = switching && !upgrade
   const blocked = deferredOnly || !quote || Boolean(quote.blockedReason) || (current && !renew) ||
-    (upgrade ? !upgrade.quoteKey : Boolean(tariff.quotes && (!offer?.quoteKey || offer.months !== months)))
+    Boolean(upgrade && !upgrade.quoteKey)
   const missing = quote?.missingAmount ?? 0
   const topUp = Math.min(300000, Math.max(Math.ceil(missing), 100))
   const price = upgrade
     ? `Доплата до ${formatBillingDate(upgrade.activeUntil)} — ${formatRubles(Math.round((upgrade.chargeAmount - upgrade.creditAmount) * 100) / 100)}`
     : quote && tariff.price > 0
-    ? `За ${period(months)}${offer?.discountPercent ? ` со скидкой ${offer.discountPercent}%` : ''} — ${formatRubles(quote.chargeAmount)}`
+    ? cost(months, quote.chargeAmount, offer?.discountPercent)
     : 'Переход бесплатный'
   const credit = quote?.creditAmount
     ? upgrade
@@ -51,7 +62,8 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
   const balance = missing > 0
     ? `Не хватает ${formatRubles(missing)}`
     : `После оплаты на балансе останется ${formatRubles(quote?.balanceAfter ?? 0)}`
-  const renewal = months > 1 ? 'Затем тариф продлевается ежемесячно по цене на день продления.' : ''
+  const renewal = !monthly ? 'Продлить тариф можно только вручную. Автоматического списания не будет.'
+    : months > 1 ? 'Затем тариф продлевается ежемесячно по цене на день продления.' : ''
   const upgradeDetails = 'Дата окончания подписки, скидки каждого периода и настройка автопродления сохранятся. Продлить новый тариф можно отдельно.'
   const buttonTitle = current && !renew ? 'Текущий тариф'
     : missing > 0 && !blocked ? `Пополнить на ${formatRubles(topUp)}`
@@ -68,7 +80,7 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
       details.push('После пополнения проверьте платёж и отдельно подтвердите покупку тарифа.')
     } else {
       if (renew && active) details.push('Новый срок добавится к текущему.')
-      if (!upgrade && tariff.price > 0 && billing.subscription?.autoRenew === false) details.push('При оплате включится автопродление.')
+      if (!upgrade && monthly && tariff.price > 0 && billing.subscription?.autoRenew === false) details.push('При оплате включится автопродление.')
       if (!upgrade && credit) details.push('Остаток рассчитан по цене покупки. Новый срок начнётся сразу.')
       if (billing.pendingTariffChange) details.push(`Запланированный переход на «${billing.pendingTariffChange.title}» ${upgrade ? 'сохранится' : 'отменится'}.`)
       details.push(renewal)
@@ -86,20 +98,19 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
   }
 
   return <>
-    {hasTerms ? (
+    {!switching && !upgrade && tariff.price > 0 && choices.length > 1 ? (
       <View style={styles.terms} accessibilityRole="radiogroup" accessibilityLabel={`Срок оплаты тарифа «${tariff.title}»`}>
-        {terms.filter((value) => !paid || value > 1).map((value) => {
-          const option = tariff.quotes?.[value]
+        {choices.map((option) => {
+          const value = option.months
           const checked = value === months
-          const unavailable = disabled || !option?.quoteKey || option.months !== value
           return (
             <Pressable key={value} accessibilityRole="radio"
-              accessibilityLabel={`${period(value)}${option?.discountPercent ? `, скидка ${option.discountPercent}%` : ''}`}
-              accessibilityState={{ checked, disabled: unavailable }} disabled={unavailable}
-              style={[styles.term, checked && styles.selected, unavailable && styles.disabled]}
+              accessibilityLabel={`${period(value)}${option.discountPercent ? `, скидка ${option.discountPercent}%` : ''}`}
+              accessibilityState={{ checked, disabled }} disabled={disabled}
+              style={[styles.term, checked && styles.selected, disabled && styles.disabled]}
               onPress={() => setSelected(value)}>
               <Text style={[styles.label, checked && styles.selectedText]}>{checked ? '✓ ' : ''}{value} мес.</Text>
-              {option?.discountPercent ? <Text style={styles.saving}>−{option.discountPercent}%</Text> : null}
+              {option.discountPercent ? <Text style={styles.saving}>−{option.discountPercent}%</Text> : null}
             </Pressable>
           )
         })}
@@ -116,12 +127,17 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
     {!blocked && credit ? <Text style={styles.saving}>{credit}</Text> : null}
     {!blocked && tariff.price > 0 ? <Text style={styles.meta}>{balance}</Text> : null}
     {!blocked && renewal ? <Text style={styles.meta}>{renewal}</Text> : null}
-    {current && !renew && hasTerms
-      ? <Text style={styles.meta}>Можно продлить тариф заранее на 6 или 12 месяцев.</Text>
-      : quote?.blockedReason && (!current || renew) ? <Notice tone="warning" message={quote.blockedReason} /> : null}
-    {!deferredOnly ? <Button title={buttonTitle} variant={blocked ? 'secondary' : 'primary'}
+    {restricted && deferredOnly ? <>
+      {choices.map((q) => <Text style={styles.label} key={q.months}>{cost(q.months, q.chargeAmount, q.discountPercent)}</Text>)}
+      <Text style={styles.meta}>{monthly
+        ? 'Сменить тариф можно по окончании оплаченного срока.'
+        : 'Купить этот тариф можно после окончания текущей подписки.'}</Text>
+    </> : null}
+    {!deferredOnly && !quote && !legacy ? <Notice tone="warning" message="Расчёт недоступен. Обновите список тарифов." /> : null}
+    {quote?.blockedReason && (!current || renew) ? <Notice tone="warning" message={quote.blockedReason} /> : null}
+    {!deferredOnly && (quote || legacy) ? <Button title={buttonTitle} variant={blocked ? 'secondary' : 'primary'}
       disabled={disabled || blocked || (missing > 0 && topUpDisabled)} onPress={confirm} /> : null}
-    {!current && active ? <Button
+    {!current && active && monthly ? <Button
       title="Перейти после окончания текущего тарифа" variant="secondary"
       disabled={disabled || billing.pendingTariffChange?.tariffId === tariff._id} onPress={onSchedule} /> : null}
   </>

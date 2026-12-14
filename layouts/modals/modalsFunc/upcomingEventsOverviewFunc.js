@@ -7,6 +7,7 @@ import { usePersonalItems } from '@helpers/usePersonalItems'
 import { personalAttentionRows } from '@helpers/personalItems.mjs'
 import LoadingSpinner from '@components/LoadingSpinner'
 import ModalSection from '@components/ModalSection'
+import TaskGroupSection from '@components/TaskGroupSection'
 import TaskPostponeActions from '@components/TaskPostponeActions'
 import QuickActionButtons from '@components/QuickActionButtons'
 import StatusChip from '@components/StatusChip'
@@ -62,17 +63,14 @@ const SEGMENT_META = {
   overdue: {
     title: 'Просрочено',
     emptyText: 'Просроченных задач нет',
-    tone: 'overdue',
   },
   today: {
     title: 'Сегодня',
     emptyText: 'На сегодня задач нет',
-    tone: 'today',
   },
   tomorrow: {
     title: 'Завтра',
     emptyText: 'На завтра задач нет',
-    tone: 'tomorrow',
   },
 }
 
@@ -724,17 +722,12 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
         const meta = SEGMENT_META[key]
         const items = segmentedItems[key] ?? []
         return (
-          <ModalSection
+          <TaskGroupSection
             key={key}
             id={`attention-seg-${key}`}
-            className={`attention-section attention-section--${key}`}
-            title={<span className="task-group-title" data-tone={key}>{meta.title}</span>}
-            titleClassName="card-title"
-            titleRight={
-              <StatusChip tone={meta.tone}>
-                {getPendingAttentionCount(items)}
-              </StatusChip>
-            }
+            group={key}
+            title={meta.title}
+            count={getPendingAttentionCount(items)}
           >
             {items.length === 0 ? (
               <div className="card-muted mt-2 text-sm">{meta.emptyText}</div>
@@ -865,7 +858,7 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
                 }}
               />
             )}
-          </ModalSection>
+          </TaskGroupSection>
         )
       })}
 

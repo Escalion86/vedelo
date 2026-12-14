@@ -27,6 +27,24 @@ test('mobile profile нормализует контакты и игнориру
   assert.equal('password' in result.update, false)
 })
 
+test('mobile profile выдаёт доступ к помощнику только владельцу по текущему тарифу', () => {
+  const plan = { _id: 'plan', allowCallCoach: true }
+  const owner = { _id: 'owner', tenantId: 'owner', tariffId: plan._id, role: 'user' }
+  const allowed = (fields, tariff = plan) =>
+    serializeMobileProfile({ ...owner, ...fields }, tariff).allowCallCoach
+
+  assert.equal(allowed({}), true)
+  assert.equal(allowed({ role: 'dev', allowCallCoach: true }, null), false)
+  assert.equal(allowed({ tariffId: 'other' }), false)
+  assert.equal(allowed({ tenantId: 'other' }), false)
+  assert.equal(allowed({ registrationType: 'demo' }), false)
+  assert.equal(allowed({ impersonation: { active: true } }), false)
+  assert.equal(allowed({ archive: true }), false)
+  const registrationOffer = { tariffId: plan._id, endsAt: '2000-01-01T00:00:00Z' }
+  assert.equal(allowed({ registrationOffer }), false)
+  assert.equal(allowed({ registrationOffer, nextChargeAt: '2099-01-01T00:00:00Z' }), true)
+})
+
 test('mobile profile serializer возвращает контакты без password и OAuth данных', () => {
   const result = serializeMobileProfile({
     _id: 'user-id',

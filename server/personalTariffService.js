@@ -9,6 +9,7 @@ import {
 import { createTariffPricing, stale } from './tariffPricing.js'
 import { fundSubscription } from './subscriptionFunding.mjs'
 import { isRegistrationOfferTariff } from '../helpers/tariffAccess.js'
+import { hasMonthlyTariff, tariffMonthsMessage } from '../helpers/tariffMonths.mjs'
 
 const failure = (error, status = 409) => ({ ok: false, error, status })
 
@@ -50,6 +51,8 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
   }) => {
     if (!tariff || (!admin && !canSelectTariff(user, tariff)))
       return failure('Тариф недоступен', 403)
+    if ((renewal || scheduled) && !hasMonthlyTariff(tariff))
+      return failure(tariffMonthsMessage(tariff))
     if (
       scheduled &&
       (!user.pendingTariffChange ||
@@ -156,7 +159,12 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
           tariffActiveUntil: until,
           nextChargeAt: until,
           billingStatus: 'active',
-          ...(!order.upgrade ? { pendingTariffChange: null, tariffAutoRenew: true } : {}),
+          ...(!order.upgrade ? {
+            pendingTariffChange: null,
+            // A bank order sold for manual renewal cannot opt the buyer
+            // into monthly charges if the catalogue changes before payment.
+            tariffAutoRenew: order.autoRenewAvailable !== false && hasMonthlyTariff(tariff),
+          } : {}),
           pendingBillingReceipt: entries.length ? { key, entries } : null,
           ...(creditMarker ? { [creditMarker]: 'tariff' } : {}),
           ...(bankMarker ? { [bankMarker]: 'tariff' } : {}),
@@ -185,6 +193,8 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
       return failure('Тариф недоступен', 403)
     if (!hasRemainingTariffPeriod(user, now))
       return failure('Текущий период уже завершён. Подключите тариф сейчас')
+    if (!hasMonthlyTariff(tariff))
+      return failure(tariffMonthsMessage(tariff) + '. После окончания подписки выберите срок и подтвердите оплату')
     if (sameTariffId(user.tariffId, tariff._id))
       return failure('Этот тариф уже подключён')
     const update = {
@@ -229,6 +239,11 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
     if (!hasRemainingTariffPeriod(user, now) || isRegistrationOfferTariff(user) || !user.nextChargeAt)
       return failure('Нет оплаченной подписки')
     if (user.pendingTariffChange) return failure('Сначала отмените запланированный переход')
+    if (enabled) {
+      const current = await Tariffs.findById(user.tariffId).lean()
+      if (!current || !hasMonthlyTariff(current))
+        return failure('Помесячное продление этого тарифа недоступно')
+    }
     const updated = await Users.findOneAndUpdate(
       billingSnapshot(user),
       { $set: { tariffAutoRenew: enabled }, $inc: { billingRevision: 1 } },
@@ -323,6 +338,19 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
       ).lean()
       if (!canSelectTariff(user, tariff)) {
         await cancel(user)
+        continue
+      }
+      if (!hasMonthlyTariff(tariff)) {
+        // A scheduled switch authorized one month only. If that offer is
+        // withdrawn, charge neither the old plan nor an unconfirmed term.
+        const free = await Tariffs.findOne({ hidden: { $ne: true }, price: 0 }).lean()
+        await Users.updateOne(billingSnapshot(user), {
+          $set: {
+            tariffId: free?._id ?? null, tariffActiveUntil: null, nextChargeAt: null,
+            pendingTariffChange: null, tariffAutoRenew: false, tariffPeriods: [], billingStatus: 'active',
+          },
+          $inc: { billingRevision: 1 },
+        })
         continue
       }
       const result = await change({ user, tariff, now, scheduled: true })

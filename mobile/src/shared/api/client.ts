@@ -175,7 +175,7 @@ export const createApiClient = () => {
     upload: async <TResponse>(
       path: string,
       formData: FormData,
-      { assertCurrent }: Pick<RequestOptions, 'assertCurrent'> = {}
+      { assertCurrent, signal, skipRefresh, includeErrorData }: Pick<RequestOptions, 'assertCurrent' | 'signal' | 'skipRefresh'> & { includeErrorData?: boolean } = {}
     ) => {
       const send = async (retry = true): Promise<TResponse> => {
         assertCurrent?.()
@@ -190,14 +190,20 @@ export const createApiClient = () => {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: formData,
+          signal,
         })
         assertRequestSession(revision)
         assertCurrent?.()
-        if (response.status === 401 && retry && token) {
+        if (response.status === 401 && !skipRefresh && retry && token) {
           const nextToken = await refreshAccessToken()
           if (nextToken && await getAccessToken() === nextToken) return send(false)
         }
-        if (!response.ok) throw await parseApiError(response)
+        if (!response.ok) {
+          const error = await parseApiError(response, includeErrorData)
+          assertRequestSession(revision)
+          assertCurrent?.()
+          throw error
+        }
         const data = await parseResponse<TResponse>(response)
         assertRequestSession(revision)
         assertCurrent?.()

@@ -2,6 +2,7 @@ import React from 'react'
 import { act, fireEvent, render } from '@testing-library/react-native'
 import { router } from 'expo-router'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
+import { darkPalette, lightPalette } from '../../shared/ui/theme'
 import { deviceZone, personalDateIso, type PersonalItem } from '../../shared/domain/personalItems'
 import { createWorkItemRoute } from '../events/createOptions'
 import { writePersonalItem } from '../../shared/storage/personalItems'
@@ -12,12 +13,13 @@ let mockParams: { id: string; kind?: string }
 let mockRows: Partial<PersonalItem>[] = []
 const mockOwner = { _id: 'owner', tenantId: 'company' }
 const mockRefresh = jest.fn(async () => {})
+const mockQuery = { invalidateQueries: mockRefresh }
 jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: mockOwner }) }))
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }) }))
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null, FontAwesome5: () => null }))
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => true },
-  useLocalSearchParams: () => mockParams, useFocusEffect: jest.fn() }))
-jest.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: mockRefresh }) }))
+  useLocalSearchParams: () => mockParams, useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]) }))
+jest.mock('@tanstack/react-query', () => ({ useQueryClient: () => mockQuery }))
 jest.mock('../../shared/hooks/useCachedEntities', () => ({
   useCachedEntities: (name: string) => ({ data: name === 'personalItems' ? mockRows : name === 'events' ?
     [{ _id: 'event', status: 'active', additionalEvents: [{ title: 'Отправить смету', _id: 'linked' }] }] : [],
@@ -75,12 +77,81 @@ it('общая лента отбирает записи без привязки 
     ownerUserId: mockOwner._id, tenantId: mockOwner.tenantId }]
   const screen = render(<TasksScreen />)
   expect(screen.getByRole('header', { name: 'Задачи и события' })).toBeTruthy()
-  expect(screen.getByText('+ Событие')).toBeTruthy()
+  expect(screen.queryByText('+ Задача')).toBeNull()
+  expect(screen.queryByText('+ Событие')).toBeNull()
+  expect(screen.queryByText('По заказам')).toBeNull()
+  expect(screen.queryByText('Все статусы')).toBeNull()
+  const filters = () => screen.getByTestId('tasks-filters-trigger')
+  expect(filters().props.accessibilityState).toMatchObject({ selected: false, expanded: false })
+  fireEvent.press(filters())
   fireEvent.press(screen.getByText('По заказам'))
+  fireEvent.press(screen.getByRole('button', { name: 'Закрыть фильтры' }))
+  expect(filters().props.accessibilityState).toMatchObject({ selected: true, expanded: false })
   expect(screen.queryByText('Встреча в банке')).toBeNull()
   expect(screen.getByText('Отправить смету')).toBeTruthy()
+  fireEvent.press(filters())
+  expect(screen.getByRole('button', { name: 'По заказам' }).props.accessibilityState.selected).toBe(true)
   fireEvent.press(screen.getByText('Без привязки'))
+  fireEvent.press(screen.getByRole('button', { name: 'Выполненные' }))
+  fireEvent.press(screen.getByRole('button', { name: 'Закрыть фильтры' }))
+  expect(screen.getByText('Задач и событий нет')).toBeTruthy()
+  fireEvent.press(filters())
+  fireEvent.press(screen.getByText('Сбросить фильтры'))
+  fireEvent.press(screen.getByTestId('tasks-filters-outside', { includeHiddenElements: true }))
+  expect(filters().props.accessibilityState).toMatchObject({ selected: false, expanded: false })
+  expect(screen.getByText('Отправить смету')).toBeTruthy()
+  fireEvent.press(filters())
+  fireEvent.press(screen.getByText('Без привязки'))
+  fireEvent.press(screen.getByText('Открытые'))
+  fireEvent.press(screen.getByRole('button', { name: 'Закрыть фильтры' }))
   expect(screen.queryByText('Отправить смету')).toBeNull()
   await act(async () => fireEvent.press(screen.getByLabelText('Выполнить Встреча в банке')))
   expect(writePersonalItem).toHaveBeenCalledWith(mockRows[0], expect.objectContaining({ status: 'completed' }), mockOwner)
+})
+
+it.each([lightPalette, darkPalette])('группы и цвета общего списка совпадают с «Важным», тема $mode', palette => {
+  jest.useFakeTimers().setSystemTime(new Date(2026, 11, 15, 12))
+  try {
+    mockRows = [14, 15, 15, 16, 17, 18].map((day, i) => ({
+      _id: String(i), title: 'Встреча ' + i, kind: 'event', timeZone: 'UTC',
+      status: i === 5 ? 'completed' : 'open', startAt: new Date(2026, 11, day, 13 + i).toISOString(),
+      ownerUserId: mockOwner._id, tenantId: mockOwner.tenantId,
+    }))
+    const screen = render(<ThemeProvider forcedMode={palette.mode} storage={null}><TasksScreen /></ThemeProvider>)
+    expect(screen.getAllByRole('header').map(el => el.props.children)).toEqual([
+      'Задачи и события', 'Просрочено', 'Сегодня', 'Завтра', 'Позднее', 'Без даты', 'Выполненные',
+    ])
+    for (const group of ['overdue', 'today', 'tomorrow'] as const) {
+      expect(screen.getByTestId('attention-section-' + group)).toHaveStyle({
+        backgroundColor: palette.attentionSurface.section, borderLeftColor: palette.sectionAccent[group],
+      })
+      expect(screen.getByTestId('attention-count-' + group)).toHaveStyle({
+        borderColor: palette.status[group].border, backgroundColor: palette.status[group].background,
+      })
+    }
+    expect(screen.getByTestId('attention-count-today')).toHaveTextContent('2')
+    expect(screen.getByText('Сегодня')).toHaveStyle({ color: palette.attentionTodayTitle })
+    expect(screen.getByTestId('personal-card-2')).toHaveStyle({ backgroundColor: palette.attentionSurface.card })
+    expect(screen.getByTestId('personal-card-5')).toHaveStyle({ backgroundColor: palette.notice.success.background })
+    expect(screen.getByTestId('attention-item-event:task:linked')).toBeTruthy()
+    screen.unmount()
+  } finally { jest.useRealTimers() }
+})
+
+it('при смене дня сроки пересчитываются без повторного входа в список', () => {
+  jest.useFakeTimers().setSystemTime(new Date(2026, 11, 15, 23, 59, 30))
+  try {
+    mockRows = [new Date(2026, 11, 15, 23, 59, 50), new Date(2026, 11, 16, 8)].map((date, i) => ({
+      _id: String(i), title: 'Звонок ' + i, kind: 'task', timeZone: 'UTC', status: 'open', startAt: date.toISOString(),
+      ownerUserId: mockOwner._id, tenantId: mockOwner.tenantId,
+    }))
+    const screen = render(<TasksScreen />)
+    expect(screen.queryByText('Просрочено')).toBeNull()
+    expect(screen.getByText('Завтра')).toBeTruthy()
+    act(() => { jest.advanceTimersByTime(60_000) })
+    expect(screen.queryByText('Завтра')).toBeNull()
+    expect(screen.getByTestId('attention-count-overdue')).toHaveTextContent('1')
+    expect(screen.getByTestId('attention-count-today')).toHaveTextContent('1')
+    screen.unmount()
+  } finally { jest.useRealTimers() }
 })

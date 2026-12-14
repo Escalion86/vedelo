@@ -25,6 +25,13 @@ test('serializeMobileCall не выдаёт ключ хранения и ID пр
   assert.equal('recordingStorageKey' in result, false)
 })
 
+test('звонок без бюджета остаётся пустым, нулевая сумма сохраняется', () => {
+  for (const budget of [null, 0]) {
+    const result = serializeMobileCall({ aiExtractedFields: { budget } })
+    assert.equal(result.aiExtractedFields.budget, budget)
+  }
+})
+
 test('normalizeMobileCallResult принимает только пользовательские результаты', () => {
   assert.equal(normalizeMobileCallResult('answered'), 'answered')
   assert.equal(normalizeMobileCallResult('callback'), 'callback')

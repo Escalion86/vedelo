@@ -87,7 +87,8 @@ beforeEach(() => {
   channel.mockResolvedValue(callerChannel(Notifications.AndroidImportance.HIGH))
 })
 
-it('полностью скрывает помощника от обычного владельца', async () => {
+it('полностью скрывает помощника от разработчика без опции в тарифе', async () => {
+  mockUseAuth.mockReturnValue({ user: { _id: 'owner', tenantId: 'owner', role: 'dev', allowCallCoach: false } })
   const screen = render(<AndroidSettingsScreen />)
   await screen.findByText('Уведомления о звонках разрешены. Они появятся, когда всплывающая карточка выключена или недоступна.')
   expect(screen.queryByText('Помощник разговора')).toBeNull()
@@ -96,7 +97,7 @@ it('полностью скрывает помощника от обычного
 })
 
 it('показывает готовые шаги, проверяет их размер и уведомляет проекцию после сохранения', async () => {
-  mockUseAuth.mockReturnValue({ user: { _id: 'owner', tenantId: 'owner', role: 'dev' } })
+  mockUseAuth.mockReturnValue({ user: { _id: 'owner', tenantId: 'owner', role: 'user', allowCallCoach: true } })
   jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null)
   jest.mocked(SecureStore.setItemAsync).mockResolvedValue()
   const changed = jest.fn()

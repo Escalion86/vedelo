@@ -1,10 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import cn from 'classnames'
 import { useSearchParams } from 'next/navigation'
 import { useAtomValue } from 'jotai'
 import { modalsFuncAtom } from '@state/atoms'
 import { useClientsQuery } from '@helpers/useClientsQuery'
+import useEventCreateMenu from '@helpers/useEventCreateMenu'
 import { useEventsQuery } from '@helpers/useEventsQuery'
 import { usePersonalItems } from '@helpers/usePersonalItems'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
@@ -12,13 +14,36 @@ import { getAdditionalEventsDisplayGroups } from '@helpers/additionalEvents'
 import { taskRows } from '@helpers/personalItems.mjs'
 import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 import AppButton from '@components/AppButton'
+import ContentHeader from '@components/ContentHeader'
+import CreateEventFab from '@components/CreateEventFab'
+import ListFiltersMenu from '@components/ListFiltersMenu'
 import Notice from '@components/Notice'
 import PersonalItemCard, { taskTime } from '@components/PersonalItemCard'
 import QuickActionButtons from '@components/QuickActionButtons'
 import SurfaceCard from '@components/SurfaceCard'
+import TaskGroupSection from '@components/TaskGroupSection'
+
+const TaskFilterGroup = ({ label, options, value, onChange }) => (
+  <div role="group" aria-label={label}>
+    <QuickActionButtons
+      buttonClassName="min-h-10 min-w-10 flex-auto rounded-full px-2! shadow-none!"
+      actions={options.map(([key, title]) => ({
+        key,
+        label: title,
+        selected: value === key,
+        onClick: () => onChange(key),
+      }))}
+    />
+  </div>
+)
 
 const LinkedTask = ({ row, terms, modals }) => (
-  <SurfaceCard>
+  <SurfaceCard
+    className={cn(
+      'additional-event-list-card transition',
+      row.done && 'additional-event-list-card--done border-emerald-200 bg-emerald-50/60'
+    )}
+  >
     <div className="card-muted text-xs">По {terms.dative}{row.done ? ' · Выполнено' : ''}</div>
     <button type="button" className="card-title cursor-pointer text-left font-semibold wrap-anywhere hover:underline"
       onClick={() => modals.event.additionalEvents(row.event._id)}>
@@ -37,12 +62,14 @@ const LinkedTask = ({ row, terms, modals }) => (
 
 export default function TasksContent({ onHeaderCountChange }) {
   const modals = useAtomValue(modalsFuncAtom)
+  const { items: createItems } = useEventCreateMenu()
   const terms = useWorkItemTerminology()
   const personal = usePersonalItems()
   const linked = useEventsQuery()
   const { data: clients } = useClientsQuery()
   const [scope, setScope] = useState('all')
   const [status, setStatus] = useState('all')
+  const activeFilters = [scope, status].filter((value) => value !== 'all').length
   const [now, setNow] = useState(() => new Date())
   const target = useSearchParams()?.get('personalItemId')
   const opened = useRef(null)
@@ -73,56 +100,83 @@ export default function TasksContent({ onHeaderCountChange }) {
   }, [modals, target, selected, personal.isFetching])
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto p-3 laptop:p-4">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 pb-6">
-        <div className="flex flex-wrap gap-2">
-          <AppButton onClick={() => openPersonalItem(modals)}>+ Задача</AppButton>
-          <AppButton variant="secondary" onClick={() => openPersonalItem(modals, { kind: 'event' })}>
-            + Событие
-          </AppButton>
+    <div className="flex h-full min-h-0 flex-col">
+      <CreateEventFab
+        title="Добавить задачу или событие"
+        items={createItems.filter((item) => item.group === 'personal')}
+      />
+      <ContentHeader>
+        <ListFiltersMenu
+          label="Фильтры задач и событий"
+          active={activeFilters > 0}
+          count={activeFilters}
+          onReset={() => {
+            setScope('all')
+            setStatus('all')
+          }}
+        >
+          <TaskFilterGroup
+            label="Привязка"
+            value={scope}
+            onChange={setScope}
+            options={[
+              ['all', 'Все'],
+              ['personal', 'Без привязки'],
+              ['linked', 'По ' + terms.pluralDative],
+            ]}
+          />
+          <TaskFilterGroup
+            label="Статус"
+            value={status}
+            onChange={setStatus}
+            options={[
+              ['all', 'Все статусы'],
+              ['open', 'Открытые'],
+              ['completed', 'Выполненные'],
+            ]}
+          />
+        </ListFiltersMenu>
+      </ContentHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 laptop:p-4">
+        <div className="mx-auto flex max-w-3xl flex-col gap-3 pb-6 sm:pb-20">
+          {personal.isError && scope !== 'linked' ? (
+            <Notice tone="error" role="alert">Задачи и события без привязки не загрузились.{' '}
+              <AppButton size="sm" variant="secondary" onClick={() => personal.refetch()}>Повторить</AppButton>
+            </Notice>
+          ) : null}
+          {linked.isError && scope !== 'personal' ? (
+            <Notice tone="error" role="alert">Задачи по {terms.pluralDative} не загрузились.{' '}
+              <AppButton size="sm" variant="secondary" onClick={() => linked.refetch()}>Повторить</AppButton>
+            </Notice>
+          ) : null}
+          {target && personal.isSuccess && !personal.isFetching && !selected ? (
+            <Notice role="status">Запись удалена или недоступна.</Notice>
+          ) : null}
+          {pending ? <p role="status">Загружаем задачи и события…</p> : null}
+          {!pending && !groups.length && !(personal.isError || linked.isError) ? (
+            <p className="card-muted" role="status">
+              {status !== 'all' ? 'Нет записей с таким статусом.' : scope === 'linked'
+                ? `Добавьте задачу в карточке ${terms.genitive}.`
+                : 'Пока нет записей. Создайте задачу или запланируйте событие.'}
+            </p>
+          ) : null}
+          {groups.map(({ key, label, items }) => (
+            <TaskGroupSection key={key} group={key} title={label} count={items.length}>
+              <div className="flex flex-col gap-2">
+                {items.map((row) => row.personal ? (
+                  <PersonalItemCard
+                    key={row.key}
+                    item={row.personal}
+                    className="attention-layer-card"
+                    client={clientsById.get(row.personal.clientId)}
+                  />
+                ) : (
+                  <LinkedTask key={row.key} row={row} terms={terms} modals={modals} />
+                ))}
+              </div>
+            </TaskGroupSection>
+          ))}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <QuickActionButtons buttonClassName="min-h-10 rounded-full" actions={[
-            ['all', 'Все'], ['personal', 'Без привязки'], ['linked', 'По ' + terms.pluralDative],
-          ].map(([key, label]) => ({ key, label, selected: scope === key, onClick: () => setScope(key) }))} />
-          <QuickActionButtons buttonClassName="min-h-10 rounded-full" actions={[
-            ['all', 'Все статусы'], ['open', 'Открытые'], ['completed', 'Выполненные'],
-          ].map(([key, label]) => ({ key, label, selected: status === key, onClick: () => setStatus(key) }))} />
-        </div>
-        {personal.isError && scope !== 'linked' ? (
-          <Notice tone="error" role="alert">Задачи и события без привязки не загрузились.{' '}
-            <AppButton size="sm" variant="secondary" onClick={() => personal.refetch()}>Повторить</AppButton>
-          </Notice>
-        ) : null}
-        {linked.isError && scope !== 'personal' ? (
-          <Notice tone="error" role="alert">Задачи по {terms.pluralDative} не загрузились.{' '}
-            <AppButton size="sm" variant="secondary" onClick={() => linked.refetch()}>Повторить</AppButton>
-          </Notice>
-        ) : null}
-        {target && personal.isSuccess && !personal.isFetching && !selected ? (
-          <Notice role="status">Запись удалена или недоступна.</Notice>
-        ) : null}
-        {pending ? <p role="status">Загружаем задачи и события…</p> : null}
-        {!pending && !groups.length && !(personal.isError || linked.isError) ? (
-          <p className="card-muted" role="status">
-            {status !== 'all' ? 'Нет записей с таким статусом.' : scope === 'linked'
-              ? `Добавьте задачу в карточке ${terms.genitive}.`
-              : 'Пока нет записей. Создайте задачу или запланируйте событие.'}
-          </p>
-        ) : null}
-        {groups.map(({ key, label, items }) => (
-          <section key={key} className="flex flex-col gap-2">
-            <h2 className="card-title font-semibold">
-              <span className="task-group-title" data-tone={key}>{label}</span>
-              <span className="card-muted ml-2 text-sm">{items.length}</span>
-            </h2>
-            {items.map((row) => row.personal ? (
-              <PersonalItemCard key={row.key} item={row.personal} client={clientsById.get(row.personal.clientId)} />
-            ) : (
-              <LinkedTask key={row.key} row={row} terms={terms} modals={modals} />
-            ))}
-          </section>
-        ))}
       </div>
     </div>
   )

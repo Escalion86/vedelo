@@ -214,6 +214,7 @@ test('pull исключает копию ожидающего платежа т�
   const mocks = {
     '@server/dbConnect': async () => {},
     '@server/getRequestContext': async () => ({ tenantId: 'owner', user: { _id: 'user' } }),
+    '@server/callCoachAccess': { hasCallCoachAccess: async () => false },
     '@server/mobile/routeHelpers': { mobileSuccess: data => data },
     '@server/mobile/syncCursor': load('server/mobile/syncCursor.js', {}),
   }

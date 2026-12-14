@@ -65,7 +65,7 @@ export async function analyzePbxChunk({
   signal,
 }) {
   if (
-    !settings?.isDeveloper ||
+    settings?.allowCallCoach !== true ||
     !settings.tenantId ||
     settings.tenantId !== settings.userId ||
     settings.aiIntegrationEnabled === false ||

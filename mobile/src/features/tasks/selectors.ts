@@ -1,6 +1,6 @@
 import type { Event } from '../../shared/domain/types'
 import { personalDateInput, type PersonalItem } from '../../shared/domain/personalItems'
-import { getTaskSegment, segments, type AttentionItem, type Segment } from '../attention/selectors'
+import { getTaskSegment, parseDate, segments, type AttentionItem, type Segment } from '../attention/selectors'
 import { buildCalendarMonth } from '../events/calendar'
 
 type PersonalRow = { key: string; kind: 'personal'; item: PersonalItem }
@@ -27,6 +27,23 @@ export const taskRows = (events: Event[], items: PersonalItem[], origin: Origin,
     }
   }
   return rows.filter(row => status === 'all' || isDone(row) === (status === 'completed')).sort(byDate())
+}
+
+type TaskGroup = Segment | 'later' | 'withoutDate' | 'completed'
+
+// Keep one FlatList cell per task, including in large overdue groups.
+export const taskListEntries = (rows: TaskRow[], now: Date) => {
+  const groups = new Map<TaskGroup, TaskRow[]>()
+  for (const row of rows) {
+    const date = rowDate(row) || null
+    const group = isDone(row) ? 'completed'
+      : getTaskSegment(date, now) ?? (parseDate(date) ? 'later' : 'withoutDate')
+    const items = groups.get(group)
+    if (items) items.push(row)
+    else groups.set(group, [row])
+  }
+  return Array.from(groups).flatMap(([group, items]) =>
+    items.map((row, index) => ({ row, group, index, count: items.length })))
 }
 
 export const personalSegment = (item: PersonalItem, now: Date) => {

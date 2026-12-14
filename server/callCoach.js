@@ -1,7 +1,8 @@
 import { getAiBalanceErrorMessage, isAiBalanceError } from '@server/aiBilling'
 import { getTenantAiSettings } from '@server/aiSettings'
-import { canUseCallCoach } from '@helpers/callCoachAccess'
-import { getLocalAiDeveloperContext } from '@server/localAiAccess'
+import { isCallCoachOwner } from '@helpers/callCoachAccess'
+import { hasCallCoachAccess } from '@server/callCoachAccess'
+import getRequestContext from '@server/getRequestContext'
 
 export const MAX_COACH_AUDIO_BYTES = 1024 * 1024
 export const COACH_TIMEOUT_MS = 12000
@@ -11,17 +12,18 @@ const headers = { 'Cache-Control': 'no-store' }
 export const coachError = (status, error) =>
   Response.json({ success: false, error }, { status, headers })
 
-export async function getCallCoachContext(request) {
-  const { user, tenantId, status } = await getLocalAiDeveloperContext(request)
-  if (status === 401) return coachError(401, 'Войдите в Ведело')
-  if (status || !tenantId || !canUseCallCoach(user, tenantId))
-    return coachError(
-      403,
-      'Помощник доступен только разработчику в своём пространстве'
-    )
+export async function getCallCoachContext(request, onRevoke) {
+  const { user, tenantId } = await getRequestContext(request)
+  if (!user?._id || !tenantId) return coachError(401, 'Войдите в Ведело')
+  if (!isCallCoachOwner(user, tenantId))
+    return coachError(403, 'Помощник доступен владельцу в своём пространстве')
   // Сессия могла смениться в другой вкладке во время разговора.
   if (request.headers.get('X-Coach-Owner') !== String(tenantId))
     return coachError(403, 'Аккаунт изменился. Откройте помощника заново')
+  if (!(await hasCallCoachAccess(user, tenantId))) {
+    onRevoke?.(String(tenantId))
+    return coachError(403, 'Ваш тариф не включает «Помощника разговора»')
+  }
   return { user, tenantId }
 }
 
@@ -60,7 +62,7 @@ async function readCoachInput(request, { audio, live }) {
 
 export async function handleCallCoach(request, run, options = {}) {
   try {
-    const context = await getCallCoachContext(request)
+    const context = await getCallCoachContext(request, options.onRevoke)
     if (context instanceof Response) return context
     const { user, tenantId } = context
 
@@ -68,9 +70,11 @@ export async function handleCallCoach(request, run, options = {}) {
     if (input instanceof Response) return input
     const settings = await getTenantAiSettings(tenantId, { user })
     if (settings.aiIntegrationEnabled === false) {
+      options.onRevoke?.(String(tenantId))
       return coachError(403, 'Включите ИИ в настройках интеграций')
     }
-    const response = await run(input, settings, {
+    // В поток попадает только результат серверной проверки текущего тарифа.
+    const response = await run(input, { ...settings, allowCallCoach: true }, {
       tenantId: String(tenantId),
       userId: String(user._id),
     })

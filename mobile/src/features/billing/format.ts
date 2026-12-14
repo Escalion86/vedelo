@@ -1,7 +1,23 @@
-import type { MobileBilling } from './types'
+import type { MobileBilling, MobileTariff, TariffMonths } from './types'
 
 export const formatRubles = (value: number) =>
   `${Math.max(Number(value || 0), 0).toLocaleString('ru-RU')} ₽`
+
+export const tariffTerms: readonly TariffMonths[] = [1, 6, 12]
+
+export function allowedTariffMonths(tariff: MobileTariff): readonly TariffMonths[] {
+  if (!tariff.price) return [1]
+  if (tariff.allowedMonths === undefined) return tariffTerms
+  return tariffTerms.filter((term) => Array.isArray(tariff.allowedMonths) && tariff.allowedMonths.includes(term))
+}
+
+export function tariffPriceLabel(tariff: MobileTariff, current = false) {
+  if (!tariff.price) return current ? 'Бесплатный тариф' : 'Бесплатно'
+  const allowed = allowedTariffMonths(tariff)
+  if (allowed.includes(1)) return `${formatRubles(tariff.price)}${current ? ' в месяц' : '/мес'}`
+  if (!allowed.length) return 'Нет доступных сроков оплаты'
+  return `Оплата за ${allowed.join(' или ')} месяцев`
+}
 
 export const formatBillingDate = (value?: string | null) => {
   if (!value) return ''
@@ -38,6 +54,7 @@ export const getTariffFeatures = (tariff: MobileBilling['tariffs'][number]) =>
     tariff.allowDocuments && 'Документы',
     (tariff.allowProposals ?? tariff.allowDocuments) && 'Коммерческие предложения',
     tariff.allowTelephony && 'Телефония',
+    tariff.allowCallCoach === true && 'Помощник разговора',
     getAiTariffLabel(tariff),
     tariff.allowAvitoIntegration && 'Avito',
     tariff.allowVkIntegration && 'VK',

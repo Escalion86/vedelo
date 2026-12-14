@@ -12,6 +12,14 @@ const featureRows = [
   { label: 'Коммерческие предложения', key: 'allowProposals' },
 ]
 
+test('публичное сравнение показывает помощника только при явном включении', () => {
+  const feature = { label: 'Помощник разговора', key: 'allowCallCoach' }
+  const legacy = { allowAi: true, allowTelephony: true }
+  assert.deepEqual(getVisibleTariffFeatureRows([feature], [legacy, { allowCallCoach: 'false' }]), [])
+  assert.deepEqual(getVisibleTariffFeatureRows([feature], [legacy, { allowCallCoach: true }]), [feature])
+  assert.equal(isPublicTariffFeatureAvailable(legacy, feature), false)
+})
+
 test('скрывает функцию, которой нет ни в одном видимом тарифе', () => {
   const rows = getVisibleTariffFeatureRows(featureRows, [
     { allowDocuments: false, allowProposals: false },

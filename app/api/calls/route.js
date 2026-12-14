@@ -37,6 +37,7 @@ export const GET = async (req) => {
     {
       success: true,
       data: calls,
+      canUploadAudio: access.access?.allowAi === true,
       meta: {
         limit,
         totalCount: calls.length,

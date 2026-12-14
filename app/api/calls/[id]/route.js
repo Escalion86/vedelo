@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { canUploadCallAudio } from '@helpers/callAudioUpload.mjs'
 import Calls from '@models/Calls'
 import dbConnect from '@server/dbConnect'
 import {
@@ -35,7 +36,11 @@ export const GET = async (req, { params }) => {
     )
   }
 
-  return NextResponse.json({ success: true, data: call }, { status: 200 })
+  return NextResponse.json({
+    success: true,
+    data: call,
+    canUploadAudio: access.access?.allowAi === true && call.provider !== 'android' && canUploadCallAudio(call),
+  })
 }
 
 export const PUT = async (req, { params }) => {

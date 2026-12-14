@@ -26,6 +26,9 @@ object ProjectionStore {
   private val appLockClock = AppLockClock()
   private var projectionRevision = 0L
   @Volatile var processUnlocked = false
+  // Never authorize a cold-started phone service from a previous install or
+  // session's snapshot. The current tariff must be confirmed by the app.
+  @Volatile private var coachGeneration: String? = null
   fun preferences(context: Context) = context.getSharedPreferences("vedelo_device", Context.MODE_PRIVATE)
   private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "vedelo-projection.bin"))
   private fun key(): SecretKey {
@@ -48,6 +51,7 @@ object ProjectionStore {
       VedeloPush.clear(context)
       file(context).delete()
       processUnlocked = false
+      coachGeneration = null
       appLockClock.reset()
       projectionRevision++
       prefs.edit().remove(calendarTitlesKey).remove(upcomingTitlesKey).remove("coachGeneration")
@@ -59,11 +63,11 @@ object ProjectionStore {
     prefs.getString("generation", null)!!
   }
   fun generation(context: Context): String? = preferences(context).getString("generation", null)
-  // A role change can happen without a change of tenant or session generation.
+  fun callerCoachAllowed(generation: String) = coachGeneration == generation
+  // A subscription can change while the same owner remains signed in.
   fun setCallerCoachAccess(context: Context, generation: String, allowed: Boolean) = synchronized(guard) {
-    val prefs = preferences(context)
-    if (generation == generation(context) && allowed != (prefs.getString("coachGeneration", null) == generation)) {
-      prefs.edit().putString("coachGeneration", if (allowed) generation else null).commit()
+    if (generation == generation(context) && allowed != callerCoachAllowed(generation)) {
+      coachGeneration = if (allowed) generation else null
       if (!allowed) CallerPresentation.dismiss(context)
     }
   }
@@ -93,6 +97,7 @@ object ProjectionStore {
     ShareInbox.clear(context, preserveAnonymousShare)
     VedeloPush.clear(context)
     processUnlocked = false
+    coachGeneration = null
     appLockClock.reset()
     projectionRevision++
     preferences(context).edit().remove("identity").remove("generation").remove("coachGeneration")

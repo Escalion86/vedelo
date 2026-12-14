@@ -30,10 +30,16 @@ export const POST = async (req, { params }) => {
     )
   }
 
-  await Calls.findOneAndUpdate(
-    { _id: id, tenantId },
+  const claimed = call.transcript?.trim() && await Calls.findOneAndUpdate(
+    { _id: id, tenantId, status: { $ne: 'processing' }, updatedAt: call.updatedAt ?? null },
     { status: 'processing', processingError: '' }
-  )
+  ).lean()
+  if (!claimed) {
+    return NextResponse.json(
+      { success: false, error: 'Текст пока недоступен для разбора. Обновите карточку звонка' },
+      { status: 409 }
+    )
+  }
 
   try {
     const [aiSettings, services] = await Promise.all([
@@ -77,10 +83,6 @@ export const POST = async (req, { params }) => {
       },
       { returnDocument: 'after' }
     ).lean()
-    console.error('[calls/analyze] failed', {
-      callId: id,
-      message: error?.message,
-    })
     return NextResponse.json(
       {
         success: false,

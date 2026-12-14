@@ -10,8 +10,10 @@ const TIP_MS = 30_000
 const SEARCH_MS = 60_000
 const MAX_CALL_MS = 30 * 60_000
 
+const scopeKey = (tenantId, userId) => JSON.stringify([String(tenantId), String(userId)])
+
 function scopeFor(tenantId, userId) {
-  const key = JSON.stringify([String(tenantId), String(userId)])
+  const key = scopeKey(tenantId, userId)
   let scope = pbxScopes.get(key)
   if (!scope) {
     scope = { current: null, retired: new Map(), revision: 0 }
@@ -146,7 +148,8 @@ async function connect(call) {
 }
 
 export function revokePbx(tenantId, userId) {
-  const scope = scopeFor(tenantId, userId)
+  const scope = pbxScopes.get(scopeKey(tenantId, userId))
+  if (!scope) return
   scope.revision++
   if (scope.current) close(scope.current)
 }

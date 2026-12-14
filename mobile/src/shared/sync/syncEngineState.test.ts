@@ -1,5 +1,6 @@
 import NetInfo from '@react-native-community/netinfo'
 import { api } from '../api/client'
+import { syncCallCoachAccess } from '../auth/tokenStore'
 import { getSyncCursor } from '../storage/cache'
 import { getOutboxSummary } from '../storage/outbox'
 import { runSync } from './syncEngine'
@@ -18,6 +19,7 @@ jest.mock('../api/client', () => ({
 }))
 jest.mock('../auth/tokenStore', () => ({
   getAuthSessionEpoch: () => 1,
+  syncCallCoachAccess: jest.fn(async () => undefined),
 }))
 jest.mock('../storage/cache', () => ({
   applyTombstones: jest.fn(async () => undefined),
@@ -65,6 +67,7 @@ describe('sync engine state lifecycle', () => {
 
     expect(markSyncStarted).toHaveBeenCalledTimes(1)
     expect(markSyncOffline).toHaveBeenCalledTimes(1)
+    expect(syncCallCoachAccess).not.toHaveBeenCalled()
     expect(markSyncCompleted).not.toHaveBeenCalled()
   })
 
@@ -76,7 +79,20 @@ describe('sync engine state lifecycle', () => {
     await runSync()
 
     expect(markSyncCompleted).toHaveBeenCalledWith()
+    expect(syncCallCoachAccess).toHaveBeenCalledWith(1, false)
     expect(markSyncFailed).not.toHaveBeenCalled()
+  })
+
+  it('обновляет доступ к помощнику только по последней странице текущей сессии', async () => {
+    mockedNetInfo.fetch.mockResolvedValue({ isConnected: true } as never)
+    mockedApi.get.mockResolvedValueOnce({ data: {
+      cursor: 'a', entities: {}, tombstones: [], hasMore: true,
+    } }).mockResolvedValueOnce({ data: {
+      cursor: 'b', entities: {}, tombstones: [], hasMore: false, access: { allowCallCoach: true },
+    } })
+    await runSync()
+    expect(syncCallCoachAccess).toHaveBeenCalledTimes(1)
+    expect(syncCallCoachAccess).toHaveBeenCalledWith(1, true)
   })
 
   it('при ручной полной сверке не использует сохранённый курсор', async () => {

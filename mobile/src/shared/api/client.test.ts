@@ -67,6 +67,20 @@ describe('mobile api refresh policy', () => {
     global.fetch = jest.fn()
   })
 
+  it('не отправляет запись повторно при 401 и возвращает частичный результат только по запросу', async () => {
+    const data = { transcript: 'Текст' }
+    const signal = new AbortController().signal
+    const upload = createApiClient().upload
+    const fetch = global.fetch as jest.Mock
+    fetch.mockResolvedValue(response(401, { success: false, data }))
+    await expect(upload('/audio', {} as FormData, { signal, skipRefresh: true, includeErrorData: true })).rejects.toMatchObject({ status: 401, responseData: data })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0][1].signal).toBe(signal)
+    expect(refresh).not.toHaveBeenCalled()
+    fetch.mockResolvedValue(response(502, { success: false, data }))
+    await expect(upload('/file', {} as FormData)).rejects.not.toHaveProperty('responseData', data)
+  })
+
   it('возвращает ответ помощнику поверх звонка без JS-таймера, включая обновление сессии', async () => {
     jest.useFakeTimers()
     try {

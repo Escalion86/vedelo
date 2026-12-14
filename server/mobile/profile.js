@@ -1,4 +1,6 @@
 import { normalizeRegistrationWelcomeBrand } from '../../helpers/brand.mjs'
+import { canUseCallCoach } from '../../helpers/callCoachAccess.js'
+import { getUserTariffAccess } from '../../helpers/tariffAccess.js'
 
 const normalizeText = (value, maxLength) =>
   String(value ?? '')
@@ -56,11 +58,12 @@ export const normalizeMobileProfilePatch = (body = {}) => {
   return { update, error: '' }
 }
 
-export const serializeMobileProfile = (user, tariff = null) => {
+export const serializeMobileProfile = (user, tariff = null, access = null) => {
   if (!user) return null
   const data = typeof user.toObject === 'function' ? user.toObject() : user
   const tenantId = data.tenantId || data._id
   const tariffId = tariff?._id || data.tariffId?._id || data.tariffId
+  const effective = access ?? getUserTariffAccess(data, tariff ? [tariff] : [])
   return {
     _id: String(data._id),
     tenantId: String(tenantId),
@@ -80,6 +83,7 @@ export const serializeMobileProfile = (user, tariff = null) => {
     role: data.role || 'user',
     tariffId: tariffId ? String(tariffId) : null,
     tariffTitle: typeof tariff?.title === 'string' ? tariff.title.trim() : '',
+    allowCallCoach: canUseCallCoach(data, tenantId, effective),
     registrationOffer: data.registrationOffer
       ? {
           tariffId: data.registrationOffer.tariffId

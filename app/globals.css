@@ -4948,9 +4948,11 @@ body.theme-dark .attention-layer > .card-muted {
 
 .task-group-title[data-tone='overdue'] { color: #b91c1c; }
 .task-group-title[data-tone='today'] { color: #a34706; }
+.task-group-title[data-tone='completed'],
 .task-group-title[data-tone='tomorrow'] { color: #047857; }
 body.theme-dark .task-group-title[data-tone='overdue'] { color: #fecaca; }
 body.theme-dark .task-group-title[data-tone='today'] { color: #fde68a; }
+body.theme-dark .task-group-title[data-tone='completed'],
 body.theme-dark .task-group-title[data-tone='tomorrow'] { color: #a7f3d0; }
 
 .attention-section,
@@ -4964,6 +4966,9 @@ body.theme-dark .attention-section {
 .attention-section--overdue,
 .attention-section--today,
 .attention-section--tomorrow,
+.attention-section--later,
+.attention-section--withoutDate,
+.attention-section--completed,
 .attention-section--messages,
 .attention-section--events {
   border-left-width: 3px;
@@ -4981,10 +4986,19 @@ body.theme-dark .attention-section {
   --attention-section-accent: #2563eb;
 }
 
+.attention-section--completed {
+  --attention-section-accent: var(--color-emerald-500);
+}
+
+.attention-section--withoutDate {
+  --attention-section-accent: var(--color-gray-400);
+}
+
 .attention-section--messages {
   --attention-section-accent: #7c3aed;
 }
 
+.attention-section--later,
 .attention-section--events {
   --attention-section-accent: var(--ui-primary);
 }

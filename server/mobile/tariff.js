@@ -3,7 +3,7 @@ import { serializeMobileProfile } from './profile.js'
 
 export const getMobileTariffSummary = async (tariffId) => {
   if (!tariffId) return null
-  return Tariffs.findById(tariffId).select('_id title').lean()
+  return Tariffs.findById(tariffId).select('_id title allowCallCoach').lean()
 }
 
 export const serializeMobileUserWithTariff = async (user) => {

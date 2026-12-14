@@ -382,7 +382,7 @@ function webmBlock(bytes, node, tracks, b, simple) {
   }
   return track.video
 }
-function webm(bytes, b) {
+function webm(bytes, b, audioOnly = false) {
   const root = ebmlChildren(bytes, 0, bytes.length, b).children
   const header = one(root, '1a45dfa3'), segment = one(root, '18538067')
   need(root[0] === header && !header.unknown && segment.end === bytes.length)
@@ -402,6 +402,7 @@ function webm(bytes, b) {
     const type = uint(bytes, one(entry.children, '83')), codec = text(bytes, one(entry.children, '86'))
     need(number > 0 && uid > 0 && !tracks.has(number) && (type === 1 || type === 2))
     const video = type === 1
+    if (audioOnly) need(!video)
     if (video) {
       need(/^V_(?:VP8|VP9|AV1)$/.test(codec))
       const dimensions = one(entry.children, 'e0')
@@ -433,7 +434,7 @@ function webm(bytes, b) {
     }
     need(blocks > 0)
   }
-  need(videoBlocks > 0)
+  if (!audioOnly) need(videoBlocks > 0)
 }
 
 export function isMp4(bytes) {
@@ -441,4 +442,14 @@ export function isMp4(bytes) {
 }
 export function isWebm(bytes) {
   try { need(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= MAX_BYTES); webm(bytes, budget()); return true } catch { return false }
+}
+
+export function isAudioWebm(bytes) {
+  try {
+    need(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= MAX_BYTES)
+    webm(bytes, budget(), true)
+    return true
+  } catch {
+    return false
+  }
 }

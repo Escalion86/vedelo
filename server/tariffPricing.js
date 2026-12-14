@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 import { billingIdentity, sameTariffId } from '../helpers/personalTariffs.mjs'
+import {
+  acceptsRemainingPeriods, allowedTariffMonths, hasMonthlyTariff, tariffMonthsMessage,
+} from '../helpers/tariffMonths.mjs'
 import { isRegistrationOfferTariff } from '../helpers/tariffAccess.js'
 import { addMonths, calculateTariffChangeQuote, TARIFF_MONTHS } from './billingCalculations.js'
 import { walletSummary, unusedWallet } from './subscriptionFunding.mjs'
@@ -24,7 +27,7 @@ const publicCancellation = (item) => item ? {
   bonusAmount: item.bonusAmount, requestedAt: item.requestedAt,
 } : null
 
-const cancellationDetails = (user, account, periods, now) => {
+const cancellationDetails = (user, account, periods, now, currentTariff) => {
   const unused = unusedWallet(periods, now)
   const last = account?.subscriptionCancellations?.at(-1)
   const totals = walletSummary(unused)
@@ -37,11 +40,12 @@ const cancellationDetails = (user, account, periods, now) => {
     ? user.tariffActiveUntil : null
   const key = digest(['terminate', +now, sourceKey(user), user.billingRevision ?? 0, unused])
   const allowed = activeUntil && unused.balance > 0 && (!last || last.status === 'succeeded')
+  const autoRenewAvailable = hasMonthlyTariff(currentTariff)
   return {
     unused,
     subscription: {
       ...walletSummary(account || user), prepaidAmount: unused.balance,
-      activeUntil, autoRenew: user.tariffAutoRenew !== false,
+      activeUntil, autoRenewAvailable, autoRenew: autoRenewAvailable && user.tariffAutoRenew !== false,
       cancellation: allowed ? { ...values, quoteKey: `${+now}.${key}` } : null,
       lastCancellation: publicCancellation(last),
     },
@@ -99,9 +103,11 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
 
   const quoteFor = (user, params) => {
     const quote = calculateTariffChangeQuote(params)
+    const allowed = allowedTariffMonths(params.targetTariff)
     const key = digest([
       +params.now, sourceKey(user), user.billingRevision ?? 0, params.balance,
       params.currentTariff?.price, params.targetTariff._id, quote,
+      ...(params.targetTariff.price > 0 && allowed.length !== TARIFF_MONTHS.length ? [allowed] : []),
     ])
     return { ...quote, quoteKey: `${+params.now}.${key}` }
   }
@@ -111,13 +117,15 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
     const base = await context({ user, tariffs, now, config, account })
     return {
       tariffDiscounts: base.tariffDiscounts,
-      subscription: cancellationDetails(user, account, base.periods, now).subscription,
+      subscription: cancellationDetails(user, account, base.periods, now, base.currentTariff).subscription,
       tariffs: tariffs.map((targetTariff) => {
-        const monthly = quoteFor(user, { ...base, months: 1, targetTariff })
-        const quotes = { 1: monthly }
-        if (targetTariff.price > 0 && !monthly.upgrade)
-          for (const months of [6, 12]) quotes[months] = quoteFor(user, { ...base, months, targetTariff })
-        return { ...targetTariff, quotes, ...(monthly.upgrade ? { upgrade: monthly } : {}) }
+        const allowedMonths = allowedTariffMonths(targetTariff)
+        const quotes = {}
+        for (const months of allowedMonths) {
+          quotes[months] = quoteFor(user, { ...base, months, targetTariff })
+          if (quotes[months].upgrade) break
+        }
+        return { ...targetTariff, allowedMonths, quotes, ...(quotes[1]?.upgrade ? { upgrade: quotes[1] } : {}) }
       }),
     }
   }
@@ -126,18 +134,24 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
     user, tariff, months = 1, quoteKey, upgrade, now = new Date(), config,
     admin = false, skipCompensation = false, paidOrder,
   }) => {
+    const allowed = allowedTariffMonths(tariff)
     if (paidOrder) {
-      if (paidOrder.sourceKey !== sourceKey(user) ||
+      if (!allowed.includes(paidOrder.months ?? 1) || paidOrder.sourceKey !== sourceKey(user) ||
           !sameTariffId(paidOrder.tariffId, tariff._id) ||
           (paidOrder.creditAmount > 0 && !(new Date(user.tariffActiveUntil) > now)))
         return stale()
       const quotedAt = new Date(paidOrder.quotedAt ?? (Number(paidOrder.quoteKey?.split('.')[0]) || +now))
       const periods = await readPeriods(user, quotedAt, await readAccount(user))
-      if (paidOrder.upgrade && (!periods.length || new Date(periods[0].endsAt) <= now)) return stale()
+      if (paidOrder.upgrade && (!periods.length || new Date(periods[0].endsAt) <= now ||
+        !acceptsRemainingPeriods(tariff, periods))) return stale()
       return { ok: true, order: { ...paidOrder, quotedAt }, periods }
     }
     if (!TARIFF_MONTHS.includes(months) || (upgrade !== undefined && (upgrade !== true || months !== 1)))
       return { ok: false, error: 'Выберите 1, 6 или 12 месяцев', status: 400 }
+    if (!allowed.includes(months)) {
+      if (quoteKey) return stale()
+      return { ok: false, error: tariffMonthsMessage(tariff), code: 'TARIFF_BLOCKED', status: 409 }
+    }
     // A quote is a short-lived consistency check. Recompute its full contents
     // from DB data, including the credit at the displayed time, on every POST.
     const quotedAt = typeof quoteKey === 'string' ? Number(quoteKey.split('.')[0]) : +now
@@ -145,7 +159,8 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
         ((months !== 1 || upgrade) && !quoteKey)) return stale()
     const base = await context({ user, now: new Date(quotedAt), config, account: await readAccount(user) })
     const quote = quoteFor(user, { ...base, months, targetTariff: tariff, admin, skipCompensation })
-    if ((quoteKey !== undefined && quoteKey !== quote.quoteKey) ||
+    if ((quote.current && months === 1 && !quote.blockedReason && !quoteKey) ||
+        (quoteKey !== undefined && quoteKey !== quote.quoteKey) ||
         (upgrade && !quote.upgrade) ||
         (quote.creditAmount > 0 && !(new Date(user.tariffActiveUntil) > now)) ||
         (quote.upgrade && new Date(base.periods[0].endsAt) <= now)) return stale()
@@ -157,6 +172,7 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
       order: {
         tariffId: tariff._id, months, monthlyPrice, discountPercent, chargeAmount, creditAmount,
         upgrade: quote.upgrade === true, quotedAt: new Date(quotedAt),
+        autoRenewAvailable: allowed.includes(1),
         // Older clients paid the full tariff price. New clients pay the quoted shortfall.
         paymentAmount: quoteKey || quote.upgrade ? paymentAmount : chargeAmount,
         sourceKey: sourceKey(user), quoteKey: quoteKey ?? null,

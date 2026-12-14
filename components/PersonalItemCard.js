@@ -30,7 +30,7 @@ export const personalTime = (item) => {
   return `${taskTime(item.startAt)} – ${until}`
 }
 
-export default function PersonalItemCard({ item, client, attention = false }) {
+export default function PersonalItemCard({ item, client, attention = false, className }) {
   const modals = useAtomValue(modalsFuncAtom)
   const snackbar = useSnackbar()
   const { mutateAsync, isPending } = usePersonalMutation()
@@ -63,7 +63,7 @@ export default function PersonalItemCard({ item, client, attention = false }) {
     : { remindAt: next.toISOString() }
 
   return (
-    <SurfaceCard className={attention ? 'attention-layer-card' : ''}>
+    <SurfaceCard className={attention ? 'attention-layer-card' : className}>
       <div className="flex items-start gap-1">
         <IconActionButton
           title={`${done ? 'Вернуть в работу' : 'Отметить выполненным'} «${item.title}»`}

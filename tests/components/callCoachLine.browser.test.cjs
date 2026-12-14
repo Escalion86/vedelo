@@ -22,18 +22,21 @@ const entry = `
   import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
   const store = createStore()
   store.set(tariffsAtom, [
-    { _id: 'plan', allowAi: true, allowTelephony: true },
+    { _id: 'plan', allowCallCoach: true, allowAi: true, allowTelephony: true },
+    { _id: 'coach', allowCallCoach: true },
+    { _id: 'disabled', allowCallCoach: false, allowAi: true, allowTelephony: true },
+    { _id: 'legacy', allowAi: true, allowTelephony: true },
     { _id: 'phone', allowAi: false, allowTelephony: true },
     { _id: 'ai', allowAi: true, allowTelephony: false },
   ])
-  window.setUser = ({syncOff, ...overrides} = {}) => {
-    store.set(siteSettingsAtom, { custom: { disableServerSync: !!syncOff } })
+  window.setUser = ({syncOff, aiOff, ...overrides} = {}) => {
+    store.set(siteSettingsAtom, { custom: { disableServerSync: !!syncOff, aiIntegrationEnabled: !aiOff } })
     store.set(loggedUserAtom, {
-      _id: 'owner', role: 'dev', tenantId: 'owner', tariffId: 'plan', ...overrides
+      _id: 'owner', role: 'user', tenantId: 'owner', tariffId: 'coach', ...overrides
     })
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   }
-  window.setUser({role: 'user'})
+  window.setUser({tariffId: 'legacy'})
   createRoot(document.getElementById('root')).render(
     <Provider store={store}><QueryClientProvider client={new QueryClient()}>
       <IntegrationsContent />
@@ -132,7 +135,14 @@ test(
       await button('Novofon IP-телефония').waitFor()
       assert.equal(await coach.count(), 0)
       for (const blocked of [
-        { role: 'admin' },
+        { tariffId: 'disabled' },
+        { role: 'dev', tariffId: 'disabled' },
+        { role: 'admin', tariffId: 'legacy' },
+        { tariffId: 'phone' },
+        { tariffId: 'ai' },
+        { tariffId: null },
+        { role: 'dev', tariffId: null },
+        { registrationOffer: { tariffId: 'coach', endsAt: '2020-01-01' } },
         { tenantId: 'other' },
         { registrationType: 'demo' },
         { archive: true },
@@ -142,13 +152,19 @@ test(
         await login(blocked)
         assert.equal(await coach.count(), 0, JSON.stringify(blocked))
       }
-      for (const tariffId of ['plan', 'phone', 'ai', null]) {
-        await login({ tariffId })
-        assert.equal(await coach.count(), 1, String(tariffId))
+      for (const role of ['user', 'dev', 'admin']) {
+        await login({ role, tariffId: 'plan' })
+        assert.equal(await coach.count(), 1, role)
       }
+      await login({ aiOff: true })
+      assert.equal(await coach.count(), 1)
       assert.equal(await button('Novofon IP-телефония').count(), 0)
+      assert.equal(await button('ИИ-провайдер').count(), 0)
       assert.deepEqual(requests, [])
       await coach.click()
+      await page.getByText(/ИИ отключён/).waitFor()
+      await login({})
+      assert.equal(await page.getByText(/ИИ отключён/).count(), 0)
       await page.getByText('Настройки временно недоступны').waitFor()
       await button('Повторить').click()
       assert.equal(await incoming.inputValue(), '')
@@ -237,8 +253,9 @@ test(
           .then((data) => data.includes(mobile)),
         false
       )
-      await login({ role: 'user' })
+      await login({ _id: 'other', tenantId: 'other', tariffId: 'disabled' })
       assert.equal(await coach.count(), 0)
+      assert.equal(await incoming.count(), 0)
       assert.deepEqual(errors, [])
       await page.close()
     }

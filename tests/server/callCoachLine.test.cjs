@@ -7,7 +7,7 @@ const a = 'a'.repeat(24)
 const b = 'b'.repeat(24)
 const owner = (id) => ({
   tenantId: id,
-  user: { _id: new ObjectId(id), role: 'dev' },
+  user: { _id: new ObjectId(id), role: 'user' },
 })
 const empty = {
   enabled: false,
@@ -60,9 +60,11 @@ async function fixture(options = {}) {
     '@models/SiteSettings': {
       findOne: () => query({ custom: options.custom }),
     },
-    '@server/getUserTariffAccess': async () => {
-      throw new Error('Проверка тарифа не нужна для пилота')
-    },
+    '@server/getUserTariffAccess': async (id) => ({
+      user: { ...owner(id).user, ...options.dbUser },
+      allowCallCoach: true,
+      ...options.access,
+    }),
     '@server/callCoachPbx': { revokePbx: (...pair) => revoked.push(pair) },
     '@models/CallCoachLines': {
       async init() {
@@ -186,7 +188,7 @@ test('Подтверждение действует ровно до измене
   assert.equal(revoked.length, 3)
 })
 
-test('Второй разработчик не видит чужую линию и не может забрать включённый DID', async () => {
+test('Второй владелец не видит чужую линию и не может забрать включённый DID', async () => {
   const options = {}
   const { request, rows, revoked, getCoachLine } = await fixture(options)
   await request(line)
@@ -213,7 +215,7 @@ test('Второй разработчик не видит чужую линию 
   ])
 })
 
-test('GET и PUT требуют действующую роль dev, своё пространство и заголовок владельца', async () => {
+test('GET и PUT требуют функцию тарифа, своё пространство и заголовок владельца', async () => {
   const options = {}
   const { request, revoked, rows } = await fixture(options)
   for (const input of [undefined, line]) {
@@ -222,8 +224,8 @@ test('GET и PUT требуют действующую роль dev, своё п
     options.context = { ...owner(a), tenantId: b }
     await request(input, 403)
     for (const override of [
-      { role: 'user' },
-      { role: 'admin' },
+      { tenantId: b },
+      { archive: true },
       { registrationType: 'demo' },
       { impersonation: { active: true } },
     ]) {
@@ -232,17 +234,38 @@ test('GET и PUT требуют действующую роль dev, своё п
       await request(input, 403)
     }
     options.context = owner(a)
-    for (const dbUser of [{ role: 'admin' }, { archive: true }]) {
+    for (const dbUser of [{ tenantId: b }, { _id: b }, { archive: true }, { registrationType: 'demo' }]) {
       options.dbUser = dbUser
       await request(input, 403)
     }
     options.dbUser = {}
+    options.context.user.role = 'dev'
+    options.dbUser.role = 'dev'
+    options.access = { allowCallCoach: false, allowAi: true, allowTelephony: true }
+    await request(input, 403)
+    options.access = {}
     await request(input, 403, null)
     await request(input, 403, b)
     await request(input, 400, a, '?tenantId=' + b)
   }
   assert.equal(rows.size, 0)
   assert.deepEqual(revoked, [])
+})
+
+test('Отзыв и возврат опции не переписывают подтверждённую личную линию', async () => {
+  const options = {}
+  const { request, rows, revoked } = await fixture(options)
+  await request(line)
+  const row = rows.get(a)
+  row.approvedKey = row.lineKey
+  const before = { ...row }
+  options.access = { allowCallCoach: false }
+  await request(undefined, 403)
+  await request({ enabled: false }, 403)
+  assert.deepEqual(rows.get(a), before)
+  options.access.allowCallCoach = true
+  assert.equal((await request()).status, 'ready')
+  assert.deepEqual(revoked, [[a, a]])
 })
 
 test('Нельзя выставить статус или служебный ключ, подменить владельца, создать петлю или передать Mongo-оператор', async () => {

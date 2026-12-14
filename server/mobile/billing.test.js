@@ -8,6 +8,7 @@ test('mobile billing возвращает безопасные тарифы и �
     title: 'DEV',
     price: 300,
     hidden: true,
+    allowCallCoach: true,
     internalNote: 'secret',
   }
   const result = serializeMobileBilling({
@@ -30,6 +31,8 @@ test('mobile billing возвращает безопасные тарифы и �
     now: new Date('2026-07-25T00:00:00.000Z'),
   })
   assert.equal(result.currentTariff.title, 'DEV')
+  assert.equal(result.currentTariff.allowCallCoach, true)
+  assert.equal(result.tariffs[1].allowCallCoach, false)
   assert.equal(result.account.balance, 800)
   assert.equal(result.account.fundedUntil, '2026-10-25T00:00:00.000Z')
   assert.equal(result.tariffs[1].allowDocuments, true)

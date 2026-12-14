@@ -4,6 +4,7 @@ import { useState } from 'react'
 import AppButton from '@components/AppButton'
 import ComboBox from '@components/ComboBox'
 import Notice from '@components/Notice'
+import { allowedTariffMonths, hasMonthlyTariff, TARIFF_MONTHS, tariffMonthsMessage } from '@helpers/tariffMonths.mjs'
 import {
   hasRemainingTariffPeriod,
   sameTariffId,
@@ -46,13 +47,16 @@ export default function PersonalTariffSettings({ preferences }) {
       </Notice>
     )
   const hidden = data.tariffs.filter((tariff) => tariff.hidden)
+  const scheduledOptions = data.tariffs.filter((tariff) =>
+    !sameTariffId(tariff._id, data.tariffId) && hasMonthlyTariff(tariff)
+  )
   return (
     <div className="flex flex-col gap-3 border-t border-gray-200 pt-3">
       <div className="font-semibold">Доступ к скрытым тарифам</div>
       <p className="text-sm">
         Изменения доступа сохраняются сразу. Разрешите только нужные тарифы.
         Доступ не меняет текущую подписку. Отзыв доступа отменяет
-        запланированный переход; уже подключённый тариф продолжает продлеваться.
+        запланированный переход. Оплаченный срок сохранится.
       </p>
       {hidden.length ? (
         hidden.map((tariff) => (
@@ -77,6 +81,9 @@ export default function PersonalTariffSettings({ preferences }) {
             <span>
               {tariff.title} —{' '}
               {Number(tariff.price || 0).toLocaleString('ru-RU')} ₽/мес
+              {tariff.price > 0 && allowedTariffMonths(tariff).length < TARIFF_MONTHS.length && (
+                <span className="block text-sm">{tariffMonthsMessage(tariff)}.</span>
+              )}
             </span>
           </label>
         ))
@@ -91,7 +98,7 @@ export default function PersonalTariffSettings({ preferences }) {
         busy={busy}
         onCancel={() => mutate({ action: 'cancel' })}
       />
-      {hasRemainingTariffPeriod(data) ? (
+      {scheduledOptions.length > 0 && hasRemainingTariffPeriod(data) ? (
         <>
           <ComboBox
             label="Тариф после окончания текущего периода"
@@ -101,8 +108,7 @@ export default function PersonalTariffSettings({ preferences }) {
             fullWidth
             value={selected}
             onChange={setSelected}
-            items={data.tariffs
-              .filter((tariff) => !sameTariffId(tariff._id, data.tariffId))
+            items={scheduledOptions
               .map((tariff) => ({
                 value: tariff._id,
                 name: `${tariff.title} — ${tariff.price} ₽/мес`,
@@ -112,7 +118,7 @@ export default function PersonalTariffSettings({ preferences }) {
             variant="secondary"
             disabled={
               busy ||
-              !selected ||
+              !scheduledOptions.some((tariff) => sameTariffId(tariff._id, selected)) ||
               sameTariffId(selected, data.pendingTariffChange?.tariffId)
             }
             aria-busy={busy}

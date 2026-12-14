@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import Tariffs from '@models/Tariffs'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
+import { readTariffInput } from '../tariffInput'
 
 const canManageTariffs = (user) => ['admin', 'dev'].includes(user?.role)
 
@@ -14,10 +15,12 @@ export const PUT = async (req, { params }) => {
       { status: 403 }
     )
   }
-  const body = await req.json()
+  const { fields, error } = await readTariffInput(req)
+  if (error) return error
   await dbConnect()
-  const tariff = await Tariffs.findOneAndUpdate({ _id: id }, body, {
+  const tariff = await Tariffs.findOneAndUpdate({ _id: id }, { $set: fields }, {
     returnDocument: 'after',
+    runValidators: true,
   })
   if (!tariff) {
     return NextResponse.json(

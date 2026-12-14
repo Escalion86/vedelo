@@ -18,9 +18,9 @@ jest.mock('./device', () => ({
 }))
 
 const session = { identity: '["user","tenant"]', generation: 'generation' }
-const ownSession = { ...session, identity: '["dev-id","dev-id"]' }
+const ownSession = { ...session, identity: '["owner","owner"]' }
 const owner = {
-  _id: 'dev-id', tenantId: 'dev-id', role: 'dev', firstName: '', secondName: '',
+  _id: 'owner', tenantId: 'owner', role: 'user', allowCallCoach: true, firstName: '', secondName: '',
   email: '', phone: '', tariffId: null,
 }
 const cache = jest.mocked(listCachedEntities)
@@ -98,7 +98,7 @@ it('пропускает запись при сбросе локальных д�
   expect(native.publishProjection).not.toHaveBeenCalled()
 })
 
-it('передаёт в карточку только владельца и шаги сценария разработчика', async () => {
+it('передаёт в карточку только владельца и шаги сценария при включённой опции', async () => {
   activeSession.mockReturnValue(ownSession)
   jest.mocked(getStoredUser).mockResolvedValue(owner)
   jest.mocked(readCallerScript).mockResolvedValue('  Уточнить сроки  \n\nСогласовать цену')
@@ -110,8 +110,9 @@ it('передаёт в карточку только владельца и ша
 })
 
 it.each([
-  { ...owner, role: 'admin' },
-  { ...owner, role: 'user' },
+  { ...owner, role: 'dev', allowCallCoach: undefined },
+  { ...owner, role: 'admin', allowCallCoach: false },
+  { ...owner, registrationType: 'demo' },
   { ...owner, tenantId: 'other' },
   { ...owner, _id: 'other', tenantId: 'other' },
   { ...owner, impersonation: { active: true } },
@@ -124,7 +125,7 @@ it.each([
   expect(JSON.parse(native.publishProjection.mock.calls[0][2])).not.toHaveProperty('coach')
 })
 
-it('отбрасывает шаги при смене роли во время загрузки сценария', async () => {
+it('отбрасывает шаги при смене сессии во время загрузки сценария', async () => {
   activeSession.mockReturnValue(ownSession)
   jest.mocked(getStoredUser).mockResolvedValue(owner)
   jest.mocked(readCallerScript).mockImplementation(async () => {

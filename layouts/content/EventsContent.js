@@ -7,13 +7,12 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import FilterAltIcon from '@mui/icons-material/FilterAlt'
-import FiltersButton from '@components/FiltersButton'
+import ListFiltersMenu from '@components/ListFiltersMenu'
 import NoteAddIcon from '@mui/icons-material/NoteAdd'
 import ViewListIcon from '@mui/icons-material/ViewList'
 import ContentHeader from '@components/ContentHeader'
 import CreateEventFab from '@components/CreateEventFab'
 import ComboBox from '@components/ComboBox'
-import DropDown from '@components/DropDown'
 import EmptyState from '@components/EmptyState'
 import CabinetFilterChip from '@components/CabinetFilterChip'
 import MutedText from '@components/MutedText'
@@ -1316,74 +1315,45 @@ const EventsContent = ({
       <CreateEventFab items={fabItems} />
       <ContentHeader>
         <div className="flex w-full min-w-0 items-center gap-2">
-          <DropDown
-            renderInPortal
-            turnOffAutoClose="inside"
-            placement="right"
-            menuPadding={false}
-            menuClassName="filter-menu w-[min(340px,calc(100vw-24px))] flex-col items-stretch p-3"
-            className="min-w-0"
-            trigger={
-              <FiltersButton
-                active={hasActiveFilters}
-                aria-label={
-                  hasActiveFilters
-                    ? `Фильтры ${workItemTerms.pluralGenitive}, есть активные фильтры`
-                    : `Фильтры ${workItemTerms.pluralGenitive}`
-                }
-              />
-            }
+          <ListFiltersMenu
+            label={`Фильтры ${workItemTerms.pluralGenitive}`}
+            active={hasActiveFilters}
+            onReset={resetFilters}
           >
-            <div className="flex w-full flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-gray-800">
-                  Фильтры
-                </div>
-                {hasActiveFilters ? (
-                  <button
-                    type="button"
-                    className="text-general cursor-pointer text-xs font-semibold hover:underline"
-                    onClick={resetFilters}
-                  >
-                    Сбросить
-                  </button>
+            <ComboBox
+              label="Город"
+              items={townsOptions}
+              value={selectedTown}
+              onChange={(value) => setSelectedTown(value ?? '')}
+              placeholder="Все города"
+              activePlaceholder
+              fullWidth
+              noMargin
+              className="mt-1"
+            />
+            {filter !== 'all' ? (
+              <div className="flex flex-col gap-2">
+                {hasUncheckedEvents ? (
+                  <EventCheckFilterChips
+                    value={checkFilter}
+                    onChange={setCheckFilter}
+                  />
                 ) : null}
+                <EventStatusFilterChips
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  mode={filter}
+                  activeLabel={workItemTerms.pluralCapitalized}
+                />
+                <EventTransferredFilterChip
+                  value={transferredMode !== 'exclude'}
+                  onChange={(active) =>
+                    setTransferredMode(active ? 'all' : 'exclude')
+                  }
+                />
               </div>
-              <ComboBox
-                label="Город"
-                items={townsOptions}
-                value={selectedTown}
-                onChange={(value) => setSelectedTown(value ?? '')}
-                placeholder="Все города"
-                activePlaceholder
-                fullWidth
-                noMargin
-                className="mt-1"
-              />
-              {filter !== 'all' ? (
-                <div className="flex flex-col gap-2">
-                  {hasUncheckedEvents ? (
-                    <EventCheckFilterChips
-                      value={checkFilter}
-                      onChange={setCheckFilter}
-                    />
-                  ) : null}
-                  <EventStatusFilterChips
-                    value={statusFilter}
-                    onChange={setStatusFilter}
-                    mode={filter}
-                    activeLabel={workItemTerms.pluralCapitalized}
-                  />
-                  <EventTransferredFilterChip
-                    value={transferredMode !== 'exclude'}
-                    onChange={(active) =>
-                      setTransferredMode(active ? 'all' : 'exclude')
-                    }
-                  />
-                </div>
-              ) : null}
-            </div>
-          </DropDown>
+            ) : null}
+          </ListFiltersMenu>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             <AppButton
               variant="secondary"

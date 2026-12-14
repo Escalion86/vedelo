@@ -208,10 +208,25 @@ const handleNovofonWebhook = async (req) => {
         tenantId,
         provider: 'novofon',
         providerCallId: payload.providerCallId,
+        'audioUpload.operationId': { $exists: false },
       },
       update,
-      { upsert: true, returnDocument: 'after' }
+      { upsert: !existingCall, returnDocument: 'after' }
     ).lean()
+    // A late provider event must not reset a manual analysis, start another
+    // paid transcription or send the uploaded transcript back to the provider.
+    if (!call && existingCall) {
+      const metadata = {}
+      for (const key of ['startedAt', 'endedAt', 'durationSec', 'recordingUrl']) {
+        if (update[key]) metadata[key] = update[key]
+      }
+      const saved = await Calls.findOneAndUpdate(
+        { tenantId, _id: existingCall._id, 'audioUpload.operationId': { $exists: true } },
+        { $set: metadata },
+        { returnDocument: 'after' }
+      ).select('_id').lean()
+      return NextResponse.json({ success: true, data: saved })
+    }
   } else {
     call = await Calls.create(update)
   }

@@ -345,6 +345,7 @@ test('billing renewal checks Telefon-IP only after authorization', async () => {
   const route = load('app/api/billing/renew/route.js', {
     '@server/personalTariffs': { renewScheduled: async () => ({}) },
     '@helpers/personalTariffs.mjs': { billingSnapshot: () => ({}) },
+    '@helpers/tariffMonths.mjs': await import('../../helpers/tariffMonths.mjs'),
     'next/server': { NextResponse: { json: (body, options = {}) => ({ body, status: options.status || 200 }) } },
     '@server/getTenantContext': async () => ({ user: { role: 'user' } }),
     '@server/dbConnect': async () => {},

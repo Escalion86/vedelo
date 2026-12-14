@@ -33,7 +33,7 @@ export const GET = async (req) => {
 
   return mobileSuccess({
     serverTime: new Date().toISOString(),
-    user: serializeMobileProfile(context.user, access?.tariff),
+    user: serializeMobileProfile(context.user, access?.tariff, access),
     access: sanitizeMobileAccess(access),
     entities: {
       events,

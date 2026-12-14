@@ -15,6 +15,9 @@ export type MobileUser = {
   role: string
   tariffId: string | null
   tariffTitle?: string
+  allowCallCoach?: boolean
+  archive?: boolean
+  impersonation?: { active?: boolean }
   registrationType?: string
   yandexLinked?: boolean
 }

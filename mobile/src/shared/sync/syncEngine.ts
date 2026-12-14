@@ -2,7 +2,7 @@ import { assertLocalEntityIdentity, localEntityIdentity, recordLocalEntityId } f
 import { assertLocalDataEpoch, localDataEpoch, withLocalEntityWrite } from '../storage/localEntityCoordination'
 import NetInfo from '@react-native-community/netinfo'
 import { api } from '../api/client'
-import { getAuthSessionEpoch } from '../auth/tokenStore'
+import { getAuthSessionEpoch, syncCallCoachAccess } from '../auth/tokenStore'
 import { hasAllocations } from '../domain/transactionAllocations'
 import { filterPersonalPull, pushPersonalItem } from './personalItems'
 import {
@@ -71,6 +71,7 @@ const pruneAbandonedAiPreviews = (epoch: number) => withLocalEntityWrite(async (
 type PullPayload = {
   cursor: string
   hasMore?: boolean
+  access?: { allowCallCoach?: boolean }
   entities: Record<string, Array<Record<string, unknown> & { _id: string }>>
   tombstones: Array<{ entityType: string; entityId: string; deletedAt: string }>
 }
@@ -306,6 +307,10 @@ const pullChanges = async (capture: SyncCapture, fullPull: boolean) => {
       { ...(headers && { headers }), assertCurrent: () => assertSyncCapture(capture) }
     )
     assertSyncCapture(capture)
+    if (!response.data.hasMore) {
+      await syncCallCoachAccess(capture.authEpoch, response.data.access?.allowCallCoach === true)
+      assertSyncCapture(capture)
+    }
     await withSyncWrite(capture, async () => {
       for (const [entityType, entities] of Object.entries(response.data.entities)) {
         assertSyncCapture(capture)

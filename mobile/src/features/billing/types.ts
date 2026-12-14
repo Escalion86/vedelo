@@ -35,6 +35,7 @@ export type Subscription = {
   untrackedBalance: number
   prepaidAmount: number
   autoRenew: boolean
+  autoRenewAvailable?: boolean
   activeUntil: string | null
   cancellation?: (RefundAmounts & { quoteKey: string }) | null
   lastCancellation?: (RefundAmounts & {
@@ -48,6 +49,7 @@ export type SubscriptionChange =
 
 export type MobileTariff = {
   personalOffer?: boolean
+  allowedMonths?: TariffMonths[]
   _id: string
   title: string
   price: number
@@ -60,6 +62,7 @@ export type MobileTariff = {
   allowOzonPayIntegration?: boolean
   allowProposals?: boolean
   allowTelephony: boolean
+  allowCallCoach?: boolean
   allowAi: boolean
   aiIncludedRubPerMonth?: number
   allowAvitoIntegration: boolean

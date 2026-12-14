@@ -30,6 +30,7 @@ import {
   formatBalanceRunway,
   formatBillingDate,
   formatRubles,
+  tariffPriceLabel,
 } from '../../src/features/billing/format'
 import type {
   MobileBilling,
@@ -189,7 +190,9 @@ function UserBillingScreen() {
   const changeSchedule = (tariff?: MobileTariff) => {
     Alert.alert(tariff ? `Запланировать «${tariff.title}»?` : 'Отменить переход?', tariff
       ? `Текущий тариф действует до ${formatBillingDate(billing?.account.tariffActiveUntil)}. Затем подключится ${tariff.price ? `тариф на один месяц по цене на день перехода (сейчас ${formatRubles(tariff.price)}/мес)` : 'бесплатный тариф'}. При недостатке средств переход будет ожидать пополнения, прежний тариф не продлится.${billing?.subscription?.autoRenew === false ? ' Автопродление включится.' : ''}`
-      : 'Текущий тариф сохранится и будет продлеваться по обычным условиям.', [
+      : billing?.subscription?.autoRenewAvailable === false
+        ? 'Текущий тариф сохранится до конца оплаченного срока. Продлить его можно вручную.'
+        : 'Текущий тариф сохранится и будет продлеваться по обычным условиям.', [
       { text: 'Назад', style: 'cancel' },
       { text: tariff ? 'Запланировать' : 'Отменить переход', onPress: () => void run(async (current) => {
         await api.post('/billing/preferences', tariff ? { action: 'schedule', tariffId: tariff._id } : { action: 'cancel' }, { skipRefresh: true })
@@ -294,7 +297,7 @@ function UserBillingScreen() {
               </View>
               <View style={styles.balanceIcon}><MaterialCommunityIcons name="wallet-outline" size={25} color={palette.primary} /></View>
             </View>
-            {billing.subscription?.autoRenew !== false && !billing.pendingTariffChange
+            {billing.subscription?.autoRenew !== false && billing.subscription?.autoRenewAvailable !== false && !billing.pendingTariffChange
               ? <Text style={styles.runway}>{formatBalanceRunway(billing)}</Text> : null}
             {billing.account.tariffActiveUntil ? <Text style={[styles.muted, styles.balanceMeta]}>Текущий период оплачен до {formatBillingDate(billing.account.tariffActiveUntil)}</Text> : null}
             <SubscriptionSummary billing={billing} disabled={busy || loading} onChange={changeSubscription} />
@@ -326,7 +329,7 @@ function UserBillingScreen() {
               </View>
               {billing.currentTariff ? <StatusChip label="Выбран" tone="neutral" /> : null}
             </View>
-            {billing.currentTariff ? <Text style={styles.muted}>{billing.currentTariff.price > 0 ? `${formatRubles(billing.currentTariff.price)} в месяц` : 'Бесплатный тариф'}{billing.currentTariff.eventsPerMonth > 0 ? ` · до ${billing.currentTariff.eventsPerMonth} ${terms.pluralGenitive}` : ` · без ограничений по ${terms.pluralDative}`}</Text> : null}
+            {billing.currentTariff ? <Text style={styles.muted}>{tariffPriceLabel(billing.currentTariff, true)}{billing.currentTariff.eventsPerMonth > 0 ? ` · до ${billing.currentTariff.eventsPerMonth} ${terms.pluralGenitive}` : ` · без ограничений по ${terms.pluralDative}`}</Text> : null}
             {billing.currentTariff ? <TariffFeatures tariff={billing.currentTariff} rates={billing.aiIncludedRates} context="current" /> : null}
           </Surface>
 
@@ -340,7 +343,7 @@ function UserBillingScreen() {
               const isCurrent = tariff._id === billing.currentTariff?._id
               return (
                 <Surface key={tariff._id} style={isCurrent ? styles.currentCard : undefined}>
-                  <View style={styles.titleRow}><View style={styles.grow}><Text style={styles.tariffTitle}>{tariff.title}</Text><Text style={styles.tariffPrice}>{tariff.price > 0 ? `${formatRubles(tariff.price)}/мес` : 'Бесплатно'}</Text></View>{isCurrent ? <StatusChip label="Текущий" tone="success" /> : null}</View>
+                  <View style={styles.titleRow}><View style={styles.grow}><Text style={styles.tariffTitle}>{tariff.title}</Text><Text style={styles.tariffPrice}>{tariffPriceLabel(tariff)}</Text></View>{isCurrent ? <StatusChip label="Текущий" tone="success" /> : null}</View>
                   <Text style={styles.muted}>{tariff.eventsPerMonth > 0 ? `До ${tariff.eventsPerMonth} ${terms.pluralGenitive} в месяц` : `Без ограничений по ${terms.pluralDative}`}</Text>
                   {tariff.personalOffer ? <Text style={styles.muted}>Персональное предложение</Text> : null}
                   <TariffFeatures tariff={tariff} rates={billing.aiIncludedRates} />

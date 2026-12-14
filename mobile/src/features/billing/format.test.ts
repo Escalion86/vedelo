@@ -47,12 +47,13 @@ describe('mobile billing format', () => {
       allowStatistics: false,
       allowDocuments: false,
       allowTelephony: false,
+      allowCallCoach: true,
       allowAi: true,
       aiIncludedRubPerMonth: 500,
       allowAvitoIntegration: false,
       allowVkIntegration: false,
       allowPublicLeadApi: false,
     })
-    expect(features).toEqual(['ИИ (включено до 500 ₽/мес)'])
+    expect(features).toEqual(['Помощник разговора', 'ИИ (включено до 500 ₽/мес)'])
   })
 })

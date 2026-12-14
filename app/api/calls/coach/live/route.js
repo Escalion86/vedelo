@@ -1,5 +1,5 @@
 import { coachError, handleCallCoach } from '@server/callCoach'
-import { detachPbx, readPbx } from '@server/callCoachPbx'
+import { detachPbx, readPbx, revokePbx } from '@server/callCoachPbx'
 
 export const runtime = 'nodejs'
 
@@ -115,6 +115,13 @@ async function relayTip(input, settings, identity) {
   return Response.json({ success: true })
 }
 
+function revokeLive(owner) {
+  const scope = JSON.stringify([owner, owner])
+  const session = sessions.get(scope)
+  if (session) closeSession(scope, session)
+  revokePbx(owner, owner)
+}
+
 export function POST(request) {
-  return handleCallCoach(request, relayTip, { live: true })
+  return handleCallCoach(request, relayTip, { live: true, onRevoke: revokeLive })
 }

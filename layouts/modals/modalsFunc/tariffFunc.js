@@ -5,6 +5,7 @@ import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import IconCheckBox from '@components/IconCheckBox'
 import { DEFAULT_TARIFF } from '@helpers/constants'
+import { TARIFF_MONTHS, allowedTariffMonths } from '@helpers/tariffMonths.mjs'
 import { getTariffFeatureHelp } from '@helpers/tariffFeatureHelp'
 import useErrors from '@helpers/useErrors'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
@@ -27,6 +28,11 @@ const tariffFunc = (tariffId, clone = false) => {
       tariff?.eventsPerMonth ?? DEFAULT_TARIFF.eventsPerMonth
     )
     const [price, setPrice] = useState(tariff?.price ?? DEFAULT_TARIFF.price)
+    const paid = Number(price) > 0
+    const originalMonths = Number(tariff?.price) > 0 ? allowedTariffMonths(tariff) : TARIFF_MONTHS
+    const [allowedMonths, setAllowedMonths] = useState(originalMonths)
+    const monthsChanged = paid && allowedMonths.join() !== originalMonths.join()
+    const missingMonths = paid && !allowedMonths.length
     const [allowCalendarSync, setAllowCalendarSync] = useState(
       tariff?.allowCalendarSync ?? DEFAULT_TARIFF.allowCalendarSync
     )
@@ -42,6 +48,9 @@ const tariffFunc = (tariffId, clone = false) => {
     )
     const [allowTelephony, setAllowTelephony] = useState(
       tariff?.allowTelephony ?? DEFAULT_TARIFF.allowTelephony
+    )
+    const [allowCallCoach, setAllowCallCoach] = useState(
+      tariff?.allowCallCoach === true
     )
     const [allowAi, setAllowAi] = useState(
       tariff?.allowAi ?? DEFAULT_TARIFF.allowAi
@@ -77,7 +86,7 @@ const tariffFunc = (tariffId, clone = false) => {
 
     useEffect(() => {
       onClickConfirmRef.current = async () => {
-        if (!checkErrors({ title })) {
+        if (!missingMonths && !checkErrors({ title })) {
           closeModal()
           await setTariff(
             {
@@ -85,12 +94,14 @@ const tariffFunc = (tariffId, clone = false) => {
               title,
               eventsPerMonth,
               price,
+              ...(paid ? { allowedMonths } : {}),
               allowCalendarSync,
               allowStatistics,
               allowDocuments,
               allowProposals,
               allowClientReviews,
               allowTelephony,
+              allowCallCoach,
               allowAi,
               aiIncludedRubPerMonth: aiIncludedRubPerMonthValue,
               allowAvitoIntegration,
@@ -112,6 +123,7 @@ const tariffFunc = (tariffId, clone = false) => {
       allowAvitoIntegration,
       allowStatistics,
       allowTelephony,
+      allowCallCoach,
       allowAi,
       aiIncludedRubPerMonthValue,
       allowVkIntegration,
@@ -123,6 +135,9 @@ const tariffFunc = (tariffId, clone = false) => {
       eventsPerMonth,
       hidden,
       price,
+      paid,
+      allowedMonths,
+      missingMonths,
       setTariff,
       tariff?._id,
       title,
@@ -130,6 +145,8 @@ const tariffFunc = (tariffId, clone = false) => {
 
     useEffect(() => {
       const isFormChanged =
+        clone ||
+        monthsChanged ||
         tariff?.title !== title ||
         tariff?.eventsPerMonth !== eventsPerMonth ||
         tariff?.price !== price ||
@@ -139,6 +156,7 @@ const tariffFunc = (tariffId, clone = false) => {
         (tariff?.allowClientReviews === true) !== allowClientReviews ||
         (tariff?.allowProposals ?? tariff?.allowDocuments) !== allowProposals ||
         tariff?.allowTelephony !== allowTelephony ||
+        (tariff?.allowCallCoach === true) !== allowCallCoach ||
         tariff?.allowAi !== allowAi ||
         (Number(tariff?.aiIncludedRubPerMonth ?? 0) || 0) !==
           aiIncludedRubPerMonthValue ||
@@ -153,7 +171,7 @@ const tariffFunc = (tariffId, clone = false) => {
         isFormChanged ? () => onClickConfirmRef.current?.() : undefined
       )
       setOnShowOnCloseConfirmDialog(isFormChanged)
-      setDisableConfirm(!isFormChanged)
+      setDisableConfirm(!isFormChanged || missingMonths)
     }, [
       allowCalendarSync,
       allowDocuments,
@@ -162,6 +180,7 @@ const tariffFunc = (tariffId, clone = false) => {
       allowAvitoIntegration,
       allowStatistics,
       allowTelephony,
+      allowCallCoach,
       allowAi,
       aiIncludedRubPerMonthValue,
       allowVkIntegration,
@@ -171,6 +190,8 @@ const tariffFunc = (tariffId, clone = false) => {
       eventsPerMonth,
       hidden,
       price,
+      monthsChanged,
+      missingMonths,
       setDisableConfirm,
       setOnConfirmFunc,
       setOnShowOnCloseConfirmDialog,
@@ -180,6 +201,7 @@ const tariffFunc = (tariffId, clone = false) => {
       tariff?.allowProposals,
       tariff?.allowClientReviews,
       tariff?.allowTelephony,
+      tariff?.allowCallCoach,
       tariff?.allowAi,
       tariff?.aiIncludedRubPerMonth,
       tariff?.allowStatistics,
@@ -222,7 +244,7 @@ const tariffFunc = (tariffId, clone = false) => {
               step={1}
             />
             <Input
-              label="Стоимость (₽)"
+              label="Стоимость в месяц (₽)"
               type="number"
               value={price}
               onChange={(value) => {
@@ -233,6 +255,44 @@ const tariffFunc = (tariffId, clone = false) => {
               step={100}
             />
           </FormWrapper>
+          {paid && (
+            <fieldset className="mb-3 min-w-0">
+              <legend className="text-sm font-semibold">Доступные сроки оплаты</legend>
+              <div className="flex flex-wrap gap-x-3">
+                {TARIFF_MONTHS.map((months) => {
+                  const checked = allowedMonths.includes(months)
+                  const label = months === 1 ? '1 месяц' : months + ' месяцев'
+                  return (
+                    <button
+                      key={months}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      aria-label={label}
+                      onClick={() => setAllowedMonths((current) =>
+                        TARIFF_MONTHS.filter((value) =>
+                          value === months ? !current.includes(value) : current.includes(value)
+                        )
+                      )}
+                      className="min-h-10 cursor-pointer rounded text-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                      <IconCheckBox checked={checked} label={label} noMargin />
+                    </button>
+                  )
+                })}
+              </div>
+              {missingMonths ? (
+                <p role="alert" className="text-danger text-sm">Выберите хотя бы один срок оплаты</p>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  {allowedMonths.length === 1 && allowedMonths[0] !== 1
+                    ? `Тариф можно оплатить только за ${allowedMonths[0]} месяцев сразу.`
+                    : 'Пользователь сможет выбрать только отмеченные сроки.'}
+                  {!allowedMonths.includes(1) && ' Без помесячной оплаты продление только вручную.'}
+                </p>
+              )}
+            </fieldset>
+          )}
           <div className="grid gap-2">
             <div className="flex items-center gap-1">
             <button
@@ -270,6 +330,19 @@ const tariffFunc = (tariffId, clone = false) => {
               label="IP-телефония"
               noMargin
             />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                role="checkbox"
+                aria-label="Помощник разговора"
+                aria-checked={allowCallCoach}
+                onClick={() => setAllowCallCoach((prev) => !prev)}
+                className="cursor-pointer rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+              >
+                <IconCheckBox checked={allowCallCoach} label="Помощник разговора" noMargin />
+              </button>
+              <FieldHelp text={getTariffFeatureHelp('allowCallCoach')} label="Помощник разговора" />
+            </div>
             <IconCheckBox
               checked={allowAi}
               onClick={() => setAllowAi((prev) => !prev)}

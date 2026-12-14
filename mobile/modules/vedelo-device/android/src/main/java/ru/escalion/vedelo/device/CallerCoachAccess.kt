@@ -11,7 +11,7 @@ internal object CallerCoachAccess {
   fun canShow(context: Context, generation: String): Boolean {
     val prefs = ProjectionStore.preferences(context)
     return generation == ProjectionStore.generation(context) &&
-      prefs.getString("coachGeneration", null) == generation &&
+      ProjectionStore.callerCoachAllowed(generation) &&
       prefs.getBoolean("callerEnabled", false) && prefs.getBoolean("overlayEnabled", false) &&
       context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
       context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false &&

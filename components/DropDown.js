@@ -258,7 +258,7 @@ const DropDown = ({
       {...hoverHandlers}
     >
       <div className="w-full" onClick={handleToggle}>
-        {trigger}
+        {typeof trigger === 'function' ? trigger(isOpen) : trigger}
       </div>
       {renderInPortal && isOpen
         ? createPortal(menuContent, document.body)
