@@ -8,6 +8,7 @@ import SiteSettings from '@models/SiteSettings'
 import Services from '@models/Services'
 import Clients from '@models/Clients'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import dbConnect from './dbConnect'
 // import { DEFAULT_ROLES } from '@helpers/constants'
 // import Roles from '@models/Roles'
@@ -447,12 +448,15 @@ const updateEventInCalendar = async (
   let statusIconsPrefix = ''
   if (syncSettings.showStatusIcons && event?._id) {
     await dbConnect()
-    const statusTransactions = await Transactions.find({ eventId: event._id, tenantId: event.tenantId })
-      .select('amount type category')
+    const statusTransactions = await Transactions.find({
+      tenantId: event.tenantId,
+      ...transactionEventFilter(event._id),
+    })
+      .select('eventId allocations amount type category')
       .lean()
     statusIconsPrefix = buildGoogleCalendarStatusIconsPrefix(
       event,
-      statusTransactions
+      transactionsForEvent(statusTransactions, event._id)
     )
   }
 

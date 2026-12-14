@@ -394,6 +394,18 @@ test(
             await section.getByRole('button', { name: /Показать ещё \(1\)/ }).click()
             assert.equal(await section.locator(selector).count(), 13)
           }
+          // A personal reminder must not require a work item or fall into the deposit branch.
+          await page.evaluate(() => {
+            const due = new Date()
+            due.setDate(due.getDate() + 1)
+            due.setHours(8, 0, 0, 0)
+            window.client.setQueriesData({ queryKey: ['personalItems'] }, () => [{
+              _id: 'personal', kind: 'task', title: 'Получить посылку', status: 'open',
+              startAt: null, remindAt: due.toISOString(), syncVersion: 1,
+            }])
+          })
+          await tomorrow.getByRole('button', { name: 'Получить посылку', exact: true }).waitFor()
+          assert.equal(await tomorrow.locator('.status-chip').textContent(), '14')
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
           assert.deepEqual(errors, [])
           await page.close()

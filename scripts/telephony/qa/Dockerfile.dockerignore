@@ -1,0 +1,8 @@
+**
+!asterisk.mjs
+!ariConfig.mjs
+!rtp.mjs
+!check.mjs
+!setup.mjs
+!novofon-*.conf.example
+!qa/loopback.mjs

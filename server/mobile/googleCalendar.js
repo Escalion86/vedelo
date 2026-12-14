@@ -3,6 +3,7 @@ export const serializeMobileGoogleCalendar = (settings = {}, access = {}) => {
     available: Boolean(access?.allowCalendarSync),
     connected: Boolean(settings.refreshToken),
     enabled: settings.enabled,
+    syncPersonalItems: settings.syncPersonalItems === true,
     calendarId: settings.calendarId,
     calendarName: settings.calendarName,
     connectedAt: settings.connectedAt,
@@ -19,6 +20,8 @@ export const clearGoogleCalendarCredentials = (user) => {
   user.googleCalendar = {
     ...settings,
     enabled: false,
+    syncPersonalItems: false,
+    calendarIsPrimary: false,
     calendarId: '',
     calendarName: '',
     refreshToken: '',
@@ -36,7 +39,8 @@ export const normalizeMobileGoogleCalendarPatch = (body) => {
   const object = value => value && typeof value === 'object' && !Array.isArray(value)
   const invalid = () => { throw new Error('Некорректные настройки Google Calendar') }
   if (!object(body)) invalid()
-  const flags = ['enabled', 'deleteCanceledFromCalendar', 'skipTransferredFromCalendar']
+  const flags = ['enabled', 'syncPersonalItems', 'deleteCanceledFromCalendar', 'skipTransferredFromCalendar']
+  if ('syncPersonalItems' in body && typeof body.calendarId !== 'string') invalid()
   const syncFlags = ['showDescription', 'showClient', 'showOtherContacts', 'showColleague', 'showContractSum', 'showFinanceComment', 'showTransactions', 'showAdditionalEvents', 'showNavigationLinks', 'showEventLink', 'showStatusIcons']
   const titles = ['eventType_services', 'services_eventType', 'eventType', 'services', 'eventTitle', 'client_eventType']
   const update = {}
@@ -44,6 +48,9 @@ export const normalizeMobileGoogleCalendarPatch = (body) => {
     if (flags.includes(key)) {
       if (typeof value !== 'boolean') invalid()
       update[`googleCalendar.${key}`] = value
+    } else if (key === 'calendarId' && 'syncPersonalItems' in body) {
+      // Used only as a guard for the current destination, never as an update.
+      continue
     } else if (key === 'statusColors') {
       if (!object(value)) invalid()
       for (const [status, color] of Object.entries(value)) {

@@ -49,7 +49,8 @@ export function calculateStatistics(data: StatisticsPayload, now = new Date(), c
     return sum + data.transactions.filter(tx => tx.eventId === event._id && tx.type === 'income' && tx.amount > 0).reduce((total, tx) => total + tx.amount, 0)
   }, 0)
   const months = buildStatisticsChartData({ selectedYear: data.filters.year, filteredEvents: data.events, filteredTransactions: data.transactions, countEvents, eventsMap: new Map(data.events.map(event => [event._id, event])), eventFinanceMap: eventFinance, currentDate: now })
-  return { income, expense, taxes, commissions, depositPaid, months, net: income - expense, margin: income > 0 ? ((income - expense) / income) * 100 : 0, paymentLeft, eventFinance,
+  const transactionCount = new Set(data.transactions.map(transaction => transaction._id)).size
+  return { transactionCount, income, expense, taxes, commissions, depositPaid, months, net: income - expense, margin: income > 0 ? ((income - expense) / income) * 100 : 0, paymentLeft, eventFinance,
     topExpenses: Array.from(categories, ([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount).slice(0, 5),
     topEvents: data.events.map((event) => { const finance = eventFinance.get(event._id)!; return { event, profit: finance.income - finance.expense } }).sort((a, b) => b.profit - a.profit).slice(0, 5) }
 }
@@ -67,5 +68,5 @@ export function statisticsCsv(data: StatisticsPayload, workItemLabel: string) {
   ]
   return `\ufeff${rows.map((row) => row.map(csvCell).join(';')).join('\r\n')}`
 }
-export const money = (value: number) => `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(value)} ₽`
+export const money = (value: number) => `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)} ₽`
 export const categoryLabel = (category: string) => ({ taxes: 'Налоги', referral_out: 'Реферальные выплаты', organizer: 'Комиссия организатора', services: 'Услуги и подрядчики', transport: 'Транспорт', advertising: 'Реклама', other: 'Прочее' }[category] || category)

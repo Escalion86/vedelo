@@ -19,6 +19,11 @@ import CabinetFilterChip from '@components/CabinetFilterChip'
 import MutedText from '@components/MutedText'
 import SectionCard from '@components/SectionCard'
 import useEventCreateMenu from '@helpers/useEventCreateMenu'
+import { usePersonalItems } from '@helpers/usePersonalItems'
+import Notice from '@components/Notice'
+import { personalCalendarItems } from '@helpers/personalItems.mjs'
+import PersonalItemCard, { personalTime } from '@components/PersonalItemCard'
+import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 import windowDimensionsTailwindSelector from '@state/selectors/windowDimensionsTailwindSelector'
 // import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import { useAtomValue } from 'jotai'
@@ -161,8 +166,15 @@ const getCalendarItemTimeLabel = (value) => {
   })
 }
 
-const DayEventsModal = ({ eventItems, additionalItems, openEvent }) => (
+const PersonalDayItems = ({ day }) => {
+  const { data = [] } = usePersonalItems()
+  const rows = personalCalendarItems(data, [day]).sort((a, b) => a.date - b.date)
+  return rows.map(({ personal }) => <PersonalItemCard key={personal._id} item={personal} />)
+}
+
+const DayEventsModal = ({ day, eventItems, additionalItems, openEvent }) => (
   <div className="flex max-h-[70vh] flex-col gap-2 overflow-auto px-1 py-1">
+    <PersonalDayItems day={day} />
     {eventItems.length > 0 ? (
       <>
         <div className="text-sm font-semibold text-gray-700">Мероприятия</div>
@@ -368,6 +380,7 @@ const EventsContent = ({
     filter === 'upcoming' ? 'upcoming' : filter === 'past' ? 'past' : 'all'
 
   const [viewMode, setViewMode] = useState('list')
+  const personal = usePersonalItems(viewMode === 'month')
   const [monthCursor, setMonthCursor] = useState(() => toMonthStart(new Date()))
   const monthAutoPositionedRef = useRef(false)
 
@@ -1070,6 +1083,13 @@ const EventsContent = ({
       })
     })
 
+    if (viewMode === 'month') {
+      for (const row of personalCalendarItems(personal.data ?? [], monthGridDays)) {
+        if (!map.has(row.key)) map.set(row.key, [])
+        map.get(row.key).push({ ...row, time: toMinuteOfDay(row.date) })
+      }
+    }
+
     map.forEach((items, key) => {
       map.set(
         key,
@@ -1081,19 +1101,21 @@ const EventsContent = ({
       )
     })
     return map
-  }, [sortedEvents])
+  }, [sortedEvents, personal.data, monthGridDays, viewMode])
 
   const monthMeta = useMemo(() => {
     const meta = { events: 0, additional: 0 }
+    const personalIds = new Set()
     monthGridDays.forEach((day) => {
       if (!day.inCurrentMonth) return
       const dayItems = monthItemsByDay.get(day.key) || []
       dayItems.forEach((item) => {
-        if (item.type === 'event') meta.events += 1
+        if (item.type === 'personal') personalIds.add(item.personal._id)
+        else if (item.type === 'event') meta.events += 1
         else meta.additional += 1
       })
     })
-    return meta
+    return { ...meta, personal: personalIds.size }
   }, [monthGridDays, monthItemsByDay])
 
   useEffect(() => {
@@ -1112,7 +1134,7 @@ const EventsContent = ({
       return
     }
     // Если данные еще не загрузились — ждём (не фиксируем флаг)
-    if (sortedEvents.length === 0) return
+    if (sortedEvents.length === 0 || personal.isLoading) return
     if (monthAutoPositionedRef.current) return
 
     // Проверяем, есть ли события в текущем видимом месяце
@@ -1141,6 +1163,7 @@ const EventsContent = ({
     monthCursor,
     monthGridDays,
     monthItemsByDay,
+    personal.isLoading,
     sortedEvents,
     viewMode,
   ])
@@ -1153,7 +1176,7 @@ const EventsContent = ({
     const hasItemsInCurrentMonth = monthGridDays.some((day) => {
       if (!day.inCurrentMonth) return false
       const items = monthItemsByDay.get(day.key)
-      return Array.isArray(items) && items.length > 0
+      return items?.some((item) => item.type !== 'personal')
     })
 
     if (!hasItemsInCurrentMonth) {
@@ -1207,6 +1230,7 @@ const EventsContent = ({
         showDecline: false,
         Children: DayEventsModal,
         childrenProps: {
+          day,
           eventItems: dayEvents,
           additionalItems: dayAdditionalEvents,
           openEvent: modalsFunc.event?.view,
@@ -1515,10 +1539,17 @@ const EventsContent = ({
                   <MutedText className="text-xs">
                     {workItemTerms.pluralCapitalized}: {monthMeta.events} | Задач:{' '}
                     {monthMeta.additional}
+                  {monthMeta.personal ? ` | Личных: ${monthMeta.personal}` : ''}
                   </MutedText>
                 </div>
               </div>
             </SectionCard>
+            {personal.isError ? (
+              <Notice tone="error" role="alert">
+                Задачи и события без привязки не загрузились.{' '}
+                <AppButton variant="secondary" size="sm" onClick={() => personal.refetch()}>Повторить</AppButton>
+              </Notice>
+            ) : null}
             <div className="event-month-calendar min-h-0 flex-1 overflow-auto rounded-lg border bg-white pb-8 sm:pb-24">
               <div className="event-month-calendar__weekdays sticky top-0 z-10 grid grid-cols-7 border-b shadow-sm backdrop-blur">
                 {DAYS_OF_WEEK_MONDAY_START.map((dayName) => (
@@ -1579,13 +1610,14 @@ const EventsContent = ({
                       <div className="flex flex-col gap-0.5">
                         {visibleDayItems.map((item, index) => (
                           <button
-                            key={`${day.key}-${item.type}-${item.eventId}-${index}`}
+                            key={`${day.key}-${item.type}-${item.personal?._id ?? item.eventId}-${index}`}
                             type="button"
                             className={`flex w-full cursor-pointer items-center gap-1 truncate rounded border px-1 py-0.5 text-left text-[10px] leading-tight ${getMonthItemToneClassName(item)}`}
-                            title={item.title}
+                            title={item.personal ? `${item.title} · ${personalTime(item.personal)}` : item.title}
                             onClick={(event) => {
                               event.stopPropagation()
-                              modalsFunc.event?.view?.(item.eventId)
+                              if (item.personal) openPersonalItem(modalsFunc, { item: item.personal })
+                              else modalsFunc.event?.view?.(item.eventId)
                             }}
                           >
                             <span
@@ -1596,6 +1628,7 @@ const EventsContent = ({
                               }`}
                             />
                             <span className="min-w-0 truncate">
+                              {item.personal ? `${item.personal.kind === 'event' ? 'Событие' : 'Задача'} · ` : ''}
                               {item.title}
                             </span>
                           </button>

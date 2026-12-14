@@ -1,4 +1,5 @@
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
+import { transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import CardButtons from '@components/CardButtons'
 import EventCalendarSyncIndicator from '@components/EventCalendarSyncIndicator'
 import AppButton from '@components/AppButton'
@@ -32,7 +33,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@helpers/queryKeys'
-import servicesAtom from '@state/atoms/servicesAtom'
+import useEventServices from '@helpers/useEventServices'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import { modalsFuncAtom } from '@state/atoms'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
@@ -137,12 +138,12 @@ const EventFinanceSection = ({ event, transactions, terms, tenantId, receiptEmai
       income,
       expense,
       profit: income - expense,
-      paymentLeft: contractSum - income,
+      paymentLeft: Math.round((contractSum - income) * 100) / 100,
       sortedTransactions,
     }
   }, [event?.contractSum, transactions])
 
-  const amountDue = Math.round(summary.paymentLeft * 100) / 100
+  const amountDue = summary.paymentLeft
   const paymentStatus =
     summary.contractSum <= 0
       ? 'Договорная сумма не указана'
@@ -249,6 +250,9 @@ const EventFinanceSection = ({ event, transactions, terms, tenantId, receiptEmai
                       </span>
                       <span className="text-sm text-gray-700">
                         {categoryName}
+                        {transaction.allocatedFromAmount != null && (
+                          <> · из платежа на {formatMoney(transaction.allocatedFromAmount)}</>
+                        )}
                       </span>
                       {isObligation ? (
                         <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
@@ -368,7 +372,6 @@ const eventViewFunc = (eventId, options = {}) => {
     const queryClient = useQueryClient()
     const loggedUser = useAtomValue(loggedUserAtom)
     const tariffs = useAtomValue(tariffsAtom)
-    const services = useAtomValue(servicesAtom)
     const {
       data: transactions,
       isError: transactionsError,
@@ -377,6 +380,7 @@ const eventViewFunc = (eventId, options = {}) => {
     } = useEventTransactionsQuery(eventId)
     const { data: clients = [] } = useClientsQuery()
     const siteSettings = useAtomValue(siteSettingsAtom)
+    const { services, servicesStatus } = useEventServices(siteSettings)
     const terms = resolveWorkItemTerminology(siteSettings)
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const itemsFunc = useAtomValue(itemsFuncAtom)
@@ -399,7 +403,7 @@ const eventViewFunc = (eventId, options = {}) => {
       return getGoogleCalendarLinkFromText(event?.description)
     }, [event?.description])
     const serviceTitles = (event?.servicesIds ?? [])
-      .map((serviceId) => services.find((item) => item._id === serviceId))
+      .map((serviceId) => services?.find((item) => item._id === serviceId))
       .filter(Boolean)
       .map((service) => service.title)
     const mainClient = useMemo(
@@ -444,10 +448,7 @@ const eventViewFunc = (eventId, options = {}) => {
         }))
     }, [event?.tags, siteSettings?.eventsTags])
     const eventTransactions = useMemo(
-      () =>
-        transactions?.filter(
-          (transaction) => transaction.eventId === event?._id
-        ),
+      () => transactions && transactionsForEvent(transactions, event?._id),
       [event?._id, transactions]
     )
     // У старой заявки после импорта уже могут быть сохранённые операции.
@@ -692,7 +693,7 @@ const eventViewFunc = (eventId, options = {}) => {
             </SectionBlock>
 
             {event?.description ? (
-              <SectionBlock title="Описание">
+              <SectionBlock title="Комментарий">
                 <div
                   className="textarea ql w-full max-w-full list-disc overflow-hidden"
                   dangerouslySetInnerHTML={{
@@ -783,6 +784,7 @@ const eventViewFunc = (eventId, options = {}) => {
                   )}
                 </div>
               )}
+              {event?.servicesIds?.length > 0 && servicesStatus}
               {serviceTitles.length > 0 && (
                 <TextLine label="Услуги">{serviceTitles.join(', ')}</TextLine>
               )}

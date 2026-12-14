@@ -1,4 +1,5 @@
 import Transactions from '@models/Transactions'
+import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
 import { isReceiptPayment } from '@helpers/documentWorkflow'
 
 export const validateDocumentPaymentLinks = async (
@@ -16,7 +17,7 @@ export const validateDocumentPaymentLinks = async (
   const payments = await Transactions.find({
     _id: { $in: ids },
     tenantId,
-    eventId,
+    ...transactionEventFilter(eventId),
   }).lean()
   return ids.every((id) =>
     payments.some(

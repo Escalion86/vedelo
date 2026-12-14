@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { transactionParts } from '../../shared/domain/transactionAllocations'
+import { categoryLabel } from '../../shared/domain/finance'
 import type { resolveMobileWorkItemTerminology } from '../../shared/domain/workItemTerminology'
 
 const id = z.string().min(1)
@@ -9,11 +11,12 @@ const amount = z.number().finite().nullable().optional()
 // Project only CSV fields; private documents, integration fields and other
 // collection properties are never retained in export state.
 export const exportSchemas = {
-  events: z.object({ _id: id, clientId: relation, eventDate: text, dateEnd: text, createdAt: text, phone, status: text, contractSum: amount,
+  events: z.object({ _id: id, clientId: relation, title: text, eventType: text, eventDate: text, dateEnd: text, createdAt: text, phone, status: text, contractSum: amount,
     servicesIds: z.array(id).nullable().optional(), address: z.object({ town: text, street: text, house: text, flat: text, entrance: text, floor: text, comment: text }).nullable().optional() }),
   clients: z.object({ _id: id, firstName: text, secondName: text, thirdName: text, phone }),
   services: z.object({ _id: id, title: text }),
-  transactions: z.object({ _id: id, eventId: relation, clientId: relation, amount, type: z.enum(['income', 'expense']), category: text, date: text, comment: text }),
+  transactions: z.object({ _id: id, eventId: relation, clientId: relation, amount, type: z.enum(['income', 'expense']), category: text, date: text, comment: text,
+    allocations: z.array(z.object({ eventId: id, amount: z.number().finite(), category: z.enum(['deposit', 'final_payment']) })).optional() }),
 }
 export type ExportData = { [K in keyof typeof exportSchemas]: z.infer<typeof exportSchemas[K]>[] }
 export type ExportKey = 'events' | 'requests' | 'transactions'
@@ -45,7 +48,7 @@ const computedStatus = (event: ExportData['events'][number], now: number) => {
 export function buildExportDatasets(data: ExportData, terms: ExportTerms, now = Date.now()): ExportDatasets {
   const events = new Map(data.events.map(e => [e._id, e])), clients = new Map(data.clients.map(c => [c._id, c])), services = new Map(data.services.map(s => [s._id, s]))
   const finance = new Map<string, { income: number; expense: number }>()
-  for (const tx of data.transactions) {
+  for (const tx of data.transactions.flatMap(transactionParts)) {
     if (!tx.eventId) continue
     const sum = finance.get(tx.eventId) || { income: 0, expense: 0 }
     sum[tx.type] += Number(tx.amount ?? 0); finance.set(tx.eventId, sum)
@@ -56,6 +59,8 @@ export function buildExportDatasets(data: ExportData, terms: ExportTerms, now = 
     return c ? [c.firstName, c.secondName, c.thirdName].map(s => s?.trim() || '').filter(Boolean).join(' ') || clientId : clientId
   }
   const serviceTitles = (ids?: string[] | null) => ids === undefined ? UNAVAILABLE : (ids || []).map(id => services.get(id)?.title ?? id).filter(Boolean).join(', ')
+  const eventTitle = (event?: ExportData['events'][number]) => event
+    ? [serviceTitles(event.servicesIds), addressText(event.address)].filter(Boolean).join(' • ') : ''
   const clientPhone = (e: ExportData['events'][number]) => {
     if (e.phone) return String(e.phone)
     const c = e.clientId ? clients.get(e.clientId) : undefined
@@ -73,8 +78,14 @@ export function buildExportDatasets(data: ExportData, terms: ExportTerms, now = 
       rows: data.events.filter(e => e.status === 'draft').map(e => ({ ID: e._id, 'Дата заявки': e.createdAt === undefined ? UNAVAILABLE : exportDate(e.createdAt), [dateHeader]: exportDate(e.eventDate), Клиент: clientName(e.clientId), Телефон: clientPhone(e), Город: e.address?.town || '', Адрес: addressText(e.address), Услуги: serviceTitles(e.servicesIds), Статус: e.status || '', 'Договорная сумма': Number(e.contractSum ?? 0), [linkedHeader]: 'Нет' })) },
     transactions: { headers: ['ID', 'Дата', 'Тип', 'Категория', 'Сумма', 'Клиент', terms.labelCapitalized, 'Комментарий'],
       rows: data.transactions.map(tx => {
-        const e = tx.eventId ? events.get(tx.eventId) : undefined
-        return { ID: tx._id, Дата: exportDate(tx.date), Тип: tx.type, Категория: tx.category || '', Сумма: Number(tx.amount ?? 0), Клиент: clientName(tx.clientId), [terms.labelCapitalized]: e ? [serviceTitles(e.servicesIds), addressText(e.address)].filter(Boolean).join(' • ') : '', Комментарий: tx.comment || '' }
+        const work = tx.allocations?.length
+          ? tx.allocations.map(part => {
+            const event = events.get(part.eventId)
+            const title = event?.title || event?.eventType || eventTitle(event) || part.eventId
+            return [title, exportDate(event?.eventDate), categoryLabel(part.category), `${part.amount} ₽`].filter(Boolean).join(' • ')
+          }).join(' | ')
+          : eventTitle(tx.eventId ? events.get(tx.eventId) : undefined)
+        return { ID: tx._id, Дата: exportDate(tx.date), Тип: tx.type, Категория: tx.allocations?.length ? 'Распределённый платёж' : tx.category || '', Сумма: Number(tx.amount ?? 0), Клиент: clientName(tx.clientId), [terms.labelCapitalized]: work, Комментарий: tx.comment || '' }
       }) },
   }
 }

@@ -29,7 +29,7 @@ describe.each(['light', 'dark'] as const)('Подсказки настоящег
         onAddTransaction={action} onOpenTransaction={action} onDeleteTransaction={action} onOpenDocuments={action} onRetryTransactions={action} />
     </ThemeProvider>)
     const checks = [
-      ['Описание', 'event.description'], ['Услуги', 'event.services'], ['Статус', 'event.status'],
+      ['Комментарий', 'event.description'], ['Услуги', 'event.services'], ['Статус', 'event.status'],
       ['Передано коллеге', 'event.transfer'], ['Импорт из файла проверен', 'event.importChecked'],
       ['Клиент', 'event.client'], ['Прочие контакты', 'event.otherContacts'],
       ['Кем является', 'event.contactRole'], ['Задачи/События', 'event.tasks'], ['Сделано', 'event.taskDone'],

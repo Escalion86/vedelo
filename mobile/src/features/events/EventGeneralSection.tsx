@@ -68,7 +68,7 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
       {highlight('addressComment', <Field label="Комментарий к адресу" help={getFieldHelp('address.comment')} value={v.addressComment} multiline onChangeText={(text) => set('addressComment', text)} />)}
     </Panel> : null}
     {has('details') ? <Panel style={panelStyle}>
-      {!group ? highlight('description', <Field label="Описание" help={getFieldHelp('event.description')} value={v.description} multiline onChangeText={(text) => set('description', text)} />) : null}
+      {highlight('description', <Field label="Комментарий" help={getFieldHelp('event.description')} value={v.description} multiline onChangeText={(text) => set('description', text)} />)}
       {showTransfer ? <>
         <GeneralChoice label="Передано коллеге" help={getFieldHelp('event.transfer')} selected={v.isTransferred} onPress={() => set('isTransferred', !v.isTransferred)} />
         {v.isTransferred ? <>

@@ -3,6 +3,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { Transaction } from '../../shared/domain/types'
 import type { EventDraft } from '../../shared/domain/eventForm'
 import { categoryLabel } from '../../shared/domain/finance'
+import { hasAllocations } from '../../shared/domain/transactionAllocations'
 import { Button, Field, Notice, SectionTitle, Surface } from '../../shared/ui/components'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
 import type { Palette } from '../../shared/ui/theme'
@@ -69,7 +70,7 @@ export const EventFinanceSection = ({
           {transactionTypeLabel(transaction.type)} · {formatEventCardMoney(Number(transaction.amount || 0))}
         </Text>
         <Text style={styles.transactionMeta}>
-          {[categoryLabel(transaction.category), transaction.comment?.trim()].filter(Boolean).join(' · ')}
+          {[categoryLabel(transaction.category), hasAllocations(transaction) && 'Часть общего платежа', transaction.comment?.trim()].filter(Boolean).join(' · ')}
         </Text>
         <Text style={styles.transactionMeta} testID={`event-transaction-${transaction._id}-date`}>
           {transactionDateLabel(transaction.paymentMethod)}: {formatTransactionDate(transaction.date)}
@@ -78,14 +79,21 @@ export const EventFinanceSection = ({
           <View style={styles.chip}><Text style={styles.chipText}>Обязательство</Text></View>
         ) : null}
       </View>
-      <Pressable accessibilityLabel="Редактировать транзакцию" accessibilityRole="button"
-        onPress={() => onOpenTransaction(transaction._id)} style={styles.iconButton}>
-        <MaterialCommunityIcons name="pencil-outline" size={20} color={palette.notice.warning.text} />
-      </Pressable>
-      <Pressable accessibilityLabel="Удалить транзакцию" accessibilityRole="button"
-        onPress={() => confirmDelete(transaction)} style={styles.iconButton}>
-        <MaterialCommunityIcons name="trash-can-outline" size={20} color={palette.notice.danger.text} />
-      </Pressable>
+      {hasAllocations(transaction) ? (
+        <Pressable accessibilityLabel="Открыть распределение" accessibilityRole="button"
+          onPress={() => onOpenTransaction(transaction._id)} style={styles.iconButton}>
+          <MaterialCommunityIcons name="chevron-right" size={22} color={palette.primary} />
+        </Pressable>
+      ) : <>
+        <Pressable accessibilityLabel="Редактировать транзакцию" accessibilityRole="button"
+          onPress={() => onOpenTransaction(transaction._id)} style={styles.iconButton}>
+          <MaterialCommunityIcons name="pencil-outline" size={20} color={palette.notice.warning.text} />
+        </Pressable>
+        <Pressable accessibilityLabel="Удалить транзакцию" accessibilityRole="button"
+          onPress={() => confirmDelete(transaction)} style={styles.iconButton}>
+          <MaterialCommunityIcons name="trash-can-outline" size={20} color={palette.notice.danger.text} />
+        </Pressable>
+      </>}
     </View>
   )
   const groups = [

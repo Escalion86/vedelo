@@ -47,34 +47,34 @@
       "sharedControl": "layouts/modals/modalsFunc/eventFunc.js",
       "evidence": {
         "path": "layouts/modals/modalsFunc/eventFunc.js",
-        "line": 2513,
+        "line": 2722,
         "anchor": "tabName=\"Общие\""
       }
     },
     "webCompact": {
       "path": "components/CompactEventForm.js",
-      "placement": "Клиент и прочие контакты",
+      "placement": "Другие детали",
       "sharedControl": "layouts/modals/modalsFunc/eventFunc.js",
       "evidence": {
         "path": "components/CompactEventForm.js",
-        "line": 109,
-        "anchor": "Клиент и прочие контакты"
+        "line": 325,
+        "anchor": "Другие детали"
       }
     },
     "android": {
       "state": "есть",
       "evidence": {
         "path": "mobile/src/features/events/EventGeneralSection.tsx",
-        "line": 46,
-        "anchor": "label=\"Описание\""
+        "line": 71,
+        "anchor": "label=\"Комментарий\""
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
       "route": "mobile/app/events/edit/[id].tsx"
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/eventFunc.js",
-      "line": 1800,
-      "anchor": "label={useCompactForm ? 'Запрос клиента' : 'Описание'}"
+      "line": 1985,
+      "anchor": "label=\"Комментарий\""
     }
   },
   "event.client": {

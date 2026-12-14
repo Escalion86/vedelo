@@ -3,6 +3,8 @@ import { useCallback, useRef, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { router, useFocusEffect } from 'expo-router'
 import { api } from '../../shared/api/client'
+import { useAuth } from '../../shared/auth/AuthProvider'
+import { canUseCallerCoach } from '../../shared/native/callerCoach'
 import { Button, ErrorNotice, Notice, Surface } from '../../shared/ui/components'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
 import type { Palette } from '../../shared/ui/theme'
@@ -11,6 +13,7 @@ import { CredentialIntegrationForm } from './CredentialIntegrationForm'
 import { GoogleCalendarForm } from './GoogleCalendarForm'
 import { TelegramSection } from './TelegramSection'
 import { IntegrationRow } from './IntegrationRow'
+import { CallCoachLineRow } from './CallCoachLineRow'
 import { readOverview, readStatus, safeError, titles, type GoogleStatus, type IntegrationOverview, type ManagedProvider, type Provider, type ProviderStatus } from './integrationContract'
 import type { OperationGate } from './useIntegrationSession'
 const rows = [
@@ -18,16 +21,24 @@ const rows = [
   ['avito', 'storefront-outline', 'Входящие заявки и ответы клиентам'],
   ['vk', 'alpha-v-circle-outline', 'Сообщения сообщества и заявки'],
   ['telephony', 'phone-voip', 'IP-телефония и записи разговоров'],
+  ['call-coach', 'phone-message-outline', 'Личная линия Novofon и подсказки во время звонка'],
   ['ai', 'creation-outline', 'ИИ Ведело или собственный AITunnel'],
   ['public-leads', 'api', 'Заявки с сайта, Tilda и других источников'],
   ['telegram', 'send-outline', 'Бот, переписка и уведомления Telegram Business'],
 ] as const
 const noReload = async () => {}
 export function IntegrationsSection() {
+  const { user, authenticated, loading } = useAuth()
+  const coachOwner = authenticated && !loading && user && user.registrationType !== 'demo' && canUseCallerCoach(user)
+    ? user._id : undefined
+  return <AccountIntegrations key={coachOwner} coachOwner={coachOwner} />
+}
+
+function AccountIntegrations({ coachOwner }: { coachOwner?: string }) {
   const { palette } = useTheme(); const styles = useThemeStyles(createStyles)
   const [overview, setOverview] = useState<IntegrationOverview | null>(null)
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [aiError, setAiError] = useState('')
-  const [selected, setSelected] = useState<Provider | 'telegram' | null>(null)
+  const [selected, setSelected] = useState<Provider | 'call-coach' | null>(null)
   const gate = useRef<OperationGate>({ owner: null })
   const lifetime = useRef({ active: false, revision: 0, loading: false })
   const load = useCallback(async () => {
@@ -61,7 +72,10 @@ export function IntegrationsSection() {
     {error ? <ErrorNotice message={error} /> : null}
     {aiError ? <Notice tone="warning" message={aiError} /> : null}
     {overview ? <Surface testID="integrations-list">
-      {rows.map(([provider, icon, description]) => <View key={provider} testID={`integration-inline-${provider}`}>
+      {rows.map(([provider, icon, description]) => provider === 'call-coach'
+        ? coachOwner ? <CallCoachLineRow key={provider} ownerId={coachOwner} gate={gate.current} icon={icon} description={description}
+            selected={selected === provider} onPress={() => setSelected(previous => previous === provider ? null : provider)} /> : null
+        : <View key={provider} testID={`integration-inline-${provider}`}>
         <IntegrationRow title={titles[provider]} icon={icon} description={description} state={overview[provider]} selected={selected === provider} onPress={() => { if (lifetime.current.active) setSelected((previous) => previous === provider ? null : provider) }} />
         {selected === provider ? <>
     {provider === 'google-calendar' ? <GoogleCalendarForm gate={gate.current} onStatus={(state) => updateStatus('google-calendar', state)} onClose={close} /> : null}

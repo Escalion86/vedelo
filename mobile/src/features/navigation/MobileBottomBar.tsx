@@ -1,5 +1,6 @@
 import { typography } from '../../shared/ui/theme'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { UpdateMenuContext } from '../settings/updateNavigation'
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs'
@@ -11,6 +12,8 @@ import { useCachedEntities } from '../../shared/hooks/useCachedEntities'
 import { useWorkItemTerminology } from '../../shared/hooks/useWorkItemTerminology'
 import type { Event } from '../../shared/domain/types'
 import { createWorkItemRoute } from '../events/createOptions'
+import { usePersonalItems } from '../tasks/usePersonalItems'
+import { personalSegment } from '../tasks/selectors'
 import { MenuSheet } from './MenuSheet'
 import { EventsSubmenu } from './EventsSubmenu'
 import { CreateWorkItemMenu } from './CreateWorkItemMenu'
@@ -33,8 +36,16 @@ export function MobileBottomBar({ state, navigation }: BottomTabBarProps) {
   const terms = useWorkItemTerminology()
   const scope = useEventsScope()
   const events = useCachedEntities<Event>('events').data || []
-  const overdue = countOverdueTasks(events)
+  const personal = usePersonalItems()
+  const now = new Date()
+  const overdue = countOverdueTasks(events, now) + personal.data.filter(item => personalSegment(item, now) === 'overdue').length
   const [panel, setPanel] = useState<Panel>(null)
+  const setMenuOpen = useContext(UpdateMenuContext)
+  useEffect(() => {
+    if (!panel) return
+    setMenuOpen(true)
+    return () => setMenuOpen(false)
+  }, [panel, setMenuOpen])
   const [barHeight, setBarHeight] = useState(60 + insets.bottom)
   const activeRoute = state.routes[state.index]?.name
   const labels: Record<BottomSlot, string> = {
@@ -60,7 +71,7 @@ export function MobileBottomBar({ state, navigation }: BottomTabBarProps) {
   const isSelected = (slot: BottomSlot) => {
     if (panel) return slot === panel
     return slot === 'attention' ? activeRoute === 'index'
-      : slot === 'events' ? activeRoute === 'events'
+      : slot === 'events' ? activeRoute === 'events' || activeRoute === 'tasks'
         : slot === 'clients' ? activeRoute === 'clients'
           : slot === 'menu' && isMenuRoute(path)
   }
@@ -92,8 +103,12 @@ export function MobileBottomBar({ state, navigation }: BottomTabBarProps) {
           maxHeight: Math.max(0, (height - insets.top - barHeight - 16) * 0.62) }]}>
           <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
             {panel === 'menu' ? <MenuSheet onNavigate={navigate} activePath={path} /> : null}
-            {panel === 'events' ? <View style={styles.panelContent}><EventsSubmenu scope={scope.filter}
-              onSelect={(value) => { scope.selectScope(value); navigate('/(tabs)/events') }} /></View> : null}
+            {panel === 'events' ? <View style={styles.panelContent}><EventsSubmenu scope={activeRoute === 'tasks' ? 'tasks' : scope.filter}
+              onSelect={(value) => {
+                if (value === 'tasks') return navigate('/(tabs)/tasks')
+                scope.selectScope(value)
+                navigate('/(tabs)/events')
+              }} /></View> : null}
             {panel === 'create' ? <View style={styles.panelContent}><CreateWorkItemMenu
               onSelect={(choice) => { close(); router.push(createWorkItemRoute(choice)) }} /></View> : null}
           </ScrollView>

@@ -2,10 +2,12 @@
 
 import AiBadge from '@components/AiBadge'
 import AndroidCallResults from '@components/AndroidCallResults'
+import dynamic from 'next/dynamic'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import {
   faPhone,
+  faHeadset,
   faPlus,
   faUserPlus,
   faWandMagicSparkles,
@@ -32,12 +34,20 @@ import {
   useClientsQuery,
 } from '@helpers/useClientsQuery'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
+import { canUseCallCoach } from '@helpers/callCoachAccess'
 import getPersonFullName from '@helpers/getPersonFullName'
 import useSnackbar from '@helpers/useSnackbar'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
+import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { getCallActionButtonState } from '@helpers/callActionButtonState.mjs'
 import { canOpenCallEventDraft } from '@helpers/callEventDraft.mjs'
+
+const LiveCallCoach = dynamic(() => import('@components/LiveCallCoach'), {
+  ssr: false,
+  loading: () => <div role="status" className="p-4">Открываю помощника…</div>,
+})
 
 const STATUS_LABELS = {
   new: 'Новый',
@@ -555,7 +565,9 @@ const CallEditorModal = ({
 
 const CallsContent = () => {
   const [status, setStatus] = useState('all')
+  const [coachOwner, setCoachOwner] = useState(null)
   const loggedUser = useAtomValue(loggedUserAtom)
+  const siteSettings = useAtomValue(siteSettingsAtom)
   const tariffs = useAtomValue(tariffsAtom)
   const tariffAccess = useMemo(
     () => getUserTariffAccess(loggedUser, tariffs),
@@ -563,6 +575,8 @@ const CallsContent = () => {
   )
   const canUseTelephony = Boolean(tariffAccess?.allowTelephony)
   const canUseAi = Boolean(tariffAccess?.allowAi)
+  const canUseCoach =
+    canUseCallCoach(loggedUser) && !resolveServerSyncDisabled(siteSettings)
   const {
     data: callsPayload,
     isLoading,
@@ -696,6 +710,12 @@ const CallsContent = () => {
     })
   }
 
+  if (canUseCoach && coachOwner === loggedUser._id) {
+    return (
+      <LiveCallCoach ownerId={coachOwner} onClose={() => setCoachOwner(null)} />
+    )
+  }
+
   return (
     <div className="tablet:px-4 tablet:pb-0 desktop:px-6 flex h-full min-h-0 flex-col gap-3 px-3 pb-3">
       <div className="tablet:flex-row tablet:items-center tablet:justify-between flex flex-col gap-2">
@@ -705,14 +725,26 @@ const CallsContent = () => {
             Журнал разговоров и AI-черновики заявок
           </div>
         </div>
-        <AppButton
-          onClick={() => openCallEditor()}
-          className="gap-2"
-          disabled={!canUseTelephony}
-        >
-          <FontAwesomeIcon icon={faPlus} className="h-4 w-4" />
-          Добавить вручную
-        </AppButton>
+        <div className={canUseCoach ? 'flex flex-wrap gap-2 [&_button.ui-btn]:min-h-10' : 'contents'}>
+          {canUseCoach && (
+            <AppButton
+              variant="secondary"
+              onClick={() => setCoachOwner(loggedUser._id)}
+              className="gap-2"
+            >
+              <FontAwesomeIcon icon={faHeadset} className="h-4 w-4" />
+              Помощник разговора
+            </AppButton>
+          )}
+          <AppButton
+            onClick={() => openCallEditor()}
+            className="gap-2"
+            disabled={!canUseTelephony}
+          >
+            <FontAwesomeIcon icon={faPlus} className="h-4 w-4" />
+            Добавить вручную
+          </AppButton>
+        </div>
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">

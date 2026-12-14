@@ -58,7 +58,7 @@ export function CompactEventForm(props: CompactEventFormProps) {
   const address = formatEventAddress({ town: v.town, street: v.street, house: v.house, entrance: v.entrance, floor: v.floor, flat: v.flat, comment: v.addressComment })
   return <Surface style={styles.form}>
     {section('client', 'account-outline', 'Клиент и прочие контакты', clientSummary(draft, clients),
-      <EventContactsSection {...common} {...props.contacts} clients={clients} group="contacts" description={<EventDescription {...common} />} />)}
+      <EventContactsSection {...common} {...props.contacts} clients={clients} group="contacts" />)}
     {section('services', 'playlist-plus', `Услуги и тип ${props.genitive}`, [v.eventType, selectedServices.map(service => service.title).join(', ')].filter(Boolean).join(' · ') || 'Не выбрано', <>
       <EventAiHighlight field="servicesIds" active={aiFields.has('servicesIds')}>
         <View style={styles.services}>
@@ -91,7 +91,7 @@ export function CompactEventForm(props: CompactEventFormProps) {
     {section('documents', 'paperclip', 'Файлы и документы', `Документов: ${props.finance.documentsCount}`, <EventFinanceSection {...common} {...props.finance} group="documents" />, getFieldHelp('documents.event'))}
     {props.proposalsSection}
     {props.clientReviewSection}
-    {section('details', 'tune-variant', 'Другие детали', transferSummary(draft, clients) || (props.showTransfer ? 'Дата заявки, передача коллеге' : 'Дата заявки'), <EventGeneralSection {...general} group="details" />)}
+    {section('details', 'tune-variant', 'Другие детали', transferSummary(draft, clients) || (props.showTransfer ? 'Комментарий, дата заявки, передача коллеге' : 'Комментарий, дата заявки'), <EventGeneralSection {...general} group="details" />)}
     {section('status', 'flag-outline', `Статус: ${statusLabel}`, 'Изменить', <EventGeneralSection {...general} group="status" />, getFieldHelp('event.status'))}
     {serviceSelection ? <Modal visible animationType="none" onRequestClose={() => setServiceSelection(null)}>
       <SafeAreaView testID="event-service-picker" style={styles.modal}><Screen keyboardShouldPersistTaps="handled">
@@ -107,15 +107,9 @@ export function CompactEventForm(props: CompactEventFormProps) {
     </Modal> : null}
   </Surface>
 }
-// Те же контролы и тот же draft в обеих компоновках; описание относится к клиентскому запросу.
 function EventType({ draft, onChange, aiFields, onManualEdit, genitive }: Pick<CompactEventFormProps, 'draft' | 'onChange' | 'aiFields' | 'onManualEdit' | 'genitive'>) {
   return <EventAiHighlight active={aiFields.has('eventType')} field="eventType"><Field testID="event-type" label={`Тип ${genitive}`} help={getFieldHelp('event.type')} value={draft.values.eventType} onChangeText={eventType => {
     onManualEdit(['eventType']); onChange({ ...draft, values: { ...draft.values, eventType } })
-  }} /></EventAiHighlight>
-}
-function EventDescription({ draft, onChange, aiFields, onManualEdit }: Pick<CompactEventFormProps, 'draft' | 'onChange' | 'aiFields' | 'onManualEdit'>) {
-  return <EventAiHighlight active={aiFields.has('description')} field="description"><Field label="Описание" multiline help={getFieldHelp('event.description')} value={draft.values.description} onChangeText={description => {
-    onManualEdit(['description']); onChange({ ...draft, values: { ...draft.values, description } })
   }} /></EventAiHighlight>
 }
 const createStyles = (p: Palette) => StyleSheet.create({

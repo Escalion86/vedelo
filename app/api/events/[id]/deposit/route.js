@@ -66,11 +66,12 @@ export const POST = async (req, { params }) => {
     if (
       await Transactions.exists({
         tenantId,
-        eventId: id,
         type: 'income',
-        category: { $in: ['deposit', 'advance'] },
-        amount: { $gt: 0 },
         paymentMethod: { $ne: 'obligation' },
+        $or: [
+          { eventId: id, category: { $in: ['deposit', 'advance'] }, amount: { $gt: 0 } },
+          { allocations: { $elemMatch: { eventId: id, category: 'deposit', amount: { $gt: 0 } } } },
+        ],
       })
     )
       return fail('Задаток уже получен. Обновите страницу', 409)

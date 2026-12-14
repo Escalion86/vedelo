@@ -5,6 +5,7 @@ import { useSetAtom } from 'jotai'
 import { apiJson } from '@helpers/apiClient'
 import { reachGoal } from '@helpers/metrikaGoals'
 import { queryKeys } from '@helpers/queryKeys'
+import { hasAllocations } from '@helpers/transactionAllocations.mjs'
 import transactionsAtom from '@state/atoms/transactionsAtom'
 
 const fetchTransactions = async (url, options) => {
@@ -50,6 +51,12 @@ const updateCachedTransactions = (queryClient, update) => {
   )
 }
 
+const invalidateTransactions = (queryClient) => {
+  for (const key of ['transactions', 'clientRelations', 'statistics']) {
+    void queryClient.invalidateQueries({ queryKey: [key] })
+  }
+}
+
 export const useCreateTransactionMutation = () => {
   const queryClient = useQueryClient()
   const setTransactions = useSetAtom(transactionsAtom)
@@ -73,10 +80,7 @@ export const useCreateTransactionMutation = () => {
         category: transaction.category,
       })
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['clientRelations'] })
-    },
+    onSettled: () => invalidateTransactions(queryClient),
   })
 }
 
@@ -98,10 +102,7 @@ export const useUpdateTransactionMutation = () => {
       )
       setTransactions((prev) => upsertTransaction(prev, transaction))
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['clientRelations'] })
-    },
+    onSettled: () => invalidateTransactions(queryClient),
   })
 }
 
@@ -110,12 +111,18 @@ export const useDeleteTransactionMutation = () => {
   const setTransactions = useSetAtom(transactionsAtom)
 
   return useMutation({
-    mutationFn: async (transactionId) =>
-      apiJson(`/api/transactions/${transactionId}`, {
+    mutationFn: async (transaction) => {
+      const id = transaction?._id ?? transaction
+      const version = hasAllocations(transaction)
+        ? `?syncVersion=${transaction.syncVersion ?? 1}`
+        : ''
+      return apiJson(`/api/transactions/${id}${version}`, {
         method: 'DELETE',
         body: JSON.stringify({}),
-      }),
-    onSuccess: (data, transactionId) => {
+      })
+    },
+    onSuccess: (data, transaction) => {
+      const transactionId = transaction?._id ?? transaction
       const removeTransaction = (prev = []) =>
         Array.isArray(prev)
           ? prev.filter((item) => item?._id !== transactionId)
@@ -123,9 +130,6 @@ export const useDeleteTransactionMutation = () => {
       updateCachedTransactions(queryClient, removeTransaction)
       setTransactions(removeTransaction)
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['clientRelations'] })
-    },
+    onSettled: () => invalidateTransactions(queryClient),
   })
 }

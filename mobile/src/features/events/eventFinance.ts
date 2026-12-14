@@ -1,8 +1,6 @@
 import type { Transaction } from '../../shared/domain/types'
 
-/** Транзакции связаны с работой строго через её идентификатор; пустой id не подставляет ничего. */
-export const eventTransactionsFor = (transactions: Transaction[], eventId?: string | null) =>
-  eventId ? transactions.filter((transaction) => transaction.eventId === eventId) : []
+export { eventTransactionsFor } from '../../shared/domain/transactionAllocations'
 
 export const isObligationTransaction = (transaction: Transaction) =>
   transaction.paymentMethod === 'obligation'

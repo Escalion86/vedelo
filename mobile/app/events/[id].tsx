@@ -104,7 +104,7 @@ export default function EventDetailScreen() {
       <Text style={styles.text}>Окончание: {detailDate(event.dateEnd)}</Text>
       {duration ? <Text style={styles.muted}>Длительность: {duration}</Text> : null}
     </Surface>
-    {event.description ? <Surface testID="event-description"><SectionTitle>Описание</SectionTitle><Text style={styles.text}>{eventPlainText(event.description)}</Text></Surface> : null}
+    {event.description ? <Surface testID="event-description"><SectionTitle>Комментарий</SectionTitle><Text style={styles.text}>{eventPlainText(event.description)}</Text></Surface> : null}
     {transactions.isError ? <Notice tone="danger" message="Не удалось прочитать финансы. Итоги недоступны." /> : transactions.isPending ? <ActivityIndicator accessibilityLabel="Загрузка финансов" color={palette.primary} /> : <>
       {finance.hasObligations ? <Notice tone="warning" message="Есть обязательства. Они не входят в доходы и расходы до смены метода оплаты и указания фактической даты." /> : null}
       <EventFinanceSummary event={event} transactions={transactions.data || []} />

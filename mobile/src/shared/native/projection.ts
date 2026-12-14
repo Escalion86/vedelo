@@ -120,7 +120,9 @@ const exceedsProjectionLimit = (json: string) => {
   return bytes > maxProjectionBytes
 }
 
-export function serializeDeviceProjection(projection: ReturnType<typeof buildDeviceProjection>): string {
+type DeviceProjection = ReturnType<typeof buildDeviceProjection> & { coach?: { owner: string; steps: string[] } }
+
+export function serializeDeviceProjection(projection: DeviceProjection): string {
   const json = JSON.stringify(projection)
   if (!exceedsProjectionLimit(json)) return json
   // Keep snapshots the native store could already accept before the agenda was added.
@@ -128,5 +130,8 @@ export function serializeDeviceProjection(projection: ReturnType<typeof buildDev
   const withoutAgenda = JSON.stringify(countOnly)
   if (!exceedsProjectionLimit(withoutAgenda)) return withoutAgenda
   const events = countOnly.events.map(({ widgetStartDay: _startDay, widgetEndDay: _endDay, ...event }) => event)
-  return JSON.stringify({ ...countOnly, events })
+  const compact = JSON.stringify({ ...countOnly, events })
+  if (!countOnly.coach || !exceedsProjectionLimit(compact)) return compact
+  // A local script must not prevent the original caller snapshot from being refreshed.
+  return JSON.stringify({ ...countOnly, events, coach: undefined })
 }

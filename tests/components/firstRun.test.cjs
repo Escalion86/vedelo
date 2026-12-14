@@ -51,6 +51,18 @@ test.before(async () => {
   nameHelpers = compile('helpers/personName.mjs')
   const presets = compile('helpers/onboardingPresets.mjs')
   const resolve = (id) => {
+    if (id === '@helpers/activityProfile.mjs') return require('../../helpers/activityProfile.mjs')
+    if (id === '@helpers/useSaveActivityProfile') {
+      const { getActivityProfileFields } = require('../../helpers/activityProfile.mjs')
+      return {
+        __esModule: true,
+        default: () => async (profile) => profile,
+        withActivityProfile: (settings, profile) => ({
+          ...settings, custom: { ...settings.custom, ...getActivityProfileFields(profile) },
+        }),
+      }
+    }
+    if (id === './FieldHelp') return () => null
     if (id === '@helpers/onboardingPresets.mjs') return presets
     if (id === '@helpers/workItemTerminology.mjs') return compile('helpers/workItemTerminology.mjs')
     if (id === '@components/CompactEventSection') return compile('components/CompactEventSection.js', resolve)
@@ -115,7 +127,7 @@ async function setup(t, custom = {}, overrides = {}, existingServices = []) {
   store.set(settingsAtom, {
     defaultTown: 'Красноярск',
     timeZone: 'Asia/Krasnoyarsk',
-    custom: { timeZoneConfirmed: true, ...custom },
+    custom: { timeZoneConfirmed: true, onboardingActivityPreset: 'events', ...custom },
   })
   store.set(userAtom, {
     _id: 'user-1',
@@ -350,6 +362,8 @@ test('tour actions are local, support skip and complete without any fetch', asyn
   container.querySelector('.compact-event-section--highlighted').open = true
   const highlightedTitle = () => container.querySelector('.compact-event-section--highlighted summary').textContent
   assert.match(highlightedTitle(), /Клиент и прочие контакты/)
+  const comment = [...container.querySelectorAll('label')].find(label => label.textContent === 'Комментарий')
+  assert.match(comment.closest('details').querySelector('summary').textContent, /Другие детали/)
   assert.match(container.textContent, /Клиент и прочие контакты/)
   assert.match(container.textContent, /Для новой заявки достаточно выбрать клиента/)
   const nextButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Посмотреть следующий шаг')

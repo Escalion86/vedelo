@@ -84,10 +84,10 @@ it.each(['classic', 'compact'])('shared text is visible in the ordinary %s form 
   mockParams = { id: 'new', initialStatus: 'draft', shareDraft: 'shared-input' }
   setSharedDraft({ id: 'shared-input', generation: 'share-test-session', text: 'Текст из другой программы', mode: 'manual' })
   const screen = render(<EventEditScreen />)
-  const description = await screen.findByLabelText('Описание')
+  const description = await screen.findByLabelText('Комментарий')
   expect(description.props.value).toBe('Текст из другой программы')
   expect(screen.queryByText('mode:manual')).toBeNull()
-  await runFocus(); expect(screen.getByLabelText('Описание').props.value).toBe('Текст из другой программы')
+  await runFocus(); expect(screen.getByLabelText('Комментарий').props.value).toBe('Текст из другой программы')
   expect(mockSave).not.toHaveBeenCalled()
 })
 
@@ -126,7 +126,7 @@ it.each(['light', 'dark'] as const)('AI creation populates an editable ordinary 
   mockParams = { id: 'new', aiDraft: 'ai-create' }; mockCreateRead.mockResolvedValue(creationFixture())
   mockCreateSave.mockResolvedValue({ _id: 'created' })
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><EventEditScreen /></ThemeProvider>)
-  expect((await screen.findByLabelText('Описание')).props.value).toBe('Из запроса')
+  expect((await screen.findByLabelText('Комментарий')).props.value).toBe('Из запроса')
   fireEvent.press(screen.getByText('Проверить нового клиента'))
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event', aiDraft: 'ai-create' } })
   expect(mockSave).not.toHaveBeenCalled(); expect(mockCreateSave).not.toHaveBeenCalled()
@@ -332,7 +332,7 @@ it('общий draft переживает смену вкладок, клави�
   const screen = render(<EventEditScreen />)
   await screen.findByTestId('event-type')
   fireEvent.changeText(screen.getByTestId('event-type'), 'Новый заказ')
-  fireEvent.changeText(screen.getByLabelText('Описание'), 'Сохранить текст')
+  fireEvent.changeText(screen.getByLabelText('Комментарий'), 'Сохранить текст')
   fireEvent.press(screen.getByTestId('event-section-finance'))
   fireEvent.changeText(screen.getByLabelText('Договорная сумма'), '17000')
   fireEvent.press(screen.getByTestId('event-section-contacts'))
@@ -563,6 +563,38 @@ it('Q: связанная транзакция открывается и уда�
   alert.mockRestore()
 })
 
+it('после закрытия из платежа сохраняет правки с актуальной версией без повторного открытия', async () => {
+  mockParams = { id: 'existing', section: 'finance' }
+  const source = { _id: 'existing', status: 'active', clientId: 'client', syncVersion: 4, eventDate: '2024-01-21T12:00:00Z' }
+  mockGetEntity.mockResolvedValue(source)
+  const screen = render(<EventEditScreen />)
+  fireEvent.press(await screen.findByText('Добавить транзакцию'))
+  expect(mockPush.mock.calls[0][0].params).not.toHaveProperty('eventDraft')
+  mockGetEntity.mockResolvedValue({ ...source, status: 'closed', syncVersion: 5 })
+  await runFocus()
+  fireEvent.changeText(screen.getByLabelText('Комментарий по финансам'), 'Оплачено')
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  const [{ baseSnapshot, values }] = mockSave.mock.calls[0]
+  expect(baseSnapshot).toMatchObject({ status: 'closed', syncVersion: 5 })
+  expect(values).not.toHaveProperty('status')
+  expect(values.financeComment).toBe('Оплачено')
+})
+
+it('исключает из предложения несохранённый черновик и не теряет его при возврате', async () => {
+  mockParams = { id: 'existing', section: 'finance' }
+  const source = { _id: 'existing', status: 'active', clientId: 'client', contractSum: 100 }
+  mockGetEntity.mockResolvedValue(source)
+  const screen = render(<EventEditScreen />)
+  await screen.findByText('Добавить транзакцию')
+  fireEvent.changeText(screen.getByLabelText('Договорная сумма'), '900')
+  fireEvent.press(screen.getByText('Добавить транзакцию'))
+  expect(mockPush.mock.calls[0][0].params).toMatchObject({ eventId: 'existing', eventDraft: '1' })
+  mockGetEntity.mockResolvedValue({ ...source, status: 'closed' })
+  await runFocus()
+  expect(screen.getByDisplayValue('900')).toBeTruthy()
+})
+
 it('Q: переход к документам и возврат сохраняют draft и не восстанавливают удалённое вложение', async () => {
   const sourceEvent = {
     _id: 'local-event', status: 'active', clientId: 'client', eventDate: '2026-10-15T12:00:00.000Z', contractSum: 100,
@@ -722,6 +754,32 @@ it('A: передача видна в сводке и несвязанная п�
   expect(payload.financeComment).toBe('Новая заметка')
 })
 
+it.each([
+  { mode: 'light', showTransfer: false, summary: 'Комментарий, дата заявки' },
+  { mode: 'dark', showTransfer: true, summary: 'Комментарий, дата заявки, передача коллеге' },
+] as const)('комментарий доступен только в других деталях и сохраняется после ручной правки, $mode', async ({ mode, showTransfer, summary }) => {
+  mockSettings = [{ custom: { eventFormVariant: 'compact', showColleagueTransferFields: showTransfer } }]
+  mockParams = { id: 'new', mode: 'photo', clientId: 'client' }
+  const screen = render(<ThemeProvider storage={null} forcedMode={mode}><EventEditScreen /></ThemeProvider>)
+  await screen.findByText('mode:photo')
+  await act(async () => { await (mockPhotoApply as any)({ description: 'Текст с фото' },
+    { sourceText: 'Заметка', aiWarnings: [], aiFilledFields: ['description'] }) })
+  expect(screen.getByText(summary)).toBeTruthy()
+  expect(screen.getByTestId('event-compact-details-ai')).toBeTruthy()
+  expect(screen.queryByTestId('event-compact-client-ai')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-compact-client-toggle'))
+  expect(screen.queryByLabelText('Комментарий')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-compact-details-toggle'))
+  const field = within(screen.getByTestId('event-compact-details')).getByLabelText('Комментарий')
+  expect(field.props.value).toBe('Текст с фото')
+  expect(screen.getByTestId('ai-field-description')).toBeTruthy()
+  fireEvent.changeText(field, 'Уточнённый текст')
+  expect(screen.queryByTestId('event-compact-details-ai')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-compact-details-toggle'))
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave.mock.calls[0][0].values.description).toBe('Уточнённый текст'))
+})
+
 it('A: фото сохраняет источник, предупреждения, подсветку поля и свёрнутого раздела', async () => {
   mockSettings = []
   mockParams = { id: 'new', mode: 'photo' }
@@ -770,7 +828,7 @@ it('A: медленный защищённый GET при фото не стир
   await screen.findByText('mode:photo')
   let pending: Promise<void> = Promise.resolve()
   await act(async () => { pending = mockPhotoApply({ eventType: 'Фото', clientId: 'new-client' }) })
-  fireEvent.changeText(screen.getByLabelText('Описание'), 'Введено во время GET')
+  fireEvent.changeText(screen.getByLabelText('Комментарий'), 'Введено во время GET')
   await act(async () => { resolveClient({ data: { _id: 'new-client', firstName: 'Борис' } }); await pending })
   expect(screen.getByDisplayValue('Введено во время GET')).toBeTruthy()
   expect(screen.getByDisplayValue('Фото')).toBeTruthy()

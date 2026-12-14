@@ -4,8 +4,8 @@
     "host": [
       {
         "path": "mobile/src/features/events/EventContactsSection.tsx",
-        "line": 83,
-        "anchor": "<SectionTitle help={getFieldHelp('event.otherContacts')}>Дополнительные контакты</SectionTitle>"
+        "line": 100,
+        "anchor": "<HelpLabel label=\"Прочие контакты\" help={getFieldHelp('event.otherContacts')} style={styles.fieldLabel} />"
       }
     ],
     "reason": "есть",
@@ -23,15 +23,15 @@
     "host": [
       {
         "path": "mobile/src/features/events/EventGeneralSection.tsx",
-        "line": 49,
-        "anchor": "<Field label=\"Описание\" help={getFieldHelp('event.description')} value={v.description} multiline onChangeText={(text) => set('description', text)} />"
+        "line": 71,
+        "anchor": "<Field label=\"Комментарий\" help={getFieldHelp('event.description')} value={v.description} multiline onChangeText={(text) => set('description', text)} />"
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/src/features/events/EventGeneralSection.tsx",
-      "line": 46,
-      "anchor": "label=\"Описание\""
+      "line": 71,
+      "anchor": "label=\"Комментарий\""
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
     "adaptation": null,
@@ -118,8 +118,8 @@
     "host": [
       {
         "path": "mobile/src/features/events/EventGeneralSection.tsx",
-        "line": 34,
-        "anchor": "<SectionTitle help={getFieldHelp('event.dates')}>Даты</SectionTitle>"
+        "line": 46,
+        "anchor": "<SectionTitle help={getFieldHelp('event.dates')}>Дата и время</SectionTitle>"
       }
     ],
     "reason": "есть",
@@ -535,8 +535,8 @@
     "host": [
       {
         "path": "mobile/app/finance/edit/[id].tsx",
-        "line": 120,
-        "anchor": "<FinanceRelationPicker label=\"Клиент\" help={getFieldHelp('transaction.client')} value={selectedClientId} testID=\"transaction-client\" disabled={locked} options={clients.map((client) => ({ id: client._id, title: clientName(client), meta: String(client.phone || ''), search: [client.phone, client.telegram, client.max, client.email].filter(Boolean).join(' ') }))} onChange={selectClient} />"
+        "line": 194,
+        "anchor": "<FinanceRelationPicker label=\"Клиент\" help={getFieldHelp('transaction.client')} value={selectedClientId} testID=\"transaction-client\" disabled={locked}"
       }
     ],
     "reason": "есть",
@@ -597,8 +597,8 @@
     "host": [
       {
         "path": "mobile/app/finance/edit/[id].tsx",
-        "line": 126,
-        "anchor": "<SectionTitle help={getFieldHelp('transaction.paymentMethod')}>Метод оплаты</SectionTitle><View style={styles.options}>{PAYMENT_METHODS.map(([paymentMethod, label]) => <Choice key={paymentMethod} active={values.paymentMethod === paymentMethod} label={label} disabled={locked} onPress={() => change({ paymentMethod })} />)}</View>"
+        "line": 204,
+        "anchor": "<SectionTitle help={getFieldHelp('transaction.paymentMethod')}>Метод оплаты</SectionTitle>"
       }
     ],
     "reason": "есть",
@@ -1005,8 +1005,8 @@
     "host": [
       {
         "path": "mobile/src/features/statistics/StatisticsSection.tsx",
-        "line": 58,
-        "anchor": "<Surface variant=\"kpi\"><Text style={styles.meta}>{terms.pluralCapitalized}: {data.events.length} · Транзакции: {data.transactions.length}</Text><SectionTitle help={getFieldHelp('statistics.profitMargin')}>Финансовый результат</SectionTitle><Text testID=\"statistics-net\" style={styles.total}>{money(analytics.net)}</Text><Text style={styles.income}>Доходы: {money(analytics.income)}</Text><Text style={styles.expense}>Расходы: {money(analytics.expense)}</Text><Text style={styles.text}>Маржа: {analytics.margin.toFixed(1)}%</Text><Text style={styles.meta}>Остатки к оплате: {money(analytics.paymentLeft)}</Text><Text style={styles.meta}>Налоги: {money(analytics.taxes)} · Комиссии: {money(analytics.commissions)}</Text></Surface>"
+        "line": 65,
+        "anchor": "<SectionTitle help={getFieldHelp('statistics.profitMargin')}>Финансовый результат</SectionTitle>"
       }
     ],
     "reason": "есть",

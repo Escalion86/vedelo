@@ -1,5 +1,6 @@
 import { typography } from '../../shared/ui/theme'
-import { useCallback, useState } from 'react'
+import { useCallback, useContext, useState } from 'react'
+import { UpdateAvailableContext } from '../settings/updateNavigation'
 import { Platform, StyleSheet, Text, View } from 'react-native'
 import { router, useFocusEffect } from 'expo-router'
 import { useAuth } from '../../shared/auth/AuthProvider'
@@ -18,6 +19,7 @@ export function MenuCatalogue({ onNavigate, supportUnread = 0, groups = menuGrou
   onNavigate: (href: string) => void; supportUnread?: number; groups?: readonly MenuGroup[]; activePath?: string
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const hasUpdate = useContext(UpdateAvailableContext)
   return <>{groups.map((group) => {
     const items = group.items.filter((item) => !item.androidOnly || Platform.OS === 'android')
     if (!items.length) return null
@@ -29,7 +31,9 @@ export function MenuCatalogue({ onNavigate, supportUnread = 0, groups = menuGrou
       {(!accordion || open) ? items.map((item) => <MenuRow key={item.href}
         testID={`menu-item-${item.href}`} title={item.title} icon={item.icon} nested={accordion}
         selected={activePath === item.href.replace('/(tabs)', '')}
-        badge={item.href === '/support' ? supportUnread : 0} onPress={() => onNavigate(item.href)} />) : null}
+        hint={item.href === '/more/app-update' && hasUpdate ? 'Доступна новая версия' : undefined}
+        badge={item.href === '/support' ? supportUnread : item.href === '/more/app-update' && hasUpdate ? 1 : 0}
+        onPress={() => onNavigate(item.href)} />) : null}
     </View>
   })}</>
 }

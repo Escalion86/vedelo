@@ -6,14 +6,14 @@ import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
 import type { Palette } from '../../shared/ui/theme'
 import { badgeLabel, type MenuItem } from './menu'
 
-export function MenuRow({ title, icon, onPress, nested, expanded, selected, disabled, badge = 0, usesAi, testID }: {
+export function MenuRow({ title, icon, onPress, nested, expanded, selected, disabled, badge = 0, usesAi, testID, hint }: {
   title: string; icon: MenuItem['icon']; onPress: () => void; nested?: boolean
-  expanded?: boolean; selected?: boolean; disabled?: boolean; badge?: number; usesAi?: boolean; testID?: string
+  expanded?: boolean; selected?: boolean; disabled?: boolean; badge?: number; usesAi?: boolean; testID?: string; hint?: string
 }) {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   return <Pressable accessibilityRole="button" accessibilityLabel={title} testID={testID}
-    accessibilityHint={usesAi ? aiActionAccessibilityHint : undefined}
+    accessibilityHint={hint ?? (usesAi ? aiActionAccessibilityHint : undefined)}
     accessibilityState={{ expanded, selected, disabled: Boolean(disabled) }} disabled={disabled}
     onPress={onPress} style={({ pressed }) => [styles.row, nested && styles.nested,
       selected && styles.selected, pressed && styles.pressed, disabled && styles.disabled]}>

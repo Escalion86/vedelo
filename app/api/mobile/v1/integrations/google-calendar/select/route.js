@@ -8,6 +8,9 @@ import {
   normalizeCalendarSettings,
 } from '@server/googleUserCalendarClient'
 import { mobileError, mobileSuccess } from '@server/mobile/routeHelpers'
+import {
+  backfillError, calendarSelection, connectionGuard, startPersonalCalendarSync,
+} from '../../../../../google-calendar/personal-items/settings'
 
 export const POST = async (req) => {
   const context = await getRequestContext(req)
@@ -37,13 +40,17 @@ export const POST = async (req) => {
     if (String(current.user?._id || '') !== String(context.user._id) || String(current.tenantId || '') !== String(context.tenantId)) return mobileError('UNAUTHORIZED', 'Не авторизован', 401)
     if (!(await getUserTariffAccess(current.user._id))?.allowCalendarSync) return mobileError('CALENDAR_TARIFF_REQUIRED', 'Синхронизация недоступна по тарифу', 403)
     const saved = await Users.findOneAndUpdate(
-      { ...filter, 'googleCalendar.refreshToken': settings.refreshToken },
-      { $set: { 'googleCalendar.enabled': true, 'googleCalendar.calendarId': calendarId, 'googleCalendar.calendarName': selected.summary || '', 'googleCalendar.syncToken': '' } }
+      { ...filter, ...connectionGuard(settings) },
+      { $set: calendarSelection(settings, selected) },
+      { returnDocument: 'after' }
     )
     if (!saved) return mobileError('CALENDAR_CONNECTION_CHANGED', 'Подключение изменилось. Обновите состояние.', 409)
+    if (!await startPersonalCalendarSync(context.tenantId, saved, settings))
+      return mobileError('CALENDAR_BACKFILL_FAILED', backfillError, 503)
     return mobileSuccess({
       calendarId,
       calendarName: selected.summary || '',
+      syncPersonalItems: Boolean(saved.googleCalendar.syncPersonalItems),
     })
   } catch {
     return mobileError('CALENDAR_PROVIDER_ERROR', 'Не удалось выбрать календарь Google', 502)

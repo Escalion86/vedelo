@@ -2,7 +2,7 @@
 export const AI_EDIT_FIELDS = {
   event: {
     eventType: 'Тип', eventDate: 'Начало', dateEnd: 'Окончание',
-    description: 'Описание', contractSum: 'Стоимость',
+    description: 'Комментарий', contractSum: 'Стоимость',
     waitDeposit: 'Ожидать задаток', depositExpectedAmount: 'Ожидаемый задаток',
     depositDueAt: 'Срок задатка', isByContract: 'По договору',
     financeComment: 'Финансовый комментарий', servicesIds: 'Услуги',
@@ -141,6 +141,7 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
       continue
     }
     if (entity === 'transaction') {
+      if (before?.sharedPayment) throw editError('Общий платёж можно изменить только в редакторе транзакции')
       if (event.status === 'draft') throw editError('Транзакции недоступны для заявки. Сначала подтвердите её в обычной форме')
       if (operation === 'create' && ['amount', 'type', 'category', 'date', 'paymentMethod'].some((key) => normalized[key] === undefined))
         throw editError('Уточните сумму, направление, категорию, дату и способ оплаты')

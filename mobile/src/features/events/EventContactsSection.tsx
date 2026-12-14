@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { TaskDatePresets } from './TaskDatePresets'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -25,13 +25,12 @@ export type EventContactsSectionProps = {
   clients: Client[]
   onCreateClient: () => void
   onOpenClient: (clientId: string) => void
-  description?: ReactNode
 }
 
 type ClientSelection = { field: 'main' | 'new' } | { field: 'contact'; localKey: string }
 
 /** P: клиент и контакты — только локальный черновик, мутации делает редактор через outbox. */
-export const EventContactsSection = ({ draft, onChange, clients, onCreateClient, onOpenClient, group, aiFields, onManualEdit, description }: EventContactsSectionProps) => {
+export const EventContactsSection = ({ draft, onChange, clients, onCreateClient, onOpenClient, group, aiFields, onManualEdit }: EventContactsSectionProps) => {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const [showDone, setShowDone] = useState(false)
@@ -95,7 +94,6 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
           : null}
         </View>
       </EventAiHighlight>
-      {description}
       <View style={styles.otherContacts}>
         <HelpLabel label="Прочие контакты" help={getFieldHelp('event.otherContacts')} style={styles.fieldLabel} />
         {draft.otherContacts.map((contact, index) => (

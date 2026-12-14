@@ -5,6 +5,9 @@ import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
 import MicIcon from '@mui/icons-material/Mic'
 import NoteAddIcon from '@mui/icons-material/NoteAdd'
+import TaskAltIcon from '@mui/icons-material/TaskAlt'
+import EventIcon from '@mui/icons-material/Event'
+import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera'
 import PhotoDraftModal from '@components/PhotoDraftModal'
 import TextSnippetIcon from '@mui/icons-material/TextSnippet'
@@ -117,8 +120,26 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
         onClick: () => handleCreateWithAi('text'),
       })
     }
+    for (const [kind, label, Icon] of [
+      ['task', 'Задачи', TaskAltIcon],
+      ['event', 'События', EventIcon],
+    ]) {
+      result.push({
+        key: 'personal-' + kind,
+        group: 'personal',
+        label,
+        icon: <Icon fontSize="small" />,
+        onClick: () => {
+          onContinue?.()
+          openPersonalItem(modalsFunc, { kind, initialClient })
+        },
+      })
+    }
     return result
   }, [
+    modalsFunc,
+    initialClient,
+    onContinue,
     createDisabled,
     allowVoiceDraft,
     handleCreateRequest,

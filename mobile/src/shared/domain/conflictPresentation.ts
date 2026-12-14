@@ -1,5 +1,6 @@
 const entityLabels: Record<string, string> = {
   events: 'Мероприятие',
+  personalItems: 'Задача или событие',
   clients: 'Клиент',
   transactions: 'Транзакция',
   services: 'Услуга',
@@ -22,6 +23,7 @@ const fieldLabels: Record<string, string> = {
   date: 'Дата',
   sum: 'Сумма',
   paymentMethod: 'Способ оплаты',
+  allocations: 'Распределение платежа',
   category: 'Категория',
   firstName: 'Имя',
   secondName: 'Фамилия',

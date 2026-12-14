@@ -40,6 +40,7 @@ import {
   faFileLines,
   faFileImport,
   faList,
+  faListCheck,
   faPlug,
   faStar,
 } from '@fortawesome/free-solid-svg-icons'
@@ -571,6 +572,13 @@ export const pages = [
     icon: faExclamationCircle,
   },
   {
+    id: 47,
+    group: 14,
+    name: 'Задачи',
+    href: 'tasks',
+    icon: faListCheck,
+  },
+  {
     id: 4,
     group: 2,
     name: 'Предстоящие',
@@ -847,6 +855,11 @@ export const pagesGroups = [
     id: 1,
     name: 'Важное',
     icon: faExclamationCircle,
+  },
+  {
+    id: 14,
+    name: 'Задачи',
+    icon: faListCheck,
   },
   {
     id: 2,

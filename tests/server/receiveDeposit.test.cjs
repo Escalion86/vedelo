@@ -83,6 +83,7 @@ test(
       const schema = load('schemas/transactionsSchema.js', { mongoose }).default
       const Transactions = load('models/Transactions.js', {
         mongoose,
+        '@helpers/creationTombstone.mjs': await import('../../helpers/creationTombstone.mjs'),
         '@schemas/transactionsSchema': schema,
       }).default
       const tenantId = String(new mongoose.Types.ObjectId())
@@ -200,6 +201,26 @@ test(
             (await post(await createEvent({ eventDate: null }))).status,
             400
           )
+        }
+      )
+      await t.test(
+        'only the allocated deposit prevents a second receipt, scoped to this tenant and event',
+        async () => {
+          const first = await createEvent({ status: 'active' })
+          const second = await createEvent({ status: 'active' })
+          const shares = [
+            { eventId: first._id, category: 'deposit', amount: 15000 },
+            { eventId: second._id, category: 'final_payment', amount: 35000 },
+          ]
+          await Transactions.create({
+            tenantId, type: 'income', amount: 50000, paymentMethod: 'transfer', allocations: shares,
+          })
+          await Transactions.create({
+            tenantId: otherTenant, type: 'income', amount: 50000, paymentMethod: 'transfer',
+            allocations: shares.map((row) => ({ ...row, category: 'deposit' })),
+          })
+          assert.equal((await post(first)).status, 409)
+          assert.equal((await post(second)).status, 200)
         }
       )
       await t.test(

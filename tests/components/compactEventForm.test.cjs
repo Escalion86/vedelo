@@ -28,9 +28,11 @@ let eventFromQuery
 let eventPending = false
 let transactions = empty
 let clients = empty
+let servicesQuery = { data: empty }
+let localServices = empty
 const settings = {}
 const atoms = {
-  loggedUserAtom: 'user', siteSettingsAtom: 'settings', servicesAtom: empty,
+  loggedUserAtom: 'user', siteSettingsAtom: 'settings', servicesAtom: 'services',
   tariffsAtom: empty, modalsFuncAtom: { add(config) { confirmation = config }, event: {}, transaction: { add(id, props) { transactionEventId = id; transactionProps = props } } },
   itemsFuncAtom: { event: { set: async (payload) => { saved.push(payload); return { ...payload, _id: payload._id || 'saved' } } } },
 }
@@ -41,11 +43,13 @@ const mocks = {
   './FieldHelp': () => null,
   jotai: {
     useAtomValue: (atom) => atom === 'user' ? user : atom,
-    useAtom: () => [settings, noop],
+    useAtom: (atom) => [atom === atoms.servicesAtom ? localServices : settings, noop],
   },
   '@helpers/useEventsQuery': { useEventQuery: () => ({ data: eventFromQuery, isPending: eventPending }), useEventsQuery: () => ({ data: undefined }) },
   '@helpers/useClientsQuery': { useClientsQuery: () => ({ data: clients }) },
-  '@helpers/useTransactionsQuery': { useTransactionsQuery: () => ({ data: transactions }), useDeleteTransactionMutation: () => ({}) },
+  '@helpers/useEntityQueries': { useServicesQuery: () => servicesQuery },
+  '@helpers/useTransactionsQuery': { useTransactionsQuery: () => ({ data: transactions }), useEventTransactionsQuery: () => ({}), useDeleteTransactionMutation: () => ({}) },
+  '@helpers/useSnackbar': () => ({ error: noop, success: noop }),
   '@helpers/tariffAccess': { getUserTariffAccess: () => ({ allowDocuments: true }) },
   '@helpers/firstRunWizard.mjs': { shouldShowColleagueTransferControls: () => true },
   '@helpers/documentTemplates': { normalizeDocumentTemplatesFromSettings: () => empty },
@@ -54,6 +58,7 @@ const mocks = {
   '@components/CompactEventForm': (props) => { compactProps = props; return renderCompact ? React.createElement(Compact, props) : React.createElement('main', { 'data-compact': true }, props.fields.description, props.fields.address, props.fields.reminders, props.fields.status, props.fields.finance, renderTransactions ? props.fields.transactions : null) },
   '@components/AddressPoolPicker': ({ label }) => React.createElement('div', { 'data-address-field': true, 'data-address-label': label ?? 'undefined' }, label),
   '@components/AddIconButton': ({ onClick, title, disabled, label }) => React.createElement('button', { onClick, title, disabled }, label || '+'),
+  '@components/AppButton': ({ children, onClick }) => React.createElement('button', { onClick }, children),
   '@components/LabeledContainer': ({ label, children, className }) => React.createElement('section', { 'data-labeled-container': label, className }, React.createElement('span', null, label), children),
   '@components/AiFieldHighlight': ({ children, className }) => React.createElement('section', { 'data-ai-field-highlight': true, className }, children),
   '@components/IconCheckBox': ({ label }) => React.createElement('button', { title: label }, label),
@@ -100,8 +105,8 @@ const componentMocks = {
 }
 const transactionMocks = {
   ...mocks,
-  '@helpers/useEventsQuery': { useEventsQuery: () => ({ data: { data: [] } }) },
-  '@helpers/useClientsQuery': { useClientsQuery: () => ({ data: empty }) },
+  '@helpers/useEventsQuery': { useEventsQuery: () => ({ data: { data: [] } }), useEventQuery: () => ({}) },
+  '@helpers/useClientsQuery': { useClientsQuery: () => ({ data: empty }), useClientRelationsQuery: () => ({}) },
   '@helpers/useTransactionsQuery': {
     useTransactionsQuery: () => ({ data: empty }),
     useCreateTransactionMutation: () => ({ mutateAsync: noop }),
@@ -127,12 +132,12 @@ async function mount(t, Component, props = {}) {
   t.after(async () => { await React.act(async () => root.unmount()); el.remove() })
   return { el, root }
 }
-function modalHarness(Modal) {
+function modalHarness(Modal, overrides = {}) {
   return function Harness() {
     const [confirm, setConfirm] = React.useState(null)
     const setOnConfirmFunc = React.useCallback((fn) => setConfirm(() => fn), [])
     return React.createElement(React.Fragment, null,
-      React.createElement(Modal, { closeModal: noop, setOnConfirmFunc, setOnDeclineFunc: noop, setOnCloseButtonFunc: noop, setOnShowOnCloseConfirmDialog: noop, setDisableConfirm: noop, setComponentInFooter: noop, setConfirmButtonName: noop, setTitle: noop }),
+      React.createElement(Modal, { closeModal: noop, setOnConfirmFunc, setOnDeclineFunc: noop, setOnCloseButtonFunc: noop, setOnShowOnCloseConfirmDialog: noop, setDisableConfirm: noop, setComponentInFooter: noop, setConfirmButtonName: noop, setTitle: noop, ...overrides }),
       confirm ? React.createElement('button', { onClick: confirm, 'data-save': true }, 'Сохранить') : null)
   }
 }
@@ -160,7 +165,7 @@ test('classic form follows the saved organization setting', async (t) => {
   settings.custom = { eventFormVariant: 'classic' }
   const { el } = await mount(t, modalHarness(eventFunc(null, false, 'draft', { initialEvent: { description: 'Договорённость из звонка', eventType: 'Праздник' } }).Children))
   assert.equal(el.querySelector('[data-compact]'), null)
-  assert.equal(el.querySelector('textarea').value, 'Договорённость из звонка')
+  assert.equal(el.querySelector('textarea[aria-label="Комментарий"]').value, 'Договорённость из звонка')
   assert.equal(el.textContent.includes('Компактная форма'), false)
   assert.equal(el.textContent.includes('Локация'), true)
   assert.equal(el.querySelector('[data-address-field]').dataset.addressLabel, 'Локация')
@@ -371,7 +376,7 @@ test('editor waits for an uncached past request before initializing fields', asy
   assert.equal(compactProps.status, 'draft')
   assert.equal(compactProps.eventDate, eventFromQuery.eventDate)
   assert.equal(compactProps.openDatesInitially, true)
-  assert.equal(el.querySelector('textarea').value, 'Сохранённая заявка')
+  assert.equal(el.querySelector('textarea[aria-label="Комментарий"]').value, 'Сохранённая заявка')
   eventFromQuery = undefined
 })
 
@@ -393,11 +398,8 @@ test('compact section headers reflect AI-filled fields until their highlights ar
     )
 
   assert.equal(highlightedTitles().length, 5)
-  assert.ok(
-    highlightedTitles().some((title) =>
-      title.includes('Клиент и прочие контакты')
-    )
-  )
+  assert.ok(highlightedTitles().some((title) => title.includes('Другие детали')))
+  assert.ok(!highlightedTitles().some((title) => title.includes('Клиент и прочие контакты')))
   assert.ok(highlightedTitles().some((title) => title.includes('услугу и тип события')))
   assert.ok(highlightedTitles().some((title) => title.includes('Дата и время')))
   assert.ok(highlightedTitles().some((title) => title.includes('Место проведения')))
@@ -455,6 +457,49 @@ test('transactions use a labeled field with the add action and cards inside', as
     assert.match(field.textContent.replace(/\s/g, ''), /5000руб\./)
   } finally {
     renderTransactions = false; eventFromQuery = undefined; transactions = empty
+  }
+})
+
+test('выход после распределения не повторяет вопрос о закрытии, обычная оплата сохраняет его', async (t) => {
+  user = { role: 'user' }; renderTransactions = true; settings.custom = {}
+  eventFromQuery = {
+    _id: 'existing', status: 'active', clientId: 'client', contractSum: 500,
+    eventDate: '2021-10-03T12:00:00Z', servicesIds: ['service'],
+  }
+  try {
+    for (const split of [true, false]) {
+      let dismiss
+      let closed = 0
+      confirmation = null
+      transactionProps = null
+      transactions = empty
+      const Harness = modalHarness(eventFunc('existing').Children, {
+        setOnCloseButtonFunc: (fn) => { if (fn) dismiss = fn },
+        setOnDeclineFunc: (fn) => { if (fn) dismiss = fn },
+        closeModal: () => { closed += 1 },
+      })
+      const { el, root } = await mount(t, Harness)
+      await React.act(async () => el.querySelector('[title="Добавить транзакцию"]').click())
+      const payment = split
+        ? { type: 'income', amount: 800, allocations: [
+            { eventId: 'existing', amount: 500 }, { eventId: 'other', amount: 300 },
+          ] }
+        : { type: 'income', amount: 500, eventId: 'existing' }
+      transactionProps.onPaymentSaved(payment)
+      transactions = [payment]
+      await React.act(async () => root.render(React.createElement(Harness)))
+      await React.act(async () => dismiss())
+      if (split) {
+        assert.equal(confirmation, null)
+        assert.equal(closed, 1)
+      } else {
+        assert.match(confirmation.title, /Закрыть мероприятие/)
+        assert.equal(closed, 0)
+      }
+    }
+  } finally {
+    renderTransactions = false; eventFromQuery = undefined; transactions = empty
+    transactionProps = null; confirmation = null
   }
 })
 
@@ -612,23 +657,81 @@ test('selected service chips belong to the services section and remove the chose
   assert.equal(removed, 'service-1')
 })
 
-test('client section keeps request and contacts together and opens on client validation error', async (t) => {
+test('comment lives in other details while client validation opens contacts only', async (t) => {
   const props = {
     ...compactBase,
     fields: {
-      description: React.createElement('textarea', { 'aria-label': 'Запрос клиента' }),
+      description: React.createElement('textarea', { 'aria-label': 'Комментарий' }),
       contacts: React.createElement('div', { 'data-contacts': true }, 'Прочие контакты'),
       documents: React.createElement('div', { 'data-documents': true }, 'Документы'),
     },
   }
   const { el, root } = await mount(t, Compact, props)
-  const section = el.querySelector('textarea').closest('details')
+  assert.equal(el.querySelectorAll('textarea').length, 1)
+  const details = el.querySelector('textarea').closest('details')
+  assert.match(details.querySelector('summary').textContent, /Другие детали/)
+  const section = el.querySelector('[data-contacts]').closest('details')
   assert.ok(section.querySelector('summary').textContent.includes('Клиент и прочие контакты'))
   assert.equal(section.open, false)
-  assert.ok(section.querySelector('[data-contacts]'))
+  assert.equal(section.querySelector('textarea'), null)
   assert.equal(section.querySelector('[data-documents]'), null)
   await React.act(async () => root.render(React.createElement(Compact, { ...props, errors: { clientId: 'Выберите клиента' }, validationAttempt: 1 })))
   assert.equal(section.open, true)
+  assert.equal(details.open, false)
+})
+
+test('загрузка и повторный запрос каталога сохраняют выбранные услуги и правки в форме', async (t) => {
+  renderCompact = true
+  settings.custom = {}
+  eventFromQuery = {
+    _id: 'from-history', status: 'draft', clientId: 'client', servicesIds: ['s1', 's2'],
+  }
+  servicesQuery = { isPending: true }
+  t.after(() => {
+    renderCompact = false
+    eventFromQuery = undefined
+    servicesQuery = { data: empty }
+  })
+  const Editor = modalHarness(eventFunc('from-history').Children)
+  const { root, el } = await mount(t, Editor)
+  const render = () => React.act(async () => root.render(React.createElement(Editor)))
+  assert.match(el.textContent, /Выбрано услуг: 2/)
+  assert.match(el.textContent, /Загружаем услуги/)
+  assert.equal(el.querySelector('[title="Выбрать услуги"]'), null)
+  assert.equal(el.querySelector('.compact-event-service'), null)
+
+  let retries = 0
+  servicesQuery = { isError: true, refetch: () => { retries++ } }
+  await render()
+  assert.match(el.textContent, /Не удалось загрузить услуги/)
+  assert.doesNotMatch(el.textContent, /Услуги не добавлены/)
+  await React.act(async () => el.querySelector('[data-save]').click())
+  assert.deepEqual(saved.at(-1).servicesIds, ['s1', 's2'])
+  const retry = [...el.querySelectorAll('button')].find(button => button.textContent === 'Повторить')
+  await React.act(async () => retry.click())
+  assert.equal(retries, 1)
+
+  servicesQuery = { data: [{ _id: 's1', title: 'Ведущий' }, { _id: 's2', title: 'Звук' }] }
+  await render()
+  assert.match(el.textContent, /Ведущий, Звук/)
+  await React.act(async () => el.querySelector('[aria-label="Убрать услугу «Звук»"]').click())
+  servicesQuery = { data: [...servicesQuery.data, { _id: 's3', title: 'Свет' }] }
+  await render()
+  await React.act(async () => el.querySelector('[data-save]').click())
+  assert.deepEqual(saved.at(-1).servicesIds, ['s1'])
+})
+
+test('локальные правки услуг остаются видимыми при отключённой синхронизации', async (t) => {
+  settings.custom = { disableServerSync: true }
+  localServices = [{ _id: 's1', title: 'Локальная правка', _localOnly: true }]
+  servicesQuery = { data: [{ _id: 's1', title: 'Исходная услуга' }] }
+  t.after(() => {
+    settings.custom = {}
+    localServices = empty
+    servicesQuery = { data: empty }
+  })
+  await mount(t, modalHarness(eventFunc(null, false, 'draft').Children))
+  assert.equal(compactProps.services[0].title, 'Локальная правка')
 })
 
 test('service selection stages changes until apply and allows clearing all services', async (t) => {
@@ -701,7 +804,11 @@ test('transfer caption names the colleague while the section stays collapsed', a
   await React.act(async () =>
     root.render(React.createElement(Compact, { ...props, isTransferred: false }))
   )
-  assert.equal(caption().includes('Дата заявки, передача коллеге'), true)
+  assert.match(caption(), /Комментарий, дата заявки, передача коллеге/)
+  await React.act(async () =>
+    root.render(React.createElement(Compact, { ...compactBase, showColleagueTransferControls: false }))
+  )
+  assert.match(caption(), /Комментарий, дата заявки$/)
 })
 
 test('compact editor passes the transfer state and the chosen colleague to the caption', async (t) => {

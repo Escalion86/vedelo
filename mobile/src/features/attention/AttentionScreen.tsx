@@ -23,10 +23,15 @@ import { ExpiredProposalsSection } from '../proposals/ProposalStatus'
 import { useProposalOverview } from '../proposals/statusHooks'
 import { UnreadConversationsSection } from '../conversations/UnreadConversationsSection'
 import { MobileEventCard } from '../events/MobileEventCard'
+import { eventTransactionsFor } from '../events/eventFinance'
 import { useEventsScope } from '../navigation/EventsScope'
 import { performAttentionAction } from './actions'
 import { selectAttention, segments, segmentLabels, type AttentionItem } from './selectors'
 import { TaskCard } from './TaskCard'
+import { usePersonalItems } from '../tasks/usePersonalItems'
+import { withPersonalAttention } from '../tasks/selectors'
+import { PersonalCard } from '../tasks/PersonalCard'
+import { clientDisplayName } from '../events/clientSearch'
 import { AttentionCard, AttentionSection, ClientDateRow, CompactAction, RequestCard, SummaryChip } from './AttentionPresentation'
 
 const emptyText = { overdue: 'Просроченных задач нет', today: 'На сегодня задач нет', tomorrow: 'На завтра задач нет' }
@@ -39,6 +44,7 @@ export default function AttentionScreen() {
   const { selectScope } = useEventsScope()
   const queryClient = useQueryClient()
   const events = useCachedEntities<Event>('events')
+  const personal = usePersonalItems()
   const transactions = useCachedEntities<Transaction>('transactions')
   const clients = useCachedEntities<Client>('clients')
   const clientsById = useMemo(() => new Map((clients.data || []).map((client) => [client._id, client])), [clients.data])
@@ -66,8 +72,8 @@ export default function AttentionScreen() {
     return () => { clearInterval(timer); listener.remove() }
   }, [])
   useEffect(() => { void queryClient.invalidateQueries({ queryKey: ['attention-sync-summary'] }) }, [sync, queryClient])
-  const data = selectAttention(events.data || [], transactions.data || [], clients.data || [], now)
-  const queries = [events, transactions, clients, services]
+  const data = withPersonalAttention(selectAttention(events.data || [], transactions.data || [], clients.data || [], now), personal.data, now)
+  const queries = [events, transactions, clients, services, personal]
   const loading = queries.some((query) => query.isPending)
   const readError = queries.some((query) => query.isError)
   const retryRead = () => { void Promise.all(queries.map((query) => query.refetch())) }
@@ -132,7 +138,7 @@ export default function AttentionScreen() {
       {actionError ? <Notice tone="danger" message={actionError} /> : null}
       {readError ? <Surface><Notice tone="danger" message="Не удалось прочитать локальные данные обзора" /><CompactAction title="Повторить чтение" onPress={retryRead} /></Surface>
         : loading ? <ActivityIndicator accessibilityLabel="Загрузка обзора" color={palette.primary} /> : <>
-          {!events.data?.length ? <EmptyState title="Здесь пока нет работ" description="Создайте первую заявку — она сохранится и без сети."
+          {!events.data?.length && !personal.data.length ? <EmptyState title="Здесь пока нет работ" description="Создайте первую заявку — она сохранится и без сети."
             action={{ title: 'Новая заявка', onPress: () => router.push('/events/edit/new' as never) }} /> : null}
           {summary.length ? <ScrollView horizontal testID="attention-summary" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.summary} style={styles.summaryScroll}>
             {summary.map((item) => <SummaryChip key={item.id} id={item.id} label={`${item.count} ${item.label}`} color={item.color}
@@ -149,7 +155,11 @@ export default function AttentionScreen() {
           </AttentionCard>, { tone: 'overdue', layered: true }) : null}
           {segments.map((segment) => section(segment, segmentLabels[segment], data.pending[segment],
             <OverviewList id={segment} items={data.groups[segment]} empty={emptyText[segment]}
-              render={(item) => <TaskCard key={item.key} item={item} segment={segment} busy={busy} onAction={runAction} />} />,
+              render={(item) => {
+                if (item.kind !== 'personal') return <TaskCard key={item.key} item={item} segment={segment} busy={busy} onAction={runAction} />
+                const client = clientsById.get(item.item.clientId || '')
+                return <PersonalCard key={item.key} item={item.item} client={client && clientDisplayName(client)} />
+              }} />,
             { tone: segment, accent: palette.sectionAccent[segment] }))}
           {section('no-next-step', 'Заявки без следующего шага', data.withoutNextStep.length, <>
             {data.withoutNextStep.length ? <Text style={styles.muted}>Здесь заявки без невыполненной задачи с датой. Назначьте звонок, встречу или другое действие. Просроченные задачи показаны в «Просрочено». Заявки с прошедшей датой вынесены в отдельный блок.</Text> : null}
@@ -165,7 +175,7 @@ export default function AttentionScreen() {
               proposalStatus={proposalStatuses.data?.[event._id]}
               client={clientsById.get(event.clientId || '')} clientsById={clientsById}
               services={(services.data || []).filter((service) => event.servicesIds?.includes(service._id))}
-              transactions={(transactions.data || []).filter((transaction) => transaction.eventId === event._id)}
+              transactions={eventTransactionsFor(transactions.data || [], event._id)}
               onPress={() => router.push(`/events/${event._id}` as never)} />} />,
           { tone: 'upcoming', accent: palette.primary })}
         {data.clientDates.length ? section('dates', 'Значимые даты клиентов', data.clientDates.length,

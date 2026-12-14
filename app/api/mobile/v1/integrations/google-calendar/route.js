@@ -12,6 +12,9 @@ import {
   serializeMobileGoogleCalendar,
 } from '@server/mobile/googleCalendar'
 import { mobileError, mobileSuccess } from '@server/mobile/routeHelpers'
+import {
+  backfillError, connectionGuard, sameCalendar, startPersonalCalendarSync,
+} from '../../../../google-calendar/personal-items/settings'
 
 const getContext = async (req) => {
   const context = await getRequestContext(req)
@@ -50,11 +53,20 @@ export const PATCH = async (req) => {
   if (!settings.refreshToken) {
     return mobileError('CALENDAR_NOT_CONNECTED', 'Google Calendar не подключен', 400)
   }
+  if ('syncPersonalItems' in body && !sameCalendar(settings, body.calendarId))
+    return mobileError('CALENDAR_CONNECTION_CHANGED', 'Выбран другой календарь. Обновите настройки.', 409)
+  if (body.syncPersonalItems && !(body.enabled ?? settings.enabled))
+    return mobileError('CALENDAR_DISABLED', 'Включите синхронизацию с Google Calendar.', 409)
   const saved = await Users.findOneAndUpdate(
-    { ...filter, 'googleCalendar.refreshToken': settings.refreshToken },
+    {
+      ...filter, ...connectionGuard(settings),
+      ...(body.syncPersonalItems && !body.enabled && { 'googleCalendar.enabled': true }),
+    },
     { $set: update }, { returnDocument: 'after', runValidators: true }
   )
   if (!saved) return mobileError('CALENDAR_CONNECTION_CHANGED', 'Подключение изменилось. Обновите состояние.', 409)
+  if (!await startPersonalCalendarSync(context.tenantId, saved, settings, body.syncPersonalItems))
+    return mobileError('CALENDAR_BACKFILL_FAILED', backfillError, 503)
   return mobileSuccess(serializeMobileGoogleCalendar(
     normalizeCalendarSettings(saved),
     access

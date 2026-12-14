@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
 import { sendAdditionalEventsPushReminders } from '@server/additionalEventsPushReminders'
+import { sendPersonalItemPushReminders } from '@server/personalItemPushReminders'
 import { canRunPushReminderCron } from '../cronAccess'
 import { pruneAbandonedAiEditPlans } from '@server/aiEdit'
 
@@ -30,19 +31,20 @@ const handleRequest = async (req) => {
 
   await dbConnect()
   const now = new Date()
-  const [data, prunedAiPlans] = await Promise.all([
+  const [data, prunedAiPlans, personalReminders] = await Promise.all([
     sendAdditionalEventsPushReminders({ now }),
     access.cron ? pruneAbandonedAiEditPlans({ now }).catch(() => {
       console.warn('[push-reminders-cron] AI cleanup failed')
       return null
     }) : null,
+    access.cron ? sendPersonalItemPushReminders({ now }) : null,
   ])
-  console.info('[push-reminders-cron]', data)
+  console.info('[push-reminders-cron]', data, personalReminders)
 
   return NextResponse.json(
     {
       success: true,
-      data: { ...data, prunedAiPlans },
+      data: { ...data, prunedAiPlans, personalReminders },
     },
     { status: 200 }
   )

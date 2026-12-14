@@ -1,6 +1,6 @@
 {
   "name": "vedelo-mobile",
-  "version": "1.1.20",
+  "version": "1.1.22",
   "private": true,
   "main": "index.js",
   "scripts": {
@@ -83,6 +83,7 @@
   },
   "jest": {
     "preset": "jest-expo",
+    "modulePathIgnorePatterns": ["<rootDir>/dist-android/"],
     "setupFilesAfterEnv": [
       "<rootDir>/__tests__/stageR/polyfillBootstrap.cjs"
     ],

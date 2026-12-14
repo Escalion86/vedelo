@@ -108,7 +108,7 @@ test('ошибка чтения отличается от пустого сос�
   expect(screen.queryByText('Здесь пока нет работ')).toBeNull()
   expect(screen.queryByTestId('attention-summary')).toBeNull()
   fireEvent.press(screen.getByText('Повторить чтение'))
-  expect(mockRefetch).toHaveBeenCalledTimes(4)
+  expect(mockRefetch).toHaveBeenCalledTimes(5)
 })
 test('загрузка не показывает пустой cache', () => {
   pending = true
@@ -125,9 +125,19 @@ test('действие обновляет query; ошибка не выдаёт�
   await act(async () => fireEvent.press(screen.getByLabelText('Выполнить задачу: Позвонить')))
   expect(screen.getByText('Не удалось сохранить задачу')).toBeTruthy()
 })
-test('tasks и index используют одну реализацию', () => {
-  expect(require('../../../app/(tabs)/tasks').default).toBe(AttentionScreen)
+test('tasks открывает общий список, index сохраняет обзор', () => {
+  expect(require('../../../app/(tabs)/tasks').default).toBe(require('../tasks/TasksScreen').default)
   expect(require('../../../app/(tabs)/index').default).toBe(AttentionScreen)
+})
+test('личная карточка открывает свою запись, обзор скрывает чужие напоминания', () => {
+  const own = { _id: 'p', ownerUserId: 'unit-user', tenantId: 'unit-tenant', title: 'Проверить остатки', kind: 'task',
+    timeZone: 'Asia/Krasnoyarsk', status: 'open', startAt: date(1) }
+  fixtures.personalItems = [own, { ...own, _id: 'other', ownerUserId: 'other', title: 'Чужая задача' }]
+  const screen = render(<AttentionScreen />)
+  expect(screen.getByText('2 сегодня')).toBeTruthy()
+  expect(screen.queryByText('Чужая задача')).toBeNull()
+  fireEvent.press(screen.getByText('Проверить остатки'))
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/tasks/[id]', params: { id: 'p' } })
 })
 test('редактор валидирует, перенос на послезавтра, удаление с подтверждением, undo', async () => {
   const item = selectAttention(fixtures.events as Event[], [], [], now).groups.tomorrow[0]

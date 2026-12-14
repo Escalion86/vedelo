@@ -1,32 +1,19 @@
-import AiBadge from '@components/AiBadge'
-import AppButton from '@components/AppButton'
+import CreateMenuGroups from '@components/CreateMenuGroups'
 import useEventCreateMenu from '@helpers/useEventCreateMenu'
 
 const ClientCreateEventModal = ({ client, closeModal }) => {
   const { items, draftModals } = useEventCreateMenu(client, closeModal)
 
   return (
-    <div className="mx-auto flex w-full max-w-sm flex-col gap-2 py-2">
+    <div className="mx-auto flex w-full max-w-sm flex-col gap-3 py-2">
       {draftModals}
-      {items.map((item, index) => (
-        <AppButton
-          key={item.key}
-          variant="secondary"
-          className="min-h-11 cursor-pointer justify-start gap-2"
-          autoFocus={index === 0}
-          onClick={item.onClick}
-        >
-          {item.icon}
-          {item.label}
-          {item.usesAi && <AiBadge />}
-        </AppButton>
-      ))}
+      <CreateMenuGroups items={items} autoFocus />
     </div>
   )
 }
 
 const clientCreateEventFunc = (client, terms) => ({
-  title: `Создать ${terms.accusative}`,
+  title: `Создать ${terms.accusative}, задачу или событие`,
   Children: ClientCreateEventModal,
   childrenProps: { client },
   onlyCloseButtonShow: true,

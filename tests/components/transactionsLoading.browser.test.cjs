@@ -16,8 +16,8 @@ const mocks = {
   '@components/EventPicker': 'export default ()=>null;',
   '@components/DateTimePicker': 'export default ()=>null;',
   '@state/storeHelpers': 'export const setAtomValue=()=>{};',
-  '@helpers/useClientsQuery': 'const data=[];export const useClientsQuery=()=>({data});',
-  '@helpers/useEventsQuery': 'const data={data:[]};export const useEventsQuery=()=>({data});',
+  '@helpers/useClientsQuery': 'const data=[];export const useClientsQuery=()=>({data});export const useClientRelationsQuery=()=>({data:{events:window.transactionProps.events||[],transactions:window.transactionProps.transactions||[]}});',
+  '@helpers/useEventsQuery': 'const data={data:[]};export const useEventsQuery=()=>({data});export const useEventQuery=()=>({});',
   '@helpers/useEntityQueries': 'const data=[];export const useServiceGroupsQuery=()=>({data});',
 }
 
@@ -174,6 +174,38 @@ test('финансы Web/PWA различают загрузку, ошибку, 
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
       })
     }
+  }
+})
+
+test('общий платёж открывается из одной строки с полной суммой и обеими частями', { skip: !browserEnabled }, async (t) => {
+  const shared = {
+    ...transaction('payment', '09', 'Общий перевод'),
+    amount: 50000, clientId: 'client', eventId: null, category: 'other',
+    allocations: [
+      { eventId: 'first', amount: 35000, category: 'final_payment' },
+      { eventId: 'second', amount: 15000, category: 'deposit' },
+    ],
+  }
+  for (const [width, dark] of [[390, true], [1365, false]]) {
+    const page = await openPage(t, {
+      width, dark,
+      props: {
+        transactions: [shared], transactionsComplete: true,
+        events: ['first', 'second'].map((_id) => ({ _id, eventType: _id, status: 'active', clientId: 'client' })),
+      },
+      reply: (route) => route.fulfill(response([shared])),
+    })
+    await waitCount(page, 1)
+    const open = page.getByRole('button', { name: /^Открыть распределение платежа/ })
+    await open.waitFor()
+    assert.equal(await page.locator('.transaction-card-shell').count(), 1)
+    assert.equal(await open.evaluate((el) => el.scrollWidth <= el.clientWidth), true)
+    await open.press('Enter')
+    const editor = page.getByRole('region', { name: 'Редактирование транзакции' })
+    await editor.waitFor()
+    const values = await editor.locator('input').evaluateAll((fields) =>
+      fields.map((field) => field.value.replace(/\s/g, '')))
+    for (const amount of ['50000', '35000', '15000']) assert.ok(values.includes(amount), values.join(', '))
   }
 })
 

@@ -13,6 +13,13 @@ const data: StatisticsPayload = {
   transactions: [transaction('one', 'active', 100), transaction('two', 'draft', 200), transaction('three', 'canceled', 300), transaction('four', 'undated', 400), transaction('unlinked', null, 50, '2026-06-01T12:00:00Z'), transaction('older', null, 25)],
   clients: [], filters: { year: null, town: '', status: 'all' },
 }
+it('считает один платёж, каждую часть относит к году соответствующей работы', () => {
+  const split = { ...data, transactions: [transaction('shared', 'active', 300), transaction('shared', 'old', 700)] }
+  const all = selectStatistics(split, { year: null, town: '', includeRequests: false })
+  expect(calculateStatistics(all.data)).toMatchObject({ transactionCount: 1, income: 1000, paymentLeft: 1000 })
+  const selected = selectStatistics(split, { year: 2026, town: '', includeRequests: false })
+  expect(calculateStatistics(selected.data)).toMatchObject({ transactionCount: 1, income: 300, paymentLeft: 700 })
+})
 it('PWA defaults exclude requests, canceled and undated work from money but retain canceled chart counts', () => {
   const result = selectStatistics(data, { year: 2026, town: '', includeRequests: false })
   expect(result.data.events.map(e => e._id)).toEqual(['active'])

@@ -1,0 +1,12 @@
+; Exact DID only. Do not derive the trusted line marker from a SIP header.
+[vedelo-novofon-in](+)
+exten => <INBOUND_DID>,1,Set(VEDELO_COACH_LINE=<LINE_KEY>)
+ same => n,Set(VEDELO_COACH_DID=<INBOUND_DID>)
+ same => n,Set(VEDELO_COACH_CID=<OWN_NOVOFON_CID>)
+ same => n,Dial(PJSIP/<DESTINATION_MOBILE>@novofon-out-<INBOUND_DID>,45,b(vedelo-cid-<INBOUND_DID>^s^1))
+ same => n,Hangup()
+
+; Set Caller ID on the new outbound leg only.
+[vedelo-cid-<INBOUND_DID>]
+exten => s,1,Set(CALLERID(num)=<OWN_NOVOFON_CID>)
+ same => n,Return()

@@ -1,9 +1,9 @@
 'use client'
 
-import AiBadge from '@components/AiBadge'
+import CreateMenuGroups from '@components/CreateMenuGroups'
 
 import { useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { motion } from 'framer-motion'
 import AddIcon from '@mui/icons-material/Add'
 import { useAtomValue } from 'jotai'
 import windowDimensionsTailwindSelector from '@state/selectors/windowDimensionsTailwindSelector'
@@ -18,7 +18,7 @@ const CreateEventFab = ({ items = [], title }) => {
   const [open, setOpen] = useState(false)
   const device = useAtomValue(windowDimensionsTailwindSelector)
   const terms = useWorkItemTerminology()
-  const resolvedTitle = title || `Добавить заявку или ${terms.accusative}`
+  const resolvedTitle = title || `Добавить заявку, ${terms.accusative}, задачу или событие`
 
   useEffect(() => {
     if (!open) return undefined
@@ -44,48 +44,11 @@ const CreateEventFab = ({ items = [], title }) => {
       <div
         className="create-event-fab fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-end gap-2"
       >
-        <AnimatePresence key={open ? 'open' : 'closed'}>
-          {open ? (
-            <motion.p
-              key="create-title"
-              initial={{ opacity: 0, y: 12, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.95 }}
-              transition={{ duration: 0.16, ease: 'easeOut' }}
-              className="px-3 py-1 text-sm font-semibold text-[#ebd3a5] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]"
-            >
-              {`Создать / редактировать ${terms.accusative}`}
-            </motion.p>
-          ) : null}
-          {open
-            ? items.map((item, index) => (
-                <motion.button
-                  key={item.key}
-                  type="button"
-                  initial={{ opacity: 0, y: 12, scale: 0.9 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                  transition={{
-                    duration: 0.16,
-                    delay: open ? index * 0.03 : 0,
-                    ease: 'easeOut',
-                  }}
-                  className="ui-surface-card flex min-h-11 cursor-pointer items-center gap-2.5 rounded-full py-2.5 pr-5 pl-4 text-sm font-semibold"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setOpen(false)
-                    item.onClick?.()
-                  }}
-                >
-                  <span className="flex h-5 w-5 items-center justify-center text-[var(--ui-primary)]">
-                    {item.icon}
-                  </span>
-                  {item.label}
-                  {item.usesAi ? <AiBadge /> : null}
-                </motion.button>
-              ))
-            : null}
-        </AnimatePresence>
+        {open ? (
+          <div className="create-menu-list no-scrollbar flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-3">
+            <CreateMenuGroups items={items} onClose={() => setOpen(false)} />
+          </div>
+        ) : null}
         <motion.button
           type="button"
           aria-label={resolvedTitle}

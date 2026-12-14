@@ -29,6 +29,7 @@ export const POST = async (req) => {
   const webAppOrigin = getBrandHostKind(host)
   await savePushSubscription({
     tenantId,
+    userId: user?.impersonation ? null : user?._id,
     subscription,
     userAgent: req.headers.get('user-agent') || '',
     isActive: true,

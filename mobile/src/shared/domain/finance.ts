@@ -1,4 +1,5 @@
 import type { Event, Transaction } from './types'
+import { groupTransactionsByEvent } from './transactionAllocations'
 
 export const TRANSACTION_CATEGORIES = [
   { value: 'deposit', label: 'Задаток', type: 'income' },
@@ -65,30 +66,31 @@ export type EventPaymentControl = {
 export const buildEventPaymentControl = (
   events: Event[],
   transactions: Transaction[],
-): EventPaymentControl[] => events
-  .filter((event) => event.status !== 'canceled' && event.status !== 'draft')
-  .map((event) => {
-    const related = transactions.filter((transaction) =>
-      transaction.eventId === event._id && transaction.paymentMethod !== 'obligation')
-    const clientPayments = related
-      .filter((transaction) => transaction.type === 'income' &&
-        ['deposit', 'advance', 'final_payment', 'client_payment'].includes(transaction.category || ''))
-    const paid = clientPayments
-      .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-    const depositPaid = clientPayments
-      .filter((transaction) => ['deposit', 'advance'].includes(transaction.category || ''))
-      .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-    const depositExpected = Number(event.depositExpectedAmount || 0)
-    return {
-      event,
-      paid,
-      contractRemaining: Math.max(0, Number(event.contractSum || 0) - paid),
-      depositPaid,
-      depositRemaining: event.waitDeposit
-        ? Math.max(0, depositExpected - depositPaid)
-        : 0,
-      depositPending: Boolean(event.waitDeposit && (depositExpected <= 0 || depositPaid < depositExpected)),
-    }
-  })
-  .filter((row) => row.contractRemaining > 0 || row.depositPending)
-  .sort((a, b) => new Date(a.event.eventDate || 0).getTime() - new Date(b.event.eventDate || 0).getTime())
+): EventPaymentControl[] => {
+  const byEvent = groupTransactionsByEvent(transactions)
+  return events
+    .filter((event) => event.status !== 'canceled' && event.status !== 'draft')
+    .map((event) => {
+      const clientPayments = (byEvent.get(event._id) || [])
+        .filter((transaction) => transaction.type === 'income' && transaction.paymentMethod !== 'obligation' &&
+          ['deposit', 'advance', 'final_payment', 'client_payment'].includes(transaction.category || ''))
+      const paid = clientPayments
+        .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
+      const depositPaid = clientPayments
+        .filter((transaction) => ['deposit', 'advance'].includes(transaction.category || ''))
+        .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
+      const depositExpected = Number(event.depositExpectedAmount || 0)
+      return {
+        event,
+        paid,
+        contractRemaining: Math.max(0, Number(event.contractSum || 0) - paid),
+        depositPaid,
+        depositRemaining: event.waitDeposit
+          ? Math.max(0, depositExpected - depositPaid)
+          : 0,
+        depositPending: Boolean(event.waitDeposit && (depositExpected <= 0 ? !depositPaid : depositPaid < depositExpected)),
+      }
+    })
+    .filter((row) => row.contractRemaining > 0 || row.depositPending)
+    .sort((a, b) => new Date(a.event.eventDate || 0).getTime() - new Date(b.event.eventDate || 0).getTime())
+}

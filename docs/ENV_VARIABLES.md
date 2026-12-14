@@ -43,6 +43,7 @@ NEXTAUTH_SECRET=...
 - Изолированные Google integration tests: `GOOGLE_OAUTH_AUTH_URL`, `GOOGLE_OAUTH_TOKEN_URL`, `GOOGLE_CALENDAR_API_BASE_URL`; в production не задавать.
 - Подтверждение телефона: `TELEFONIP`, `TELEFONIP_API_BASE_URL`, `PHONE_SMS_SEND_WEBHOOK`
 - Generic telephony webhook: `TELEPHONY_WEBHOOK_SECRET`, только если используется глобальный generic endpoint
+- Для [пилота Novofon и Asterisk](ASTERISK_COACH.md) одному процессу Next.js нужны только серверные `CALL_COACH_ARI_URL`, `CALL_COACH_ARI_MEDIA` (на VPS `rtp`), `CALL_COACH_ARI_USER`, `CALL_COACH_ARI_PASSWORD` и `CALL_COACH_ARI_CHANNEL_PREFIX`. Пароль создаёт `npm run coach:setup`. Номера указываются отдельно в «Интеграции → Помощник разговора». Для доступа к звуку требуется подтверждение маршрута конкретной учётной записи на АТС.
 - Telegram: `TELEGRAM_TOKEN`, только если используется legacy-отправка сообщений через общего Telegram bot.
 - Telegram Business: `TELEGRAM_PROXY_URL` — необязательный HTTP(S) или SOCKS5-прокси только для исходящих запросов Ведело к `api.telegram.org`, например `http://user:password@proxy.example:3128` или `socks5://user:password@proxy.example:1080`. Значение хранится только в server environment и не возвращается в браузер.
 - Общий ИИ Ведело с оплатой из баланса: `AITUNNEL_KEY`; модели можно переопределить через `AITUNNEL_CALL_ANALYSIS_MODEL` и `AITUNNEL_TRANSCRIPTION_MODEL`

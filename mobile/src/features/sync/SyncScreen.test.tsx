@@ -38,6 +38,16 @@ beforeEach(() => {
   ;(runSync as jest.Mock).mockResolvedValue(undefined); mockInvalidate.mockResolvedValue(undefined)
 })
 describe.each(['light', 'dark'] as const)('%s: очередь и конфликты', theme => {
+  it('для распределённого платежа не предлагает перезаписать серверную версию', async () => {
+    const payment = { ...conflict, entityType: 'transactions', path: 'allocations' }
+    ;(listConflicts as jest.Mock).mockResolvedValueOnce([payment]).mockResolvedValue([])
+    const screen = setup(theme)
+    await screen.findByText(/Телефон не смог сохранить платёж/)
+    expect(screen.queryByTestId('keep-local-conflict')).toBeNull()
+    fireEvent.press(screen.getByTestId('accept-server-conflict'))
+    await screen.findByText('Конфликтов нет')
+    expect(resolveConflict).toHaveBeenCalledWith(payment, 'remote')
+  })
   it('до окончания чтения нет нулей/успеха; пустое состояние только после чтения', async () => {
     let resolve!: (value: unknown) => void
     ;(listConflicts as jest.Mock).mockImplementationOnce(() => new Promise(done => { resolve = done }))

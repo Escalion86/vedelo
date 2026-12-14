@@ -33,6 +33,11 @@ test('reject unknown fields, Mongo operators, status and deletion', () => {
 const payment = { entity: 'transaction', operation: 'create', patch: {
   amount: 10000, type: 'income', category: 'deposit', date: '2026-10-20T10:00:00Z', paymentMethod: 'cash',
 } }
+test('a shared payment counts for duplicate checks but cannot be edited from one order', () => {
+  const data = { ...snapshot, transactions: [{ ...payment.patch, _id: 't', sharedPayment: true }] }
+  assert.throws(() => build([payment], data), /похожая оплата/)
+  assert.throws(() => build([{ entity: 'transaction', operation: 'update', id: 't', patch: { amount: 1 } }], data), /Общий платёж/)
+})
 test('complete payment and client update produce separate steps', () => {
   const result = build([payment, { entity: 'client', operation: 'update', id: 'c', patch: { phone: '+7 (999) 123-45-67' } }])
   assert.equal(result.steps[0].id, 'new')

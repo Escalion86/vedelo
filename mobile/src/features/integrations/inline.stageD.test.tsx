@@ -14,6 +14,7 @@ jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null }))
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
 jest.mock('expo-web-browser', () => ({ openAuthSessionAsync: jest.fn() }))
 jest.mock('../../shared/config/env', () => ({ env: { appScheme: 'vedelo' } }))
+jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ authenticated: true, user: { role: 'user' } }) }))
 jest.mock('../../shared/api/client', () => ({ api: { get: (...args: any[]) => mockGet(...args), post: (...args: any[]) => mockPost(...args), patch: (...args: any[]) => mockPatch(...args), delete: (...args: any[]) => mockDelete(...args) } }))
 const ok = (data: any) => ({ success: true, data })
 const key1 = { id: 'first-key', name: 'Первый сайт', enabled: true, lastFour: '1111' }

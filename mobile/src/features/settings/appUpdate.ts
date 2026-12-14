@@ -1,11 +1,18 @@
 import { env } from '../../shared/config/env'
 
 type AndroidPackage = 'ru.escalion.vedelo' | 'ru.escalion.vedelo.dev'
-type Release = { versionName: string; versionCode: number; downloadUrl: string }
+export type AppRelease = {
+  versionName: string
+  versionCode: number
+  downloadUrl: string
+  sizeBytes?: number
+  releaseNotes?: string
+  mandatory?: boolean
+}
 
 export type AppUpdateResult =
   | { kind: 'unpublished' | 'current' }
-  | { kind: 'available'; release: Release }
+  | { kind: 'available'; release: AppRelease }
 
 export const isVedeloAndroidPackage = (value: string | null): value is AndroidPackage =>
   value === 'ru.escalion.vedelo' || value === 'ru.escalion.vedelo.dev'
@@ -26,6 +33,20 @@ const isTrustedDownloadUrl = (value: unknown): value is string =>
   typeof value === 'string' && !/[\s\\#]/.test(value) &&
   /^https:\/\/(?:vedelo\.ru|cloud\.escalion\.ru)(?::443)?(?:[/?].*)?$/.test(value)
 
+export function parseAppRelease(value: unknown): AppRelease | null {
+  if (!isRecord(value) || !isVersionCode(value.versionCode) ||
+      typeof value.versionName !== 'string' || !/^[\w.-]{1,48}$/.test(value.versionName) ||
+      typeof value.downloadUrl !== 'string' || value.downloadUrl.length > 2048 || !isTrustedDownloadUrl(value.downloadUrl)) return null
+  const { versionName, versionCode, downloadUrl, sizeBytes, mandatory, releaseNotes } = value
+  const notes = typeof releaseNotes === 'string' ? releaseNotes.trim() : ''
+  return {
+    versionName, versionCode, downloadUrl,
+    ...(typeof sizeBytes === 'number' && Number.isSafeInteger(sizeBytes) && sizeBytes > 0 ? { sizeBytes } : {}),
+    ...(notes && notes.length <= 2000 ? { releaseNotes: notes } : {}),
+    ...(typeof mandatory === 'boolean' ? { mandatory } : {}),
+  }
+}
+
 export const checkAppUpdate = async (
   packageName: AndroidPackage,
   installedVersionCode: number,
@@ -43,14 +64,10 @@ export const checkAppUpdate = async (
 
   const payload: unknown = await response.json()
   if (!isRecord(payload) || payload.success !== true) throw new Error('Invalid app update response')
-  const release = payload.data
-  if (release === null) return { kind: 'unpublished' }
-  if (
-    !isRecord(release) || release.packageName !== packageName || !isVersionCode(release.versionCode) ||
-    typeof release.versionName !== 'string' || !/^[\w.-]{1,48}$/.test(release.versionName)
-  ) throw new Error('Invalid app update release')
-
-  if (!isTrustedDownloadUrl(release.downloadUrl)) throw new Error('Invalid app update URL')
+  if (payload.data === null) return { kind: 'unpublished' }
+  const release = parseAppRelease(payload.data)
+  if (!release || !isRecord(payload.data) || payload.data.packageName !== packageName)
+    throw new Error('Invalid app update release')
   if (release.versionCode <= installedVersionCode) return { kind: 'current' }
-  return { kind: 'available', release: { versionName: release.versionName, versionCode: release.versionCode, downloadUrl: release.downloadUrl } }
+  return { kind: 'available', release }
 }

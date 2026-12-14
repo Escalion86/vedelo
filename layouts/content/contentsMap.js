@@ -1,6 +1,7 @@
 import EventsContent from './EventsContent'
 import PromoCodesContent from './PromoCodesContent'
 import AttentionContent from './AttentionContent'
+import TasksContent from './TasksContent'
 import ClientsContent from './ClientsContent'
 import CallsContent from './CallsContent'
 import DevContent from './DevContent'
@@ -61,6 +62,10 @@ export const CONTENTS = Object.freeze({
   attention: {
     Component: AttentionContent,
     name: 'Важное',
+  },
+  tasks: {
+    Component: TasksContent,
+    name: 'Задачи и события',
   },
   clients: {
     Component: ClientsContent,

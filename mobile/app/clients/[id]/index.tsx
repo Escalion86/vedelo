@@ -48,7 +48,7 @@ export default function ClientDetailScreen() {
   const relatedEvents = useMemo(() => events.filter((event) => event.clientId === id || event.otherContacts?.some((contact) => contact.clientId === id))
     .sort((a, b) => (Date.parse(b.eventDate || '') || 0) - (Date.parse(a.eventDate || '') || 0)), [events, id])
   const relatedEventIds = useMemo(() => new Set(relatedEvents.map((event) => event._id)), [relatedEvents])
-  const relatedTransactions = useMemo(() => transactions.filter((item) => item.clientId === id || Boolean(item.eventId && relatedEventIds.has(item.eventId)))
+  const relatedTransactions = useMemo(() => transactions.filter((item) => item.clientId === id || Boolean(item.eventId && relatedEventIds.has(item.eventId)) || item.allocations?.some(part => relatedEventIds.has(part.eventId)))
     .sort((a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0)), [transactions, id, relatedEventIds])
   if (loading) return <Screen><PageHeader title="Клиент" /><ActivityIndicator accessibilityLabel="Загрузка клиента" color={palette.primary} /></Screen>
   if (error) return <Screen><PageHeader title="Клиент" /><ErrorNotice message={error} /><Button title="Повторить чтение" onPress={() => setAttempt((value) => value + 1)} /></Screen>
@@ -107,7 +107,7 @@ export default function ClientDetailScreen() {
       <Kpi label="Доходы" value={money(income)} tone="success" /><Kpi label="Расходы" value={money(expense)} tone="danger" /><Kpi label="Итог" value={money(income - expense)} />
       {obligations ? <Notice tone="warning" message={`Обязательства (не факт оплаты): ${money(obligations)}`} /> : null}
       {showFinance ? relatedTransactions.length ? relatedTransactions.map((item) => <Pressable key={item._id} accessibilityRole="button" style={styles.related} onPress={() => router.push(`/finance/edit/${item._id}` as never)}>
-        <View style={styles.grow}><Text style={styles.text}>{item.category || 'Без категории'}</Text><Text style={styles.muted}>{dateText(item.date)}{item.paymentMethod === 'obligation' ? ' · Обязательство' : ''}{item.clientId !== id ? ' · По связанной работе' : ''}</Text></View><Text style={styles.text}>{item.type === 'income' ? '+' : '−'}{money(Number(item.amount || 0))}</Text>
+        <View style={styles.grow}><Text style={styles.text}>{item.allocations?.length ? 'Общий платёж' : item.category || 'Без категории'}</Text><Text style={styles.muted}>{dateText(item.date)}{item.paymentMethod === 'obligation' ? ' · Обязательство' : ''}{item.clientId !== id ? ' · По связанной работе' : ''}</Text></View><Text style={styles.text}>{item.type === 'income' ? '+' : '−'}{money(Number(item.amount || 0))}</Text>
       </Pressable>) : <Text style={styles.muted}>Связанных транзакций пока нет.</Text> : null}
     </Surface>
     <Surface><DetailSectionTitle>Файлы и документы</DetailSectionTitle><Button title={`Файлы и документы · ${client.documents?.length || 0}`} variant="secondary" onPress={() => router.push(`/clients/${id}/documents` as never)} />

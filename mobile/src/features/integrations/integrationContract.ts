@@ -16,7 +16,7 @@ export type Reminder = { method: 'popup' | 'email'; minutes: number }
 export type GoogleStatus = {
   available: boolean; connected: boolean; enabled: boolean; calendarId: string; calendarName: string
   reminders: { useDefault: boolean; overrides: Reminder[] }
-  deleteCanceledFromCalendar: boolean; skipTransferredFromCalendar: boolean
+  deleteCanceledFromCalendar: boolean; skipTransferredFromCalendar: boolean; syncPersonalItems: boolean
   statusColors: typeof GOOGLE_STATUS_COLORS; syncSettings: GoogleSyncSettings
 }
 export type CalendarItem = { id: string; summary: string; primary: boolean; accessRole: string }
@@ -74,6 +74,7 @@ export const readGoogle = (data: unknown): GoogleStatus => {
     return { method: item.method, minutes: item.minutes } as Reminder
   })
   if (!data.reminders.useDefault && !overrides.length) throw new Error('INVALID_REMINDERS')
+  if (data.syncPersonalItems !== undefined && !bool(data.syncPersonalItems)) throw new Error('INVALID_SYNC_FLAG')
   const statusColors = { ...GOOGLE_STATUS_COLORS }, syncSettings = { ...GOOGLE_SYNC_DEFAULTS }
   if (data.statusColors !== undefined) {
     if (!isObject(data.statusColors)) throw new Error('INVALID_COLORS')
@@ -98,7 +99,13 @@ export const readGoogle = (data: unknown): GoogleStatus => {
       syncSettings.titleMode = titleMode as GoogleSyncSettings['titleMode']
     }
   }
-  return { available: data.available, connected: data.connected, enabled: data.enabled, calendarId: String(data.calendarId), calendarName: String(data.calendarName), deleteCanceledFromCalendar: data.deleteCanceledFromCalendar, skipTransferredFromCalendar: data.skipTransferredFromCalendar, reminders: { useDefault: data.reminders.useDefault, overrides }, statusColors, syncSettings }
+  return {
+    available: data.available, connected: data.connected, enabled: data.enabled,
+    calendarId: String(data.calendarId), calendarName: String(data.calendarName),
+    deleteCanceledFromCalendar: data.deleteCanceledFromCalendar, skipTransferredFromCalendar: data.skipTransferredFromCalendar,
+    syncPersonalItems: data.syncPersonalItems === true,
+    reminders: { useDefault: data.reminders.useDefault, overrides }, statusColors, syncSettings,
+  }
 }
 export const readStatus = <T extends Provider>(provider: T, response: unknown): T extends 'google-calendar' ? GoogleStatus : ProviderStatus => {
   const data = responseData(response)
@@ -157,5 +164,12 @@ export const statusPresentation = (state?: ProviderStatus | GoogleStatus) => {
   return { label: state.configured ? state.enabled ? 'Подключено' : 'Приостановлено' : state.enabled ? 'Нужна настройка' : 'Не подключено', tone: state.enabled && state.configured ? 'success' as const : 'warning' as const }
 }
 export const accessError = (reason: unknown) => isObject(reason) && (reason.status === 403 || reason.status === 401)
-export const safeError = (reason: unknown, fallback: string) => accessError(reason) ? 'Нет доступа или интеграция недоступна на текущем тарифе.' : fallback
+export const safeError = (reason: unknown, fallback: string) => {
+  if (accessError(reason)) return 'Нет доступа или интеграция недоступна на текущем тарифе.'
+  if (isObject(reason) && reason.status === 503 && reason.code === 'CALENDAR_BACKFILL_FAILED')
+    return 'Настройка сохранена. Запустить синхронизацию задач и событий не удалось. Обновите состояние и нажмите «Синхронизировать задачи и события».'
+  if (isObject(reason) && reason.status === 409 && reason.code === 'CALENDAR_CONNECTION_CHANGED')
+    return 'Подключение Google Calendar изменилось. Обновите состояние и проверьте выбранный календарь.'
+  return fallback
+}
 export const unconfirmed = 'Результат не подтверждён. Повторите чтение состояния перед новым действием.'

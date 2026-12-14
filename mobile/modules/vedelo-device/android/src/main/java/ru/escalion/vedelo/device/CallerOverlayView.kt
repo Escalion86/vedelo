@@ -24,12 +24,16 @@ internal class CallerOverlayView(
   onOpenClient: (() -> Unit)?,
   onCreate: () -> Unit,
   onClose: () -> Unit,
+  private val coach: CallerCoachSession?,
+  private val onModeChange: (Boolean) -> Unit,
   private val maxHeight: Int = Int.MAX_VALUE,
 ) : LinearLayout(context) {
   private val palette = if (
     (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
   ) darkPalette else lightPalette
   val dragHandle: View
+  private val heading = text("Ведело", 13, palette.accentText, weight = 500, lines = 1)
+  private val card = LinearLayout(context).apply { orientation = VERTICAL }
 
   init {
     orientation = VERTICAL
@@ -48,7 +52,7 @@ internal class CallerOverlayView(
         background = surface(palette.iconSurface, radius = 8)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
       }, LayoutParams(dp(32), dp(32)))
-      addView(text("Ведело", 13, palette.accentText, weight = 500, lines = 1).apply {
+      addView(heading.apply {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
       }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
     }
@@ -61,7 +65,7 @@ internal class CallerOverlayView(
       background = RippleDrawable(
         ColorStateList.valueOf(palette.neutralRipple), null, surface(Color.WHITE, radius = 12),
       )
-      contentDescription = "Закрыть карточку звонка"
+      contentDescription = "Закрыть окно звонка"
       setOnClickListener { onClose() }
     }, LayoutParams(dp(48), dp(48)).apply { marginEnd = -dp(8) })
     addView(header)
@@ -81,13 +85,123 @@ internal class CallerOverlayView(
         append(text(it, 13, color), top = 8)
       }
     }
-    addView(ScrollView(context).apply {
-      overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
-      addView(details)
-    }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+    card.addScrollable(details)
+    // Keep the new entry point visible without squeezing out the caller on short screens.
+    val actions = if (coach == null) card else details
+    onOpenClient?.let { actions.append(actionButton("Открыть клиента", primary = true, onClick = it), top = 12) }
+    actions.append(actionButton(content.createLabel, primary = onOpenClient == null, onClick = onCreate), top = if (onOpenClient == null) 12 else 8)
+    if (coach != null) {
+      card.append(actionButton("Открыть помощника", primary = false) { openCoach(coach) }, top = 8)
+    }
+    addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+  }
 
-    onOpenClient?.let { append(actionButton("Открыть клиента", primary = true, onClick = it), top = 12) }
-    append(actionButton(content.createLabel, primary = onOpenClient == null, onClick = onCreate), top = if (onOpenClient == null) 12 else 8)
+  private fun openCoach(session: CallerCoachSession) {
+    if (!isAttachedToWindow || !session.open()) return
+    val panel = LinearLayout(context).apply { orientation = VERTICAL }
+    val body = LinearLayout(context).apply { orientation = VERTICAL }
+    val scroll = panel.addScrollable(body)
+    val progress = text(session.progress, 13, palette.accentText, weight = 500)
+    val prompt = text(session.step, 18, palette.text, weight = 500).apply {
+      isAccessibilityHeading = true
+      accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    body.append(progress)
+    body.append(prompt, top = 4)
+    if (session.hasNavigation) {
+      val previous = actionButton("Назад", primary = false)
+      val next = actionButton("Далее", primary = true)
+      fun showStep() {
+        progress.text = session.progress
+        prompt.text = session.step
+        previous.isEnabled = !session.atStart
+        previous.alpha = if (session.atStart) 0.45f else 1f
+        next.text = if (session.atEnd) "Сначала" else "Далее"
+        scroll.scrollTo(0, 0)
+      }
+      previous.setOnClickListener { session.move(false); showStep() }
+      next.setOnClickListener { session.move(true); showStep() }
+      showStep()
+      body.append(LinearLayout(context).apply {
+        addView(previous, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(next, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+      }, top = 12)
+    }
+
+    val hint = if (session.hasPhone)
+      "Получите согласие собеседника на анализ разговора. При подключении ИИ номер и сценарий уйдут на сервер для поиска звонка в АТС."
+    else "Без номера нельзя найти звонок в АТС. Шаги сценария доступны."
+    val label = text("Совет ИИ", 13, palette.accentText, weight = 500).apply { visibility = GONE }
+    val message = text(hint, 14, palette.mutedText).apply {
+      accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    val toggle = actionButton("Подключить ИИ", primary = false)
+    fun displayTip(tip: String, status: String) {
+      val active = tip.isNotBlank()
+      val value = if (active) tip else status.ifBlank { hint }
+      val showLabel = if (active) VISIBLE else GONE
+      // Do not announce unchanged polling results repeatedly to TalkBack.
+      if (message.text == value && label.visibility == showLabel && (!active || label.text == status)) return
+      if (active) label.text = status
+      label.visibility = showLabel
+      message.text = value
+      message.textSize = if (active) 16f else 14f
+      message.setTextColor(if (active) palette.text else palette.mutedText)
+    }
+    toggle.setOnClickListener {
+      if (session.isSubscribed) {
+        session.disconnect()
+        toggle.text = "Подключить ИИ"
+        displayTip("", "")
+      } else {
+        toggle.text = "Отключить ИИ"
+        displayTip("", "Подключаюсь…")
+        session.connect { tip, status ->
+          if (!session.isSubscribed) toggle.text = "Подключить ИИ"
+          displayTip(tip, status)
+        }
+      }
+    }
+    body.append(LinearLayout(context).apply {
+      orientation = VERTICAL
+      setPadding(dp(12), dp(12), dp(12), dp(12))
+      background = surface(palette.workSurface, radius = 12)
+      append(label)
+      append(message, top = 4)
+      if (session.hasPhone) append(toggle, top = 8)
+    }, top = 12)
+    panel.append(actionButton("К карточке звонка", primary = false) {
+      session.close()
+      removeView(panel)
+      card.visibility = VISIBLE
+      heading.text = "Ведело"
+      dragHandle.contentDescription = "Ведело. Перетащите заголовок, чтобы переместить карточку"
+      onModeChange(false)
+    }, top = 12)
+
+    card.visibility = GONE
+    heading.text = "Помощник разговора"
+    dragHandle.contentDescription = "Помощник разговора. Перетащите заголовок, чтобы переместить окно"
+    addView(panel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+    onModeChange(true)
+  }
+
+  fun release() {
+    coach?.close()
+  }
+
+  override fun onDetachedFromWindow() {
+    release()
+    super.onDetachedFromWindow()
+  }
+
+  private fun LinearLayout.addScrollable(content: View): ScrollView {
+    val scroll = ScrollView(context).apply {
+      overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
+      addView(content)
+    }
+    addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+    return scroll
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -130,7 +244,7 @@ internal class CallerOverlayView(
     work.description?.let { append(text(it, 13, palette.mutedText, lines = 2), top = 4) }
   }
 
-  private fun actionButton(label: String, primary: Boolean, onClick: () -> Unit) = Button(context).apply {
+  private fun actionButton(label: String, primary: Boolean, onClick: (() -> Unit)? = null) = Button(context).apply {
     text = label
     textSize = 15f
     typeface = Typeface.create(Typeface.DEFAULT, 500, false)
@@ -146,7 +260,7 @@ internal class CallerOverlayView(
     stateListAnimator = null
     val shape = if (primary) surface(palette.primary, radius = 12) else surface(palette.surface, radius = 12, border = palette.secondaryBorder)
     background = RippleDrawable(ColorStateList.valueOf(if (primary) palette.primaryRipple else palette.neutralRipple), shape, null)
-    setOnClickListener { onClick() }
+    if (onClick != null) setOnClickListener { onClick() }
   }
 
   private fun text(value: String, size: Int, color: Int, weight: Int = 400, lines: Int = Int.MAX_VALUE) =

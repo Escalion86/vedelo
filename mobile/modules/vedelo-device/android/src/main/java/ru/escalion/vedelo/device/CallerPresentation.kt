@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 
 object CallerPresentation {
   private val handler = Handler(Looper.getMainLooper())
-  private var view: View? = null
+  private var view: CallerOverlayView? = null
   private const val notificationId = 48191
   private const val channelId = "vedelo-caller"
   private const val createWorkPath = "events/edit/new?initialStatus=draft"
@@ -46,7 +46,7 @@ object CallerPresentation {
   fun dismiss(context: Context) {
     handler.post { dismissNow(context) }
   }
-  fun show(context: Context, number: String, result: JSONObject, generation: String) {
+  fun show(context: Context, number: String, result: JSONObject, generation: String, coachSteps: List<String>? = null) {
     val contactName = if (result.optString("state") == "unknown") phonebookName(context, number) else null
     handler.post {
       if (ProjectionStore.generation(context) != generation) return@post
@@ -60,7 +60,7 @@ object CallerPresentation {
       dismissNow(context)
       if (Settings.canDrawOverlays(context) && ProjectionStore.preferences(context).getBoolean("overlayEnabled", false)) {
         try {
-          showOverlay(context, content, clientPath, newWorkPath, generation)
+          showOverlay(context, content, clientPath, newWorkPath, generation, coachSteps, number)
           return@post
         } catch (_: Exception) { dismissOverlay(context) }
       }
@@ -81,7 +81,10 @@ object CallerPresentation {
     }
   }
 
-  private fun showOverlay(context: Context, content: CallerCardContent, clientPath: String?, newWorkPath: String, generation: String) {
+  private fun showOverlay(
+    context: Context, content: CallerCardContent, clientPath: String?, newWorkPath: String,
+    generation: String, coachSteps: List<String>?, number: String,
+  ) {
     val window = context.getSystemService(WindowManager::class.java)
     val metrics = context.resources.displayMetrics
     fun dp(value: Int) = (value * metrics.density).roundToInt()
@@ -97,12 +100,38 @@ object CallerPresentation {
       }
     }
     val top = minOf(dp(80), metrics.heightPixels / 5)
-    val layout = CallerOverlayView(
+    val phone = if (coachSteps != null) CallerCoachListener.phoneForCall(number) else null
+    val coach = CallerCoachSession.create(
+      steps = coachSteps,
+      hasPhone = phone != null,
+      canShow = { CallerCoachAccess.canShow(context, generation) },
+      subscribe = { onTip ->
+        val listener = CallerCoachListener(generation, requireNotNull(phone), requireNotNull(coachSteps))
+        CallerCoachBridge.subscribe(context, generation, listener, onTip)
+      },
+      onRevoked = { dismissOverlay(context) },
+    )
+    // Leave room for the dialler's controls under a long script.
+    val bottom = if (coach != null && metrics.heightPixels > metrics.widthPixels) dp(120) else dp(24)
+    lateinit var layout: CallerOverlayView
+    fun scheduleDismiss(coaching: Boolean) {
+      handler.removeCallbacksAndMessages(layout)
+      val timeout = when {
+        coaching -> 30 * 60_000L
+        coach != null -> 60_000L
+        else -> 20_000L
+      }
+      handler.postDelayed({ if (view === layout) dismissOverlay(context) }, layout, timeout)
+    }
+
+    layout = CallerOverlayView(
       context, content,
       onOpenClient = clientPath?.let { { open(it, "app") } },
       onCreate = { open(newWorkPath, createWorkPath) },
       onClose = { dismissNow(context) },
-      maxHeight = (metrics.heightPixels - top - dp(24)).coerceAtLeast(1),
+      coach = coach,
+      onModeChange = ::scheduleDismiss,
+      maxHeight = (metrics.heightPixels - top - bottom).coerceAtLeast(1),
     )
     val params = WindowManager.LayoutParams(
       minOf(dp(344), (metrics.widthPixels - dp(24)).coerceAtLeast(1)),
@@ -110,7 +139,10 @@ object CallerPresentation {
       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
       PixelFormat.TRANSLUCENT,
-    ).apply { gravity = Gravity.TOP or Gravity.START; x = dp(12); y = top }
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START; x = dp(12); y = top
+      if (coach != null) flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+    }
 
     var startX = 0f
     var startY = 0f
@@ -135,9 +167,17 @@ object CallerPresentation {
       }
       true
     }
+    // Keep the bottom controls reachable if the window grows after a drag.
+    if (coach != null) layout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      val maxY = (metrics.heightPixels - layout.height).coerceAtLeast(0)
+      if (view === layout && params.y > maxY) {
+        params.y = maxY
+        window.updateViewLayout(layout, params)
+      }
+    }
     window.addView(layout, params)
     view = layout
-    handler.postDelayed({ if (view === layout) dismissOverlay(context) }, 20_000)
+    scheduleDismiss(false)
     PrivacyReceiver.register(context)
   }
 
@@ -147,7 +187,10 @@ object CallerPresentation {
   }
 
   private fun dismissOverlay(context: Context) {
-    view?.let { try { context.getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+    val layout = view ?: return
     view = null
+    handler.removeCallbacksAndMessages(layout)
+    layout.release()
+    try { context.getSystemService(WindowManager::class.java).removeView(layout) } catch (_: Exception) {}
   }
 }

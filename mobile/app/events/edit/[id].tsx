@@ -80,7 +80,10 @@ export default function EventEditScreen() {
   const [error, setError] = useState('')
   const [photoMetadata, setPhotoMetadata] = useState<PhotoDraftMetadata | null>(null)
   const [aiFields, setAiFields] = useState<Set<string>>(() => new Set())
-  const [openSections, setOpenSections] = useState<Set<CompactSectionId>>(() => new Set<CompactSectionId>(entry.addTask === '1' ? ['tasks'] : sharedDraft || entry.section === 'contacts' ? ['client'] : entry.section === 'finance' ? ['finance'] : []))
+  const [openSections, setOpenSections] = useState<Set<CompactSectionId>>(() => new Set<CompactSectionId>(
+    entry.addTask === '1' ? ['tasks'] : sharedDraft ? ['details'] :
+      entry.section === 'contacts' ? ['client'] : entry.section === 'finance' ? ['finance'] : []
+  ))
   const [invalid, setInvalid] = useState<{ section: CompactSectionId; message: string }>()
   const scrollRef = useRef<ScrollView>(null)
   const contentRef = useRef<View>(null)
@@ -92,6 +95,7 @@ export default function EventEditScreen() {
   }, [])
   const savedLocalId = useRef('')
   const [dirty, setDirty] = useState(Boolean(sharedDraft))
+  const checkStatusOnReturn = useRef(false)
   const [savedPath, setSavedPath] = useState('')
   const busy = useRef(false)
   const formLocked = !!aiReview?.attempt || !!aiCreate?.eventAttempt
@@ -231,7 +235,14 @@ export default function EventEditScreen() {
         setTransactionsError(transactionResult.status === 'rejected')
         if (transactionResult.status === 'fulfilled') setTransactions(transactionResult.value)
         if (eventResult.status === 'fulfilled' && eventResult.value) {
-          setDocumentsCount(countEventDocuments(eventResult.value))
+          const latest = eventResult.value
+          setDocumentsCount(countEventDocuments(latest))
+          // После закрытия из платежа берём и статус, и актуальную версию.
+          // При наличии своего черновика закрытие этой работы не предлагалось.
+          if (checkStatusOnReturn.current && latest.status === 'closed') {
+            setDraft(current => current.values.status === 'active' ? createEventDraft(latest) : current)
+          }
+          checkStatusOnReturn.current = false
         }
       })()
     }
@@ -257,11 +268,16 @@ export default function EventEditScreen() {
     setAiFields(photoDraftHighlights(fields, metadata?.aiFilledFields || [], clientIds, serviceIds))
     setInvalid(undefined)
   }
+  const transactionParams = () => {
+    checkStatusOnReturn.current = !dirty && !entry.addTask && !entry.decision &&
+      draft.source?.status === 'active' && draft.values.status === 'active'
+    return { eventId: savedWorkId, returnTo: 'event', ...(!checkStatusOnReturn.current && { eventDraft: '1' }) }
+  }
   const openNewTransaction = () => router.push({
-    pathname: '/finance/edit/new', params: { eventId: savedWorkId, returnTo: 'event' },
+    pathname: '/finance/edit/new', params: transactionParams(),
   } as never)
   const openTransaction = (transactionId: string) => router.push({
-    pathname: '/finance/edit/[id]', params: { id: transactionId, eventId: savedWorkId, returnTo: 'event' },
+    pathname: '/finance/edit/[id]', params: { ...transactionParams(), id: transactionId },
   } as never)
   const removeTransaction = async (transactionId: string) => {
     if (busy.current || !relatedTransactions.some((transaction) => transaction._id === transactionId)) return
@@ -394,7 +410,7 @@ export default function EventEditScreen() {
     <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled">
     <View ref={contentRef} collapsable={false} style={styles.content}>
     <PageHeader title={isNew || isClone ? (values.status === 'draft' ? 'Новая заявка' : `Создать ${terms.accusative}`) : `Редактировать ${terms.accusative}`} subtitle={draft.source?.eventType || undefined} />
-    {sharedDraft ? <Notice message="Текст из «Поделиться» перенесён в поле «Описание». Проверьте его перед сохранением." /> : null}
+    {sharedDraft ? <Notice message="Текст из «Поделиться» перенесён в поле «Комментарий». Проверьте его перед сохранением." /> : null}
     {aiCreate?.clientDraft && !aiCreate.clientId ? <Surface><Notice message={`Предложен новый клиент: ${aiCreate.clientDraft.firstName}. Он появится в CRM только после сохранения его формы. Можно выбрать существующего клиента ниже.`} /><Button title={aiCreate.clientAttempt ? 'Продолжить сохранение клиента' : 'Проверить нового клиента'} variant="secondary" disabled={loading || formLocked} onPress={() => router.push({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event', aiDraft: aiCreate._id } } as never)} /></Surface> : null}
     {aiCreate?.clientAttempt ? <Notice message="Клиент сохраняется отдельно. Отмена этой заявки не удалит сохранённого клиента." /> : null}
     {aiCreate?.eventAttempt ? <Notice message="Создание подтверждено. Повтор продолжит сохранение этой же заявки без повторного ИИ-разбора. Введённая форма сохранена на устройстве." /> : null}

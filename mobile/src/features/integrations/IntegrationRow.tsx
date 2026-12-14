@@ -6,16 +6,16 @@ import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { spacing, type Palette } from '../../shared/ui/theme'
 import { statusPresentation, type GoogleStatus, type ProviderStatus } from './integrationContract'
 
-export function IntegrationRow({ title, description, state, icon, selected, onPress }: {
+export function IntegrationRow({ title, description, state, status, icon, selected, onPress }: {
   title: string; description: string; state?: ProviderStatus | GoogleStatus
+  status?: ReturnType<typeof statusPresentation>
   icon: keyof typeof MaterialCommunityIcons.glyphMap; selected?: boolean; onPress: () => void
 }) {
   const styles = useThemeStyles(createStyles); const { palette } = useTheme()
-  const status = statusPresentation(state)
   return <Pressable accessibilityRole="button" accessibilityLabel={`Настроить ${title}`} accessibilityState={{ expanded: selected }} onPress={onPress}
     style={({ pressed }) => [styles.row, { backgroundColor: pressed || selected ? palette.rowSelected : 'transparent' }]}>
     <MaterialCommunityIcons name={icon} size={22} color={palette.primary} />
-    <View style={styles.grow}><Text style={styles.title}>{title}</Text><Text style={styles.description}>{description}</Text><View style={styles.status}><StatusChip {...status} /></View></View>
+    <View style={styles.grow}><Text style={styles.title}>{title}</Text><Text style={styles.description}>{description}</Text><View style={styles.status}><StatusChip {...(status ?? statusPresentation(state))} /></View></View>
     <MaterialCommunityIcons name={selected ? 'chevron-up' : 'chevron-down'} size={24} color={palette.cardMuted} />
   </Pressable>
 }

@@ -66,7 +66,7 @@ export function MonthlyProfitChart({ months, data, finance }: { months: MonthSta
         }} />)}
         {!details.events.length ? <Text style={styles.meta}>Нет работ за этот месяц.</Text> : null}
         <SectionTitle>Транзакции месяца</SectionTitle>
-        {details.transactions.map(item => <Button key={item._id} title={`${item.type === 'income' ? 'Доход' : 'Расход'} · ${money(item.amount)}${item.date ? ` · ${new Date(item.date).toLocaleDateString('ru-RU')}` : ''}`} variant="secondary" onPress={() => {
+        {details.transactions.map(item => <Button key={`${item._id}:${item.eventId || ''}`} title={`${item.type === 'income' ? 'Доход' : 'Расход'} · ${money(item.amount)}${item.date ? ` · ${new Date(item.date).toLocaleDateString('ru-RU')}` : ''}`} variant="secondary" onPress={() => {
           setOpen(false); router.push(`/finance/edit/${encodeURIComponent(item._id)}` as never)
         }} />)}
         {!details.transactions.length ? <Text style={styles.meta}>Нет транзакций за этот месяц.</Text> : null}

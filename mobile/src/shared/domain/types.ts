@@ -158,11 +158,18 @@ export type Event = {
   updatedAt?: string
 }
 
+export type TransactionAllocation = {
+  eventId: string
+  amount: number
+  category: 'deposit' | 'final_payment'
+}
+
 export type Transaction = {
   _id: string
   syncVersion?: number
   syncStatus?: SyncState
   eventId?: string | null
+  allocations?: TransactionAllocation[]
   clientId?: string | null
   amount: number
   type: 'income' | 'expense'

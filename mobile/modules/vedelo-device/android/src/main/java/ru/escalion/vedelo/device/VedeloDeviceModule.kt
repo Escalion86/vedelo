@@ -36,13 +36,34 @@ class VedeloDeviceModule : Module() {
   private val context: Context get() = appContext.reactContext ?: error("Android context unavailable")
   private val main = Handler(Looper.getMainLooper())
   private val callerSetupPromise = AtomicReference<Promise?>(null)
+  private var stopUpdateCallGuard: (() -> Unit)? = null
   @Volatile private var foreground = false
   private fun visible() = foreground && context.getSystemService(PowerManager::class.java).isInteractive &&
     !context.getSystemService(KeyguardManager::class.java).isDeviceLocked
   private fun notifyAppLock() { sendEvent("appLockChanged", ProjectionStore.activityLock(context, visible())) }
   override fun definition() = ModuleDefinition {
     Name("VedeloDevice")
-    Events("pushTokenChanged", "appLockChanged", "appUpdateDownloadProgress")
+    Events("pushTokenChanged", "appLockChanged", "appUpdateDownloadProgress", "callerCoachPoll", "updateCallState")
+    AsyncFunction("isUpdateCallActive") { UpdateCallGuard.active(context) }
+    OnStartObserving("updateCallState") {
+      main.post {
+        val app = appContext.reactContext?.applicationContext ?: return@post
+        stopUpdateCallGuard?.invoke()
+        stopUpdateCallGuard = UpdateCallGuard.observe(app) { active ->
+          sendEvent("updateCallState", mapOf("active" to active))
+        }
+      }
+    }
+    OnStopObserving("updateCallState") {
+      main.post { stopUpdateCallGuard?.invoke(); stopUpdateCallGuard = null }
+    }
+    Function("setCallerCoachAccess") { generation: String, allowed: Boolean ->
+      ProjectionStore.setCallerCoachAccess(context, generation, allowed)
+    }
+    Function("isCallerCoachRequestCurrent") { id: String -> CallerCoachBridge.isCurrent(id) }
+    AsyncFunction("receiveCallerCoachTip") { id: String, state: String, tip: String, ttl: Int ->
+      CallerCoachBridge.receive(id, state, tip, ttl)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("downloadAppUpdate") Coroutine { url: String, versionCode: Int ->
       withContext(Dispatchers.IO) {
         AppUpdate.download(context, url, versionCode) { receivedBytes, totalBytes ->
@@ -160,6 +181,7 @@ class VedeloDeviceModule : Module() {
     OnCreate {
       foreground = appContext.currentActivity?.hasWindowFocus() == true
       PrivacyReceiver.register(context)
+      CallerCoachBridge.poll = { event -> sendEvent("callerCoachPoll", event) }
       PrivacyReceiver.onPrivacyChanged = { notifyAppLock() }
       VedeloPush.onTokenChanged = { sendEvent("pushTokenChanged", emptyMap<String, Any>()) }
     }
@@ -171,6 +193,8 @@ class VedeloDeviceModule : Module() {
       if (result.requestCode == CALLER_SETUP_REQUEST_CODE) callerSetupPromise.getAndSet(null)?.resolve(null)
     }
     OnDestroy {
+      main.post { stopUpdateCallGuard?.invoke(); stopUpdateCallGuard = null }
+      CallerCoachBridge.poll = null
       VedeloPush.onTokenChanged = null
       PrivacyReceiver.onPrivacyChanged = null
       callerSetupPromise.getAndSet(null)?.reject("CALLER_SETUP_INTERRUPTED", "Настройка определителя прервана", null)

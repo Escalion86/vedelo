@@ -27,7 +27,7 @@ test('Подсказки настоящих форм и вложенных мо�
       store.set(itemsFuncAtom,{tariff:{set:()=>{window.actions++}}});
       window.openTariff=()=>store.set(modalsAtom,[{id:'tariff',props:tariffFunc()}]);
       function Classic(){return <form onSubmit={e=>{e.preventDefault();window.actions++}}>
-        <Textarea label="Описание" help={help['event.description']} value="" onChange={()=>window.actions++}/>
+        <Textarea label="Комментарий" help={help['event.description']} value="" onChange={()=>window.actions++}/>
         <Contacts onAddContact={()=>window.actions++}/>
         <IconCheckBox label="Импорт из файла проверен" help={help['event.importChecked']} onClick={()=>window.actions++}/>
         <Section title="Дата и время" help={help['event.dates']}><p>Содержание раздела</p></Section>
@@ -41,7 +41,7 @@ test('Подсказки настоящих форм и вложенных мо�
       window.closeTop=()=>store.set(modalsAtom,current=>current.slice(0,-1));
       function App(){return <Provider store={store}><main className="cabinet-canvas" style={{maxWidth:900,margin:'auto',padding:16}}>
         <h1>Проверка подсказок</h1><Classic/>
-        <Compact fields={{description:<Textarea label="Запрос клиента" help={help['event.description']}/>,otherContacts:<Contacts/>}} errors={{}} additionalEvents={[]} otherContacts={[]} documents={[]} services={[]} servicesIds={[]} status="draft" statusLabel="Заявка" isNew onSelectClient={()=>window.actions++}/>
+        <Compact fields={{description:<Textarea label="Комментарий" help={help['event.description']}/>,contacts:<Contacts/>}} errors={{}} additionalEvents={[]} otherContacts={[]} documents={[]} services={[]} servicesIds={[]} status="draft" statusLabel="Заявка" isNew onSelectClient={()=>window.actions++}/>
       </main><section aria-label="Каталог подсказок" style={{padding:16}}>{Object.entries(help).map(([key,text])=><div key={key}><span>{key}</span><FieldHelp label={key} text={text}/></div>)}</section><ModalsPortal/></Provider>}
       createRoot(document.getElementById('root')).render(<App/>);
     ` }, bundle: true, write: false, platform: 'browser', jsx: 'automatic', loader: { '.js': 'jsx' },
@@ -63,7 +63,7 @@ test('Подсказки настоящих форм и вложенных мо�
       const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
       await page.goto(`http://127.0.0.1:${server.address().port}`)
       await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)
-      const description=page.getByRole('button',{name:'Подсказка: Описание',exact:true}).first()
+      const description=page.getByRole('button',{name:'Подсказка: Комментарий',exact:true}).first()
       await description.click();await page.getByRole('tooltip').waitFor()
       assert.equal(await description.getAttribute('aria-expanded'),'true')
       assert.equal(await page.evaluate(()=>window.actions),0)

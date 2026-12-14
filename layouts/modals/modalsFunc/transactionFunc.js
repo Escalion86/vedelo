@@ -5,11 +5,23 @@ import DateTimePicker from '@components/DateTimePicker'
 import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import InputWrapper from '@components/InputWrapper'
+import AppButton from '@components/AppButton'
+import TransactionAllocations from '@components/TransactionAllocations'
+import PaymentCloseSuggestion from '@components/PaymentCloseSuggestion'
 import ClientPicker from '@components/ClientPicker'
 import EventPicker from '@components/EventPicker'
 import Note from '@components/Note'
 import Notice from '@components/Notice'
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import getPersonFullName from '@helpers/getPersonFullName'
+import { queryKeys } from '@helpers/queryKeys'
+import { isWaitingForDeposit } from '@helpers/additionalEvents'
+import {
+  hasAllocations,
+  toKopecks,
+  transactionsForEvent,
+} from '@helpers/transactionAllocations.mjs'
 import {
   TRANSACTION_CATEGORIES,
   TRANSACTION_PAYMENT_METHODS,
@@ -31,18 +43,47 @@ import {
   useTransactionsQuery,
   useUpdateTransactionMutation,
 } from '@helpers/useTransactionsQuery'
-import { useClientsQuery } from '@helpers/useClientsQuery'
-import { useEventsQuery } from '@helpers/useEventsQuery'
+import { useClientRelationsQuery, useClientsQuery } from '@helpers/useClientsQuery'
+import { useEventQuery, useEventsQuery } from '@helpers/useEventsQuery'
 
-const transactionFunc = (
-  { eventId, transactionId, contractSum, initialValues, initialTransaction } = {}
-) => {
+const suggestedAllocation = (event, transactions) => {
+  if (!event) return { amount: '', category: 'final_payment' }
+  const payments = transactionsForEvent(transactions, event._id)
+  const deposit = isWaitingForDeposit(event, payments)
+  const paid = payments.reduce(
+    (sum, item) =>
+      item.type === 'income' &&
+      item.paymentMethod !== OBLIGATION_PAYMENT_METHOD &&
+      ['deposit', 'final_payment'].includes(normalizeTransactionCategory(item.category))
+        ? sum + (toKopecks(item.amount) ?? 0)
+        : sum,
+    0
+  )
+  const remaining = Math.max(0, (toKopecks(event.contractSum) ?? 0) - paid)
+  const expected = deposit ? toKopecks(event.depositExpectedAmount) : remaining
+  return {
+    amount: expected ? expected / 100 : '',
+    category: deposit ? 'deposit' : 'final_payment',
+  }
+}
+
+const transactionFunc = ({
+  eventId,
+  transactionId,
+  contractSum,
+  initialValues,
+  initialTransaction,
+  onPaymentSaved,
+  onCurrentClosed,
+} = {}) => {
   const TransactionModal = ({
+    payment = initialTransaction,
     closeModal,
     setOnConfirmFunc,
     setOnShowOnCloseConfirmDialog,
     setDisableConfirm,
   }) => {
+    const terms = useWorkItemTerminology()
     const { data: clients = [] } = useClientsQuery()
     const { data: eventsPayload } = useEventsQuery({
       scope: 'all',
@@ -56,18 +97,12 @@ const transactionFunc = (
     const createTransactionMutation = useCreateTransactionMutation()
     const updateTransactionMutation = useUpdateTransactionMutation()
 
-    const transaction = useMemo(
-      () =>
-        transactionId
-          ? initialTransaction ?? transactions.find((item) => item._id === transactionId)
-          : null,
-      [initialTransaction, transactionId, transactions]
-    )
+    // При фоновом обновлении сохраняем версию, с которой открыли форму.
+    const [transaction] = useState(payment)
 
-    const initialEventId = useMemo(
-      () => eventId ?? transaction?.eventId ?? null,
-      [eventId, transaction?.eventId]
-    )
+    const wasSplit = hasAllocations(transaction)
+    const [parts, setParts] = useState(wasSplit ? transaction.allocations : null)
+    const initialEventId = wasSplit ? null : (eventId ?? transaction?.eventId ?? null)
     const initialClientId = useMemo(
       () => transaction?.clientId ?? null,
       [transaction?.clientId]
@@ -80,8 +115,8 @@ const transactionFunc = (
       () =>
         normalizeTransactionCategory(
           transaction?.category ??
-          initialValues?.category ??
-          (initialType === 'income' ? 'final_payment' : 'other')
+            initialValues?.category ??
+            (initialType === 'income' ? 'final_payment' : 'other')
         ),
       [initialValues?.category, transaction?.category, initialType]
     )
@@ -90,18 +125,19 @@ const transactionFunc = (
       [transaction?.paymentMethod]
     )
     const [selectedEventId, setSelectedEventId] = useState(initialEventId)
-    const [selectedClientId, setSelectedClientId] = useState(
-      initialClientId ?? null
-    )
-    const selectedEvent = useMemo(() => {
+    const [selectedClientId, setSelectedClientId] = useState(initialClientId ?? null)
+    const cachedEvent = useMemo(() => {
       const id = selectedEventId
       return id ? events.find((item) => item._id === id) : null
     }, [events, selectedEventId])
+    const eventQuery = useEventQuery(cachedEvent ? null : selectedEventId)
+    const selectedEvent = cachedEvent ?? eventQuery.data
     const incomeTotal = useMemo(() => {
       if (!selectedEventId) return 0
-      return (transactions ?? [])
+      return transactionsForEvent(transactions, selectedEventId)
         .filter(
-          (item) => item.eventId === selectedEventId && item.type === 'income'
+          (item) =>
+            item.type === 'income' && item.paymentMethod !== OBLIGATION_PAYMENT_METHOD
         )
         .reduce((total, item) => total + (Number(item.amount) || 0), 0)
     }, [transactions, selectedEventId])
@@ -109,13 +145,12 @@ const transactionFunc = (
       const base = selectedEvent?.contractSum ?? contractSum ?? 0
       const value = Number(base) - incomeTotal
       if (!Number.isFinite(value)) return 0
-      return value > 0 ? value : 0
+      return value > 0 ? Number(value.toFixed(2)) : 0
     }, [selectedEvent?.contractSum, contractSum, incomeTotal])
     const initialAmount = useMemo(() => {
       if (transaction?.amount !== undefined && transaction?.amount !== null)
         return transaction.amount
-      if (Object.hasOwn(initialValues ?? {}, 'amount'))
-        return initialValues.amount ?? ''
+      if (Object.hasOwn(initialValues ?? {}, 'amount')) return initialValues.amount ?? ''
       return defaultAmount
     }, [transaction?.amount, initialValues, defaultAmount])
     const initialDate = useMemo(() => {
@@ -136,8 +171,63 @@ const transactionFunc = (
     const [comment, setComment] = useState(initialComment)
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
+    const requestId = useRef(null)
     const showRelations = !eventId || Boolean(transactionId)
-    const isReadOnly = selectedEvent?.status === 'closed'
+    const splitClientId = selectedEvent?.clientId || selectedClientId
+    const relations = useClientRelationsQuery(parts ? splitClientId : null)
+    const clientEvents = (relations.data?.events ?? []).filter(
+      (item) => item.clientId === splitClientId
+    )
+    const activeEvents = clientEvents.filter((item) => item.status === 'active')
+    const unavailable =
+      wasSplit &&
+      relations.data &&
+      transaction.allocations.some(
+        (part) => !clientEvents.some(
+          (item) => item._id === part.eventId && item.status !== 'closed'
+        )
+      )
+    const isReadOnly = selectedEvent?.status === 'closed' || unavailable
+    const total = parts && !transactionId && !amountTouched ? '' : amount
+    const previousPayments = useMemo(
+      () =>
+        relations.data?.transactions.filter((item) => item._id !== transactionId) ?? [],
+      [relations.data, transactionId]
+    )
+    const rows = parts?.map((part) => {
+      if (parts.length === 1) return { category: 'final_payment', ...part, amount: total }
+      if (part.category && part.amount != null) return part
+      const event = activeEvents.find((item) => item._id === part.eventId)
+      return { ...suggestedAllocation(event, previousPayments), ...part }
+    })
+    const unallocated =
+      (toKopecks(total) ?? 0) -
+      (rows?.reduce((sum, row) => sum + (toKopecks(row.amount) ?? 0), 0) ?? 0)
+    const invalidSplit = Boolean(
+      rows &&
+      (!splitClientId ||
+        !relations.data ||
+        relations.isError ||
+        relations.isFetching ||
+        !(toKopecks(total) > 0) ||
+        unallocated !== 0 ||
+        rows.some(
+          (row) =>
+            !(toKopecks(row.amount) > 0) ||
+            !activeEvents.some((item) => item._id === row.eventId)
+        ) ||
+        new Set(rows.map((row) => row.eventId)).size !== rows.length)
+    )
+    const startSplit = () => {
+      const start = (clientId) => {
+        if (!clientId) return
+        setSelectedClientId(clientId)
+        setParts([{ eventId: selectedEventId }, { eventId: null }])
+        setError('')
+      }
+      if (splitClientId) start(splitClientId)
+      else modalsFunc.client?.select(start)
+    }
 
     const taxAmount = useMemo(() => {
       const base = selectedEvent?.contractSum ?? contractSum ?? 0
@@ -161,9 +251,9 @@ const transactionFunc = (
         null,
         1,
         false,
-        'Выбор мероприятия'
+        `Выбор ${terms.genitive}`
       )
-    }, [modalsFunc, selectedEventId])
+    }, [modalsFunc, selectedEventId, terms])
 
     useEffect(() => {
       if (selectedEvent?.clientId) {
@@ -198,6 +288,7 @@ const transactionFunc = (
 
     const isFormChanged = useMemo(
       () =>
+        parts !== (wasSplit ? transaction.allocations : null) ||
         initialEventId !== selectedEventId ||
         initialClientId !== selectedClientId ||
         initialAmount !== amount ||
@@ -207,6 +298,9 @@ const transactionFunc = (
         initialDate !== date ||
         initialComment !== comment,
       [
+        parts,
+        transaction,
+        wasSplit,
         selectedEventId,
         selectedClientId,
         amount,
@@ -242,10 +336,7 @@ const transactionFunc = (
     }, [availableCategories, category])
 
     const handleSave = useCallback(async () => {
-      if (isReadOnly) {
-        setError('Редактирование недоступно для закрытого мероприятия')
-        return
-      }
+      if (isReadOnly || invalidSplit || loading) return
       if (requiresActualDateConfirmation && date === initialDate) {
         setError(
           'После смены обязательства на обычный метод оплаты укажите фактическую дату совершения транзакции'
@@ -256,34 +347,48 @@ const transactionFunc = (
       setLoading(true)
 
       const payload = {
-        amount: Number(amount) || 0,
+        amount: Number(total) || 0,
         type,
         category,
         paymentMethod,
         date,
         comment: comment?.trim() ?? '',
       }
-      const payloadContractSum =
-        selectedEvent?.contractSum ?? contractSum ?? undefined
-      const payloadRelations = {
-        eventId: selectedEventId || null,
-        clientId: selectedClientId || null,
-      }
+      const payloadContractSum = selectedEvent?.contractSum ?? contractSum ?? undefined
+      const payloadRelations = rows
+        ? {
+            clientId: splitClientId,
+            eventId: rows.length === 1 ? rows[0].eventId : null,
+            category: rows.length === 1 ? rows[0].category : 'other',
+            allocations:
+              rows.length === 1
+                ? []
+                : rows.map((row) => ({
+                    eventId: row.eventId,
+                    amount: Number(row.amount),
+                    category: row.category,
+                  })),
+          }
+        : {
+            eventId: selectedEventId || null,
+            clientId: selectedClientId || null,
+          }
 
+      let saved
       if (transactionId) {
         setAtomValue(loadingAtom('transaction' + transactionId), true)
         setAtomValue(errorAtom('transaction' + transactionId), false)
         try {
-          await updateTransactionMutation.mutateAsync({
+          saved = await updateTransactionMutation.mutateAsync({
             transactionId,
             payload: {
               ...payload,
               ...payloadRelations,
+              syncVersion: transaction.syncVersion ?? 1,
             },
           })
           setAtomValue(loadingAtom('transaction' + transactionId), false)
           setAtomValue(errorAtom('transaction' + transactionId), false)
-          closeModal()
         } catch (requestError) {
           setAtomValue(loadingAtom('transaction' + transactionId), false)
           setAtomValue(errorAtom('transaction' + transactionId), true)
@@ -291,20 +396,47 @@ const transactionFunc = (
         }
       } else {
         try {
-          await createTransactionMutation.mutateAsync({
+          if (rows) requestId.current ??= crypto.randomUUID()
+          saved = await createTransactionMutation.mutateAsync({
             ...payload,
             ...payloadRelations,
-            contractSum: payloadContractSum,
+            ...(rows ? { requestId: requestId.current } : {}),
+            contractSum: rows ? undefined : payloadContractSum,
           })
-          closeModal()
         } catch (requestError) {
-          setError(requestError?.message || 'Не удалось создать транзакцию')
+          setError(
+            rows && !requestError?.status
+              ? 'Нет ответа от сервера. Повторите сохранение с теми же данными.'
+              : requestError?.message || 'Не удалось создать транзакцию'
+          )
         }
       }
 
-      setLoading(false)
+      if (!saved) {
+        setLoading(false)
+        return
+      }
+
+      // Платёж уже записан. Любая дальнейшая попытка относится только к закрытию.
+      closeModal()
+      onPaymentSaved?.(saved.data)
+      if (hasAllocations(saved.data)) {
+        modalsFunc.add({
+          title: 'Платёж распределён',
+          Children: PaymentCloseSuggestion,
+          childrenProps: { payment: saved.data, currentEventId: eventId, onCurrentClosed },
+          closeButtonShow: false,
+          crossShow: false,
+        })
+      }
     }, [
-      amount,
+      modalsFunc,
+      total,
+      rows,
+      splitClientId,
+      transaction,
+      invalidSplit,
+      loading,
       type,
       date,
       comment,
@@ -336,9 +468,7 @@ const transactionFunc = (
 
     useEffect(() => {
       setDisableConfirm(
-        loading ||
-          isReadOnly ||
-          (transactionId ? !isFormChanged : false)
+        loading || isReadOnly || invalidSplit || (transactionId ? !isFormChanged : false)
       )
     }, [
       selectedEventId,
@@ -347,58 +477,117 @@ const transactionFunc = (
       isFormChanged,
       loading,
       isReadOnly,
+      invalidSplit,
       setDisableConfirm,
     ])
 
     return (
-      <FormWrapper>
-        {isReadOnly && (
-          <Note noMargin className="mb-3">
-            Редактирование недоступно, так как мероприятие закрыто.
-          </Note>
+      <FormWrapper className={rows ? 'mx-auto max-w-3xl' : ''}>
+        {unavailable ? (
+          <Notice tone="warning" role="status">
+            Платёж доступен только для просмотра. Среди связанных {terms.pluralGenitive}{' '}
+            есть закрытые или недоступные.
+          </Notice>
+        ) : (
+          isReadOnly && (
+            <Note noMargin className="mb-3">
+              Редактирование недоступно после закрытия {terms.genitive}.
+            </Note>
+          )
         )}
-        {showRelations && (
-          <>
-            <EventPicker
-              selectedEvent={selectedEvent}
-              selectedEventId={selectedEventId}
-              onSelectClick={openEventSelectModal}
-              onClear={() => setSelectedEventId(null)}
-              label="Мероприятие"
-              help={fieldHelp['transaction.event']}
-              disabled={isReadOnly}
-              showEditButton={!!selectedEventId}
-              fullWidth
-            />
-            <ClientPicker
-              selectedClient={selectedClient}
-              onClear={() => {
-                setSelectedClientId(null)
-                if (selectedEvent?.clientId) setSelectedEventId(null)
-              }}
-              clearTitle={selectedEvent?.clientId
-                ? 'Очистить выбор клиента и связанного мероприятия'
-                : 'Очистить выбор клиента'}
-              selectedClientId={selectedClientId}
-              onSelectClick={() =>
-                modalsFunc.client?.select((newClientId) => {
-                  setSelectedClientId(newClientId)
-                })
-              }
-              onViewClick={() => modalsFunc.client?.view(selectedClientId)}
-              label="Клиент"
-              help={fieldHelp['transaction.client']}
-              disabled={isReadOnly}
-              fullWidth
-            />
-          </>
+        {eventQuery.isError && (
+          <Notice tone="error" role="alert">
+            Не удалось загрузить {terms.accusative}.
+            <AppButton variant="ghost" onClick={() => eventQuery.refetch()}>
+              Повторить
+            </AppButton>
+          </Notice>
+        )}
+        {showRelations && !rows && (
+          <EventPicker
+            selectedEvent={selectedEvent}
+            selectedEventId={selectedEventId}
+            onSelectClick={openEventSelectModal}
+            onClear={() => setSelectedEventId(null)}
+            label={terms.labelCapitalized}
+            help={fieldHelp['transaction.event']}
+            disabled={isReadOnly}
+            showEditButton={!!selectedEventId}
+            fullWidth
+          />
+        )}
+        {!rows &&
+          type === 'income' &&
+          !isObligation &&
+          !isReadOnly &&
+          (!selectedEventId ||
+            (selectedEvent?.status === 'active' && selectedEvent.clientId)) && (
+            <AppButton
+              variant="secondary"
+              className="my-1 min-h-10 cursor-pointer"
+              onClick={startSplit}
+              disabled={loading}
+            >
+              Распределить по нескольким {terms.pluralDative}
+            </AppButton>
+          )}
+        {showRelations && !rows && (
+          <ClientPicker
+            selectedClient={selectedClient}
+            onClear={() => {
+              setSelectedClientId(null)
+              if (selectedEvent?.clientId) setSelectedEventId(null)
+            }}
+            clearTitle={
+              selectedEvent?.clientId
+                ? `Очистить выбор клиента и связанного ${terms.genitive}`
+                : 'Очистить выбор клиента'
+            }
+            selectedClientId={selectedClientId}
+            onSelectClick={() =>
+              modalsFunc.client?.select((newClientId) => {
+                setSelectedClientId(newClientId)
+              })
+            }
+            onViewClick={() => modalsFunc.client?.view(selectedClientId)}
+            label="Клиент"
+            help={fieldHelp['transaction.client']}
+            disabled={isReadOnly}
+            fullWidth
+          />
+        )}
+        {rows && (
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div className="min-w-0 break-words text-sm font-semibold">
+              {getPersonFullName(selectedClient)}
+            </div>
+            {!wasSplit && (
+              <AppButton
+                variant="ghost"
+                size="sm"
+                className="min-h-10 cursor-pointer"
+                onClick={() => {
+                  setParts(null)
+                  setError('')
+                }}
+                disabled={loading}
+              >
+                Отменить распределение
+              </AppButton>
+            )}
+          </div>
         )}
         <div className="flex items-end gap-2">
           <div className="flex-1">
             <Input
-              label="Сумма"
+              label={rows ? 'Общая сумма' : 'Сумма'}
+              ariaLabel={rows ? 'Общая сумма' : 'Сумма'}
               type="number"
-              value={amount}
+              value={total}
+              decimalScale={2}
+              postfix="₽"
+              fullWidth={Boolean(rows)}
+              inputClassName="min-w-0"
               onChange={(value) => {
                 setAmountTouched(true)
                 setAmount(value)
@@ -410,60 +599,97 @@ const transactionFunc = (
           </div>
           {isTaxCategory && (
             <div className="mb-2 flex items-center gap-1">
-            <button
-              type="button"
-              className="px-2 py-1 mb-2 text-xs font-semibold text-gray-700 transition bg-white border border-gray-300 rounded shadow-sm hover:bg-gray-50"
-              onClick={() => setAmount(taxAmount)}
-              disabled={loading || isReadOnly}
-              title="Рассчитать 6% от договорной суммы"
-            >
-              6%
-            </button>
-            <FieldHelp text={fieldHelp['transaction.taxShortcut']} label="Расчёт 6%" />
+              <button
+                type="button"
+                className="px-2 py-1 mb-2 text-xs font-semibold text-gray-700 transition bg-white border border-gray-300 rounded shadow-sm hover:bg-gray-50"
+                onClick={() => setAmount(taxAmount)}
+                disabled={loading || isReadOnly}
+                title="Рассчитать 6% от договорной суммы"
+              >
+                6%
+              </button>
+              <FieldHelp text={fieldHelp['transaction.taxShortcut']} label="Расчёт 6%" />
             </div>
           )}
         </div>
-        <InputWrapper label="Тип" help={fieldHelp['transaction.category']} paddingY fitWidth>
-          <div className="flex gap-2">
-            {TRANSACTION_TYPES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={`rounded border px-3 py-2 text-sm font-semibold transition ${
-                  type === item.value
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                    : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                }`}
-                onClick={() => setType(item.value)}
-                disabled={loading || isReadOnly}
-              >
-                {item.name}
-              </button>
-            ))}
-          </div>
-        </InputWrapper>
-        <InputWrapper label="Категория" help={category === 'referral_in' || category === 'referral_out' ? fieldHelp['transaction.referral'] : fieldHelp['transaction.category']} paddingY fitWidth>
+        {rows ? (
+          <TransactionAllocations
+            rows={rows}
+            onChange={setParts}
+            unallocated={unallocated}
+            hasTotal={toKopecks(total) > 0}
+            events={clientEvents}
+            relations={relations}
+            disabled={loading || isReadOnly}
+            fixedFirst={Boolean(eventId && !transactionId)}
+            wasSplit={wasSplit}
+          />
+        ) : (
+          <>
+            <InputWrapper
+              label="Тип"
+              help={fieldHelp['transaction.category']}
+              paddingY
+              fitWidth
+            >
+              <div className="flex gap-2">
+                {TRANSACTION_TYPES.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    className={`rounded border px-3 py-2 text-sm font-semibold transition ${
+                      type === item.value
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                        : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                    }`}
+                    onClick={() => setType(item.value)}
+                    disabled={loading || isReadOnly}
+                  >
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+            </InputWrapper>
+            <InputWrapper
+              label="Категория"
+              help={
+                category === 'referral_in' || category === 'referral_out'
+                  ? fieldHelp['transaction.referral']
+                  : fieldHelp['transaction.category']
+              }
+              paddingY
+              fitWidth
+            >
+              <div className="flex flex-wrap gap-2">
+                {availableCategories.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    className={`rounded border px-3 py-2 text-sm font-semibold transition ${
+                      category === item.value
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                        : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                    }`}
+                    onClick={() => setCategory(item.value)}
+                    disabled={loading || isReadOnly}
+                  >
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+            </InputWrapper>
+          </>
+        )}
+        <InputWrapper
+          label="Метод оплаты"
+          help={fieldHelp['transaction.paymentMethod']}
+          paddingY
+          fitWidth
+        >
           <div className="flex flex-wrap gap-2">
-            {availableCategories.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={`rounded border px-3 py-2 text-sm font-semibold transition ${
-                  category === item.value
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                    : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                }`}
-                onClick={() => setCategory(item.value)}
-                disabled={loading || isReadOnly}
-              >
-                {item.name}
-              </button>
-            ))}
-          </div>
-        </InputWrapper>
-        <InputWrapper label="Метод оплаты" help={fieldHelp['transaction.paymentMethod']} paddingY fitWidth>
-          <div className="flex flex-wrap gap-2">
-            {TRANSACTION_PAYMENT_METHODS.map((item) => (
+            {TRANSACTION_PAYMENT_METHODS.filter(
+              (item) => !rows || item.value !== OBLIGATION_PAYMENT_METHOD
+            ).map((item) => (
               <button
                 key={item.value}
                 type="button"
@@ -490,8 +716,7 @@ const transactionFunc = (
         {dateHint ? <Note noMargin>{dateHint}</Note> : null}
         {requiresActualDateConfirmation ? (
           <Note noMargin>
-            После смены метода оплаты укажите фактическую дату совершения
-            транзакции.
+            После смены метода оплаты укажите фактическую дату совершения транзакции.
           </Note>
         ) : null}
         <Input
@@ -509,12 +734,34 @@ const transactionFunc = (
     )
   }
 
+  // В истории действий может быть только ID. Ждём полный список, чтобы
+  // редактор получил все части платежа и исходную версию при монтировании.
+  const TransactionFromList = (props) => {
+    const query = useTransactionsQuery(undefined, {
+      queryKey: queryKeys.transactionsList,
+      select: (items) => items.find((item) => item._id === transactionId),
+    })
+    const { setDisableConfirm } = props
+    useEffect(() => {
+      if (!query.data) setDisableConfirm(true)
+    }, [query.data, setDisableConfirm])
+    if (query.data) return <TransactionModal {...props} payment={query.data} />
+    if (query.isFetching || query.isPending)
+      return <Notice role="status">Загружаем транзакцию…</Notice>
+    return (
+      <Notice tone="error" role="alert">
+        {query.isError ? 'Не удалось загрузить транзакцию.' : 'Транзакция недоступна.'}
+        <AppButton variant="ghost" onClick={() => query.refetch()}>Повторить</AppButton>
+      </Notice>
+    )
+  }
+
   const isEdit = Boolean(transactionId)
 
   return {
     title: `${isEdit ? 'Редактирование' : 'Создание'} транзакции`,
     confirmButtonName: isEdit ? 'Сохранить' : 'Создать',
-    Children: TransactionModal,
+    Children: isEdit && !initialTransaction ? TransactionFromList : TransactionModal,
   }
 }
 

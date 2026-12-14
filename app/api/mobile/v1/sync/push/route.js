@@ -4,8 +4,10 @@ import MobileSyncOperations from '@models/MobileSyncOperations'
 import ServiceGroups from '@models/ServiceGroups'
 import Services from '@models/Services'
 import Transactions from '@models/Transactions'
+import { hasAllocations } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
+import { prepareResourceCreation } from '@server/idempotentResourceCreation'
 import { mobileError, mobileSuccess } from '@server/mobile/routeHelpers'
 import { findConflictingFields } from '@server/mobile/sync'
 import {
@@ -83,6 +85,33 @@ const failure = (operation, code, message) => ({
   error: { code, message },
 })
 
+const isAllocationWrite = (operation) =>
+  operation.entityType === 'transactions' &&
+  Object.hasOwn(operation.payload || {}, 'allocations')
+
+// Одна операция на весь платёж. Даже конфликт только в одном поле
+// нельзя разрешить отдельно от остальных частей, даты и общей суммы.
+const allocationConflict = (operation, current, message) => ({
+  operationId: operation.operationId,
+  status: 'conflict',
+  entityType: operation.entityType,
+  entityId: operation.entityId,
+  entity: current || null,
+  remoteVersion: current?.syncVersion ?? 1,
+  conflicts: [{
+    path: 'allocations',
+    base: operation.method === 'create' ? 'Новый платёж' : 'Платёж до правки',
+    local: operation.method === 'delete' ? 'Удаление' : `Сохранение платежа${typeof operation.payload?.amount === 'number' ? ` · ${operation.payload.amount} ₽` : ''}`,
+    remote: message || (current ? `Платёж изменился · ${current.amount} ₽` : 'Платёж недоступен'),
+  }],
+})
+
+const allocationVersion = (operation) => {
+  const value = operation.baseVersion
+  if (typeof value !== 'string' && typeof value !== 'number') return null
+  return /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null
+}
+
 const reservationResponse = (decision, operation) => {
   if (decision.state === 'replay') return decision.response
   if (decision.state === 'reused') {
@@ -109,19 +138,57 @@ const reservationResponse = (decision, operation) => {
   return null
 }
 
-const callResource = async ({ req, operation, resource }) => {
-  const method = operation.method
+const resourcePayload = (operation) => {
   const payload = { ...(operation.payload || {}) }
   delete payload._id
   delete payload.tenantId
   delete payload.syncVersion
+  if (isAllocationWrite(operation)) {
+    if (operation.method === 'create') payload.requestId = operation.operationId
+    if (operation.method === 'update') payload.syncVersion = allocationVersion(operation)
+  }
+  return payload
+}
+
+// MongoDB могла записать платёж до сбоя при фиксации квитанции sync.
+// Только сверка исходного UUID и отпечатка, без повторного вызова create.
+const recoverAllocationCreate = async (operation, context) => {
+  try {
+    const creation = await prepareResourceCreation({
+      model: Transactions,
+      kind: 'transaction-allocation',
+      context,
+      body: resourcePayload(operation),
+      includeCreationStatus: true,
+    })
+    if (!creation.existing) return null
+    return {
+      operationId: operation.operationId,
+      status: 'applied',
+      entityType: operation.entityType,
+      localEntityId: operation.entityId,
+      entity: creation.existing,
+    }
+  } catch (error) {
+    if (error.creationFailure) return allocationConflict(operation, null, error.message)
+    throw error
+  }
+}
+
+const callResource = async ({ req, operation, resource }) => {
+  const method = operation.method
+  const payload = resourcePayload(operation)
+  const url = new URL(req.url)
+  url.searchParams.delete('syncVersion')
+  if (method === 'delete' && isAllocationWrite(operation))
+    url.searchParams.set('syncVersion', String(allocationVersion(operation)))
   const headers = new Headers(req.headers)
   headers.set('x-artistcrm-history-source', 'android')
   headers.set('x-artistcrm-history-operation-id', operation.operationId)
   if (operation.createdAt) {
     headers.set('x-artistcrm-history-occurred-at', String(operation.createdAt))
   }
-  const request = new Request(req.url, {
+  const request = new Request(url, {
     method: method === 'create' ? 'POST' : method === 'delete' ? 'DELETE' : 'PUT',
     headers,
     body: method === 'delete' ? undefined : JSON.stringify(payload),
@@ -141,6 +208,20 @@ const applyOperation = async ({ req, context, operation }) => {
     operation,
   })
   if (reserved.state !== 'claimed') {
+    if (isAllocationWrite(operation) && operation.method === 'create' &&
+      (reserved.state === 'unknown' || (reserved.state === 'replay' && reserved.response.status === 'failed'))) {
+      const restored = await recoverAllocationCreate(operation, context)
+      if (restored) return restored
+    }
+    // Потерянный ответ мог быть старше последующей правки или удаления.
+    // После повтора возвращаем живую запись, не снимок из истории очереди.
+    if (operation.entityType === 'transactions' && reserved.state === 'replay' && reserved.response.entity?._id) {
+      const current = await Transactions.findOne({
+        _id: reserved.response.entity._id, tenantId: context.tenantId,
+      }).lean()
+      if (!current) return allocationConflict(operation, null, 'Платёж уже удалён.')
+      return { ...reserved.response, entity: current }
+    }
     return reservationResponse(reserved, operation)
   }
 
@@ -166,12 +247,23 @@ const applyOperation = async ({ req, context, operation }) => {
       ))
     }
 
+    const allocationWrite = isAllocationWrite(operation)
     if (operation.method !== 'create') {
       const current = await resource.model
         .findOne({ _id: operation.entityId, tenantId: context.tenantId })
         .lean()
+      if (allocationWrite && (
+        !current ||
+        allocationVersion(operation) !== (current.syncVersion ?? 1) ||
+        (operation.method === 'delete' && (!hasAllocations(current) || !hasAllocations(operation.payload)))
+      )) return complete(allocationConflict(operation, current))
       if (!current && operation.method === 'update') {
         return complete(failure(operation, 'ENTITY_NOT_FOUND', 'Запись не найдена'))
+      }
+      // Пока телефон был офлайн, общий платёж могли распределить в вебе.
+      // Ни удаление, ни слияние отдельных полей здесь больше не применимы.
+      if (!allocationWrite && operation.entityType === 'transactions' && hasAllocations(current)) {
+        return complete(allocationConflict(operation, current))
       }
       if (
         current &&
@@ -207,6 +299,12 @@ const applyOperation = async ({ req, context, operation }) => {
       return complete(failure(operation, 'INVALID_OPERATION', 'Некорректная операция'))
     }
     const body = await resourceResponse.json().catch(() => ({}))
+    if (allocationWrite && [400, 404, 409, 410].includes(resourceResponse.status)) {
+      const current = operation.method === 'create' ? null : await Transactions
+        .findOne({ _id: operation.entityId, tenantId: context.tenantId })
+        .lean()
+      return complete(allocationConflict(operation, current, typeof body.error === 'string' ? body.error : body.error?.message))
+    }
     return complete(resourceResponse.ok
       ? {
           operationId: operation.operationId,

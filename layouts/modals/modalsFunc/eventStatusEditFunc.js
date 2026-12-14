@@ -19,6 +19,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import { useEventQuery } from '@helpers/useEventsQuery'
 import { useEventTransactionsQuery } from '@helpers/useTransactionsQuery'
+import { transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import { formatMoney } from '@helpers/formatMoney'
 import { OBLIGATION_PAYMENT_METHOD } from '@helpers/transactionObligation'
 
@@ -63,8 +64,7 @@ const eventStatusEditFunc = (eventId, options = {}) => {
       event?.cancelReason ?? ''
     )
     const eventTransactions = useMemo(
-      () =>
-        (transactions ?? []).filter((transaction) => transaction.eventId === eventId),
+      () => transactionsForEvent(transactions, eventId),
       [eventId, transactions]
     )
     const closeState = useMemo(
@@ -158,8 +158,9 @@ const eventStatusEditFunc = (eventId, options = {}) => {
       if (closeState.hasObligations && firstObligationTransaction?._id)
         modalsFunc.transaction?.edit(eventId, firstObligationTransaction._id, {
           contractSum,
+          onCurrentClosed: closeModal,
         })
-      else modalsFunc.transaction?.add(eventId, { contractSum })
+      else modalsFunc.transaction?.add(eventId, { contractSum, onCurrentClosed: closeModal })
     }
     const statusDisabledValues = useMemo(() => {
       if (event?.status === 'closed') return []

@@ -1,6 +1,11 @@
 import { applyConflictChoiceToPatch } from './conflictResolution'
 
 describe('applyConflictChoiceToPatch', () => {
+  it('принимает распределение только целиком, не повторяя старый update или delete', () => {
+    const change = { path: 'allocations', baseValues: {}, payload: { amount: 10, eventId: 'old' }, local: 'Изменение', remote: 'Распределено' }
+    expect(applyConflictChoiceToPatch({ ...change, choice: 'remote' })).toEqual({ payload: {}, baseValues: {} })
+    expect(() => applyConflictChoiceToPatch({ ...change, choice: 'local' })).toThrow('серверную версию')
+  })
   const source = {
     payload: {
       eventDate: '2026-08-20T12:00:00.000Z',

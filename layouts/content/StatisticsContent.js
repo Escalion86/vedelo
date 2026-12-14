@@ -5,6 +5,7 @@ import fieldHelp from '@helpers/fieldHelp.json'
 import FieldHelp from '@components/FieldHelp'
 
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
+import { expandTransactions, hasAllocations } from '@helpers/transactionAllocations.mjs'
 
 
 import { useMemo, useState, useEffect, useRef } from 'react'
@@ -285,7 +286,7 @@ const useFilteredStatistics = (
 
   const filteredTransactions = useMemo(
     () =>
-      transactions.filter((tx) => {
+      expandTransactions(transactions).filter((tx) => {
         if (tx?.eventId) return filteredEventIds.has(tx.eventId)
         if (selectedTown) return false
         if (!selectedYear) return true
@@ -516,7 +517,7 @@ const StatisticsMonthDetails = ({ monthKey, filters }) => {
           <div className="space-y-2">
             {details.transactions.map((transaction) => (
               <TransactionCard
-                key={transaction._id}
+                key={`${transaction._id}:${transaction.eventId || ''}`}
                 transaction={transaction}
                 client={clientsMap.get(transaction.clientId) || null}
                 event={eventsMap.get(transaction.eventId) || null}
@@ -578,7 +579,7 @@ const StatisticsContent = () => {
       years.add(date.getFullYear())
     })
     transactions.forEach((transaction) => {
-      if (transaction?.eventId || !transaction?.date) return
+      if (transaction?.eventId || hasAllocations(transaction) || !transaction?.date) return
       const date = new Date(transaction.date)
       if (Number.isNaN(date.getTime())) return
       years.add(date.getFullYear())

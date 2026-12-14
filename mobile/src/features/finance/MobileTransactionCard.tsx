@@ -3,6 +3,7 @@ import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View, use
 import { router } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { Client, Event, Transaction } from '../../shared/domain/types'
+import { hasAllocations, isAllocationSynced } from '../../shared/domain/transactionAllocations'
 import { Surface } from '../../shared/ui/components'
 import { QuickActionsSheet } from '../../shared/ui/QuickContacts'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
@@ -18,13 +19,14 @@ export function MobileTransactionCard({ transaction, client, event, onDelete }: 
   const { width } = useWindowDimensions()
   const [actions, setActions] = useState(false)
   const row = transactionPresentation(transaction)
+  const allocated = hasAllocations(transaction)
   const busy = transaction.syncStatus === 'syncing'
   const role = palette.notice[row.kind === 'income' ? 'success' : row.kind === 'expense' ? 'danger' : 'warning']
   const edit = () => { setActions(false); router.push(`/finance/edit/${transaction._id}` as never) }
   const gestures = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: (_, state) => !busy && Math.abs(state.dx) > 18 && Math.abs(state.dx) > Math.abs(state.dy) * 2,
-    onPanResponderRelease: (_, state) => { if (state.dx < -60) edit(); if (state.dx > 60) onDelete(transaction) },
-  }), [busy, transaction, onDelete])
+    onMoveShouldSetPanResponder: (_, state) => !busy && !allocated && Math.abs(state.dx) > 18 && Math.abs(state.dx) > Math.abs(state.dy) * 2,
+    onPanResponderRelease: (_, state) => { if (state.dx < -60) edit(); if (!allocated && state.dx > 60) onDelete(transaction) },
+  }), [busy, allocated, transaction, onDelete])
   const eventTitle = event ? event.eventType || [event.address?.town, event.address?.street, event.address?.house].filter(Boolean).join(', ') || terms.labelCapitalized : `Без ${terms.genitive}`
   const eventDate = event?.eventDate && Number.isFinite(Date.parse(event.eventDate)) ? new Date(event.eventDate).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
   return <View {...gestures.panHandlers}>
@@ -40,7 +42,7 @@ export function MobileTransactionCard({ transaction, client, event, onDelete }: 
           <View style={styles.details}>
             <Text numberOfLines={1} style={[styles.title, { fontSize: width < 420 ? 15.2 : 16 }]}>{row.title}<Text style={styles.meta}> · {row.method}</Text></Text>
             <Text numberOfLines={1} style={styles.client}>{client ? clientName(client) : transaction.clientId ? 'Клиент недоступен' : 'Без клиента'}</Text>
-            <Text numberOfLines={1} style={styles.meta}>{eventTitle}{eventDate ? ` — ${eventDate}` : ''}</Text>
+            <Text numberOfLines={1} style={styles.meta}>{allocated ? `${terms.pluralCapitalized} · ${transaction.allocations?.length}` : eventTitle}{eventDate ? ` — ${eventDate}` : ''}</Text>
             {row.comment ? <Text numberOfLines={1} style={styles.meta}>{row.comment}</Text> : null}
           </View>
           <View style={[styles.amountBox, { maxWidth: Math.max(92, Math.min(160, width * 0.32)) }]}><Text testID={`transaction-amount-${transaction._id}`} style={[styles.amount, { color: role.text }]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>{row.amount}</Text></View>
@@ -51,9 +53,9 @@ export function MobileTransactionCard({ transaction, client, event, onDelete }: 
       </Surface>
     </Pressable>
     <QuickActionsSheet title="Действия с транзакцией" visible={actions} onClose={() => setActions(false)}>
-      <Pressable accessibilityRole="button" style={styles.action} onPress={edit}><Text style={styles.client}>Редактировать</Text></Pressable>
+      <Pressable accessibilityRole="button" style={styles.action} onPress={edit}><Text style={styles.client}>{allocated ? isAllocationSynced(transaction) ? 'Открыть распределение' : 'Посмотреть распределение' : 'Редактировать'}</Text></Pressable>
       <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setActions(false); router.push({ pathname: '/history', params: { entityType: 'transaction', entityId: transaction._id } } as never) }}><Text style={styles.client}>История действий</Text></Pressable>
-      <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setActions(false); onDelete(transaction) }}><Text style={styles.error}>Удалить транзакцию</Text></Pressable>
+      {!allocated ? <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setActions(false); onDelete(transaction) }}><Text style={styles.error}>Удалить транзакцию</Text></Pressable> : null}
     </QuickActionsSheet>
   </View>
 }

@@ -1,7 +1,7 @@
 import { readOverview, readProvider, readGoogle, readCalendars, validIdentifier, validOAuthCallback, readOAuthUrl, statusPresentation } from './integrationContract'
 import { GOOGLE_STATUS_COLORS, GOOGLE_SYNC_DEFAULTS, matchesGoogleSettingsPatch } from './googleCalendarSettings'
 const envelope = (data: unknown) => ({ success: true, data })
-const google = { available: true, connected: true, enabled: false, calendarId: 'primary', calendarName: 'Рабочий', deleteCanceledFromCalendar: false, skipTransferredFromCalendar: true, reminders: { useDefault: true, overrides: [] }, statusColors: GOOGLE_STATUS_COLORS, syncSettings: GOOGLE_SYNC_DEFAULTS }
+const google = { available: true, connected: true, enabled: false, calendarId: 'primary', calendarName: 'Рабочий', deleteCanceledFromCalendar: false, skipTransferredFromCalendar: true, syncPersonalItems: false, reminders: { useDefault: true, overrides: [] }, statusColors: GOOGLE_STATUS_COLORS, syncSettings: GOOGLE_SYNC_DEFAULTS }
 const provider = { available: true, configured: true, enabled: true, status: 'connected' }
 it('unknown/invalid DTO никогда не выдаётся за отключение; overview ИИ проигнорирован', () => {
   expect(readOverview(envelope({ googleCalendar: google, avito: provider, vk: { ...provider, enabled: 'false' }, ai: provider }))).toEqual({ 'google-calendar': google, avito: provider })
@@ -20,6 +20,11 @@ it('конкретные public key IDs, дубли и повреждённые 
   expect(readProvider('public-leads', { ...provider, keys: [key], issuedKey: 'secret' }).keys).toEqual([key])
   for (const keys of [[key, key], [{ ...key, id: '' }], [{ ...key, enabled: 'true' }], [{ ...key, lastFour: 'secret' }]]) expect(() => readProvider('public-leads', { ...provider, keys })).toThrow()
   expect(() => readProvider('vk', { ...provider, provider: 'avito' })).toThrow()
+})
+it('задачи и события не включаются по умолчанию или по настройке связанных задач', () => {
+  expect(readGoogle({ ...google, syncPersonalItems: undefined }).syncPersonalItems).toBe(false)
+  expect(readGoogle({ ...google, enabled: true, syncPersonalItems: true }).syncPersonalItems).toBe(true)
+  expect(() => readGoogle({ ...google, syncPersonalItems: 'true' })).toThrow()
 })
 it('не принимает неполные Google/reminder/calendar DTO вместо пустого списка', () => {
   expect(() => readGoogle({ ...google, reminders: undefined })).toThrow()

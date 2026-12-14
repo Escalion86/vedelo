@@ -24,7 +24,10 @@ const contents = `
     const update = useUpdateTransactionMutation();
     const events = useEventActions();
     useEffect(()=>{
-      store.set(modalsFuncAtom, {client:{events:()=>setModal('works'), transactions:()=>setModal('transactions')}});
+      store.set(modalsFuncAtom, {
+        client:{events:()=>setModal('works'), transactions:()=>setModal('transactions')},
+        event:{create(){}}, add:props=>{window.personalClient=props.childrenProps.initialClient?._id},
+      });
     },[]);
     return <main style={{padding:12}}><h1>Карточка клиента</h1><View setTopLeftComponent={()=>{}}/>
       <button type="button" onClick={()=>update.mutate({transactionId:'planned',payload:{paymentMethod:'cash'}})}>Учесть оплату</button>
@@ -43,8 +46,8 @@ const mocks = {
   '@components/ContactsIconsButtons': 'export default () => null',
   '@components/DocumentsEditor': 'export default () => null',
   '@state/atoms': "import {atom} from 'jotai'; export const modalsFuncAtom=atom({})",
-  '@helpers/useWorkItemTerminology': "export default () => ({plural:'заказы',pluralCapitalized:'Заказы',pluralGenitive:'заказов',accusative:'заказ'})",
-  '@helpers/useEventCreateMenu': 'export default () => ({items:[], draftModals:null, createDisabled:true})',
+  '@helpers/useWorkItemTerminology': "export default () => ({label:'заказ',plural:'заказы',pluralCapitalized:'Заказы',pluralGenitive:'заказов',accusative:'заказ'})",
+  '@components/PhotoDraftModal': 'export default () => null',
   '@helpers/tariffAccess': 'export const getUserTariffAccess = () => ({allowDocuments:true})',
   '@helpers/metrikaGoals': 'export const reachGoal = () => {}; export const reachGoalOnce = () => {}',
   '@layouts/cards/EventCard': `export default ({event,showClient,transactions}) =>
@@ -116,6 +119,14 @@ test('client card counts actual money, shows additional contacts and recovers re
         const detail = page.getByRole('region', { name: 'Детализация клиента' })
         await detail.getByText('Работа с допконтактом · 1 оплат').waitFor()
         await detail.getByText('Работа основного клиента · 0 оплат').waitFor()
+        await detail.getByRole('button', { name: 'Добавить заказ' }).click()
+        const menu = page.getByRole('menu')
+        await menu.getByText('Заявка или заказ', { exact: true }).waitFor()
+        await menu.getByText('Задачи и события', { exact: true }).waitFor()
+        await menu.getByRole('menuitem', { name: 'События', exact: true }).waitFor()
+        await menu.getByRole('menuitem', { name: 'Задачи', exact: true }).click()
+        assert.equal(await page.evaluate(() => window.personalClient), 'client')
+        await menu.waitFor({ state: 'detached' })
         await page.getByRole('button', { name: 'Показать', exact: true }).click()
         await detail.getByText('Оплата связанной работы · По связанной работе').waitFor()
         await page.getByRole('button', { name: 'Учесть оплату' }).click()

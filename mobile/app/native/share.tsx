@@ -91,7 +91,7 @@ function SharePreview({ shareId, allowed }: { shareId: string; allowed: boolean 
       {share?.text ? <Surface>
         <SectionTitle>Текст</SectionTitle>
         <CompactField label="Проверьте и исправьте текст" value={text} onChangeText={setText} multiline maxLength={20_000} editable={!busy} />
-        <Button title="Создать заявку с этим описанием" variant="secondary" disabled={busy || !text.trim()} onPress={() => create('event')} />
+        <Button title="Создать заявку с этим комментарием" variant="secondary" disabled={busy || !text.trim()} onPress={() => create('event')} />
         <Button title="Создать клиента с этим комментарием" variant="secondary" disabled={busy || !text.trim()} onPress={() => create('client')} />
         <Button title="Подготовить текст для ИИ" variant="secondary" disabled={busy || !text.trim()} onPress={() => create('ai')} />
         <Notice message="Откроется редактируемая форма. Сохранение и платный разбор ИИ запускаются отдельным нажатием." />

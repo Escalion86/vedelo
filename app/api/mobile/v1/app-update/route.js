@@ -6,6 +6,20 @@ const releaseVariables = {
 const downloadHosts = new Set(['vedelo.ru', 'cloud.escalion.ru'])
 const headers = { 'Cache-Control': 'no-store' }
 
+// Необязательные поля не должны мешать установке уже опубликованного APK.
+function publicReleaseDetails({ releaseNotes, sizeBytes, mandatory }) {
+  const details = {}
+  if (typeof releaseNotes === 'string') {
+    const notes = releaseNotes.replace(/\r\n?/g, '\n').trim()
+    if (notes.length <= 2000 && /^[\P{Cc}\n\t]+$/u.test(notes)) {
+      details.releaseNotes = notes
+    }
+  }
+  if (Number.isSafeInteger(sizeBytes) && sizeBytes > 0) details.sizeBytes = sizeBytes
+  if (typeof mandatory === 'boolean') details.mandatory = mandatory
+  return details
+}
+
 export const GET = async (req) => {
   const { searchParams } = new URL(req.url)
   const packageName = searchParams.get('packageName')
@@ -51,7 +65,16 @@ export const GET = async (req) => {
         !url.hash
       ) {
         return Response.json(
-          { success: true, data: { packageName, versionName, versionCode, downloadUrl: url.href } },
+          {
+            success: true,
+            data: {
+              packageName,
+              versionName,
+              versionCode,
+              downloadUrl: url.href,
+              ...publicReleaseDetails(release),
+            },
+          },
           { headers }
         )
       }

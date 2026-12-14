@@ -22,6 +22,8 @@ import { setAtomValue } from '@state/storeHelpers'
 import useUiDensity from '@helpers/useUiDensity'
 import { toDateInputValue } from '@helpers/transactionDateRange'
 import { filterTransactions } from '@helpers/transactionFilters'
+import { transactionDeletePrompt } from '@helpers/transactionAllocations.mjs'
+import useSnackbar from '@helpers/useSnackbar'
 import { queryKeys } from '@helpers/queryKeys'
 import {
   useDeleteTransactionMutation,
@@ -156,6 +158,7 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
     (!transactionsQuery.isError || transactions.length > 0)
   const isOffline = transactionsQuery.fetchStatus === 'paused'
   const deleteTransactionMutation = useDeleteTransactionMutation()
+  const snackbar = useSnackbar()
   const { data: clients = [] } = useClientsQuery()
   const { data: eventsPayload } = useEventsQuery({
     scope: 'all',
@@ -256,24 +259,27 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
   ])
 
   const handleDelete = useCallback(
-    (transactionId) => {
+    (transaction) => {
+      const transactionId = transaction._id
       modalsFunc.confirm({
         title: 'Удаление транзакции',
-        text: 'Вы уверены, что хотите удалить транзакцию?',
+        text: transactionDeletePrompt(transaction),
         onConfirm: async () => {
           setAtomValue(loadingAtom('transaction' + transactionId), true)
           setAtomValue(errorAtom('transaction' + transactionId), false)
           try {
-            await deleteTransactionMutation.mutateAsync(transactionId)
-            setAtomValue(loadingAtom('transaction' + transactionId), false)
+            await deleteTransactionMutation.mutateAsync(transaction)
+            snackbar.success('Транзакция удалена')
           } catch (error) {
-            setAtomValue(loadingAtom('transaction' + transactionId), false)
             setAtomValue(errorAtom('transaction' + transactionId), true)
+            snackbar.error(error?.payload?.error || 'Не удалось удалить транзакцию')
+          } finally {
+            setAtomValue(loadingAtom('transaction' + transactionId), false)
           }
         },
       })
     },
-    [deleteTransactionMutation, modalsFunc]
+    [deleteTransactionMutation, modalsFunc, snackbar]
   )
 
   const RowComponent = useCallback(
@@ -283,7 +289,7 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
       const event = eventsMap[transaction.eventId]
       const type = typeMap[transaction.type] ?? typeMap.expense
       const handleEdit = () =>
-        modalsFunc.transaction?.edit(transaction.eventId, transaction._id, {
+        modalsFunc.transaction?.edit(null, transaction._id, {
           initialTransaction: transaction,
         })
 
@@ -295,7 +301,7 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
           event={event}
           type={type}
           onEdit={handleEdit}
-          onDelete={() => handleDelete(transaction._id)}
+          onDelete={() => handleDelete(transaction)}
         />
       )
     },

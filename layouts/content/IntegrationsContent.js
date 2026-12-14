@@ -25,6 +25,8 @@ import Select from '@components/Select'
 import AppButton from '@components/AppButton'
 import IconCheckBox from '@components/IconCheckBox'
 import IconActionButton from '@components/IconActionButton'
+import CallCoachLineSettings from '@components/CallCoachLineSettings'
+import { canUseCallCoach } from '@helpers/callCoachAccess'
 import LocalAiSettings from '@components/LocalAiSettings'
 import Notice from '@components/Notice'
 import GoogleCalendarSettings from '@components/GoogleCalendarSettings'
@@ -35,6 +37,7 @@ import tariffsAtom from '@state/atoms/tariffsAtom'
 import { modalsFuncAtom } from '@state/atoms'
 import { postData } from '@helpers/CRUD'
 import { apiJson } from '@helpers/apiClient'
+import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
 import useSnackbar from '@helpers/useSnackbar'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import { formatMoney } from '@helpers/formatMoney'
@@ -746,6 +749,8 @@ const IntegrationsContent = () => {
       String(loggedUser.tenantId || loggedUser._id) === String(loggedUser._id) &&
       !loggedUser.archive && !loggedUser.impersonation?.active
   )
+  const canManageCoachLine =
+    canUseCallCoach(loggedUser) && !resolveServerSyncDisabled(siteSettings)
   const localAiQueryKey = ['local-ai-settings', loggedUser?._id]
   const localAiQuery = useQuery({
     queryKey: localAiQueryKey,
@@ -2120,6 +2125,16 @@ const IntegrationsContent = () => {
           </IntegrationAccordion>
         ) : null}
 
+        {canManageCoachLine ? (
+          <IntegrationAccordion
+            key={loggedUser._id}
+            title="Помощник разговора"
+            description="Переадресация звонков Novofon на ваш мобильный и подсказки в приложении."
+          >
+            <CallCoachLineSettings ownerId={String(loggedUser._id)} />
+          </IntegrationAccordion>
+        ) : null}
+
         {canUseAi ? (
           <IntegrationAccordion
             title="ИИ-провайдер"
@@ -2462,6 +2477,7 @@ const IntegrationsContent = () => {
           </IntegrationAccordion>
         ) : null}
         {!canUseCalendar &&
+        !canManageCoachLine &&
         !canUseTelephony &&
         !canUseAi &&
         !canUseAvito &&

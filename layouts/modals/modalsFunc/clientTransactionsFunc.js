@@ -67,7 +67,9 @@ const clientTransactionsFunc = (clientId) => {
         const event = eventsMap[transaction.eventId]
         const type = typeMap[transaction.type] ?? typeMap.expense
         const handleEdit = () =>
-          modalsFunc.transaction?.edit(transaction.eventId, transaction._id)
+          modalsFunc.transaction?.edit(null, transaction._id, {
+            initialTransaction: transaction,
+          })
 
         return (
           <TransactionCard

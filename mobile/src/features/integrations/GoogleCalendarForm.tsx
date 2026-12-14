@@ -49,7 +49,16 @@ export function GoogleCalendarForm({ gate, onStatus, onClose }: { gate: Operatio
   const receipt = (response: unknown) => readGoogle(responseData(response))
   const patch = (body: Partial<Omit<GoogleStatus, 'syncSettings' | 'statusColors'>> & { syncSettings?: Partial<GoogleSyncSettings>; statusColors?: Partial<GoogleStatus['statusColors']> }, message: string) => {
     if (!editable) return
-    return session.run(() => api.patch('/mobile/v1/integrations/google-calendar', body, { skipRefresh: true }), receipt, (result) => ({ matches: (next) => matchesGoogleSettingsPatch(result, body) && matchesGoogleSettingsPatch(next, body), message }))
+    const expected = body.syncPersonalItems ? { ...body, enabled: true, connected: true } : body
+    return session.run(() => api.patch('/mobile/v1/integrations/google-calendar', body, { skipRefresh: true }), receipt, (result) => ({ matches: (next) => matchesGoogleSettingsPatch(result, expected) && matchesGoogleSettingsPatch(next, expected), message }))
+  }
+  const setTaskSync = (enabled: boolean) => {
+    if (!google || (enabled && !google.enabled)) return
+    const message = !enabled ? 'Синхронизация задач и событий отключена'
+      : google.syncPersonalItems ? 'Синхронизация задач и событий запущена' : 'Синхронизация задач и событий включена'
+    // Bind this choice to the calendar shown to the user. Other PATCH calls
+    // must not grant access or start a new export.
+    return patch({ syncPersonalItems: enabled, calendarId: google.calendarId }, message)
   }
   const connect = () => {
     if (!google?.available || blocked) return
@@ -92,16 +101,25 @@ export function GoogleCalendarForm({ gate, onStatus, onClose }: { gate: Operatio
     {google ? <>
       {!google.available ? <Notice tone="warning" message="Синхронизация недоступна на текущем тарифе. Сохранённое подключение можно отключить." /> : null}
       {!google.connected ? <Button testID="connect-google-calendar" title="Подключить Google Calendar" disabled={!google.available || blocked} loading={session.working} onPress={() => void connect()} /> : <>
-        <Text style={styles.title}>{google.calendarName || google.calendarId || 'Календарь не выбран'}</Text>
+        <Text style={styles.title}>{google.calendarName || google.calendarId || 'Основной календарь'}</Text>
         <Button title={google.enabled ? 'Приостановить синхронизацию' : 'Возобновить синхронизацию'} variant="secondary" disabled={!editable} loading={session.working} onPress={() => void patch({ enabled: !google.enabled }, google.enabled ? 'Синхронизация приостановлена' : 'Синхронизация включена')} />
         <SectionTitle>Календарь для Ведело</SectionTitle>
         {calendarLoading ? <ActivityIndicator accessibilityLabel="Загрузка календарей Google" color={palette.primary} /> : null}
         {calendarError ? <ErrorNotice message={calendarError} /> : null}
         {calendarError ? <Button title="Повторить загрузку календарей" variant="secondary" disabled={calendarLoading || blocked} onPress={() => void loadCalendars()} /> : null}
         {calendars?.length === 0 ? <Notice tone="info" message="Google не вернул доступных календарей." /> : null}
-        {calendars?.map((calendar) => <Pressable key={calendar.id} accessibilityRole="radio" accessibilityLabel={`Выбрать календарь ${calendar.summary || calendar.id}`} accessibilityState={{ checked: calendar.id === google.calendarId, disabled: !editable || calendarLoading }} disabled={!editable || calendarLoading} onPress={() => void selectCalendar(calendar)} style={[styles.choice, calendar.id === google.calendarId && styles.selected]}>
-          <Text style={styles.title}>{calendar.summary || calendar.id}</Text><Text style={[styles.muted, calendar.id === google.calendarId && { color: palette.cardMeta }]}>{calendar.primary ? 'Основной календарь' : calendar.accessRole}</Text>
-        </Pressable>)}
+        {calendars?.map((calendar) => {
+          const selected = google.calendarId ? calendar.id === google.calendarId : calendar.primary
+          return <Pressable key={calendar.id} accessibilityRole="radio" accessibilityLabel={`Выбрать календарь ${calendar.summary || calendar.id}`} accessibilityState={{ checked: selected, disabled: !editable || calendarLoading }} disabled={!editable || calendarLoading} onPress={() => void selectCalendar(calendar)} style={[styles.choice, selected && styles.selected]}>
+            <Text style={styles.title}>{calendar.summary || calendar.id}</Text><Text style={[styles.muted, selected && { color: palette.cardMeta }]}>{calendar.primary ? 'Основной календарь' : calendar.accessRole}</Text>
+          </Pressable>
+        })}
+        <Toggle title="Задачи и события" enabled={google.syncPersonalItems}
+          disabled={!editable || (!google.syncPersonalItems && !google.enabled)}
+          onPress={() => void setTaskSync(!google.syncPersonalItems)} />
+        <Text style={styles.muted}>Открытые записи с датой появятся в выбранном календаре. Изменения передаются из Ведело в Google. При отключении уже созданные записи останутся в календаре.</Text>
+        {google.enabled && google.syncPersonalItems ? <Button title="Синхронизировать задачи и события"
+          variant="secondary" disabled={!editable} onPress={() => void setTaskSync(true)} /> : null}
         <SectionTitle help={getFieldHelp('integrations.googleNotifications')}>Напоминания Google Calendar</SectionTitle>
         <Toggle title="Использовать стандартные уведомления Google" enabled={useDefault} disabled={!editable} onPress={() => setUseDefault((previous) => !previous)} />
         {!useDefault ? <>

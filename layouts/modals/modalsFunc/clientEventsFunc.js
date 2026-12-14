@@ -3,6 +3,8 @@ import AddIcon from '@mui/icons-material/Add'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
+import ListSubheader from '@mui/material/ListSubheader'
+import { groupCreateItems } from '@components/CreateMenuGroups'
 import AiBadge from '@components/AiBadge'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
@@ -149,20 +151,35 @@ const clientEventsFunc = (clientId, workItemTerms) => {
                 },
               }}
             >
-              {items.map((item) => (
-                <MenuItem
-                  key={item.key}
-                  className="gap-2"
-                  onClick={() => {
-                    setCreateAnchor(null)
-                    item.onClick()
+              {groupCreateItems(items, terms).flatMap((group) => [
+                <ListSubheader
+                  key={group.key}
+                  disableSticky
+                  sx={{
+                    background: 'var(--cabinet-canvas-bg)',
+                    color: 'var(--ui-secondary-text)',
+                    fontFamily: 'inherit',
+                    fontWeight: 700,
+                    lineHeight: '40px',
                   }}
                 >
-                  {item.icon}
-                  {item.label}
-                  {item.usesAi && <AiBadge />}
-                </MenuItem>
-              ))}
+                  {group.title}
+                </ListSubheader>,
+                ...group.items.map((item) => (
+                  <MenuItem
+                    key={item.key}
+                    className="gap-2"
+                    onClick={() => {
+                      setCreateAnchor(null)
+                      item.onClick()
+                    }}
+                  >
+                    {item.icon}
+                    {item.label}
+                    {item.usesAi && <AiBadge />}
+                  </MenuItem>
+                )),
+              ])}
             </Menu>
           </div>
           {clientEvents.length > 0 ? (

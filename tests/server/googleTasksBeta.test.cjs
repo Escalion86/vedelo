@@ -87,6 +87,7 @@ test('Google Tasks beta: persistence, provider lifecycle and access', { timeout:
       '@models/Clients': Clients, '@models/Transactions': Transactions, '@models/Services': Services,
       '@server/dbConnect': async () => {}, '@helpers/constants': { TRANSACTION_CATEGORIES: [] },
       '@helpers/transactionCategory.mjs': await import('../../helpers/transactionCategory.mjs'),
+      '@helpers/transactionAllocations.mjs': await import('../../helpers/transactionAllocations.mjs'),
       '@helpers/workItemTerminology.mjs': await import('../../helpers/workItemTerminology.mjs'),
       '@helpers/formatAddress': load('helpers/formatAddress.js', {}).default,
       '@server/googleUserCalendarClient': calendarSettings,

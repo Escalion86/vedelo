@@ -119,13 +119,15 @@ export const publishEntityReadback = async <T extends { syncStatus?: string }>(
   })
 }
 
-export const removeCachedEntity = async (entityType: string, entityId: string) => {
+export const removeCachedEntity = async (entityType: string, entityId: string, companionWrite?: () => Promise<unknown>) => {
   const database = await getDatabase()
-  await database.runAsync(
+  const remove = () => database.runAsync(
     'DELETE FROM entity_cache WHERE entity_type = ? AND entity_id = ?',
     entityType,
     entityId
   )
+  if (companionWrite) await database.withTransactionAsync(async () => { await remove(); await companionWrite() })
+  else await remove()
   cacheListeners.forEach(listener => listener(entityType))
 }
 

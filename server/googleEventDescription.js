@@ -5,6 +5,7 @@ import { normalizeCalendarSettings } from '@server/googleUserCalendarClient'
 import { getCanonicalBaseUrl } from '@helpers/brand.mjs'
 import Clients from '@models/Clients'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
 import { TRANSACTION_CATEGORIES } from '@helpers/constants'
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
@@ -253,10 +254,14 @@ export const buildGoogleEventDescription = async (event, syncSettings) => {
   }
   if (syncSettings.showTransactions && event?._id) {
     await dbConnect()
-    const transactions = await Transactions.find({ eventId: event._id, tenantId: event.tenantId })
-      .select('amount type category date comment')
+    const payments = await Transactions.find({
+      tenantId: event.tenantId,
+      ...transactionEventFilter(event._id),
+    })
+      .select('eventId allocations amount type category date comment')
       .sort({ date: -1 })
       .lean()
+    const transactions = transactionsForEvent(payments, event._id)
     if (transactions.length > 0) {
       const items = transactions.map((transaction) => {
         const dateLabel = transaction.date

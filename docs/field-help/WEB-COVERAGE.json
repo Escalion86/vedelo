@@ -16,11 +16,11 @@
   },
   "event.description": {
     "status": "implemented",
-    "field": "Запрос клиента / Описание",
+    "field": "Комментарий",
     "host": [
       {
         "path": "layouts/modals/modalsFunc/eventFunc.js",
-        "line": 1807,
+        "line": 1987,
         "anchor": "help={fieldHelp['event.description']}"
       }
     ],

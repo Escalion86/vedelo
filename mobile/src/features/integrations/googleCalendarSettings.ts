@@ -8,14 +8,14 @@ export const GOOGLE_TITLE_MODES = [
   { value: 'client_eventType', label: 'Клиент и тип' },
 ] as const
 export const GOOGLE_SYNC_FLAGS = [
-  { key: 'showDescription', label: 'Описание' },
+  { key: 'showDescription', label: 'Комментарий' },
   { key: 'showClient', label: 'Клиент и его контакты' },
   { key: 'showOtherContacts', label: 'Прочие контакты' },
   { key: 'showColleague', label: 'Данные коллеги' },
   { key: 'showContractSum', label: 'Стоимость' },
   { key: 'showFinanceComment', label: 'Финансовый комментарий' },
   { key: 'showTransactions', label: 'Оплаты и расходы' },
-  { key: 'showAdditionalEvents', label: 'Следующие контакты' },
+  { key: 'showAdditionalEvents', label: 'Связанные задачи и напоминания' },
   { key: 'showNavigationLinks', label: 'Ссылки на карты' },
   { key: 'showEventLink', label: 'Ссылка на запись в Ведело' },
   { key: 'showStatusIcons', label: 'Значки оплаты и передачи' },

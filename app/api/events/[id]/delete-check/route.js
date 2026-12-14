@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import Events from '@models/Events'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
 import { getTenantWorkItemTerminology } from '@server/tenantTerminology'
 import getTenantContext from '@server/getTenantContext'
@@ -27,7 +28,7 @@ export const GET = async (req, { params }) => {
 
   const transactionsCount = await Transactions.countDocuments({
     tenantId,
-    eventId: id,
+    ...transactionEventFilter(id),
   })
 
   const reasons = []

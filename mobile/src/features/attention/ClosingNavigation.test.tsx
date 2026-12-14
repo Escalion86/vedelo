@@ -6,18 +6,19 @@ import EventsScreen from '../../../app/(tabs)/events'
 import { useCachedEntities } from '../../shared/hooks/useCachedEntities'
 
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null, FontAwesome5: () => null }))
-jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]) }))
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useLocalSearchParams: () => ({}), useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]) }))
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }) }))
 jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: null }) }))
 jest.mock('../../shared/hooks/useCachedEntities', () => ({ useCachedEntities: jest.fn() }))
 jest.mock('../../shared/hooks/useWorkItemTerminology', () => ({ useWorkItemTerminology: () => ({ pluralCapitalized: 'Заказы', plural: 'заказы', accusative: 'заказ' }) }))
 jest.mock('../events/EventCalendar', () => ({ EventCalendar: () => null }))
-jest.mock('../events/MobileEventCard', () => ({ MobileEventCard: ({ event }: { event: { _id: string } }) => {
+jest.mock('../events/MobileEventCard', () => ({ MobileEventCard: ({ event, transactions }: { event: { _id: string }; transactions: Array<{ amount: number }> }) => {
   const { Text } = require('react-native')
-  return <Text>{`Работа ${event._id}`}</Text>
+  return <><Text>{`Работа ${event._id}`}</Text>{transactions.map(tx => <Text key={tx.amount}>{`${event._id} · ${tx.amount} ₽`}</Text>)}</>
 } }))
 const refetch = jest.fn()
 let events: object[] = []
+let transactions: object[] = []
 let error = false
 function Entry() {
   const { selectScope } = useEventsScope()
@@ -27,6 +28,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   jest.useFakeTimers({ now: new Date(2026, 9, 1, 12) })
   error = false
+  transactions = []
   events = [
     { _id: 'finished', status: 'active', eventDate: '2000-01-01' },
     { _id: 'closed', status: 'closed', eventDate: '2000-01-01' },
@@ -34,9 +36,19 @@ beforeEach(() => {
     { _id: 'ongoing', status: 'active', eventDate: '2000-01-01', dateEnd: '2099-01-01' },
     { _id: 'transferred', status: 'active', eventDate: '2000-01-01', isTransferred: true },
   ]
-  jest.mocked(useCachedEntities).mockImplementation((entity) => ({ data: entity === 'events' ? events : [], error: error ? new Error('Read') : null, isError: error, isPending: false, isFetching: false, refetch } as never))
+  jest.mocked(useCachedEntities).mockImplementation((entity) => ({ data: entity === 'events' ? events : entity === 'transactions' ? transactions : [], error: error ? new Error('Read') : null, isError: error, isPending: false, isFetching: false, refetch } as never))
 })
 afterEach(() => { cleanup(); jest.clearAllTimers(); jest.useRealTimers() })
+test('список показывает часть общего платежа отдельно у каждой работы', () => {
+  transactions = [{ _id: 'payment', type: 'income', amount: 100, eventId: null, allocations: [
+    { eventId: 'finished', amount: 40, category: 'deposit' }, { eventId: 'closed', amount: 60, category: 'final_payment' },
+  ] }]
+  const screen = render(<EventsScopeProvider><Entry /></EventsScopeProvider>)
+  fireEvent.press(screen.getByText('Вход из меню'))
+  expect(screen.getByText('finished · 40 ₽')).toBeTruthy()
+  expect(screen.getByText('closed · 60 ₽')).toBeTruthy()
+  expect(screen.queryByText(/100 ₽/)).toBeNull()
+})
 test('переход фильтрует завершённые по dateEnd, отменённые/закрытые/переданные исключены; меню сбрасывает preset', () => {
   const screen = render(<EventsScopeProvider><Entry /></EventsScopeProvider>)
   fireEvent.press(screen.getByText('Вход из Важного'))

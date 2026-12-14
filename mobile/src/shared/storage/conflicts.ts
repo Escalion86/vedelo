@@ -1,5 +1,6 @@
 import * as Crypto from 'expo-crypto'
 import { applyConflictChoiceToPatch } from '../domain/conflictResolution'
+import { hasAllocations } from '../domain/transactionAllocations'
 import { getCachedEntity, upsertEntities } from './cache'
 import { getDatabase } from './database'
 import { runSync } from '../sync/syncEngine'
@@ -136,7 +137,7 @@ export const resolveConflict = async (
     conflict.entityType,
     conflict.entityId
   )
-  if (entity) {
+  if (entity && !(conflict.entityType === 'transactions' && (conflict.path === 'allocations' || hasAllocations(entity)))) {
     await upsertEntities(conflict.entityType, [
       {
         ...entity,

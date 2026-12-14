@@ -23,6 +23,7 @@ const loadRoute = ({ context, clientExists, events = [], transactions = [] }) =>
     }),
   })
   const mocks = {
+    '@helpers/transactionAllocations.mjs': require('../../helpers/transactionAllocations.mjs'),
     '@server/dbConnect': async () => {},
     '@server/getRequestContext': async () => context,
     '@models/Clients': {
@@ -67,7 +68,11 @@ test('relations assemble primary and additional work with direct and linked tran
     },
     {
       name: 'transactions',
-      filter: { tenantId, $or: [{ clientId }, { eventId: { $in: [eventId] } }] },
+      filter: { tenantId, $or: [
+        { clientId },
+        { eventId: { $in: [eventId] } },
+        { 'allocations.eventId': { $in: [eventId] } },
+      ] },
       sort: { date: -1, createdAt: -1 },
     },
   ])

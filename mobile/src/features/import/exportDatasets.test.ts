@@ -9,12 +9,17 @@ import { resolveMobileWorkItemTerminology } from '../../shared/domain/workItemTe
 const root = path.resolve(__dirname, '../../../../')
 const source = (name: string) => fs.readFileSync(path.join(root, name), 'utf8')
 const pure = (name: string, entry: string) => new Function(source(name).replace(/export default \w+\s*;?/g, '').replace(/export /g, '') + `\nreturn ${entry}`)()
-const webBuild = new Function('formatAddress', 'getPersonFullName', 'resolveWorkItemTerminology', source('helpers/csvExport.js').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nreturn buildExportDatasets')(
-  pure('helpers/formatAddress.js', 'formatAddress'), pure('helpers/getPersonFullName.js', 'getPersonFullName'), pure('helpers/workItemTerminology.mjs', 'resolveWorkItemTerminology'))
+const webBuild = new Function('formatAddress', 'getPersonFullName', 'resolveWorkItemTerminology', 'expandTransactions', 'hasAllocations', source('helpers/csvExport.js').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nreturn buildExportDatasets')(
+  pure('helpers/formatAddress.js', 'formatAddress'), pure('helpers/getPersonFullName.js', 'getPersonFullName'), pure('helpers/workItemTerminology.mjs', 'resolveWorkItemTerminology'),
+  pure('helpers/transactionAllocations.mjs', 'expandTransactions'), pure('helpers/transactionAllocations.mjs', 'hasAllocations'))
 
 it.each(['events', 'orders'] as const)('все заголовки/строки совпадают с текущим web (%s)', mode => {
   jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-10-03T00:00:00Z').getTime())
   const data = exportFixture(), siteSettings = { _id: 's', custom: { primaryEntityTerminology: mode } }
+  data.transactions.push(exportSchemas.transactions.parse({
+    _id: 'shared', type: 'income', amount: 100, eventId: null, clientId: 'client', category: 'other',
+    allocations: [{ eventId: 'work', amount: 25.5, category: 'deposit' }, { eventId: 'future', amount: 74.5, category: 'final_payment' }],
+  }))
   expect(buildExportDatasets(data, resolveMobileWorkItemTerminology(siteSettings))).toEqual(webBuild({ ...data, siteSettings }))
   jest.restoreAllMocks()
 })

@@ -13,7 +13,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useAtom, useAtomValue } from 'jotai'
-import { additionalEventsOverdueCountAtom } from '@state/selectors/additionalEventsOverdueCountAtom'
+import { useOverdueTaskCount } from '@helpers/usePersonalItems'
 import ImpersonationReturnButton from '@components/ImpersonationReturnButton'
 import { useSupportSummaryQuery } from '@helpers/useSupportTickets'
 import { useMissingPaymentReceiptsCountQuery } from '@helpers/usePaymentOperationsQuery'
@@ -296,7 +296,7 @@ const SideBar = ({ page }) => {
   const [pendingPage, setPendingPage] = useState(null)
   const device = useAtomValue(windowDimensionsTailwindSelector)
   const loggedUser = useAtomValue(loggedUserAtom)
-  const overdueAdditionalCount = useAtomValue(additionalEventsOverdueCountAtom)
+  const overdueAdditionalCount = useOverdueTaskCount(device !== 'phoneV' && device !== 'phoneH')
   const supportSummary = useSupportSummaryQuery()
   const missingReceipts = useMissingPaymentReceiptsCountQuery(
     loggedUser?.role === 'dev'

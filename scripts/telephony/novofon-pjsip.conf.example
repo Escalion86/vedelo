@@ -1,0 +1,14 @@
+; Outgoing endpoint for one verified DID. The inbound endpoint is shared.
+[novofon-out-<INBOUND_DID>]
+type=endpoint
+transport=vedelo-udp
+aors=novofon-out-<INBOUND_DID>
+from_domain=sip.novofon.ru
+from_user=<OWN_NOVOFON_CID>
+disallow=all
+allow=alaw,ulaw
+direct_media=no
+
+[novofon-out-<INBOUND_DID>]
+type=aor
+contact=sip:sip.novofon.ru:5060

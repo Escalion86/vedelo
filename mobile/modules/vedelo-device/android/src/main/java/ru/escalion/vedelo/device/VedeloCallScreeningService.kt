@@ -10,15 +10,18 @@ class VedeloCallScreeningService : CallScreeningService() {
     if (details.callDirection == Call.Details.DIRECTION_INCOMING) {
       respondToCall(details, CallResponse.Builder().setDisallowCall(false).setRejectCall(false).setSilenceCall(false).build())
     }
+    UpdateCallGuard.screened()
     if (details.handle?.scheme != "tel" || !ProjectionStore.preferences(this).getBoolean("callerEnabled", false)) return
     val number = details.handle.schemeSpecificPart ?: return
     if (number.isBlank()) return
     val context = applicationContext
     val generation = ProjectionStore.generation(context) ?: return
     executor.execute {
-      val result = CallerLookup.find(ProjectionStore.read(context), number)
+      val snapshot = ProjectionStore.read(context)
+      val result = CallerLookup.find(snapshot, number)
+      val steps = CallerCoachAccess.read(context, generation, snapshot)
       if (ProjectionStore.generation(context) == generation)
-        CallerPresentation.show(context, number, result, generation)
+        CallerPresentation.show(context, number, result, generation, steps)
     }
   }
   companion object { private val executor = Executors.newSingleThreadExecutor() }

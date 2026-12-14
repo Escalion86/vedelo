@@ -4,6 +4,10 @@ import Users from '@models/Users'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
+import { googleImportUserFilter } from '@server/googleImportContext'
+import {
+  backfillError, calendarSelection, connectionGuard, startPersonalCalendarSync,
+} from '../personal-items/settings'
 import {
   listUserCalendars,
   normalizeCalendarSettings,
@@ -12,8 +16,8 @@ import {
 export const runtime = 'nodejs'
 
 export const POST = async (req) => {
-  const { user } = await getTenantContext()
-  if (!user?._id) {
+  const { user, tenantId } = await getTenantContext()
+  if (!user?._id || !tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
       { status: 401 }
@@ -38,7 +42,8 @@ export const POST = async (req) => {
   }
 
   await dbConnect()
-  const dbUser = await Users.findById(user._id)
+  const filter = googleImportUserFilter(user._id, tenantId)
+  const dbUser = await Users.findOne(filter)
   if (!dbUser) {
     return NextResponse.json(
       { success: false, error: 'Пользователь не найден' },
@@ -55,7 +60,8 @@ export const POST = async (req) => {
   }
 
   const calendars = await listUserCalendars(dbUser)
-  const selectedCalendar = calendars.find((item) => item.id === calendarId)
+  const selectedCalendar = calendars.find((item) =>
+    item.id === calendarId && ['owner', 'writer'].includes(item.accessRole))
   if (!selectedCalendar) {
     return NextResponse.json(
       { success: false, error: 'Календарь не найден' },
@@ -63,17 +69,23 @@ export const POST = async (req) => {
     )
   }
 
-  dbUser.googleCalendar = {
-    ...settings,
-    enabled: true,
-    calendarId,
-    calendarName: selectedCalendar.summary || '',
-    syncToken: '',
+  const saved = await Users.findOneAndUpdate(
+    { ...filter, ...connectionGuard(settings) },
+    { $set: calendarSelection(settings, selectedCalendar) },
+    { returnDocument: 'after' }
+  )
+  if (!saved) {
+    return NextResponse.json(
+      { success: false, error: 'Подключение изменилось. Обновите настройки.' },
+      { status: 409 }
+    )
   }
-  await dbUser.save()
+  if (!await startPersonalCalendarSync(tenantId, saved, settings)) {
+    return NextResponse.json({ success: false, error: backfillError }, { status: 503 })
+  }
 
   return NextResponse.json(
-    { success: true, data: { calendarId } },
+    { success: true, data: { calendarId, syncPersonalItems: Boolean(saved.googleCalendar.syncPersonalItems) } },
     { status: 200 }
   )
 }

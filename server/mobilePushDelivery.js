@@ -6,16 +6,16 @@ import { activeMobilePushSubscriptions } from '@server/mobile/pushSubscriptions.
 import { mobilePushData, sendRuStorePush } from '@server/ruStorePush.mjs'
 
 export const migratedPushDevices = tenantId => MobilePushSubscriptions.find({ tenantId }).select('deviceId pushToken').lean()
-export async function currentMobilePushSubscriptions(tenantId) {
-  const records = await activeMobilePushSubscriptions({ model: MobilePushSubscriptions, sessions: MobileSessions, tenantId })
+export async function currentMobilePushSubscriptions(tenantId, userId) {
+  const records = await activeMobilePushSubscriptions({ model: MobilePushSubscriptions, sessions: MobileSessions, tenantId, userId })
   if (!records.length) return []
   const users = await Users.find({ $or: [{ tenantId }, { _id: tenantId, tenantId: null }], _id: { $in: records.map(row => row.userId) }, archive: { $ne: true } }).select('_id').lean()
   return records.filter(row => users.some(user => String(user._id) === String(row.userId)))
 }
-export async function sendRegisteredMobilePush({ tenantId, payload, expoClient }) {
-  const subscriptions = await currentMobilePushSubscriptions(tenantId)
+export async function sendRegisteredMobilePush({ tenantId, userId, payload, expoClient, messageId }) {
+  const subscriptions = await currentMobilePushSubscriptions(tenantId, userId)
   let sent = 0, failed = 0, invalid = 0
-  const deliveryMessageId = randomUUID()
+  const deliveryMessageId = messageId || randomUUID()
   // Bound provider concurrency and keep each installation on exactly one transport.
   for (let offset = 0; offset < subscriptions.length; offset += 10) {
     await Promise.all(subscriptions.slice(offset, offset + 10).map(async subscription => {

@@ -1,4 +1,6 @@
 import type { Client, Event, MobileSettings } from '../domain/types'
+import { getAuthRevision, getStoredUser } from '../auth/tokenStore'
+import { readCallerScript } from './callerScriptStore'
 import { listCachedEntities } from '../storage/cache'
 import { localDataEpoch } from '../storage/localEntityCoordination'
 import { getSyncRunState } from '../sync/syncState'
@@ -6,6 +8,8 @@ import { device, deviceSession } from './device'
 import { publishDeviceProjection } from './publishDeviceProjection'
 
 jest.mock('../storage/cache', () => ({ listCachedEntities: jest.fn() }))
+jest.mock('../auth/tokenStore', () => ({ getAuthRevision: jest.fn(), getStoredUser: jest.fn() }))
+jest.mock('./callerScriptStore', () => ({ readCallerScript: jest.fn() }))
 jest.mock('../storage/localEntityCoordination', () => ({ localDataEpoch: jest.fn() }))
 jest.mock('../sync/syncState', () => ({ getSyncRunState: jest.fn() }))
 jest.mock('./device', () => ({
@@ -14,6 +18,11 @@ jest.mock('./device', () => ({
 }))
 
 const session = { identity: '["user","tenant"]', generation: 'generation' }
+const ownSession = { ...session, identity: '["dev-id","dev-id"]' }
+const owner = {
+  _id: 'dev-id', tenantId: 'dev-id', role: 'dev', firstName: '', secondName: '',
+  email: '', phone: '', tariffId: null,
+}
 const cache = jest.mocked(listCachedEntities)
 const epoch = jest.mocked(localDataEpoch)
 const activeSession = jest.mocked(deviceSession)
@@ -26,6 +35,8 @@ const completedAt = '2026-12-06T09:00:00.000Z'
 
 beforeEach(() => {
   jest.resetAllMocks()
+  jest.mocked(getStoredUser).mockResolvedValue(null)
+  jest.mocked(getAuthRevision).mockReturnValue(5)
   activeSession.mockReturnValue(session)
   epoch.mockReturnValue(1)
   native.reserveProjectionRevision.mockReturnValue(8)
@@ -85,4 +96,41 @@ it('пропускает запись при сбросе локальных д�
 
   await expect(pending).resolves.toBe(false)
   expect(native.publishProjection).not.toHaveBeenCalled()
+})
+
+it('передаёт в карточку только владельца и шаги сценария разработчика', async () => {
+  activeSession.mockReturnValue(ownSession)
+  jest.mocked(getStoredUser).mockResolvedValue(owner)
+  jest.mocked(readCallerScript).mockResolvedValue('  Уточнить сроки  \n\nСогласовать цену')
+  await publishDeviceProjection(ownSession)
+  expect(readCallerScript).toHaveBeenCalledWith(owner._id)
+  expect(JSON.parse(native.publishProjection.mock.calls[0][2]).coach).toEqual({
+    owner: owner._id, steps: ['Уточнить сроки', 'Согласовать цену'],
+  })
+})
+
+it.each([
+  { ...owner, role: 'admin' },
+  { ...owner, role: 'user' },
+  { ...owner, tenantId: 'other' },
+  { ...owner, _id: 'other', tenantId: 'other' },
+  { ...owner, impersonation: { active: true } },
+  { ...owner, archive: true },
+])('не читает сценарий при отсутствии прав или смене владельца %#', async user => {
+  activeSession.mockReturnValue(ownSession)
+  jest.mocked(getStoredUser).mockResolvedValue(user)
+  await publishDeviceProjection(ownSession)
+  expect(readCallerScript).not.toHaveBeenCalled()
+  expect(JSON.parse(native.publishProjection.mock.calls[0][2])).not.toHaveProperty('coach')
+})
+
+it('отбрасывает шаги при смене роли во время загрузки сценария', async () => {
+  activeSession.mockReturnValue(ownSession)
+  jest.mocked(getStoredUser).mockResolvedValue(owner)
+  jest.mocked(readCallerScript).mockImplementation(async () => {
+    jest.mocked(getAuthRevision).mockReturnValue(6)
+    return 'Уточнить сроки'
+  })
+  await publishDeviceProjection(ownSession)
+  expect(JSON.parse(native.publishProjection.mock.calls[0][2])).not.toHaveProperty('coach')
 })

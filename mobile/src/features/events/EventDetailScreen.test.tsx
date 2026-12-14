@@ -50,6 +50,7 @@ it.each(['draft', 'active', 'closed', 'canceled'] as const)('статус %s: ф
 it.each([false, true])('просмотр использует палитру dark=%s и сохраняет порядок блоков', (dark) => {
   const screen = setup(dark)
   const palette = dark ? darkPalette : lightPalette
+  expect(screen.getByText('Комментарий')).toBeTruthy()
   expect(screen.getByText('Описание заказа')).toHaveStyle({ color: palette.text })
   const tree = JSON.stringify(screen.toJSON())
   const blocks = ['event-place-status', 'event-dates', 'event-description', 'event-finance-summary', 'event-details', 'event-contacts', 'event-tasks', 'event-navigation']

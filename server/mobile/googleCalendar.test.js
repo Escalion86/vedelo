@@ -17,6 +17,7 @@ test('mobile Google Calendar status не раскрывает OAuth credentials'
     syncToken: 'sync-secret',
   }, { allowCalendarSync: true })
   assert.equal(result.connected, true)
+  assert.equal(result.syncPersonalItems, false)
   assert.equal(result.calendarName, 'Рабочий')
   const json = JSON.stringify(result)
   assert.equal(json.includes('refresh-secret'), false)
@@ -29,6 +30,12 @@ test('partial calendar settings do not replace PWA settings or credentials', () 
     'googleCalendar.syncSettings.showClient': false, 'googleCalendar.statusColors.draft': '2',
   })
   assert.deepEqual(normalizeMobileGoogleCalendarPatch({ enabled: false }), { 'googleCalendar.enabled': false })
+  assert.deepEqual(normalizeMobileGoogleCalendarPatch({ syncPersonalItems: true, calendarId: 'target' }), {
+    'googleCalendar.syncPersonalItems': true,
+  })
+  assert.throws(() => normalizeMobileGoogleCalendarPatch({ syncPersonalItems: true }))
+  assert.throws(() => normalizeMobileGoogleCalendarPatch({ calendarId: 'target' }))
+  assert.throws(() => normalizeMobileGoogleCalendarPatch({ syncPersonalItems: 'true', calendarId: 'target' }))
 })
 test('rejects identities, credentials, Mongo fields and invalid nested settings', () => {
   for (const body of [{ tenantId: 'other' }, { accessToken: 'secret' }, { enabled: 'false' }, { statusColors: { draft: '12' } }, { syncSettings: { showClient: 'false' } }, { syncSettings: { titleMode: 'unknown' } }, { syncSettings: { $set: {} } }, []]) assert.throws(() => normalizeMobileGoogleCalendarPatch(body))
@@ -42,6 +49,7 @@ test('отключение очищает токены, календарь и em
   const user = {
     googleCalendar: {
       enabled: true,
+      syncPersonalItems: true,
       calendarId: 'private-calendar',
       calendarName: 'Личный',
       refreshToken: 'refresh-secret',
@@ -52,6 +60,7 @@ test('отключение очищает токены, календарь и em
   }
   clearGoogleCalendarCredentials(user)
   assert.equal(user.googleCalendar.enabled, false)
+  assert.equal(user.googleCalendar.syncPersonalItems, false)
   assert.equal(user.googleCalendar.calendarId, '')
   assert.equal(user.googleCalendar.calendarName, '')
   assert.equal(user.googleCalendar.refreshToken, '')

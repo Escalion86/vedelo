@@ -30,8 +30,8 @@ export async function registerMobilePushSubscription({ model, sessions, tenantId
     return saved
   } catch (error) { if (error.code === 11000) fail(409, 'Регистрация уведомлений устарела'); throw error }
 }
-export async function activeMobilePushSubscriptions({ model, sessions, tenantId }) {
-  const records = await model.find({ tenantId, isActive: true }).lean()
+export async function activeMobilePushSubscriptions({ model, sessions, tenantId, userId }) {
+  const records = await model.find({ tenantId, isActive: true, ...(userId ? { userId } : {}) }).lean()
   if (!records.length) return []
   const active = await sessions.find({ tenantId, _id: { $in: records.map(row => row.sessionId) }, revokedAt: null, expiresAt: { $gt: new Date() } }).select('_id userId').lean()
   return records.filter(row => active.some(session => String(session._id) === String(row.sessionId) && String(session.userId) === String(row.userId)))

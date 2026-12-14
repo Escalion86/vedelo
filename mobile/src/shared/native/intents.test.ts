@@ -7,6 +7,16 @@ it('assistant links retain entity access checks and cannot inject preview data o
   expect(resolveNativeDestination('vedelo://events/assistant?eventId=local-private')).toBeNull()
 })
 beforeEach(resetNativeIntents)
+it('opens a personal reminder through the locked app gate using only its server ID', () => {
+  const url = `/cabinet/tasks?personalItemId=${id}`
+  const raw = resolveNotificationDestination({ type: 'personal_item_reminder', url })
+  expect(redirectSystemPath({ path: raw!, initial: true })).toMatch(/^\/native\/open\?intent=\d+$/)
+  expect(pendingNativeIntent()?.destination).toEqual({ href: `/tasks/${id}` })
+  expect(resolveNativeDestination(`vedelo://tasks/${id}?tenantId=foreign`)).toEqual({ href: `/tasks/${id}` })
+  expect(resolveNativeDestination(`${url}&personalItemId=${id}`)).toBeNull()
+  expect(resolveNativeDestination('/cabinet/tasks?personalItemId=local-foreign')).toBeNull()
+  expect(resolveNativeDestination(`https://evil.example${url}`)).toBeNull()
+})
 it.each(['vedelo', 'artistcrm', 'vedelo-dev', 'artistcrm-dev'])('accepts %s entity links and strips unrelated parameters', scheme => {
   expect(resolveNativeDestination(`${scheme}://events/${id}?tenantId=evil`)).toEqual({ href: `/events/${id}`, entity: { kind: 'events', id } })
 })

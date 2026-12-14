@@ -140,6 +140,8 @@ const normalizeCalendarSettings = (user) => {
     settings?.skipTransferredFromCalendar === true
   return {
     enabled: Boolean(settings.enabled),
+    syncPersonalItems: settings.syncPersonalItems === true,
+    calendarIsPrimary: settings.calendarIsPrimary === true,
     tasksBeta: {
       enabled: settings.tasksBeta?.enabled === true,
       defaultMode: settings.tasksBeta?.defaultMode === 'task' ? 'task' : 'event',

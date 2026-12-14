@@ -1,0 +1,157 @@
+<div id="vedelo-caller-after-event" lang="ru">
+  <figure class="preview-example">
+    <figcaption>Мероприятие прошло</figcaption>
+    <div class="preview-stage viz-dotted-background">
+      <div class="call-screen">
+        <div class="system-status" aria-hidden="true">
+          <span>18:42</span>
+          <span class="system-icons"><i data-lucide="signal"></i><i data-lucide="battery-full"></i></span>
+        </div>
+        <div class="call-label">Входящий звонок</div>
+        <div class="caller-card">
+          <div class="caller-header">
+            <div class="caller-brand"><span><i data-lucide="phone" aria-hidden="true"></i></span>Ведело</div>
+            <span class="caller-close" role="img" aria-label="Закрыть карточку звонка"><i data-lucide="x" aria-hidden="true"></i></span>
+          </div>
+          <div class="caller-name">Анна Смирнова</div>
+          <div class="caller-number">+79000000001</div>
+          <div class="caller-note">Нет текущих и ближайших мероприятий</div>
+          <span class="caller-action">Открыть клиента</span>
+        </div>
+        <div class="system-actions" aria-hidden="true">
+          <div><span class="system-decline"><i data-lucide="phone-off"></i></span>Отклонить</div>
+          <div><span class="system-accept"><i data-lucide="phone"></i></span>Ответить</div>
+        </div>
+      </div>
+    </div>
+  </figure>
+</div>
+
+<style>
+  #vedelo-caller-after-event {
+    color-scheme: light dark;
+    max-width: 376px;
+    font-family: Roboto, Arial, sans-serif;
+  }
+
+  #vedelo-caller-after-event .preview-example { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+  #vedelo-caller-after-event figcaption { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
+  #vedelo-caller-after-event .preview-stage { display: grid; flex: 1; justify-items: center; padding: 8px 4px; }
+
+  #vedelo-caller-after-event .call-screen {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 368px);
+    min-height: 398px;
+    overflow: hidden;
+    border: 1px solid light-dark(#c8cfd4, #566065);
+    border-radius: 22px;
+    background: light-dark(#e9eef0, #263034);
+    color: light-dark(#283238, #edf2f4);
+  }
+
+  #vedelo-caller-after-event .system-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 16px 0;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  #vedelo-caller-after-event .system-icons { display: flex; align-items: center; gap: 4px; }
+  #vedelo-caller-after-event .system-icons svg { width: 14px; height: 14px; }
+  #vedelo-caller-after-event .call-label { height: 38px; margin-top: 15px; text-align: center; font-size: 14px; }
+
+  #vedelo-caller-after-event .caller-card {
+    --caller-text: light-dark(#1c1d1f, #f3f4f6);
+    --caller-muted: light-dark(#656b77, #9ca3af);
+    --caller-accent: light-dark(#755c30, #ebd3a5);
+    box-sizing: border-box;
+    margin: 0 12px;
+    padding: 12px 16px 16px;
+    border: 1px solid light-dark(#dedbd3, #c9a86a47);
+    border-radius: 16px;
+    background: light-dark(#fffefa, #18130d);
+    color: var(--caller-text);
+  }
+
+  #vedelo-caller-after-event .caller-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+  }
+
+  #vedelo-caller-after-event .caller-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--caller-accent);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  #vedelo-caller-after-event .caller-brand span {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border-radius: 8px;
+    background: light-dark(#f4ede1, #3b2f1d);
+  }
+
+  #vedelo-caller-after-event .caller-brand svg { width: 18px; height: 18px; }
+  #vedelo-caller-after-event .caller-close {
+    display: grid;
+    width: 48px;
+    height: 48px;
+    margin-right: -8px;
+    place-items: center;
+    color: var(--caller-muted);
+  }
+
+  #vedelo-caller-after-event .caller-close svg { width: 20px; height: 20px; }
+  #vedelo-caller-after-event .caller-name { font-size: 20px; font-weight: 600; line-height: 1.18; }
+  #vedelo-caller-after-event .caller-number { margin-top: 4px; color: var(--caller-muted); font-size: 14px; line-height: 1.23; }
+
+  #vedelo-caller-after-event .caller-note { margin-top: 8px; color: var(--caller-muted); font-size: 13px; line-height: 1.25; }
+  #vedelo-caller-after-event .caller-action {
+    display: grid;
+    min-height: 48px;
+    margin-top: 12px;
+    padding-inline: 12px;
+    place-items: center;
+    border-radius: 12px;
+    background: light-dark(#9a6b27, #c9a86a);
+    color: light-dark(#fff, #1f1b14);
+    text-align: center;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  #vedelo-caller-after-event .system-actions {
+    display: flex;
+    justify-content: center;
+    gap: 72px;
+    margin-top: auto;
+    padding: 22px 8px 17px;
+    font-size: 12px;
+  }
+
+  #vedelo-caller-after-event .system-actions div { display: grid; justify-items: center; gap: 5px; }
+  #vedelo-caller-after-event .system-actions span {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    border-radius: 50%;
+    color: #fff;
+  }
+
+  #vedelo-caller-after-event .system-actions svg { width: 19px; height: 19px; }
+  #vedelo-caller-after-event .system-decline { background: #b93330; }
+  #vedelo-caller-after-event .system-accept { background: #22734a; }
+
+</style>

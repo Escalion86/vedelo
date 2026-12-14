@@ -12,6 +12,7 @@ test.before(async () => {
   const esbuild = require(process.env.ESBUILD_MODULE)
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
   const mocks = {
+    '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0;',
     'next/navigation': `export const usePathname=()=>window.qaPath||'/cabinet/client-reviews';export const useRouter=()=>({prefetch(){},push:url=>window.qa.routes.push(url)});`,
     'next/link': `import React from 'react';export default function Link({children,href,onClick,...props}){return <a href={href} {...props} onClick={event=>{event.preventDefault();onClick?.(event);window.qa.routes.push(href)}}>{children}</a>}`,
     '@state/atoms/menuOpen': `import {atom} from 'jotai';export default atom(true);`,
@@ -21,7 +22,9 @@ test.before(async () => {
     '@helpers/useSupportTickets': `export const useSupportSummaryQuery=()=>({data:null});`,
     '@helpers/usePaymentOperationsQuery': `export const useMissingPaymentReceiptsCountQuery=()=>({data:null});`,
     '@helpers/useEventCreateMenu': `export default ()=>({items:[],draftModals:null});`,
-    '@helpers/useWorkItemTerminology': `export default ()=>({pluralCapitalized:'Заказы',accusative:'заказ'});`,
+    '@helpers/useWorkItemTerminology': `export default ()=>new URLSearchParams(location.search).get('terms')==='events'
+      ? {pluralCapitalized:'Мероприятия',accusative:'мероприятие'}
+      : {pluralCapitalized:'Заказы',accusative:'заказ'};`,
     '@components/ImpersonationReturnButton': `export default ()=>null;`,
   }
   const bundle = await esbuild.build({
@@ -230,7 +233,7 @@ test(
       'Статистика',
       'Транзакции',
       'Звонки',
-      'Отзывы',
+      'Отзывы (beta)',
       'История действий',
       'Поддержка',
       'Настройки',
@@ -262,7 +265,7 @@ test(
           assert.deepEqual(actual, expected, `${role}/${scheme}`)
           await capture(page, `menu-order-${role}-${scheme}`)
           await page
-            .getByRole('button', { name: 'Отзывы', exact: true })
+            .getByRole('button', { name: 'Отзывы (beta)', exact: true })
             .click()
           assert.ok(
             await page
@@ -405,6 +408,39 @@ test(
   }
 )
 
+test('На телефоне задачи открываются третьим пунктом подменю работ', async () => {
+  for (const [terms, label] of [['events', 'Мероприятия'], ['orders', 'Заказы']]) {
+    for (const scheme of ['light', 'dark']) {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      const errors = []
+      page.on('pageerror', error => errors.push(error.message))
+      page.on('console', message => {
+        if (['error', 'warning'].includes(message.type())) errors.push(message.text())
+      })
+      try {
+        await page.goto(`${origin}/?kind=mobile&page=tasks&terms=${terms}&scheme=${scheme}`)
+        const work = page.getByRole('button', { name: label + ': предстоящие, прошедшие и задачи' })
+        await work.click()
+        assert.equal(await work.getAttribute('aria-current'), 'page')
+        const menu = page.getByRole('menu')
+        assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), [
+          'Предстоящие', 'Прошедшие', 'Задачи',
+        ])
+        const tasks = menu.getByRole('menuitem', { name: 'Задачи', exact: true })
+        assert.equal(await tasks.getAttribute('aria-current'), 'page')
+        await page.waitForFunction(() => document.querySelector('[role=menu]')?.style.opacity === '1')
+        await capture(page, `tasks-submenu-${terms}-${scheme}`)
+        await tasks.click()
+        await menu.waitFor({ state: 'detached' })
+        assert.deepEqual(await page.evaluate(() => window.qa.routes), ['/cabinet/tasks'])
+        assert.deepEqual(errors, [])
+      } finally {
+        await page.close()
+      }
+    }
+  }
+})
+
 test(
   'Сайдбар и мобильное Меню: Отзывы раскрываются, оба пункта ведут на прежние страницы',
   { timeout: 120000 },
@@ -416,12 +452,14 @@ test(
         })
         try {
           await page.goto(`${origin}/?kind=${kind}&scheme=${scheme}`)
-          if (kind === 'mobile')
-            await page
-              .getByRole('button', { name: 'Все разделы', exact: true })
-              .click()
+          if (kind === 'mobile') {
+            await page.getByRole('button', { name: 'Все разделы', exact: true }).click()
+          } else {
+            await page.getByRole('link', { name: 'Задачи', exact: true }).click()
+            assert.ok((await page.evaluate(() => window.qa.routes)).includes('/cabinet/tasks'))
+          }
           const group = page.getByRole('button', {
-            name: 'Отзывы',
+            name: 'Отзывы (beta)',
             exact: true,
           })
           await group.waitFor()

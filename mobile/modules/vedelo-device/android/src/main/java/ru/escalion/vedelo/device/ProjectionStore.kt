@@ -36,9 +36,12 @@ object ProjectionStore {
         .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
     }.generateKey()
   }
+  internal fun identityHash(identity: String) =
+    MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+
   fun session(context: Context, identity: String): String = synchronized(guard) {
     require(identity.isNotBlank())
-    val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+    val hash = identityHash(identity)
     val prefs = preferences(context)
     if (prefs.getString("identity", null) != hash || prefs.getString("generation", null) == null) {
       ShareInbox.sessionChanged(context, prefs.getString("generation", null))
@@ -47,7 +50,7 @@ object ProjectionStore {
       processUnlocked = false
       appLockClock.reset()
       projectionRevision++
-      prefs.edit().remove(calendarTitlesKey).remove(upcomingTitlesKey)
+      prefs.edit().remove(calendarTitlesKey).remove(upcomingTitlesKey).remove("coachGeneration")
         .putString("identity", hash).putString("generation", UUID.randomUUID().toString())
         .putBoolean("appLocked", prefs.getBoolean("biometricEnabled", false)).commit()
       CallerPresentation.dismiss(context)
@@ -56,6 +59,14 @@ object ProjectionStore {
     prefs.getString("generation", null)!!
   }
   fun generation(context: Context): String? = preferences(context).getString("generation", null)
+  // A role change can happen without a change of tenant or session generation.
+  fun setCallerCoachAccess(context: Context, generation: String, allowed: Boolean) = synchronized(guard) {
+    val prefs = preferences(context)
+    if (generation == generation(context) && allowed != (prefs.getString("coachGeneration", null) == generation)) {
+      prefs.edit().putString("coachGeneration", if (allowed) generation else null).commit()
+      if (!allowed) CallerPresentation.dismiss(context)
+    }
+  }
   fun setAppLock(context: Context, generation: String, locked: Boolean): Boolean = synchronized(guard) {
     if (generation != generation(context)) return false
     if (!locked && preferences(context).getBoolean("biometricEnabled", false) && (appLockClock.requiresAuthentication || !appLockClock.visible)) return false
@@ -84,7 +95,7 @@ object ProjectionStore {
     processUnlocked = false
     appLockClock.reset()
     projectionRevision++
-    preferences(context).edit().remove("identity").remove("generation")
+    preferences(context).edit().remove("identity").remove("generation").remove("coachGeneration")
       .remove(calendarTitlesKey).remove(upcomingTitlesKey).commit()
     file(context).delete()
     CallerPresentation.dismiss(context)

@@ -13,7 +13,11 @@ createRoot(document.getElementById('root')).render(<EventsContent
 />);
 `
 const mocks = {
-  '@state/atoms': 'import {atom} from "jotai"; export const modalsFuncAtom=atom({}); export const modalsAtom=atom([]);',
+  '@helpers/usePersonalItems': `
+    const data = [{ _id:'personal', title:'Встреча в студии', kind:'event',
+      startAt:'2026-10-24T18:00:00', endAt:'2026-10-25T01:00:00' }]
+    export const usePersonalItems=()=>({data}), usePersonalMutation=()=>({}), personalError=()=>'';`,
+  '@state/atoms': 'import {atom} from "jotai"; export const modalsFuncAtom=atom({ add: props => { window.openedItem = props.childrenProps.item } }); export const modalsAtom=atom([]);',
   '@state/selectors/windowDimensionsTailwindSelector': 'import {atom} from "jotai"; export default atom("phoneV");',
   'next/navigation': 'const params=new URLSearchParams(location.search); const router={replace(){}}; export const useSearchParams=()=>params; export const useRouter=()=>router; export const usePathname=()=>location.pathname;',
   '@helpers/useEventsQuery': `
@@ -88,6 +92,10 @@ test('Переданы: выключение исключает переданн
         await transferred.click()
         await openFilters()
         await page.getByRole('button', { name: 'active-true', exact: true }).waitFor()
+        const personal = page.getByRole('button', { name: /Личное · Встреча в студии/ })
+        assert.equal(await personal.count(), 2)
+        await personal.last().click()
+        assert.equal(await page.evaluate(() => window.openedItem?._id), 'personal')
         assert.deepEqual(errors, [])
       } finally { await page.close() }
     }

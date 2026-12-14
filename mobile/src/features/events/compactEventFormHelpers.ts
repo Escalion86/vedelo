@@ -5,10 +5,10 @@ import { hasDepositPaidTransaction, splitEventTransactions } from './eventFinanc
 
 export type CompactSectionId = 'client' | 'services' | 'dates' | 'location' | 'finance' | 'tasks' | 'documents' | 'details' | 'status'
 export const compactFieldGroups: Record<CompactSectionId, readonly string[]> = {
-  client: ['clientId', 'description'], services: ['servicesIds', 'eventType'], dates: ['eventDate', 'dateEnd'],
+  client: ['clientId'], services: ['servicesIds', 'eventType'], dates: ['eventDate', 'dateEnd'],
   location: ['town', 'street', 'house', 'entrance', 'floor', 'flat', 'addressComment'],
   finance: ['contractSum', 'waitDeposit', 'depositExpectedAmount', 'depositDueAt', 'isByContract', 'financeComment'],
-  tasks: [], documents: [], details: ['isTransferred', 'colleagueId', 'requestCreatedAt', 'fileImportChecked', 'calendarImportChecked'], status: ['status', 'cancelReason'],
+  tasks: [], documents: [], details: ['description', 'isTransferred', 'colleagueId', 'requestCreatedAt', 'fileImportChecked', 'calendarImportChecked'], status: ['status', 'cancelReason'],
 }
 export const transferSummary = (draft: EventDraft, clients: Client[]) => {
   if (!draft.values.isTransferred) return ''

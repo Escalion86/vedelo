@@ -294,6 +294,8 @@ const usersSchema = {
         taskListId: { type: String, default: '' },
       },
       enabled: { type: Boolean, default: false },
+      syncPersonalItems: { type: Boolean, default: false },
+      calendarIsPrimary: { type: Boolean, default: false },
       calendarId: { type: String, default: '' },
       calendarName: { type: String, default: '' },
       refreshToken: { type: String, default: '' },

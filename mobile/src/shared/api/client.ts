@@ -19,6 +19,7 @@ type RequestOptions = {
   signal?: AbortSignal
   skipAuth?: boolean
   skipRefresh?: boolean
+  nativeFetch?: boolean
   assertCurrent?: () => void
 }
 
@@ -45,7 +46,15 @@ const deviceHeaders = {
 
 let refreshPromise: Promise<string | null> | null = null
 
-const refreshAccessToken = async () => {
+// Android pauses the UI frame that resolves React Native's fetch while the
+// phone app is in front. Expo resolves from the native network callback.
+const sendJson = (url: string, init: RequestInit, nativeFetch = false): Promise<Response> => {
+  if (!nativeFetch || Platform.OS !== 'android') return fetch(url, init)
+  const expo = require('expo/fetch') as typeof import('expo/fetch')
+  return expo.fetch(url, { ...init, credentials: 'omit', redirect: 'error' })
+}
+
+const refreshAccessToken = async (nativeFetch = false) => {
   if (refreshPromise) return refreshPromise
   refreshPromise = (async () => {
     const revision = getAuthRevision()
@@ -55,11 +64,11 @@ const refreshAccessToken = async () => {
       await clearAuthSession()
       return null
     }
-    const response = await fetch(buildUrl('/mobile/v1/auth/refresh'), {
+    const response = await sendJson(buildUrl('/mobile/v1/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...deviceHeaders },
       body: JSON.stringify({ refreshToken }),
-    })
+    }, nativeFetch)
     if (revision !== getAuthRevision()) throw new ApiError('Сессия изменилась. Повторите действие.', 401)
     if (!response.ok) {
       const error = await parseApiError(response)
@@ -106,7 +115,7 @@ export const createApiClient = () => {
     const token = options.skipAuth ? null : await getAccessToken()
     if (!options.skipAuth) assertRequestSession(revision)
     options.assertCurrent?.()
-    const response = await fetch(buildUrl(path), {
+    const response = await sendJson(buildUrl(path), {
       method: options.method || 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -117,7 +126,7 @@ export const createApiClient = () => {
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: options.signal,
-    })
+    }, options.nativeFetch)
     if (!options.skipAuth) assertRequestSession(revision)
     options.assertCurrent?.()
 
@@ -128,7 +137,7 @@ export const createApiClient = () => {
       !options.skipAuth &&
       !options.skipRefresh
     ) {
-      const nextToken = await refreshAccessToken()
+      const nextToken = await refreshAccessToken(options.nativeFetch)
       if (nextToken && await getAccessToken() === nextToken) return request<TResponse>(path, options, false)
     }
 

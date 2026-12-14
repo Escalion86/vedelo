@@ -30,7 +30,7 @@ jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual('react-native-safe-area-context/jest/mock').default,
   useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
 }))
-jest.mock('../../shared/hooks/useWorkItemTerminology', () => ({ useWorkItemTerminology: () => ({ pluralCapitalized: 'Заказы', plural: 'заказы', accusative: 'заказ' }) }))
+jest.mock('../../shared/hooks/useWorkItemTerminology', () => ({ useWorkItemTerminology: () => ({ label: 'заказ', pluralCapitalized: 'Заказы', plural: 'заказы', accusative: 'заказ' }) }))
 jest.mock('../../shared/hooks/useCachedEntities', () => ({ useCachedEntities: (type: string) => ({ data: type === 'events' ? mockEvents : [], isFetching: false }) }))
 jest.mock('./MenuSheet', () => {
   const { Text } = require('react-native')
@@ -90,6 +90,27 @@ it('одна панель: повторный тап, затемнение, Andr
   expect(screen.queryByText('Каталог меню')).toBeNull()
 })
 
+it.each(['light', 'dark'] as const)('«Задачи» третьи в подменю работ, сохраняют маршрут и подсветку, тема %s', mode => {
+  const screen = render(shell(props('events'), mode))
+  const submenu = () => within(screen.UNSAFE_getAllByType(Modal).find(modal => modal.props.visible)!)
+  fireEvent.press(screen.getByTestId('bottom-slot-events'))
+  const rows = submenu().getAllByRole('button', { name: /^(Предстоящие|Прошедшие|Задачи)$/ })
+  expect(rows.map(row => row.props.accessibilityLabel)).toEqual(['Предстоящие', 'Прошедшие', 'Задачи'])
+  expect(rows.map(row => row.props.accessibilityState.selected)).toEqual([true, false, false])
+  fireEvent.press(rows[2])
+  expect(mockNavigate).toHaveBeenCalledWith('/(tabs)/tasks')
+  expect(screen.queryByText('Задачи')).toBeNull()
+  mockPath = '/tasks'
+  screen.rerender(shell(props('tasks'), mode))
+  expect(screen.getByTestId('bottom-slot-events').props.accessibilityState.selected).toBe(true)
+  expect(screen.getByTestId('bottom-slot-menu').props.accessibilityState.selected).toBe(false)
+  fireEvent.press(screen.getByTestId('bottom-slot-events'))
+  expect(submenu().getByRole('button', { name: 'Задачи' }).props.accessibilityState.selected).toBe(true)
+  expect(submenu().getByRole('button', { name: 'Предстоящие' }).props.accessibilityState.selected).toBe(false)
+  fireEvent.press(submenu().getByRole('button', { name: 'Прошедшие' }))
+  expect(mockNavigate).toHaveBeenLastCalledWith('/(tabs)/events')
+})
+
 it('подменю переключает реальный список, временное меню сохраняет выбранный фильтр', () => {
   jest.useFakeTimers()
   const screen = render(shell(props('events'), 'light', true))
@@ -124,7 +145,8 @@ it.each([
 ])('центральное меню открывает «%s»', (title, pathname, mode) => {
   const screen = render(shell(props()))
   fireEvent.press(screen.getByTestId('bottom-slot-create'))
-  expect(screen.getByText('Создать / редактировать заказ')).toBeTruthy()
+  expect(screen.getByRole('header', { name: 'Заявка или заказ' })).toBeTruthy()
+  expect(screen.getByRole('header', { name: 'Задачи и события' })).toBeTruthy()
   expect(screen.queryByText('Подтверждено')).toBeNull()
   fireEvent.press(screen.getByRole('button', { name: title }))
   expect(mockPush).toHaveBeenCalledWith({ pathname, params: { initialStatus: 'draft', mode } })
@@ -135,7 +157,8 @@ it('ручное создание доступно offline, ИИ скрыт бе
   mockAllowAi = false
   const screen = render(shell(props()))
   fireEvent.press(screen.getByTestId('bottom-slot-create'))
-  expect(screen.getByText('Создать / редактировать заказ')).toBeTruthy()
+  expect(screen.getByRole('header', { name: 'Заявка или заказ' })).toBeTruthy()
+  expect(screen.getByRole('header', { name: 'Задачи и события' })).toBeTruthy()
   expect(screen.queryByText('Создать/Ред. голосом')).toBeNull()
   mockAllowAi = true
   mockOnline = false

@@ -11,6 +11,7 @@ import { assertLocalEntityIdentity, localEntityIdentity, resolveLocalEntityId } 
 import { assertLocalDataEpoch, localDataEpoch, withLocalEntityWrite } from './localEntityCoordination'
 import { resolveOperationPayload, sameOperationPayload } from './operationIdentity'
 import { markSyncPending } from '../sync/syncState'
+import { checkAllocationWrite } from './transactionWrites'
 
 export const saveLocalEntity = async <T extends Record<string, unknown>>({
   entityType,
@@ -48,6 +49,7 @@ export const saveLocalEntity = async <T extends Record<string, unknown>>({
     const existing = requestedId
       ? await getCachedEntity<Record<string, unknown>>(entityType, requestedId)
       : null
+    const allocationWrite = entityType === 'transactions' && await checkAllocationWrite(entityId, existing, baseSnapshot, values)
     if (entityId?.startsWith('local-') && !existing)
       throw new Error('Не удалось определить сохранённую работу. Введённые данные сохранены; повторите чтение')
     const localId = existing?._id || requestedId || `local-${Crypto.randomUUID()}`
@@ -63,16 +65,19 @@ export const saveLocalEntity = async <T extends Record<string, unknown>>({
     }
     await assertLocalEntityIdentity(identity)
     assertLocalDataEpoch(epoch)
-    if (operationId) {
+    if (operationId || allocationWrite) {
       if (entityId && (!existing || String(localId).startsWith('local-'))) throw new Error('Для подтверждённой правки нужна синхронизированная запись')
       if (!entityId && existing) throw new Error('Сохранённая операция не найдена. Нужна ручная сверка')
       await upsertEntities(entityType, [entity], () => enqueueOperation({
         entityType, entityId: String(localId), method: entityId ? 'update' : 'create', payload: values,
-        baseVersion: base?.syncVersion ? String(base.syncVersion) : null,
+        baseVersion: allocationWrite && base ? String(base.syncVersion ?? 1) : base?.syncVersion ? String(base.syncVersion) : null,
         baseValues: base ? Object.fromEntries(Object.keys(values).map(key => [key, base[key]])) : null,
         attachments: [],
       }, operationId, false))
-      await markSyncPending()
+      // Кэш и очередь уже зафиксированы. Сбой обновления индикатора
+      // не должен побудить повторно внести тот же платёж.
+      if (allocationWrite) await markSyncPending().catch(() => undefined)
+      else await markSyncPending()
       return entity
     }
     await upsertEntities(entityType, [entity])
@@ -101,7 +106,7 @@ export const saveLocalEntity = async <T extends Record<string, unknown>>({
   return saved
 }
 
-export const deleteLocalEntity = async (entityType: string, entityId: string) => {
+export const deleteLocalEntity = async (entityType: string, entityId: string, baseSnapshot?: Record<string, unknown>) => {
   const epoch = localDataEpoch()
   const identity = await localEntityIdentity()
   const serverDelete = await withLocalEntityWrite(async () => {
@@ -109,9 +114,19 @@ export const deleteLocalEntity = async (entityType: string, entityId: string) =>
     await assertLocalEntityIdentity(identity)
     const resolvedId = await resolveLocalEntityId(entityType, entityId)
     const existing = await getCachedEntity<Record<string, unknown>>(entityType, resolvedId)
+    const allocationDelete = entityType === 'transactions' && await checkAllocationWrite(resolvedId, existing, baseSnapshot)
     const currentId = existing?._id || resolvedId
     await assertLocalEntityIdentity(identity)
     assertLocalDataEpoch(epoch)
+    if (allocationDelete && existing) {
+      await removeCachedEntity(entityType, currentId, () => enqueueOperation({
+        entityType, entityId: currentId, method: 'delete',
+        payload: { allocations: existing.allocations },
+        baseVersion: String(existing.syncVersion ?? 1), baseValues: null, attachments: [],
+      }, undefined, false))
+      await markSyncPending().catch(() => undefined)
+      return true
+    }
     await removeCachedEntity(entityType, currentId)
     if (!currentId.startsWith('local-')) {
       await enqueueOperation({

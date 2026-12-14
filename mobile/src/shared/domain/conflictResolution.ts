@@ -13,6 +13,11 @@ export const applyConflictChoiceToPatch = ({
   remote: unknown
   choice: 'local' | 'remote'
 }) => {
+  // Распределение относится ко всему платежу, включая сумму, дату и связи.
+  if (path === 'allocations') {
+    if (choice === 'local') throw new Error('Сначала примите серверную версию платежа и проверьте распределение.')
+    return { payload: {}, baseValues: {} }
+  }
   const nextPayload = { ...payload }
   const nextBaseValues = { ...baseValues }
 

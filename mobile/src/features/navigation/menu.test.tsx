@@ -54,6 +54,7 @@ it('аккордеон закрыт, сохраняет точный поряд�
     'Личный профиль', 'Мои услуги', 'Интеграции', 'Импорт и экспорт', 'Шаблоны КП', 'Документы',
     'Списки', 'Уведомления', 'Реферальная система', 'Баланс и платежи',
   ])
+  expect(screen.queryByText('Задачи')).toBeNull()
   fireEvent.press(screen.getByText('Мои услуги'))
   expect(navigate).toHaveBeenCalledWith('/more/services')
   expect(settings.props.accessibilityState.expanded).toBe(true)
@@ -102,4 +103,6 @@ it('whitelist включает все пользовательские секц�
   expect(isMenuRoute('/more/settings')).toBe(true)
   expect(isMenuRoute('/(tabs)/profile')).toBe(true)
   expect(isMenuRoute('/events')).toBe(false)
+  expect(isMenuRoute('/(tabs)/tasks')).toBe(false)
+  expect(isMenuRoute('/tasks')).toBe(false)
 })

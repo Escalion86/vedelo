@@ -82,12 +82,17 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
       await page.goto(`http://127.0.0.1:${server.address().port}`)
       await page.evaluate(({dark,term})=>{document.body.classList.toggle('theme-dark',dark);window.configure(true,term)},{dark,term})
       const title=term==='orders'?'заказ':'мероприятие'
-      await page.getByRole('button',{name:`Добавить заявку или ${title}`,exact:true}).click()
-      await page.getByText(`Создать / редактировать ${title}`,{exact:true}).waitFor()
-      await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).waitFor()
+      await page.getByRole('button',{name:`Добавить заявку, ${title}, задачу или событие`,exact:true}).click()
+      const work = page.getByRole('group',{name:'Заявка или ' + title, exact:true})
+      const personal = page.getByRole('group',{name:'Задачи и события',exact:true})
+      await work.getByRole('button',{name:'Из фотографии ИИ',exact:true}).waitFor()
+      await personal.getByRole('button',{name:'Задачи',exact:true}).waitFor()
+      await personal.getByRole('button',{name:'События',exact:true}).waitFor()
+      assert.equal(await work.getByRole('button').count(),4)
+      assert.equal(await personal.getByRole('button').count(),2)
       await page.waitForTimeout(250)
       if(width===390){
-        const m=await page.locator('.mobile-bottomnav-create-title').evaluate(el=>{const s=getComputedStyle(el);const r=el.getBoundingClientRect();return{bg:s.backgroundColor,color:s.color,border:s.borderWidth,x:r.x,y:r.y,width:r.width,height:r.height}})
+        const m=await work.getByRole('heading').evaluate(el=>{const s=getComputedStyle(el);const r=el.getBoundingClientRect();return{bg:s.backgroundColor,color:s.color,border:s.borderWidth,x:r.x,y:r.y,width:r.width,height:r.height}})
         const lum=c=>{const rgb=c.match(/[\d.]+/g).slice(0,3).map(v=>{v=Number(v)/255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4});return rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722};const a=lum(m.bg),b=lum(m.color);const contrast=(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);assert.ok(contrast>=4.5,`Heading contrast ${contrast}`);assert.ok(m.y>=0);metrics.push({viewportWidth:width,dark,term,...m,contrast})
       }
       await capture(page,`menu-${width}-${dark?'dark':'light'}-${term}`)
@@ -112,8 +117,10 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
       const created=await page.evaluate(()=>window.created);assert.equal(created.length,1);assert.equal(created[0].initialEvent.contractSum,50000);assert.equal(created[0].initialClient._id,'a');assert.ok(created[0].aiFilledFields.includes('contractSum'))
       assert.equal(eventPosts,0);assert.deepEqual(errors,[])
       await page.evaluate(term=>window.configure(false,term),term)
-      await page.getByRole('button',{name:`Добавить заявку или ${title}`,exact:true}).click()
+      await page.getByRole('button',{name:`Добавить заявку, ${title}, задачу или событие`,exact:true}).click()
       assert.equal(await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).count(),0)
+      assert.equal(await work.getByRole('button').count(),1)
+      assert.equal(await personal.getByRole('button').count(),2)
       for (const role of ['user', 'admin', 'performer']) {
         await page.evaluate(({term,role})=>window.configure(true,term,role),{term,role})
         assert.equal(await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).count(),1)
@@ -123,8 +130,13 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
       await page.close()
     }
     await fs.writeFile(path.join(artifacts,'metrics.json'),JSON.stringify({metrics,paidRequests,eventPosts},null,2))
-    // Short screen: four choices are contained in a scrollable menu.
+    // Short screen: all choices remain reachable in a scrollable menu.
     const page=await browser.newPage({viewport:{width:390,height:360}});await page.goto(`http://127.0.0.1:${server.address().port}`)
-    await page.getByRole('button',{name:/Добавить заявку или/}).click();await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).click();await page.close()
+    await page.getByRole('button',{name:/Добавить заявку/}).click()
+    const last = page.getByRole('button',{name:'События',exact:true})
+    await last.scrollIntoViewIfNeeded()
+    const rect = await last.boundingBox()
+    assert.ok(rect.y >= 0 && rect.y + rect.height <= 360)
+    await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).click();await page.close()
   }finally{releaseFailure();await browser.close();await new Promise(r=>server.close(r))}
 })

@@ -18,10 +18,13 @@ import { normalizeRegistrationReferrer } from '../src/shared/auth/registrationRe
 import { useTheme, useThemeStyles } from '../src/shared/ui/ThemeProvider'
 import type { Palette } from '../src/shared/ui/theme'
 import { useDeviceProjection } from '../src/shared/native/useDeviceProjection'
+import { useCallerCoach } from '../src/shared/native/useCallerCoach'
 import { useAppLock } from '../src/shared/auth/AppLockProvider'
 import { pendingNativeIntent, subscribeNativeIntents } from '../src/shared/native/intents'
 import { useCalendarSyncPolling } from '../src/features/events/calendarSync'
 import { RequiredActivityProfile } from '../src/features/onboarding/ActivityProfileEditor'
+import { AutomaticAppUpdates } from '../src/features/settings/AutomaticAppUpdates'
+import { isUpdateOverview } from '../src/features/settings/appUpdateSchedule'
 
 const CalendarSyncPolling = () => {
   useCalendarSyncPolling()
@@ -42,6 +45,7 @@ const RootNavigator = () => {
   const showActivityQuestion = authenticated && !onboardingRequired && !locked && activity?.required && activity.canEdit
   useExpoPushNotifications(authenticated && !locked)
   useDeviceProjection()
+  useCallerCoach(authenticated && !locked ? user : null)
 
   useEffect(() => {
     getDatabase().catch((error) =>
@@ -112,6 +116,10 @@ const RootNavigator = () => {
   }
 
   return (
+    <AutomaticAppUpdates
+      enabled={authenticated && !onboardingRequired && !locked && !showActivityQuestion}
+      overview={!pendingIntent && isUpdateOverview(segments)}
+    >
     <View style={styles.root}>
       <ThemeSystemUI />
       {authenticated && !onboardingRequired && !locked ? <CalendarSyncPolling /> : null}
@@ -125,6 +133,7 @@ const RootNavigator = () => {
       </Stack>
       {showActivityQuestion && activityOnboarding ? <RequiredActivityProfile key={`${user?._id}:${user?.tenantId || ''}`} profile={activity} presets={activityOnboarding.presets} onSaved={completeActivityProfile} /> : null}
     </View>
+    </AutomaticAppUpdates>
   )
 }
 

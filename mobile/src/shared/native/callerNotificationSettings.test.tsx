@@ -1,8 +1,12 @@
 import { act, configure, fireEvent, render, waitFor } from '@testing-library/react-native'
 import { AppState, Linking, PermissionsAndroid, Platform, type AppStateStatus } from 'react-native'
 import * as Notifications from 'expo-notifications'
+import * as SecureStore from 'expo-secure-store'
 import AndroidSettingsScreen from '../../../app/native/settings'
+import { defaultCallerScript, parseCallerScript } from './callerCoach'
+import { subscribeCallerScript } from './callerScriptStore'
 
+const mockUseAuth = jest.fn()
 const mockGetStatus = jest.fn()
 const mockSetPreference = jest.fn()
 const mockSetCalendarWidgetTitles = jest.fn()
@@ -41,6 +45,8 @@ jest.mock('./device', () => ({
   },
 }))
 jest.mock('../auth/AppLockProvider', () => ({ useAppLock: () => ({ enabled: false }) }))
+jest.mock('../auth/AuthProvider', () => ({ useAuth: () => mockUseAuth() }))
+jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn() }))
 
 jest.setTimeout(20000)
 configure({ asyncUtilTimeout: 5000 })
@@ -64,6 +70,7 @@ const channelExtra = { key: 'android.provider.extra.CHANNEL_ID', value: 'vedelo-
 
 beforeEach(() => {
   jest.resetAllMocks()
+  mockUseAuth.mockReturnValue({ user: { _id: 'owner', tenantId: 'owner', role: 'user' } })
   mockSupportsSetup = false
   mockSupportsCalendarTitles = false
   mockSupportsUpcomingTitles = false
@@ -78,6 +85,43 @@ beforeEach(() => {
   mockGetStatus.mockResolvedValue({ roleAvailable: true, roleHeld: true, overlayAllowed: true, overlayEnabled: true })
   permissions.mockResolvedValue(permission('granted', true))
   channel.mockResolvedValue(callerChannel(Notifications.AndroidImportance.HIGH))
+})
+
+it('полностью скрывает помощника от обычного владельца', async () => {
+  const screen = render(<AndroidSettingsScreen />)
+  await screen.findByText('Уведомления о звонках разрешены. Они появятся, когда всплывающая карточка выключена или недоступна.')
+  expect(screen.queryByText('Помощник разговора')).toBeNull()
+  expect(screen.queryByText('Настроить сценарий')).toBeNull()
+  expect(SecureStore.getItemAsync).not.toHaveBeenCalled()
+})
+
+it('показывает готовые шаги, проверяет их размер и уведомляет проекцию после сохранения', async () => {
+  mockUseAuth.mockReturnValue({ user: { _id: 'owner', tenantId: 'owner', role: 'dev' } })
+  jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null)
+  jest.mocked(SecureStore.setItemAsync).mockResolvedValue()
+  const changed = jest.fn()
+  const unsubscribe = subscribeCallerScript(changed)
+  try {
+    const screen = render(<AndroidSettingsScreen />)
+    fireEvent.press(await screen.findByText('Настроить сценарий'))
+    const field = await screen.findByLabelText('Каждая строка — один шаг')
+    expect(field.props.value).toBe(defaultCallerScript)
+    expect(parseCallerScript(defaultCallerScript).error).toBe('')
+    const save = screen.getByRole('button', { name: 'Сохранить сценарий' })
+    for (const invalid of [' ', 'Шаг\n'.repeat(13), 'А'.repeat(241)]) {
+      fireEvent.changeText(field, invalid)
+      expect(save).toBeDisabled()
+    }
+    fireEvent.changeText(field, '  Уточнить сроки\n\n  Договориться о встрече ')
+    fireEvent.press(save)
+    await screen.findByText('Сценарий сохранён на этом телефоне.')
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
+      'vedelo_caller_script_owner', 'Уточнить сроки\nДоговориться о встрече', expect.any(Object)
+    )
+    expect(changed).toHaveBeenCalledTimes(1)
+  } finally {
+    unsubscribe()
+  }
 })
 
 it('показ названий календаря сохраняется только для текущей сессии и переключается независимо от звонков', async () => {

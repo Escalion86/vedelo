@@ -1,6 +1,8 @@
 import { Schema } from 'mongoose'
 
 const transactionsSchema = {
+  creationRequest: { type: Schema.Types.Mixed, select: false, default: undefined },
+  creationDeletedAt: { type: Date, select: false, default: undefined },
   syncVersion: {
     type: Number,
     default: 1,
@@ -14,6 +16,17 @@ const transactionsSchema = {
     type: Schema.Types.ObjectId,
     ref: 'Events',
     default: null,
+  },
+  allocations: {
+    type: [
+      {
+        _id: false,
+        eventId: { type: Schema.Types.ObjectId, ref: 'Events', required: true },
+        amount: { type: Number, required: true, min: 0.01 },
+        category: { type: String, enum: ['deposit', 'final_payment'], required: true },
+      },
+    ],
+    default: undefined,
   },
   clientId: {
     type: Schema.Types.ObjectId,

@@ -1,3 +1,5 @@
+import { expandTransactions } from '../../helpers/transactionAllocations.mjs'
+
 const asId = (value) => {
   if (!value) return null
   if (typeof value === 'string') return value
@@ -56,7 +58,7 @@ export const sanitizeMobileStatisticsPayload = (payload = {}) => {
         ? payload.data.clients.map(serializeClient)
         : [],
       transactions: Array.isArray(payload.data.transactions)
-        ? payload.data.transactions.map(serializeTransaction)
+        ? expandTransactions(payload.data.transactions).map(serializeTransaction)
         : [],
       filters: payload.data.filters || {},
     },

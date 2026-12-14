@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { AppState, Linking, Platform, StyleSheet, Text, View } from 'react-native'
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
@@ -9,7 +9,7 @@ import {
 import { Button, Notice, SectionTitle, Surface } from '../../shared/ui/components'
 import { radius, spacing, typography, type Palette } from '../../shared/ui/theme'
 import { useThemeStyles } from '../../shared/ui/ThemeProvider'
-import { checkAppUpdate, isVedeloAndroidPackage, parseNativeVersionCode, type AppUpdateResult } from './appUpdate'
+import { checkAppUpdate, isVedeloAndroidPackage, parseNativeVersionCode, type AppRelease, type AppUpdateResult } from './appUpdate'
 
 type UpdateState = AppUpdateResult | { kind: 'idle' | 'error' }
 type InstallState = Awaited<ReturnType<typeof getAppUpdateInstallState>>
@@ -30,7 +30,7 @@ const downloadError = (error: unknown) => {
 const missingFile = 'Файл обновления недоступен. Скачайте его ещё раз.'
 const megabytes = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 
-const DownloadProgress = ({ receivedBytes, totalBytes }: Progress) => {
+export const DownloadProgress = ({ receivedBytes, totalBytes }: Progress) => {
   const styles = useThemeStyles(createStyles)
   const received = megabytes.format(receivedBytes / 1_000_000)
   const percent = totalBytes && totalBytes > 0 ? Math.min(100, Math.floor(receivedBytes / totalBytes * 100)) : undefined
@@ -45,7 +45,7 @@ const DownloadProgress = ({ receivedBytes, totalBytes }: Progress) => {
   </View>
 }
 
-export const AppUpdateSection = () => {
+export const useAppUpdateManager = (onChecked?: (result: AppUpdateResult) => void) => {
   const [update, setUpdate] = useState<UpdateState>({ kind: 'idle' })
   const [installState, setInstallState] = useState<InstallState>('missing')
   const [activity, setActivity] = useState<Activity | null>(null)
@@ -54,7 +54,6 @@ export const AppUpdateSection = () => {
   const request = useRef<AbortController | null>(null)
   const operation = useRef<symbol | null>(null)
   const progressSubscription = useRef<ReturnType<typeof addAppUpdateDownloadProgressListener>>(null)
-  const styles = useThemeStyles(createStyles)
   const packageName = Application.applicationId
   const supported = Platform.OS === 'android' && isVedeloAndroidPackage(packageName)
   const installedCode = parseNativeVersionCode(Application.nativeBuildVersion)
@@ -88,9 +87,7 @@ export const AppUpdateSection = () => {
     }
   }, [needsPermissionFor])
 
-  if (!supported) return null
-
-  const run = async (
+  const run = useCallback(async (
     next: Activity,
     work: (isActive: () => boolean) => Promise<void>,
     onError: (error: unknown) => void,
@@ -111,13 +108,19 @@ export const AppUpdateSection = () => {
         setActivity(null)
       }
     }
-  }
+  }, [])
 
-  const check = () => {
-    if (installedCode === null || !installerAvailable) return
+  const restore = useCallback(async (cached: AppRelease) => {
+    if (operation.current) return
+    const state = await getAppUpdateInstallState(cached.versionCode).catch(() => 'missing' as const)
+    if (operation.current) return
+    setUpdate(previous => previous.kind === 'idle' ? { kind: 'available', release: cached } : previous)
+    setInstallState(state)
+  }, [])
+
+  const check = useCallback((silent = false) => {
+    if (installedCode === null || !installerAvailable || !isVedeloAndroidPackage(packageName)) return
     return run('check', async isActive => {
-      setUpdate({ kind: 'idle' })
-      setInstallState('missing')
       const controller = new AbortController()
       request.current = controller
       const timeout = setTimeout(() => controller.abort(), 10_000)
@@ -130,12 +133,17 @@ export const AppUpdateSection = () => {
           setInstallState(state)
         }
         setUpdate(result)
+        onChecked?.(result)
       } finally {
         clearTimeout(timeout)
         if (request.current === controller) request.current = null
       }
-    }, () => setUpdate({ kind: 'error' }))
-  }
+    }, () => {
+      if (silent) return
+      if (release) setActionError('Не удалось проверить обновление. Проверьте подключение и повторите проверку.')
+      else setUpdate({ kind: 'error' })
+    })
+  }, [channel, installedCode, installerAvailable, onChecked, packageName, release, run])
 
   const download = () => {
     if (!release) return
@@ -197,6 +205,7 @@ export const AppUpdateSection = () => {
   }
 
   const openPlay = () => run('store', async () => {
+    if (!packageName) return
     await Linking.openURL(`https://play.google.com/store/apps/details?id=${encodeURIComponent(packageName)}`)
   }, () => setActionError('Не удалось открыть Google Play. Попробуйте ещё раз.'))
 
@@ -206,6 +215,38 @@ export const AppUpdateSection = () => {
   ].filter(Boolean).join(' · ')
   const busy = activity !== null
   const checkingFile = Boolean(progress?.totalBytes && progress.receivedBytes >= progress.totalBytes)
+
+  return {
+    supported, isPlay, installedVersion, installedCode, installerAvailable,
+    cacheKey: installerAvailable && installedCode !== null
+      ? `vedelo.update.v1.${packageName}.${channel === 'eas-apk' ? channel : 'apk'}.${installedCode}`
+      : null,
+    update, activity, actionError, release, busy, progress, checkingFile, installState,
+    restore, check, download, install, requestPermission, openPlay,
+  }
+}
+
+export type AppUpdateManager = ReturnType<typeof useAppUpdateManager>
+export const AppUpdateContext = createContext<AppUpdateManager | null>(null)
+
+export const AppUpdateSection = () => {
+  const manager = useContext(AppUpdateContext)
+  return manager ? <UpdateControls manager={manager} /> : <StandaloneUpdateSection />
+}
+
+const StandaloneUpdateSection = () => {
+  const manager = useAppUpdateManager()
+  return <UpdateControls manager={manager} />
+}
+
+const UpdateControls = ({ manager }: { manager: AppUpdateManager }) => {
+  const styles = useThemeStyles(createStyles)
+  const {
+    supported, isPlay, installedVersion, installedCode, installerAvailable,
+    update, activity, actionError, release, busy, progress, checkingFile, installState,
+    check, download, install, requestPermission, openPlay,
+  } = manager
+  if (!supported) return null
 
   return <Surface testID="settings-app-update">
     <SectionTitle>Установленная версия</SectionTitle>
@@ -217,6 +258,7 @@ export const AppUpdateSection = () => {
       {update.kind === 'error' ? <Notice tone="warning" message="Не удалось проверить обновление. Проверьте подключение и попробуйте ещё раз." /> : null}
       {update.kind === 'unpublished' ? <Notice message="Обновление пока не опубликовано." /> : null}
       {update.kind === 'current' ? <Notice tone="success" message="У вас актуальная версия." /> : null}
+      {release?.releaseNotes ? <Text style={styles.hint}>{release.releaseNotes}</Text> : null}
       {release && installState === 'missing' ? <>
         <Notice tone="info" message={`Доступна версия ${release.versionName}.`} />
         <Button title="Скачать обновление" loading={activity === 'download'}

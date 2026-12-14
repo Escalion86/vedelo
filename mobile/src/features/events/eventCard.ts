@@ -1,11 +1,12 @@
 import type { Client, Event, Service, Transaction } from '../../shared/domain/types'
 import { eventFilterStatus } from './filters'
 import { isWaitingForDeposit } from '../../shared/domain/deposits'
+import { transactionParts } from '../../shared/domain/transactionAllocations'
 
 export type EventCardTone = 'neutral' | 'success' | 'warning' | 'danger' | 'blue'
 
 const moneyFormatter = new Intl.NumberFormat('ru-RU', {
-  maximumFractionDigits: 0,
+  maximumFractionDigits: 2,
 })
 
 const validDate = (value?: string | null) => {
@@ -77,7 +78,8 @@ export const getEventCardFinance = (
   event: Event,
   transactions: Transaction[]
 ) => {
-  const actual = transactions.filter((transaction) => (!transaction.eventId || transaction.eventId === event._id) && Number.isFinite(Number(transaction.amount)))
+  const actual = transactions.flatMap(transactionParts).filter((transaction) =>
+    (!transaction.eventId || transaction.eventId === event._id) && Number.isFinite(Number(transaction.amount)))
   const paid = actual
     .filter((transaction) => transaction.type === 'income')
     .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
@@ -94,7 +96,7 @@ export const getEventCardFinance = (
   const contractSum = Number(event.contractSum || 0)
   const expectedDeposit = Number(event.depositExpectedAmount || 0)
   return {
-    hasObligations: transactions.some((transaction) => transaction.paymentMethod === 'obligation'),
+    hasObligations: actual.some((transaction) => transaction.paymentMethod === 'obligation'),
     paid,
     expense,
     net: paid - expense,
@@ -102,7 +104,7 @@ export const getEventCardFinance = (
     depositPaid,
     depositPending: Boolean(
       event.waitDeposit &&
-        (expectedDeposit <= 0 || depositPaid < expectedDeposit)
+        (expectedDeposit <= 0 ? !depositPaid : depositPaid < expectedDeposit)
     ),
   }
 }

@@ -19,6 +19,11 @@ export const resolveNativeDestination = (raw: unknown): NativeDestination | null
     if (schemes.has(url.protocol)) path = `${url.hostname === 'app' ? '' : `/${url.hostname}`}${url.pathname}`
     else if (url.protocol === 'https:' && webHosts.has(url.hostname) && !url.port) path = url.pathname
     else return null
+    if (path === '/cabinet/tasks' || path.startsWith('/tasks/')) {
+      const ids = path === '/cabinet/tasks' ? url.searchParams.getAll('personalItemId') : [path.slice('/tasks/'.length)]
+      if (ids.length !== 1 || !/^[a-f\d]{24}$/i.test(ids[0])) return null
+      return { href: `/tasks/${ids[0]}` }
+    }
     const openEvent = url.searchParams.get('openEvent')
     const openMessenger = url.searchParams.get('openMessenger')
     if (path.startsWith('/cabinet/') && openMessenger && validId(openMessenger)) {

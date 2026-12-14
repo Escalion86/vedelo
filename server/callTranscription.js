@@ -109,6 +109,8 @@ const transcribeBlobWithOpenAiCompatible = async ({
   feature = 'call_transcription',
   operationId,
   groupId = '',
+  timeoutMs,
+  allowEmpty = false,
 }) => {
   let reservation = null
   if (provider.name === 'artistcrm') {
@@ -136,7 +138,7 @@ const transcribeBlobWithOpenAiCompatible = async ({
     response = await fetch(provider.apiUrl, {
       method: 'POST',
       headers: provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {},
-      signal: AbortSignal.timeout(provider.timeoutMs || CLOUD_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.min(provider.timeoutMs || CLOUD_TIMEOUT_MS, timeoutMs ?? Infinity)),
       ...(provider.name === 'local' ? { redirect: 'error' } : {}),
       body: formData,
     })
@@ -153,10 +155,12 @@ const transcribeBlobWithOpenAiCompatible = async ({
 
   const transcript = typeof payload?.text === 'string' ? payload.text.trim() : ''
   if (!transcript) {
-    await failPlatformAiUsage(reservation, 'TRANSCRIPTION_EMPTY')
-    throw new Error('TRANSCRIPTION_EMPTY')
+    if (reservation) await failPlatformAiUsage(reservation, 'TRANSCRIPTION_EMPTY')
+    // Пауза между репликами не должна переводить локальный узел в режим отказа.
+    if (!allowEmpty || typeof payload?.text !== 'string') throw new Error('TRANSCRIPTION_EMPTY')
+  } else if (reservation) {
+    await settlePlatformAiUsage(reservation, payload?.usage)
   }
-  if (reservation) await settlePlatformAiUsage(reservation, payload?.usage)
   return { transcript, provider: provider.name, model: provider.model }
 }
 

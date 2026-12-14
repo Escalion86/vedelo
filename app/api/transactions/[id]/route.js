@@ -12,6 +12,16 @@ import { OBLIGATION_PAYMENT_METHOD } from '@helpers/transactionObligation'
 import { recordSyncTombstone } from '@server/mobile/sync'
 import { recordActivityHistory } from '@server/activityHistory'
 import { normalizeTransactionCategory as normalizeCategory } from '@helpers/transactionCategory.mjs'
+import { hasAllocations } from '@helpers/transactionAllocations.mjs'
+import { deleteCreatedResource } from '@server/idempotentResourceCreation'
+import {
+  prepareAllocationChange,
+  transactionConflict,
+  transactionWriteFilter,
+} from '@server/transactionAllocations'
+
+const fail = ({ error, status }) =>
+  NextResponse.json({ success: false, error }, { status })
 
 const TRANSACTION_TYPES = new Set(['income', 'expense'])
 const TRANSACTION_PAYMENT_METHODS = new Set([
@@ -24,7 +34,6 @@ const TRANSACTION_PAYMENT_METHODS = new Set([
 
 export const PUT = async (req, { params }) => {
   const { id } = await params
-  const body = await req.json()
   const context = await getRequestContext(req)
   const { tenantId } = context
   if (!tenantId) {
@@ -33,6 +42,9 @@ export const PUT = async (req, { params }) => {
       { status: 401 }
     )
   }
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return fail({ error: 'Некорректный запрос', status: 400 })
   await dbConnect()
   const existing = await Transactions.findOne({ _id: id, tenantId }).lean()
   if (!existing)
@@ -40,6 +52,18 @@ export const PUT = async (req, { params }) => {
       { success: false, error: 'Транзакция не найдена' },
       { status: 404 }
     )
+
+  const changesAllocation =
+    hasAllocations(existing) || Object.hasOwn(body, 'allocations')
+  if (
+    (changesAllocation || body.syncVersion !== undefined) &&
+    body.syncVersion !== (existing.syncVersion ?? 1)
+  )
+    return fail(transactionConflict())
+  const split = changesAllocation
+    ? await prepareAllocationChange({ tenantId, existing, body })
+    : null
+  if (split?.error) return fail(split)
 
   const update = {}
   if (body.amount !== undefined) update.amount = Number(body.amount) || 0
@@ -62,7 +86,7 @@ export const PUT = async (req, { params }) => {
     field: 'eventId',
   })
   let event = null
-  if (nextEventId) {
+  if (nextEventId && !split) {
     event = await Events.findOne({ _id: nextEventId, tenantId }).lean()
     if (!event)
       return NextResponse.json(
@@ -85,7 +109,7 @@ export const PUT = async (req, { params }) => {
     ? String(event.clientId)
     : normalizeOptionalRelationId(fallbackClientId)
 
-  if (nextClientId) {
+  if (nextClientId && !split) {
     const client = await Clients.findOne({ _id: nextClientId, tenantId }).lean()
     if (!client)
       return NextResponse.json(
@@ -97,14 +121,21 @@ export const PUT = async (req, { params }) => {
   update.eventId = nextEventId
   update.clientId = nextClientId
   update.syncVersion = Number(existing?.syncVersion || 1) + 1
+  if (split) Object.assign(update, split.fields)
 
   const transaction = await Transactions.findOneAndUpdate(
-    { _id: id, tenantId },
-    update,
+    transactionWriteFilter(tenantId, existing),
+    {
+      $set: update,
+      ...(split && !split.fields.allocations
+        ? { $unset: { allocations: 1 } }
+        : {}),
+    },
     {
       returnDocument: 'after',
     }
   )
+  if (!transaction) return fail(transactionConflict())
 
   await recordActivityHistory({
     req,
@@ -116,7 +147,10 @@ export const PUT = async (req, { params }) => {
     after: transaction.toJSON?.() ?? transaction,
   })
 
-  return NextResponse.json({ success: true, data: transaction }, { status: 200 })
+  return NextResponse.json(
+    { success: true, data: transaction },
+    { status: 200 }
+  )
 }
 
 export const DELETE = async (req, { params }) => {
@@ -130,25 +164,44 @@ export const DELETE = async (req, { params }) => {
     )
   }
   await dbConnect()
-  const deleted = await Transactions.findOneAndDelete({ _id: id, tenantId })
-  if (!deleted)
+  const existing = await Transactions.findOne({ _id: id, tenantId }).lean()
+  if (!existing)
     return NextResponse.json(
       { success: false, error: 'Транзакция не найдена' },
       { status: 404 }
     )
+  const version = new URL(req.url).searchParams.get('syncVersion')
+  if (
+    (hasAllocations(existing) || version !== null) &&
+    Number(version) !== (existing.syncVersion ?? 1)
+  )
+    return fail(transactionConflict())
+  if (hasAllocations(existing)) {
+    const result = await prepareAllocationChange({
+      tenantId,
+      existing,
+      deleting: true,
+    })
+    if (result.error) return fail(result)
+  }
+  const deleted = await deleteCreatedResource(
+    Transactions,
+    transactionWriteFilter(tenantId, existing)
+  )
+  if (!deleted) return fail(transactionConflict())
   await recordActivityHistory({
     req,
     context,
     entityType: 'transaction',
-    entityId: deleted._id,
+    entityId: existing._id,
     operation: 'delete',
-    before: deleted.toJSON?.() ?? deleted,
+    before: existing,
   })
   await recordSyncTombstone({
     tenantId,
     entityType: 'transactions',
     entityId: id,
-    version: deleted.syncVersion,
+    version: existing.syncVersion,
   })
   return NextResponse.json({ success: true }, { status: 200 })
 }

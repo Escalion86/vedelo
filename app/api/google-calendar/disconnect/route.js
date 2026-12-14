@@ -3,13 +3,14 @@ import { NextResponse } from 'next/server'
 import Users from '@models/Users'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
-import { normalizeCalendarSettings } from '@server/googleUserCalendarClient'
+import { googleImportUserFilter } from '@server/googleImportContext'
+import { clearGoogleCalendarCredentials } from '@server/mobile/googleCalendar'
 
 export const runtime = 'nodejs'
 
 export const POST = async () => {
-  const { user } = await getTenantContext()
-  if (!user?._id) {
+  const { user, tenantId } = await getTenantContext()
+  if (!user?._id || !tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
       { status: 401 }
@@ -17,29 +18,16 @@ export const POST = async () => {
   }
 
   await dbConnect()
-  const dbUser = await Users.findById(user._id)
-  if (!dbUser) {
+  const cleared = clearGoogleCalendarCredentials({}).googleCalendar
+  const result = await Users.updateOne(googleImportUserFilter(user._id, tenantId), {
+    $set: Object.fromEntries(Object.entries(cleared).map(([key, value]) => ['googleCalendar.' + key, value])),
+  })
+  if (!result.matchedCount) {
     return NextResponse.json(
       { success: false, error: 'Пользователь не найден' },
       { status: 404 }
     )
   }
-
-  const settings = normalizeCalendarSettings(dbUser)
-  dbUser.googleCalendar = {
-    ...settings,
-    enabled: false,
-    calendarId: '',
-    calendarName: '',
-    refreshToken: '',
-    accessToken: '',
-    tokenExpiry: null,
-    scope: '',
-    syncToken: '',
-    connectedAt: null,
-    email: '',
-  }
-  await dbUser.save()
 
   return NextResponse.json({ success: true }, { status: 200 })
 }

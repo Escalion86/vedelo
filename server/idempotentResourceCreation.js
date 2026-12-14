@@ -15,8 +15,10 @@ const visible = document => {
 
 // The immutable Mongo _id is the reservation, so concurrent writes cannot
 // create two resources. There is no expiring receipt or lease to outlive.
-export const prepareResourceCreation = async ({ model, kind, context, scope = {}, body }) => {
-  if (body?.requestId === undefined) return { existing: null, create: draft => model.create(draft) }
+export const prepareResourceCreation = async ({ model, kind, context, scope = {}, body, includeCreationStatus = false }) => {
+  // Only the writer that won the insert should record a new history entry.
+  const result = (item, created) => includeCreationStatus ? { item, created } : item
+  if (body?.requestId === undefined) return { existing: null, create: async draft => result(await model.create(draft), true) }
   if (!isCreationRequestId(body.requestId)) throw failure('Некорректный идентификатор создания', 400, 'invalid_creation_request')
   const requestId = body.requestId.toLowerCase(), tenantId = context.tenantId, userId = String(context.user._id)
   const id = hash(['vedelo-create-v1', kind, String(tenantId), userId, requestId]).slice(0, 24)
@@ -54,10 +56,10 @@ export const prepareResourceCreation = async ({ model, kind, context, scope = {}
     },
     create: async draft => {
       try {
-        return visible(await model.create({ ...draft, _id: id, tenantId, creationRequest: { requestId, userId, fingerprint } }))
+        return result(visible(await model.create({ ...draft, _id: id, tenantId, creationRequest: { requestId, userId, fingerprint } })), true)
       } catch (error) {
         if (error.code !== 11000) throw error
-        return verify(await read())
+        return result(verify(await read()), false)
       }
     },
   }

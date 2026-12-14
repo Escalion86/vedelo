@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { after, NextResponse } from 'next/server'
 import { runDueGoogleCalendarJobs } from '@server/googleCalendarSyncQueue'
+import { runDuePersonalCalendarJobs } from '@server/personalCalendarSync'
 
 export const runtime = 'nodejs'
 export const maxDuration = 180
@@ -13,7 +14,7 @@ export const POST = async (request) => {
   }
   after(async () => {
     try {
-      await runDueGoogleCalendarJobs()
+      await Promise.all([runDueGoogleCalendarJobs(), runDuePersonalCalendarJobs()])
     } catch {
       console.error('Could not run Google Calendar sync worker')
     }

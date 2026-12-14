@@ -21,7 +21,7 @@ test.before(async () => {
     '@helpers/useSnackbar': 'const s={warning:(message)=>{window.aiNotice=message},error:(message)=>{window.aiNotice=message},success(){},info(){}};export default ()=>s;',
     '@helpers/useEventsQuery': 'const empty={data:[]};export const useEventQuery=(id)=>({data:id?window.fixtureEvent:null,isPending:false});export const useEventsQuery=()=>({data:empty});',
     '@helpers/useClientsQuery': 'const clients=[{_id:"client",firstName:"Анна",phone:79992222222}];export const useClientsQuery=()=>({data:clients});export const useClientQuery=(id)=>({data:clients.find(c=>c._id===id)});',
-    '@helpers/useTransactionsQuery': 'const items=[];export const useTransactionsQuery=()=>({data:items});export const useDeleteTransactionMutation=()=>({mutateAsync:async()=>{}});',
+    '@helpers/useTransactionsQuery': 'const items=[];export const useTransactionsQuery=()=>({data:items});export const useEventTransactionsQuery=useTransactionsQuery;export const useDeleteTransactionMutation=()=>({mutateAsync:async()=>{}});',
     'next/navigation': 'const router={refresh(){},prefetch(){},push(){}};export const useRouter=()=>router;export const usePathname=()=>"/cabinet/eventsUpcoming";',
     '@components/Tooltip': 'export default function Tooltip({children,title}){return <span title={title}>{children}</span>}',
   }
@@ -46,6 +46,7 @@ test.before(async () => {
         window.fixtureEvent={_id:'event',clientId:'client',status:'active',eventDate:'2026-12-20T10:00:00Z',dateEnd:'2026-12-20T11:00:00Z',contractSum:30000,eventType:'Свадьба',description:'Исходное описание',servicesIds:[],additionalEvents:[],address:{}};
         const openEditor=(id,options)=>{store.set(siteSettingsAtom,current=>({...current,custom:{...current.custom,eventFormVariant:window.formVariant||'compact'}}));store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props:eventFunc(id,false,null,options)}]);};
         window.openPastDateEditor=()=>openEditor(null,{initialEvent:{clientId:'client',status:'active',contractSum:5000,eventDate:'2025-10-15T12:00:00',dateEnd:'2025-10-15T13:00:00'}});
+        window.openCommentEditor=()=>openEditor('event',{aiFilledFields:['description']});
         store.set(itemsFuncAtom,{event:{set:async(payload)=>{const res=await fetch('/api/events/'+payload._id,{method:'PUT',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}});return (await res.json()).data}}});
         store.set(siteSettingsAtom,{custom:{primaryEntityTerminology:new URLSearchParams(location.search).get('terms')||'orders'}});
         window.openAi=(id=null,mode='text',options={})=>store.set(modalsAtom,[{id:crypto.randomUUID(),props:{
@@ -87,6 +88,62 @@ test.before(async () => {
 test.after(async () => {
   await browser?.close()
   if (server?.listening) await new Promise((resolve) => server.close(resolve))
+})
+
+test('Комментарий в других деталях сохраняет текст и снимает подсветку ИИ после правки', { timeout: 90000 }, async () => {
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => {
+      if (['error', 'warning'].includes(message.type())) errors.push(message.text())
+    })
+    try {
+      let saved
+      await page.route('**/api/events/event', async route => {
+        saved = route.request().postDataJSON()
+        await route.fulfill({ json: { data: saved } })
+      })
+      const url = `http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`
+      await page.goto(url)
+      assert.equal(page.url(), url)
+      assert.equal(await page.title(), 'AI editor QA')
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => {
+        document.body.classList.toggle('theme-dark', dark)
+        window.openCommentEditor()
+      }, dark)
+      const details = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Другие детали' }) })
+      const summary = details.locator('summary').first()
+      await summary.waitFor()
+      assert.equal(await details.getAttribute('data-ai-filled'), 'true')
+      assert.equal(await page.locator('details[data-ai-filled="true"]').count(), 1)
+      await summary.click()
+      const comment = details.getByRole('textbox', { name: 'Комментарий', exact: true })
+      assert.equal(await comment.inputValue(), 'Исходное описание')
+      await comment.fill('Приехать за полчаса')
+      assert.equal(await details.getAttribute('data-ai-filled'), null)
+      await summary.click()
+      await summary.press('Enter')
+      assert.equal(await comment.inputValue(), 'Приехать за полчаса')
+      await comment.focus()
+      assert.equal(await comment.evaluate(el => {
+        const bounds = el.getBoundingClientRect()
+        return bounds.left >= 0 && bounds.right <= innerWidth && el === document.activeElement
+      }), true)
+      assert.equal(await page.locator('nextjs-portal, vite-error-overlay').count(), 0)
+      if (process.env.QA_SCREENSHOT_DIR) await page.screenshot({
+        path: path.join(process.env.QA_SCREENSHOT_DIR, `comment-${width}-${dark ? 'dark' : 'light'}.png`),
+      })
+      const apply = page.getByRole('button', { name: 'Применить', exact: true })
+      await apply.click()
+      await apply.waitFor({ state: 'hidden' })
+      assert.equal(saved.description, 'Приехать за полчаса')
+      assert.deepEqual(errors, [])
+    } finally {
+      await page.close()
+    }
+  }
 })
 
 test('Saving a past event date requires a second confirmation', { timeout: 90000 }, async () => {
@@ -251,10 +308,10 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await page.getByRole('button',{name:'Отмена',exact:true}).click()
       if (width === 390) {
         await page.getByRole('button', { name: /Добавить заявку/ }).click()
-        await page.getByText('Создать / редактировать заказ', { exact: true }).waitFor()
+        await page.getByRole('heading', { name: 'Заявка или заказ', exact: true }).waitFor()
         assert.equal(await page.getByRole('button', { name: 'Создать/Ред. голосом ИИ', exact: true }).count(), 1)
         await page.waitForTimeout(350)
-        assert.ok((await page.getByText('Создать / редактировать заказ', { exact: true }).boundingBox()).y >= 0)
+        assert.ok((await page.getByRole('heading', { name: 'Заявка или заказ', exact: true }).boundingBox()).y >= 0)
         if (process.env.QA_SCREENSHOT_DIR) {
           await fs.mkdir(process.env.QA_SCREENSHOT_DIR, { recursive: true })
           await page.screenshot({ path: path.join(process.env.QA_SCREENSHOT_DIR, `ai-menu-${dark ? 'dark' : 'light'}.png`) })
@@ -415,7 +472,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
     const shortPage = await browser.newPage({ viewport: { width: 390, height: 568 } })
     await shortPage.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming?terms=events`)
     await shortPage.getByRole('button', { name: /Добавить заявку/ }).click()
-    await shortPage.getByText('Создать / редактировать мероприятие', { exact: true }).waitFor()
+    await shortPage.getByRole('heading', { name: 'Заявка или мероприятие', exact: true }).waitFor()
     await shortPage.getByRole('button', { name: 'Создать/Ред. свободным текстом ИИ', exact: true }).last().scrollIntoViewIfNeeded()
     assert.equal(await shortPage.getByRole('button', { name: 'Создать/Ред. голосом ИИ', exact: true }).count(), 1)
     await shortPage.close()

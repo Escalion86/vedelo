@@ -3,6 +3,7 @@
 import fieldHelp from '@helpers/fieldHelp.json'
 import FieldHelp from './FieldHelp'
 import GoogleTasksBetaSettings from './GoogleTasksBetaSettings'
+import PersonalCalendarSettings from './PersonalCalendarSettings'
 
 import { useEffect, useState } from 'react'
 import IconCheckBox from '@components/IconCheckBox'
@@ -56,14 +57,14 @@ const TITLE_MODE_OPTIONS = Object.freeze([
 ])
 
 const SYNC_FIELD_OPTIONS = Object.freeze([
-  { key: 'showDescription', label: 'Комментарий/описание мероприятия' },
+  { key: 'showDescription', label: 'Комментарий' },
   { key: 'showClient', label: 'Клиент и контакты клиента' },
   { key: 'showOtherContacts', label: 'Прочие контакты' },
   { key: 'showColleague', label: 'Коллега, если мероприятие передано' },
   { key: 'showContractSum', label: 'Договорная сумма' },
   { key: 'showFinanceComment', label: 'Комментарий по финансам' },
   { key: 'showTransactions', label: 'Транзакции по мероприятию' },
-  { key: 'showAdditionalEvents', label: 'Задачи/События и напоминания' },
+  { key: 'showAdditionalEvents', label: 'Связанные задачи и напоминания' },
   { key: 'showNavigationLinks', label: 'Ссылки навигации по адресу' },
   { key: 'showEventLink', label: 'Ссылка на мероприятие в CRM' },
 ])
@@ -664,6 +665,15 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
             ) : null}
           </div>
         ) : null}
+        {calendarStatus.connected && (
+          <PersonalCalendarSettings
+            key={calendarStatus.calendarId}
+            status={calendarStatus}
+            onChange={(syncPersonalItems) => setCalendarStatus((prev) => ({ ...prev, syncPersonalItems }))}
+            busy={calendarLoading}
+            setBusy={setCalendarLoading}
+          />
+        )}
         {calendarItems.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <NativeSelect

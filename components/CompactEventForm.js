@@ -68,6 +68,7 @@ export default function CompactEventForm({
   documents,
   proposalsEnabled = false,
   proposalsSummary,
+  showColleagueTransferControls = true,
   isTransferred = false,
   colleague = null,
   aiHighlightedFields = EMPTY_AI_HIGHLIGHTED_FIELDS,
@@ -92,16 +93,23 @@ export default function CompactEventForm({
   const next = [...pending]
     .filter((item) => item.date)
     .sort((a, b) => new Date(a.date) - new Date(b.date))[0]
-  const selectedServices = servicesIds.map(
-    (id) =>
-      services.find((item) => item._id === id) || { _id: id, title: 'Услуга' }
-  )
+  const selectedServices = services
+    ? servicesIds.map(
+        (id) =>
+          services.find((item) => item._id === id) || { _id: id, title: 'Услуга' }
+      )
+    : []
+  const servicesSummary = services
+    ? selectedServices.map((service) => service.title).join(', ')
+    : `Выбрано услуг: ${servicesIds.length}`
   const transferredToName = getPersonFullName(colleague)
   const detailsSummary = isTransferred
     ? transferredToName
       ? `Передано: ${transferredToName}`
       : 'Передано коллеге'
-    : ''
+    : showColleagueTransferControls
+      ? 'Комментарий, дата заявки, передача коллеге'
+      : 'Комментарий, дата заявки'
   const hasAiHighlight = (...fieldNames) =>
     fieldNames.some((fieldName) => aiHighlightedFields.has(fieldName))
   return (
@@ -126,7 +134,7 @@ export default function CompactEventForm({
             ].filter(Boolean).join(' · ')}
             initiallyOpen={initialTab === 'Клиент и Контакты'}
             invalid={Boolean(errors.clientId)}
-            aiHighlighted={hasAiHighlight('clientId', 'description')}
+            aiHighlighted={hasAiHighlight('clientId')}
           >
             <AiFieldHighlight active={clientHighlighted}>
               <InputWrapper
@@ -180,21 +188,18 @@ export default function CompactEventForm({
                 </button>
               ) : null}
             </AiFieldHighlight>
-            <div className="mt-3">{fields.description}</div>
             {fields.contacts}
           </Section>
         </div>
         <div data-invalid={Boolean(errors.servicesIds || errors.eventType)}>
           <Section
             title={
-              selectedServices.length
+              servicesIds.length
                 ? 'Услуги и тип события'
                 : 'Добавить услугу и тип события'
             }
             summary={
-              [eventType, selectedServices.map((service) => service.title).join(', ')]
-                .filter(Boolean)
-                .join(' · ') || 'Не выбрано'
+              [eventType, servicesSummary].filter(Boolean).join(' · ') || 'Не выбрано'
             }
             wrapSummary
             icon={faPlus}
@@ -319,9 +324,12 @@ export default function CompactEventForm({
           <Section
             title="Другие детали"
             icon={faSliders}
-            summary={detailsSummary || 'Дата заявки, передача коллеге'}
+            summary={detailsSummary}
+            wrapSummary
             invalid={Boolean(errors.colleagueId)}
+            aiHighlighted={hasAiHighlight('description')}
           >
+            {fields.description}
             {fields.other}
           </Section>
         </div>

@@ -3,6 +3,8 @@ import { router, useLocalSearchParams } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCachedEntities } from '../../../src/shared/hooks/useCachedEntities'
 import type { Event, Transaction } from '../../../src/shared/domain/types'
+import { receivedDeposit } from '../../../src/shared/domain/deposits'
+import { hasAllocations } from '../../../src/shared/domain/transactionAllocations'
 import { Button, CompactField, EmptyState, Notice, PageHeader, Screen, Surface } from '../../../src/shared/ui/components'
 import { receiveDeposit, type DepositPayment } from '../../../src/features/events/receiveDeposit'
 
@@ -10,7 +12,7 @@ export default function DepositScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const events = useCachedEntities<Event>('events'), transactions = useCachedEntities<Transaction>('transactions')
   const event = events.data?.find(item => item._id === id)
-  const existing = transactions.data?.find(item => item.eventId === id && item.type === 'income' && item.paymentMethod !== 'obligation' && ['deposit', 'advance'].includes(item.category || '') && item.amount > 0)
+  const existing = receivedDeposit(id, transactions.data || [])
   const [amount, setAmount] = useState(''), [method, setMethod] = useState<DepositPayment['paymentMethod']>('transfer')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [done, setDone] = useState(false)
   const [attempt, setAttempt] = useState<DepositPayment | null>(null)
@@ -35,6 +37,10 @@ export default function DepositScreen() {
     } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : 'Не удалось подтвердить оплату. Повторите ту же попытку.') }
     finally { lock.current = false; if (alive.current) setBusy(false) }
   }
+  if (existing && hasAllocations(existing)) return <Screen><PageHeader title="Задаток получен" />
+    <Notice message="Задаток уже учтён в распределённом платеже." />
+    <Button title="Посмотреть распределение" onPress={() => router.replace(`/finance/edit/${existing._id}` as never)} />
+  </Screen>
   return <Screen><PageHeader title="Задаток получен" />
     {error ? <Notice tone="danger" message={error} /> : null}
     {done ? <><Notice tone="success" message="Задаток записан. Заявка подтверждена, если ожидала подтверждения." /><Button title="Открыть запись" onPress={() => router.replace(`/events/${id}` as never)} /></>

@@ -177,8 +177,15 @@ const sendLegacyExpoPushToTenant = async ({ tenantId, payload }) => {
 
 // Historical export is retained for all existing callers. New installations use
 // the session-bound registry; legacy APK subscriptions retain the original path.
-const sendExpoPushToTenant = async ({ tenantId, payload }) => {
-  if (!tenantId || !payload || typeof payload !== 'object') return { ok: false, sent: 0, failed: 0, invalid: 0 }
+const sendExpoPushToTenant = async ({ tenantId, userId, payload, messageId }) => {
+  if (!tenantId || !payload || typeof payload !== 'object' ||
+      (payload.data?.type === 'personal_item_reminder' && !userId)) {
+    return { ok: false, sent: 0, failed: 0, invalid: 0 }
+  }
+  // Legacy Expo tokens identify an organization only, never a particular user.
+  if (userId) {
+    return sendRegisteredMobilePush({ tenantId, userId, payload, messageId, expoClient: getExpoClient() })
+  }
   const [legacy, current] = await Promise.all([
     sendLegacyExpoPushToTenant({ tenantId, payload }),
     sendRegisteredMobilePush({ tenantId, payload, expoClient: getExpoClient() }),

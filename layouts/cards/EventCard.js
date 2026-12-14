@@ -47,6 +47,7 @@ import { useClientsQuery } from '@helpers/useClientsQuery'
 import { useEventQuery } from '@helpers/useEventsQuery'
 import useEventCalendarSync from '@helpers/useEventCalendarSync'
 import { useTransactionsQuery } from '@helpers/useTransactionsQuery'
+import { transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import { getEventCloseSuggestionState } from '@helpers/eventCloseSuggestion'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 import { getEventCardTitle } from '@helpers/eventCardTitle.mjs'
@@ -179,8 +180,7 @@ const EventCard = ({
         hasObligations: false,
       }
 
-    const eventTransactions = transactions
-      .filter((transaction) => transaction.eventId === event._id)
+    const eventTransactions = transactionsForEvent(transactions, event._id)
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
 
     const contractSumValue = Number(event.contractSum ?? 0)
@@ -210,7 +210,7 @@ const EventCard = ({
 
     return {
       contractSum: contractSumValue,
-      paid: totals.income,
+      paid: closeState.incomeTotal,
       net: totals.income - totals.expense,
       status: statusValue,
       hasObligations: closeState.hasObligations,

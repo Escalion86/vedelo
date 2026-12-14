@@ -66,6 +66,36 @@ test('returns false for unsupported transcription provider', () => {
   )
 })
 
+test('a silent live fragment keeps Fu02 available and respects the shorter timeout', async (t) => {
+  const audio = new Blob(['audio'], { type: 'audio/wav' })
+  const options = { feature: 'voice_transcription', timeoutMs: 12000, allowEmpty: true }
+  const settings = {
+    isDeveloper: true, localAiEnabled: true, localAiFu02Selected: true,
+    localAiTranscriptionUrl: 'http://127.0.0.1:18011/v1', localAiTimeoutMs: 30000,
+  }
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => new AbortController().signal)
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({ text: '' }))
+  for (let index = 0; index < 3; index++) {
+    assert.equal(await transcribeAudioBlob(audio, 'fragment.wav', settings, options), '')
+  }
+  fetchMock.mock.mockImplementation(async () => Response.json({ text: 'Добрый день' }))
+  assert.equal(await transcribeAudioBlob(audio, 'fragment.wav', settings, options), 'Добрый день')
+  assert.equal(timeout.mock.calls[0].arguments[0], 12000)
+  assert.equal(fetchMock.mock.callCount(), 4)
+})
+
+test('a live fragment only treats an explicit blank transcript as silence', async (t) => {
+  const audio = new Blob(['audio'], { type: 'audio/wav' })
+  const settings = { aiTranscriptionProvider: 'aitunnel', aitunnelKey: 'fixture' }
+  const transcribe = () => transcribeAudioBlob(audio, 'fragment.wav', settings, { allowEmpty: true })
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({ text: '  ' }))
+  assert.equal(await transcribe(), '')
+  for (const payload of [Response.json({}), Response.json({ text: null }), new Response('invalid json')]) {
+    fetchMock.mock.mockImplementation(async () => payload)
+    await assert.rejects(transcribe(), /TRANSCRIPTION_EMPTY/)
+  }
+})
+
 test('hints Russian CRM vocabulary only for cloud Whisper voice drafts', async (t) => {
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({ text: 'Задаток двадцать тысяч.' }))
   const audio = new Blob(['audio'], { type: 'audio/mp4' })

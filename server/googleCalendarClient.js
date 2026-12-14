@@ -69,7 +69,14 @@ export const listCalendarEvents = async (
         timeMax: resolvedTimeMax,
       })
 
-      if (Array.isArray(response.data.items)) items.push(...response.data.items)
+      // These records belong to the owner's task list. Importing them as
+      // tenant-wide orders would create duplicates and expose their titles.
+      if (Array.isArray(response.data.items)) {
+        items.push(...response.data.items.filter((item) =>
+          item?.extendedProperties?.private?.vedeloSource !== 'personalItem' &&
+          !/^vedelopi[a-f0-9]{64}$/.test(item?.id)
+        ))
+      }
       nextSyncToken = response.data.nextSyncToken ?? nextSyncToken
       pageToken = response.data.nextPageToken
 

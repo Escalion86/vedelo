@@ -88,6 +88,7 @@ export const handleMobileGoogleCalendarCallback = async ({ code, state }) => {
     user.googleCalendar = {
       ...previous,
       enabled: true,
+      syncPersonalItems: false,
       calendarId: previous.calendarId || 'primary',
       refreshToken: tokens.refresh_token || previous.refreshToken || '',
       accessToken: tokens.access_token || previous.accessToken || '',

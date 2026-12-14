@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import Users from '@models/Users'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
+import { googleImportUserFilter } from '@server/googleImportContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { handleMobileGoogleCalendarCallback } from '@server/mobile/googleCalendarOAuth'
 import { isMobileOAuthState } from '@server/mobile/oauthState'
@@ -34,8 +35,8 @@ export const GET = async (req) => {
     return handleMobileGoogleCalendarCallback({ code, state })
   }
 
-  const { user } = await getTenantContext()
-  if (!user?._id) {
+  const { user, tenantId } = await getTenantContext()
+  if (!user?._id || !tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
       { status: 401 }
@@ -81,7 +82,7 @@ export const GET = async (req) => {
 
   const { tokens } = await oauth.getToken(code)
   await dbConnect()
-  const existing = await Users.findById(user._id)
+  const existing = await Users.findOne(googleImportUserFilter(user._id, tenantId))
   if (!existing) {
     return NextResponse.json(
       { success: false, error: 'Пользователь не найден' },
@@ -120,6 +121,8 @@ export const GET = async (req) => {
     existing.googleCalendar = {
       tasksBeta: prev.tasksBeta,
       enabled: true,
+      syncPersonalItems: false,
+      calendarIsPrimary: prev.calendarIsPrimary === true,
       calendarId: prev.calendarId || 'primary',
       calendarName: prev.calendarName || '',
       refreshToken,

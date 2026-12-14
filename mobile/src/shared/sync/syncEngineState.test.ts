@@ -89,7 +89,7 @@ describe('sync engine state lifecycle', () => {
     await runSync({ fullPull: true })
 
     expect(getSyncCursor).not.toHaveBeenCalled()
-    expect(mockedApi.get).toHaveBeenCalledWith('/mobile/v1/sync/pull', {
+    expect(mockedApi.get).toHaveBeenCalledWith('/mobile/v1/sync/pull?personalItems=1', {
       assertCurrent: expect.any(Function),
     })
   })

@@ -6,6 +6,7 @@ import { Button, Notice, PageHeader, Screen, SectionTitle, Surface } from '../..
 import { device as nativeDevice, deviceSession, type DeviceStatus } from '../../src/shared/native/device'
 import { ensureCallerNotificationChannel, openCallerNotificationSettings, readCallerNotifications } from '../../src/shared/native/callerNotifications'
 import { runCallerSetup, type CallerSetupResult } from '../../src/shared/native/callerSetup'
+import { CallerCoachSettings } from '../../src/shared/native/CallerCoachSettings'
 import { useAppLock } from '../../src/shared/auth/AppLockProvider'
 import { useThemeStyles } from '../../src/shared/ui/ThemeProvider'
 import { typography, type Palette } from '../../src/shared/ui/theme'
@@ -109,7 +110,7 @@ export default function AndroidSettingsScreen() {
     }
   }
 
-  return <Screen><PageHeader title="Возможности Android" />
+  return <Screen keyboardShouldPersistTaps="handled"><PageHeader title="Возможности Android" />
     {!device ? <Notice message="Для этих функций установите новую нативную сборку APK." /> : <>
       {error ? <Notice tone="danger" message={error} /> : null}
       <Surface><SectionTitle>Определитель звонков</SectionTitle>
@@ -164,6 +165,7 @@ export default function AndroidSettingsScreen() {
         <Notice message={status?.snapshotAvailable ? 'Локальная копия CRM доступна.' : 'Локальная копия пока недоступна. Выполните синхронизацию.'} />
         <Button title="Проверить поиск номера" variant="secondary" onPress={() => router.push('/native/caller')} />
       </Surface>
+      <CallerCoachSettings />
       <Surface><SectionTitle>Конфиденциальность и виджеты</SectionTitle>
         <Button title={appLock.enabled ? 'Выключить биометрическую блокировку' : 'Включить биометрическую блокировку'} disabled={busy} variant="secondary" onPress={() => void action(() => appLock.setEnabled(!appLock.enabled))} />
         <Button title="Импорт контактов телефона" variant="secondary" onPress={() => router.push('/native/contacts')} />

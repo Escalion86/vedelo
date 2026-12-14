@@ -1,12 +1,16 @@
 {
   "name": "vedelo",
-  "version": "1.61.0",
+  "version": "1.63.0",
   "private": true,
   "scripts": {
     "test:file-import": "node --test server/fileImport.test.mjs server/fileImportBudget.integration.test.mjs server/aiChatCompletion.test.js",
     "dev": "next dev --webpack",
     "build": "next build",
     "start": "next start",
+    "coach:setup": "node scripts/telephony/setup.mjs",
+    "coach:line": "node scripts/telephony/line.mjs",
+    "coach:check": "node --env-file-if-exists=.local-telephony/vedelo-coach.env scripts/telephony/check.mjs",
+    "coach:test": "node --test scripts/telephony/*.test.mjs tests/server/callCoach*.test.cjs helpers/liveCallCapture.test.mjs server/callTranscription.test.mjs",
     "lint": "eslint .",
     "test:mobile-server": "node --test server/mobile/*.test.js server/aiChatCompletion.test.js server/documentGeneration.test.js server/eventApiNormalization.test.js server/supportTickets.test.js server/registrationNotifications.test.js server/escalionCloud.test.js",
     "test:mobile-http": "npm run build && node --test tests/mobile/http.integration.test.js",
@@ -81,7 +85,8 @@
     "react-window": "^2.2.7",
     "sharp": "^0.34.5",
     "undici": "^7.28.0",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "ws": "^8.23.2"
   },
   "overrides": {
     "postcss": "^8.5.14",

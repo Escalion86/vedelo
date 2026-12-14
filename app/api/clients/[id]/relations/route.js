@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 
@@ -42,7 +43,7 @@ export const GET = async (req, { params }) => {
     tenantId,
     $or: [
       { clientId: id },
-      { eventId: { $in: events.map((event) => event._id) } },
+      ...transactionEventFilter({ $in: events.map((event) => event._id) }).$or,
     ],
   })
     .sort({ date: -1, createdAt: -1 })

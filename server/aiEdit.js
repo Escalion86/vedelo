@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import Events from '@models/Events'
 import Clients from '@models/Clients'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import Services from '@models/Services'
 import SiteSettings from '@models/SiteSettings'
 import AiEditPlans from '@models/AiEditPlans'
@@ -99,11 +100,18 @@ export async function prepareAiEdit({ tenantId, userId, eventId, text, inputSour
   if (explicit === 'create' || explicit === 'clarify') return { intent: 'clarify', question: aiIntentQuestion }
   const [client, transactions, services, settings] = await Promise.all([
     event.clientId ? Clients.findOne({ _id: event.clientId, tenantId }).select(`${projection('client')} max telegramPhone telegramPhoneUnavailable maxPhoneUnavailable`).lean() : null,
-    Transactions.find({ eventId, tenantId }).select(`${projection('transaction')} eventId clientId`).lean(),
+    Transactions.find({ tenantId, ...transactionEventFilter(eventId) })
+      .select(`${projection('transaction')} eventId clientId allocations`).lean(),
     Services.find({ tenantId }).select('_id title price').limit(500).lean(),
     SiteSettings.findOne({ tenantId }).select('timeZone').lean(),
   ])
-  const snapshot = json({ event, client, transactions, services })
+  const rows = transactionsForEvent(transactions, eventId).map((row) => {
+    const { allocations, allocatedFromAmount, ...payment } = row
+    return allocations?.length && allocatedFromAmount != null
+      ? { ...payment, sharedPayment: true }
+      : payment
+  })
+  const snapshot = json({ event, client, transactions: rows, services })
   const { value: proposal, provider, model } = await complete(tenantId, userId, [
     { role: 'system', content: `Ты помощник CRM малого бизнеса. Подготовь изменения только по явному запросу пользователя.
 Верни JSON {"question":"","actions":[{"entity":"event|client|transaction|task","operation":"update|create","id":"ID","patch":{}}]}.
@@ -114,6 +122,7 @@ event/client разрешают только update. transaction/task — create
 Не меняй статусы, не удаляй записи, не создавай клиентов, не правь документы и КП. Если это требуется, верни question с объяснением и без actions.
 Клиент — общая карточка, её изменения касаются всех заказов.
 Транзакции запрещены в draft. Не путай ожидаемый задаток с фактом получения денег.
+Платёж с sharedPayment учитывается только в указанной доле. Его можно изменить только вручную, в редакторе платежа.
 Для новой транзакции нужны amount,type,category,date,paymentMethod; если дата или способ оплаты неизвестны — спроси.
 Категории: deposit, final_payment, referral_in, referral_out, tips, refund, organizer, travel, taxes, expense, other. Методы: transfer,account,cash,barter,obligation.
 Сверь существующие транзакции, при возможном дубле спроси. Для исправления существующей оплаты используй update.

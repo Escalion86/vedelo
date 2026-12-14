@@ -41,7 +41,10 @@ const eventTerms = {
   pluralGenitive: 'мероприятий',
 }
 const mocks = {
-  jotai: { useAtomValue: (value) => React.useMemo(() => value, [value]) },
+  jotai: {
+    useAtomValue: (value) => React.useMemo(() => value, [value]),
+    useAtom: (value) => [value, () => {}],
+  },
   '@tanstack/react-query': {
     useQueryClient: () => ({ getQueryData: () => queryState.data }),
     useQuery: () => ({}),
@@ -50,6 +53,7 @@ const mocks = {
   './eventAdditionalEventEditorModal': options => { openedTaskEditor = options },
   '@helpers/useEventsQuery': { useEventQuery: () => queryState },
   '@helpers/useClientsQuery': { useClientsQuery: () => ({ data: emptyList }) },
+  '@helpers/useEntityQueries': { useServicesQuery: () => ({ data: [{ _id: 's1', title: 'Ведущий' }] }) },
   '@helpers/useTransactionsQuery': {
     useTransactionsQuery: () => {
       cabinetTransactionsReads += 1
@@ -200,9 +204,10 @@ test('event view with an empty detail cache shows loading and no header actions'
       data: {
         _id: 'past-event-not-in-cache',
         eventType: 'Тестовое прошедшее мероприятие',
+        description: 'Проверить время заезда',
         status: 'active',
         eventDate: '2026-08-01T12:00:00.000Z',
-        servicesIds: [],
+        servicesIds: ['s1'],
         additionalEvents: [],
       },
       isPending: false,
@@ -210,6 +215,9 @@ test('event view with an empty detail cache shows loading and no header actions'
     }
     await React.act(async () => root.render(React.createElement(Harness)))
     assert.ok(container.querySelector('header button'))
+    assert.ok([...container.querySelectorAll('h3')].some((title) => title.textContent === 'Комментарий'))
+    assert.match(container.textContent, /Проверить время заезда/)
+    assert.match(container.textContent, /Ведущий/)
     assert.doesNotMatch(container.textContent, /Загружаем мероприятие/)
     assert.match(container.textContent, /Задачи\/События/)
     assert.match(container.textContent, /Задач пока нет/)
@@ -311,6 +319,22 @@ test('closed event view loads its own payments with an empty cabinet cache and r
     assert.equal(getMetric('Итог'), '36 000 ₽')
     assert.match(container.textContent, /Операции \(3\)/)
     assert.match(container.textContent, /Импорт из календаря: оплата остатка/)
+
+    eventTransactionsState = {
+      ...emptyTransactionsState,
+      data: [{
+        _id: 'shared', type: 'income', amount: 50000, paymentMethod: 'transfer',
+        allocations: [
+          { eventId, category: 'deposit', amount: 15000 },
+          { eventId: 'other', category: 'final_payment', amount: 35000 },
+        ],
+      }],
+    }
+    await render()
+    assert.equal(getMetric('Получено'), '15 000 ₽')
+    assert.match(container.textContent, /Операции \(1\)/)
+    assert.match(container.textContent, /из платежа на 50\s000 ₽/)
+    assert.doesNotMatch(container.textContent, /35\s000/)
 
     eventTransactionsState = emptyTransactionsState
     await render()

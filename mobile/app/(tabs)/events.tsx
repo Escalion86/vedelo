@@ -3,11 +3,16 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from '
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { Client, Service, Transaction } from '../../src/shared/domain/types'
+import { groupTransactionsByEvent } from '../../src/shared/domain/transactionAllocations'
 import { useCachedEntities } from '../../src/shared/hooks/useCachedEntities'
 import { Button, EmptyState, ErrorNotice, Screen } from '../../src/shared/ui/components'
 import { useTheme, useThemeStyles } from '../../src/shared/ui/ThemeProvider'
 import { type Palette } from '../../src/shared/ui/theme'
 import { EventCalendar } from '../../src/features/events/EventCalendar'
+import { PersonalCard } from '../../src/features/tasks/PersonalCard'
+import { usePersonalItems } from '../../src/features/tasks/usePersonalItems'
+import { personalCalendar } from '../../src/features/tasks/selectors'
+import { clientDisplayName } from '../../src/features/events/clientSearch'
 import { MobileEventCard } from '../../src/features/events/MobileEventCard'
 import { useProposalOverview } from '../../src/features/proposals/statusHooks'
 import { EventFilters } from '../../src/features/events/EventFilters'
@@ -25,6 +30,7 @@ import { useAuth } from '../../src/shared/auth/AuthProvider'
 
 type ViewMode = 'list' | 'calendar' | 'widgetCalendar'
 type EventRow = { key: string; event: ListEvent; occurrence?: EventCalendarOccurrence }
+  | ReturnType<typeof personalCalendar>['rows'][number]
 export default function EventsScreen() {
   const { calendarDate, scope: routeScope } = useLocalSearchParams<{ calendarDate?: string; scope?: string }>()
   const proposalStatuses = useProposalOverview('statuses')
@@ -76,6 +82,7 @@ export default function EventsScreen() {
     router.setParams({ calendarDate: undefined })
   }, [calendarDate])
   const query = useCachedEntities<ListEvent>('events')
+  const personal = usePersonalItems()
   const clientsQuery = useCachedEntities<Client>('clients')
   const servicesQuery = useCachedEntities<Service>('services')
   const transactionsQuery = useCachedEntities<Transaction>('transactions')
@@ -86,33 +93,33 @@ export default function EventsScreen() {
     .sort((a, b) => a.localeCompare(b, 'ru')), [scopeEvents])
   const clientsById = useMemo(() => new Map((clientsQuery.data || []).map((client) => [client._id, client])), [clientsQuery.data])
   const servicesById = useMemo(() => new Map((servicesQuery.data || []).map((service) => [service._id, service])), [servicesQuery.data])
-  const transactionsByEvent = useMemo(() => {
-    const grouped = new Map<string, Transaction[]>()
-    ;(transactionsQuery.data || []).forEach((transaction) => {
-      if (!transaction.eventId) return
-      const items = grouped.get(transaction.eventId) || []
-      items.push(transaction)
-      grouped.set(transaction.eventId, items)
-    })
-    return grouped
-  }, [transactionsQuery.data])
+  const transactionsByEvent = useMemo(() => groupTransactionsByEvent(transactionsQuery.data || []), [transactionsQuery.data])
   const occurrences = useMemo(() => widgetCalendar
     ? buildWidgetCalendarOccurrences(query.data || [])
     : buildEventCalendarOccurrences(events), [events, query.data, widgetCalendar])
-  const occurrenceCounts = useMemo(() => countOccurrencesByDate(occurrences), [occurrences])
+  const personalDays = useMemo(() => personalCalendar(personal.data, month, selectedDateKey), [personal.data, month, selectedDateKey])
+  const occurrenceCounts = useMemo(() => {
+    const counts = countOccurrencesByDate(occurrences)
+    for (const [day, count] of Object.entries(personalDays.counts)) counts[day] = (counts[day] || 0) + count
+    return counts
+  }, [occurrences, personalDays])
   const listRows = useMemo<EventRow[]>(() => events.map((event) => ({ key: `event:${event._id}`, event })), [events])
-  const calendarRows = useMemo<EventRow[]>(() => occurrences.filter((item) => item.dateKey === selectedDateKey)
-    .map((occurrence) => ({ key: occurrence.key, event: occurrence.event, occurrence })), [occurrences, selectedDateKey])
+  const calendarRows = useMemo<EventRow[]>(() => {
+    const rows: EventRow[] = occurrences.filter((item) => item.dateKey === selectedDateKey)
+      .map((occurrence) => ({ key: occurrence.key, event: occurrence.event, occurrence }))
+    const time = (row: EventRow) => Date.parse(('item' in row ? row.item.startAt : row.occurrence?.date) || '')
+    return [...rows, ...personalDays.rows].sort((a, b) => time(a) - time(b))
+  }, [occurrences, selectedDateKey, personalDays])
   const selectedDate = useMemo(() => {
     const [year, monthValue, day] = selectedDateKey.split('-').map(Number)
     return new Date(year, monthValue - 1, day)
   }, [selectedDateKey])
   const reset = () => setFilters((current) => ({ ...current, [scope]: defaultEventFilters(scope) }))
-  const relatedError = clientsQuery.isError || servicesQuery.isError || transactionsQuery.isError
-  const retryRelated = () => void Promise.all([clientsQuery.refetch(), servicesQuery.refetch(), transactionsQuery.refetch()])
+  const relatedError = clientsQuery.isError || servicesQuery.isError || transactionsQuery.isError || personal.isError
+  const retryRelated = () => void Promise.all([clientsQuery.refetch(), servicesQuery.refetch(), transactionsQuery.refetch(), personal.refetch()])
   const refresh = async () => {
     await query.refresh()
-    await Promise.all([clientsQuery.refetch(), servicesQuery.refetch(), transactionsQuery.refetch()])
+    await Promise.all([clientsQuery.refetch(), servicesQuery.refetch(), transactionsQuery.refetch(), personal.refetch()])
   }
   const showList = () => setViewMode('list')
   const empty = (calendar: boolean) => {
@@ -124,23 +131,29 @@ export default function EventsScreen() {
       description="Сбросьте фильтр, чтобы увидеть остальные прошедшие записи." action={{ title: 'Сбросить фильтр', onPress: reset }} />
     if (scopeEvents.length && !events.length) return <EmptyState title="Ничего не найдено"
       description="Измените фильтры, чтобы увидеть остальные записи." action={{ title: 'Сбросить фильтры', onPress: reset }} />
-    if (calendar && events.length) return <EmptyState title="На эту дату записей нет" description="Выберите другой день или вернитесь к списку, включая записи без даты."
+    if (calendar && (events.length || personal.data.length)) return <EmptyState title="На эту дату записей нет" description="Выберите другой день или вернитесь к списку, включая записи без даты."
       action={{ title: 'Показать список', onPress: () => setViewMode('list') }} />
     return <EmptyState title={scope === 'past' ? 'Прошедших пока нет' : 'Здесь пока пусто'}
       description={scope === 'past' ? 'Здесь появятся записи после даты окончания.' : 'Создайте заявку — изменения сохранятся даже без сети.'}
       action={scope === 'past' ? undefined : { title: 'Создать заявку', onPress: () => router.push('/events/edit/new' as never) }} />
   }
-  const renderRow = ({ item }: { item: EventRow }) => <MobileEventCard event={item.event} defaultTown={terminology.settings?.defaultTown}
+  const renderRow = ({ item }: { item: EventRow }) => {
+    if ('item' in item) {
+      const client = clientsById.get(item.item.clientId || '')
+      return <PersonalCard item={item.item} client={client && clientDisplayName(client)} />
+    }
+    return <MobileEventCard event={item.event} defaultTown={terminology.settings?.defaultTown}
     proposalStatus={proposalStatuses.data?.[item.event._id]}
     client={item.event.clientId ? clientsById.get(item.event.clientId) : undefined} clientsById={clientsById}
     services={(item.event.servicesIds || []).map((id) => servicesById.get(id)).filter((service): service is Service => Boolean(service))}
     transactions={transactionsByEvent.get(item.event._id) || []} occurrence={item.occurrence}
     loading={clientsQuery.isPending || servicesQuery.isPending || transactionsQuery.isPending}
     testID={`event-row-${item.key}`} onPress={() => router.push(`/events/${item.event._id}` as never)} />
+  }
   return (
     <Screen scroll={false} contentStyle={styles.screen}>
       <ListHeader title={widgetCalendar ? 'Календарь' : `${scope === 'past' ? 'Прошедшие' : 'Предстоящие'} ${terminology.plural}`}
-        count={widgetCalendar ? calendarRows.length : events.length} user={user} />
+      count={activePane === 'calendar' ? calendarRows.length : events.length} user={user} />
       <View style={[styles.toolbar, widgetCalendar && styles.widgetToolbar]}>
         {!widgetCalendar ? <EventFilters scope={scope} value={currentFilters} towns={towns}
           onChange={(value) => setFilters((current) => ({ ...current, [scope]: value }))} /> : null}

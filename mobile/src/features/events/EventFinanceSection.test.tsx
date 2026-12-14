@@ -95,6 +95,19 @@ it('Q: показывает только транзакции этой рабо�
   expect(screen.getByTestId('event-transaction-t-income-date')).toHaveTextContent(/^Дата/)
 })
 
+it('показывает свою часть общего платежа и позволяет открыть его без удаления', () => {
+  const screen = setup(createEventDraft(), { transactions: [transaction({
+    category: 'other', eventId: null, allocations: [
+      { eventId: 'local-event', amount: 75, category: 'deposit' }, { eventId: 'other', amount: 4925, category: 'final_payment' },
+    ],
+  })] })
+  expect(screen.getByTestId('event-finance-fact')).toHaveTextContent(/поступления 75 ₽/)
+  expect(screen.getByText('Задаток · Часть общего платежа')).toBeTruthy()
+  expect(screen.queryByLabelText('Удалить транзакцию')).toBeNull()
+  expect(screen.queryByLabelText('Редактировать транзакцию')).toBeNull()
+  fireEvent.press(screen.getByLabelText('Открыть распределение'))
+  expect(screen.onOpenTransaction).toHaveBeenCalledWith('t-income')
+})
 it('Q: ошибка чтения транзакций не превращается в нули и предлагает повтор', () => {
   const screen = setup(createEventDraft(), { transactionsError: true, transactions: [transaction()] })
   expect(screen.getByText('Не удалось прочитать транзакции. Факт и обязательства недоступны.')).toBeTruthy()

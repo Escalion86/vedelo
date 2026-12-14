@@ -3,6 +3,7 @@ import Events from '@models/Events'
 import SiteSettings from '@models/SiteSettings'
 import Clients from '@models/Clients'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
 import Services from '@models/Services'
 import Users from '@models/Users'
 import { withUserMutationActivity } from '@server/userMutationActivity'
@@ -99,6 +100,7 @@ const PAST_EVENTS_INITIAL_LIMIT = 120
 const USER_LIST_PAGES = new Set(['users', 'profile', 'questionnaire', 'dev'])
 const EVENTS_PAYLOAD_PAGES = new Set([
   'attention',
+  'tasks',
   'eventsUpcoming',
   'eventsPast',
   'events',
@@ -110,6 +112,7 @@ const EVENTS_PAYLOAD_PAGES = new Set([
 ])
 const CLIENTS_PAYLOAD_PAGES = new Set([
   'attention',
+  'tasks',
   'eventsUpcoming',
   'eventsPast',
   'events',
@@ -330,7 +333,7 @@ const fetchProps = async (user, page = 'eventsUpcoming') => {
     const transactionsQuery =
       shouldFetchTransactions && !FULL_TRANSACTIONS_PAGES.has(page)
         ? eventIds.length > 0
-          ? { tenantId: tenantObjectId, eventId: { $in: eventIds } }
+          ? { tenantId: tenantObjectId, ...transactionEventFilter({ $in: eventIds }) }
           : null
         : { tenantId: tenantObjectId }
 

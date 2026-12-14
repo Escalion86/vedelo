@@ -1,3 +1,5 @@
+import { transactionsForEvent } from './transactionAllocations.mjs'
+
 const toDate = (value) => {
   if (!value) return null
   const date = new Date(value)
@@ -6,8 +8,7 @@ const toDate = (value) => {
 
 const hasDepositByTransactions = (eventId, transactions) => {
   if (!eventId) return false
-  return (Array.isArray(transactions) ? transactions : []).some((item) => {
-    if (String(item?.eventId) !== String(eventId)) return false
+  return transactionsForEvent(transactions, eventId).some((item) => {
     if (item?.type !== 'income') return false
     if (item?.paymentMethod === 'obligation') return false
     if (!['deposit', 'advance'].includes(String(item?.category ?? ''))) return false

@@ -66,7 +66,7 @@ beforeEach(() => {
     return ok({ ...states[provider] })
   })
   mockPost.mockImplementation(async (path: string, body: any) => {
-    if (path.endsWith('/select')) { states['google-calendar'] = { ...states['google-calendar'], calendarId: body.calendarId, calendarName: mockCalendars.find((item) => item.id === body.calendarId)?.summary, enabled: true }; return ok({ calendarId: body.calendarId, calendarName: states['google-calendar'].calendarName }) }
+    if (path.endsWith('/select')) { states['google-calendar'] = { ...states['google-calendar'], calendarId: body.calendarId, calendarName: mockCalendars.find((item) => item.id === body.calendarId)?.summary, enabled: true, syncPersonalItems: false }; return ok({ calendarId: body.calendarId, calendarName: states['google-calendar'].calendarName }) }
     const provider = path.split('/').pop()!
     if (provider === 'public-leads') { states[provider] = { ...states[provider], enabled: true, keys: [...states[provider].keys, { id: 'issued-exact-key', name: body.name, enabled: true, lastFour: secret.slice(-4) }] }; return ok({ ...states[provider], issuedKey: secret }) }
     if (provider === 'telephony') { states[provider] = { ...states[provider], enabled: true, configured: true }; return ok({ ...states[provider], setup: { webhookSecret: novofonSecret, webhookUrl: `https://vedelo.example/api/telephony/novofon/webhook?tenantId=own-tenant&secret=${novofonSecret}` } }) }
@@ -175,14 +175,79 @@ it('ошибка календарей локальна, retry только GET, 
   fireEvent.press(screen.getByText('Повторить загрузку календарей')); await screen.findByText('Основной')
   fireEvent.press(screen.getByText('Приостановить синхронизацию')); await screen.findByText('Синхронизация приостановлена')
   expect(mockPatch).toHaveBeenLastCalledWith('/mobile/v1/integrations/google-calendar', { enabled: false }, { skipRefresh: true })
+  expect(screen.getByLabelText('Задачи и события')).toBeDisabled()
   fireEvent.press(screen.getByLabelText('Удалять отменённые события из календаря')); await screen.findByText('Настройка отменённых событий сохранена')
   fireEvent.press(screen.getByLabelText('Не переносить переданные события')); await screen.findByText('Настройка переданных событий сохранена')
   expect(states['google-calendar'].deleteCanceledFromCalendar).toBe(true); expect(states['google-calendar'].skipTransferredFromCalendar).toBe(true)
 })
+it.each(['light', 'dark'] as const)('задачи и события передаются по отдельному согласию и только в выбранный календарь (%s)', async mode => {
+  const calendarId = mode === 'dark' ? '' : 'primary'
+  states['google-calendar'].calendarId = calendarId
+  const screen = render(draw(mode))
+  await open(screen, 'Google Calendar')
+  await screen.findByText('Основной')
+  const toggle = () => screen.getByRole('switch', { name: 'Задачи и события' })
+  expect(screen.getByLabelText('Выбрать календарь Основной').props.accessibilityState.checked).toBe(true)
+  expect(toggle().props.accessibilityState.checked).toBe(false)
+  expect(screen.getByText(/Открытые записи с датой появятся/)).toBeTruthy()
+  expect(screen.queryByText('Синхронизировать задачи и события')).toBeNull()
+  expect(mockPatch).not.toHaveBeenCalled()
+  fireEvent.press(screen.getByLabelText('Связанные задачи и напоминания'))
+  await screen.findByText('Состав записи сохранён')
+  const path = '/mobile/v1/integrations/google-calendar'
+  expect(mockPatch).toHaveBeenLastCalledWith(path, { syncSettings: { showAdditionalEvents: false } }, { skipRefresh: true })
+  expect(toggle().props.accessibilityState.checked).toBe(false)
+  fireEvent.press(toggle())
+  await screen.findByText('Синхронизация задач и событий включена')
+  expect(mockPatch).toHaveBeenLastCalledWith(path, { syncPersonalItems: true, calendarId }, { skipRefresh: true })
+  expect(toggle().props.accessibilityState.checked).toBe(true)
+  fireEvent.press(screen.getByText('Синхронизировать задачи и события'))
+  await screen.findByText('Синхронизация задач и событий запущена')
+  expect(mockPatch).toHaveBeenCalledTimes(3)
+  expect(mockPatch).toHaveBeenLastCalledWith(path, { syncPersonalItems: true, calendarId }, { skipRefresh: true })
+  fireEvent.press(toggle())
+  await screen.findByText('Синхронизация задач и событий отключена')
+  expect(mockPatch).toHaveBeenLastCalledWith(path, { syncPersonalItems: false, calendarId }, { skipRefresh: true })
+  expect(screen.queryByText('Синхронизировать задачи и события')).toBeNull()
+})
+it('после ошибки запуска отправки задач повторяет только чтение до явного запуска', async () => {
+  const screen = render(draw())
+  await open(screen, 'Google Calendar')
+  mockPatch.mockImplementationOnce(async () => {
+    states['google-calendar'].syncPersonalItems = true
+    throw { status: 503, code: 'CALENDAR_BACKFILL_FAILED', message: 'raw-secret' }
+  })
+  fireEvent.press(screen.getByLabelText('Задачи и события'))
+  await screen.findByText(/Настройка сохранена. Запустить синхронизацию задач и событий не удалось/)
+  expect(screen.queryByText(/raw-secret/)).toBeNull()
+  fireEvent.press(screen.getByText('Повторить чтение состояния'))
+  const retry = await screen.findByText('Синхронизировать задачи и события')
+  expect(mockPatch).toHaveBeenCalledTimes(1)
+  fireEvent.press(retry)
+  await screen.findByText('Синхронизация задач и событий запущена')
+  expect(mockPatch).toHaveBeenCalledTimes(2)
+})
+it('смена календаря между PATCH и чтением не подтверждает отправку в другой календарь', async () => {
+  const screen = render(draw())
+  await open(screen, 'Google Calendar')
+  await screen.findByText('Основной')
+  const base = mockGet.getMockImplementation()!
+  mockGet.mockImplementation(async (path: string) => path.endsWith('/google-calendar')
+    ? ok({ ...states['google-calendar'], calendarId: 'other' }) : base(path))
+  fireEvent.press(screen.getByLabelText('Задачи и события'))
+  await screen.findByText(unconfirmed)
+  expect(screen.queryByText('Синхронизация задач и событий включена')).toBeNull()
+  expect(mockPatch).toHaveBeenCalledTimes(1)
+  expect(screen.getByLabelText('Задачи и события')).toBeDisabled()
+})
 it('выбор конкретного календаря, email/popup reminders и disconnect без ложной паузы у соседей', async () => {
+  states['google-calendar'].syncPersonalItems = true
   const screen = render(draw()); await open(screen, 'Google Calendar'); await screen.findByText('Основной')
+  expect(screen.getByLabelText('Задачи и события').props.accessibilityState.checked).toBe(true)
   fireEvent.press(screen.getByLabelText(`Выбрать календарь ${mockCalendars[1].summary}`)); await screen.findByText(`Выбран календарь «${mockCalendars[1].summary}»`)
   expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/integrations/google-calendar/select', { calendarId: 'second' }, { skipRefresh: true })
+  expect(screen.getByLabelText('Задачи и события').props.accessibilityState.checked).toBe(false)
+  expect(mockPatch).not.toHaveBeenCalled()
   fireEvent.press(screen.getByLabelText('Использовать стандартные уведомления Google')); fireEvent.press(screen.getByText('Сохранить напоминания'))
   await screen.findByText('Добавьте от 1 до 5 напоминаний, от 1 до 40320 минут каждое.')
   fireEvent.press(screen.getByText('Добавить напоминание')); fireEvent.press(screen.getByLabelText('Напоминание 1: Уведомление'))

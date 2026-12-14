@@ -30,6 +30,9 @@
 
 # misc
 .DS_Store
+.codex-attachments/
+.codex-remote-attachments/
+~$*.docx
 *.pem
 google_calendar_token.json
 *.mmdb
@@ -41,6 +44,7 @@ yarn-error.log*
 *.log
 
 # local env files
+.local-telephony/
 .env*
 !.env.example
 !.env.deploy.example

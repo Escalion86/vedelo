@@ -83,6 +83,7 @@ const logPushDelivery = async ({ tenantId, endpoint = '', ...entry }) => {
 
 const savePushSubscription = async ({
   tenantId,
+  userId = null,
   subscription,
   userAgent = '',
   isActive = true,
@@ -111,6 +112,7 @@ const savePushSubscription = async ({
     {
       $set: {
         tenantId,
+        userId,
         endpoint: normalized.endpoint,
         keys: normalized.keys,
         userAgent: String(userAgent || '').slice(0, 500),
@@ -196,14 +198,17 @@ const normalizeWebPushTopic = (value) => {
   return `${normalizedTopic.slice(0, 23)}-${hash}`
 }
 
-const sendPushToTenant = async ({ tenantId, payload, source = 'unknown' }) => {
-  if (!tenantId || !payload || typeof payload !== 'object') {
+const sendPushToTenant = async ({ tenantId, userId, payload, source = 'unknown' }) => {
+  if (!tenantId || !payload || typeof payload !== 'object' ||
+      (payload.data?.type === 'personal_item_reminder' && !userId)) {
     return { ok: false, sent: 0, failed: 0, deactivated: 0 }
   }
   const payloadType = String(payload?.data?.type || payload?.type || '').trim()
-  const notificationContent = getPushNotificationLogContent(payload)
+  // The tenant-wide activity log must never expose an employee's reminders.
+  const log = userId ? () => {} : logPushDelivery
+  const notificationContent = userId ? {} : getPushNotificationLogContent(payload)
   if (!ensureWebPushConfigured()) {
-    await logPushDelivery({
+    await log({
       tenantId,
       source,
       eventType: 'summary',
@@ -224,16 +229,18 @@ const sendPushToTenant = async ({ tenantId, payload, source = 'unknown' }) => {
   })
   const originFilter =
     migration.phase === 'locked' ? { webAppOrigin: 'vedelo' } : {}
-  const docs = await PushSubscriptions.find({
+  const scope = {
     tenantId,
+    ...(userId ? { userId } : {}),
     isActive: true,
     ...originFilter,
-  })
+  }
+  const docs = await PushSubscriptions.find(scope)
     .select('endpoint keys')
     .lean()
 
   if (!Array.isArray(docs) || docs.length === 0) {
-    await logPushDelivery({
+    await log({
       tenantId,
       source,
       eventType: 'summary',
@@ -277,10 +284,10 @@ const sendPushToTenant = async ({ tenantId, payload, source = 'unknown' }) => {
       })
       sent += 1
       await PushSubscriptions.updateOne(
-        { tenantId, endpoint: subscription.endpoint },
-        { $set: { lastSentAt: new Date(), isActive: true } }
+        { ...scope, endpoint: subscription.endpoint },
+        { $set: { lastSentAt: new Date() } }
       )
-      await logPushDelivery({
+      await log({
         tenantId,
         endpoint: subscription.endpoint,
         source,
@@ -296,12 +303,12 @@ const sendPushToTenant = async ({ tenantId, payload, source = 'unknown' }) => {
       const shouldDeactivate = statusCode === 404 || statusCode === 410
       if (statusCode === 404 || statusCode === 410) {
         await PushSubscriptions.updateOne(
-          { tenantId, endpoint: subscription.endpoint },
+          { ...scope, endpoint: subscription.endpoint },
           { $set: { isActive: false } }
         )
         deactivated += 1
       }
-      await logPushDelivery({
+      await log({
         tenantId,
         endpoint: subscription.endpoint,
         source,
@@ -314,7 +321,7 @@ const sendPushToTenant = async ({ tenantId, payload, source = 'unknown' }) => {
     }
   }
 
-  await logPushDelivery({
+  await log({
     tenantId,
     source,
     eventType: 'summary',

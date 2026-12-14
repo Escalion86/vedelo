@@ -497,8 +497,9 @@ export default function SyncScreen() {
                 </Text>
               </View>
             </View>
+            {conflict.path === 'allocations' ? <Notice tone="info" message="Телефон не смог сохранить платёж. Примите серверную версию, затем при необходимости внесите изменения заново." /> : null}
             <View style={styles.actions}>
-              <View style={styles.action}>
+              {conflict.path !== 'allocations' ? <View style={styles.action}>
                 <Button
                   testID="keep-local-conflict"
                   title="Оставить моё"
@@ -506,7 +507,7 @@ export default function SyncScreen() {
                   loading={retryingId === `conflict:${conflict.id}:local`}
                   disabled={blocked}
                 />
-              </View>
+              </View> : null}
               <View style={styles.action}>
                 <Button
                   testID="accept-server-conflict"

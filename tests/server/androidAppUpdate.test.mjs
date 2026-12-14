@@ -17,7 +17,7 @@ const request = (packageName, channel) => {
   return GET(new Request(`https://vedelo.ru/api/mobile/v1/app-update?${search}`))
 }
 
-test('returns only valid public release metadata for the requested Android channel', async (t) => {
+function restoreChannelsAfterTest(t) {
   const keys = ['ANDROID_APK_RELEASE', 'ANDROID_EAS_APK_RELEASE', 'ANDROID_DEV_APK_RELEASE']
   const previous = keys.map((key) => [key, process.env[key]])
   t.after(() => {
@@ -26,6 +26,10 @@ test('returns only valid public release metadata for the requested Android chann
       else process.env[key] = value
     }
   })
+}
+
+test('returns only valid public release metadata for the requested Android channel', async (t) => {
+  restoreChannelsAfterTest(t)
   process.env.ANDROID_APK_RELEASE = JSON.stringify({ ...release, privateField: 'not public metadata' })
   const easRelease = { ...release, downloadUrl: 'https://vedelo.ru/downloads/vedelo-eas.apk' }
   process.env.ANDROID_EAS_APK_RELEASE = JSON.stringify(easRelease)
@@ -69,4 +73,52 @@ test('returns only valid public release metadata for the requested Android chann
   }
   process.env.ANDROID_APK_RELEASE = '{invalid'
   assert.equal((await request(production)).status, 503)
+})
+
+test('Дополнительные сведения о выпуске относятся только к выбранному каналу', async (t) => {
+  restoreChannelsAfterTest(t)
+  const details = {
+    releaseNotes: 'Автопроверка обновлений\nПодсказки о новой версии',
+    sizeBytes: 93210406,
+    mandatory: true,
+  }
+  process.env.ANDROID_APK_RELEASE = JSON.stringify({
+    ...release,
+    ...details,
+    releaseNotes: '  Автопроверка обновлений\r\nПодсказки о новой версии  ',
+    privateField: 'not public metadata',
+  })
+  process.env.ANDROID_EAS_APK_RELEASE = JSON.stringify(release)
+  const dev = { ...release, packageName: development, mandatory: false }
+  process.env.ANDROID_DEV_APK_RELEASE = JSON.stringify(dev)
+
+  const response = await request(production)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  assert.deepEqual(await response.json(), { success: true, data: { ...release, ...details } })
+  assert.deepEqual((await (await request(production, 'eas-apk')).json()).data, release)
+  assert.deepEqual((await (await request(development)).json()).data, dev)
+})
+
+test('Ошибки необязательных полей не блокируют приложение и не скрывают доступный APK', async (t) => {
+  restoreChannelsAfterTest(t)
+  for (const invalid of [
+    { releaseNotes: ['notes'], mandatory: 'true', sizeBytes: '1' },
+    { releaseNotes: ' ', mandatory: 'false', sizeBytes: 0 },
+    { releaseNotes: 'a'.repeat(2001), mandatory: 1, sizeBytes: -1 },
+    { releaseNotes: 'abc\u0000def', mandatory: {}, sizeBytes: 1.5 },
+    { releaseNotes: null, mandatory: null, sizeBytes: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    process.env.ANDROID_APK_RELEASE = JSON.stringify({ ...release, ...invalid })
+    const response = await request(production)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { success: true, data: release })
+  }
+  const notes = 'я'.repeat(2000)
+  process.env.ANDROID_APK_RELEASE = JSON.stringify({
+    ...release, releaseNotes: notes, sizeBytes: 1, mandatory: 'true',
+  })
+  assert.deepEqual((await (await request(production)).json()).data, {
+    ...release, releaseNotes: notes, sizeBytes: 1,
+  })
 })

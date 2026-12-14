@@ -4,6 +4,7 @@ import { proposalOverviewQueryKey, subscribeProposalChanges } from '../../featur
 import { AuthProvider } from '../auth/AuthProvider'
 import { ThemeProvider } from '../ui/ThemeProvider'
 import { AppLockProvider } from '../auth/AppLockProvider'
+import { subscribeCacheChanges } from '../storage/cache'
 
 export const AppProviders = ({ children }: PropsWithChildren) => {
   const [queryClient] = useState(
@@ -15,6 +16,9 @@ export const AppProviders = ({ children }: PropsWithChildren) => {
         },
       })
   )
+  useEffect(() => subscribeCacheChanges(type => {
+    if (type === 'personalItems') void queryClient.invalidateQueries({ queryKey: ['cached-entities', type] })
+  }), [queryClient])
   useEffect(() => subscribeProposalChanges((identity) => {
     const filter = { queryKey: [proposalOverviewQueryKey, identity] }
     void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter))

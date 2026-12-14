@@ -7,6 +7,9 @@ const pushSubscriptionsSchema = {
     required: true,
     index: true,
   },
+  // Old subscriptions can receive shared notifications only until their next
+  // authenticated sync in the cabinet.
+  userId: { type: Schema.Types.ObjectId, ref: 'Users', default: null },
   endpoint: {
     type: String,
     required: true,

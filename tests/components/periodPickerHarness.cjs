@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 const artifactDir = process.env.PERIOD_QA_DIR || '/home/aleksei/.hermes/cache/scratch/vedelo-period-web'
-async function startHarness(contents, mocks = {}, extraCss = '') {
+async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}) {
   const esbuild = require(process.env.ESBUILD_MODULE)
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
   const bundle = await esbuild.build({
@@ -59,6 +59,11 @@ async function startHarness(contents, mocks = {}, extraCss = '') {
   const js = bundle.outputFiles.find((f) => f.path.endsWith('.js')).text
   const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}\nhtml,body{margin:0;min-height:100%;}#root{min-width:0;height:calc(100dvh - 64px);margin-top:32px}${extraCss}</style></head><body><div id="root"></div><script>${js.replaceAll('</script', '<\\/script')}</script></body></html>`
   const server = http.createServer((req, res) => {
+    if (Object.hasOwn(scripts, req.url)) {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' })
+      res.end(scripts[req.url])
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(html)
   })

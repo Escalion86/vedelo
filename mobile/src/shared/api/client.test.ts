@@ -1,4 +1,6 @@
 let mockRevision = 0
+const mockNativeFetch = jest.fn()
+jest.mock('expo/fetch', () => ({ fetch: (...args: unknown[]) => mockNativeFetch(...args) }))
 jest.mock('expo-application', () => ({
   getAndroidId: jest.fn(() => 'test-device'),
   nativeApplicationVersion: 'test',
@@ -57,11 +59,51 @@ const session: AuthSession = {
 describe('mobile api refresh policy', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockNativeFetch.mockReset()
     mockRevision = 0
     save.mockImplementation(async value => { mockRevision++; access.mockResolvedValue(value.accessToken) })
     access.mockResolvedValue('expired-access')
     refresh.mockResolvedValue('current-refresh')
     global.fetch = jest.fn()
+  })
+
+  it('возвращает ответ помощнику поверх звонка без JS-таймера, включая обновление сессии', async () => {
+    jest.useFakeTimers()
+    try {
+      const current = jest.fn()
+      const signal = new AbortController().signal
+      const waiting = { success: true, source: 'pbx', active: false, issue: 'waiting' }
+      mockNativeFetch
+        .mockResolvedValueOnce(response(401, {}))
+        .mockResolvedValueOnce(response(200, { success: true, data: session }))
+        .mockResolvedValueOnce(response(200, waiting))
+      const result = await createApiClient().post('/calls/coach/live', { action: 'read' }, {
+        nativeFetch: true, signal, assertCurrent: current, headers: { 'X-Coach-Owner': 'user-id' },
+      })
+      expect(result).toEqual(waiting)
+      expect(global.fetch).not.toHaveBeenCalled()
+      expect(mockNativeFetch).toHaveBeenCalledTimes(3)
+      expect(mockNativeFetch.mock.calls[1][0]).toMatch(/\/auth\/refresh$/)
+      expect(mockNativeFetch.mock.calls[2][1]).toMatchObject({
+        headers: { Authorization: 'Bearer next-access', 'X-Coach-Owner': 'user-id' },
+        credentials: 'omit', redirect: 'error',
+      })
+      expect(mockNativeFetch.mock.calls[2][1].signal).toBe(signal)
+      expect(current).toHaveBeenCalled()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('не отдаёт ответ фонового запроса после смены аккаунта', async () => {
+    mockNativeFetch.mockImplementationOnce(async () => {
+      mockRevision++
+      return response(200, { success: true, active: true })
+    })
+    await expect(createApiClient().post('/calls/coach/live', { action: 'read' }, {
+      nativeFetch: true,
+    })).rejects.toMatchObject({ status: 401 })
+    expect(global.fetch).not.toHaveBeenCalled()
   })
 
   it('сохраняет сессию и outbox при временной ошибке refresh', async () => {

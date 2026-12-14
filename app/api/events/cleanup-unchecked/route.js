@@ -39,6 +39,12 @@ export const POST = async () => {
 
   let transactionsResult = null
   if (eventIds.length) {
+    if (await Transactions.exists({ tenantId, 'allocations.eventId': { $in: eventIds } })) {
+      return NextResponse.json(
+        { success: false, error: 'Есть записи с общим платежом. Проверьте их перед очисткой импорта.' },
+        { status: 409 }
+      )
+    }
     transactionsResult = await Transactions.deleteMany({
       tenantId,
       eventId: { $in: eventIds },
@@ -66,7 +72,7 @@ export const POST = async () => {
     })
   }
 
-  const result = await Events.deleteMany(filter)
+  const result = await Events.deleteMany({ ...filter, _id: { $in: eventIds } })
 
   const settings = await SiteSettings.findOne({ tenantId })
   if (settings) {

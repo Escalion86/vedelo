@@ -3,6 +3,8 @@ import { assertLocalDataEpoch, localDataEpoch, withLocalEntityWrite } from '../s
 import NetInfo from '@react-native-community/netinfo'
 import { api } from '../api/client'
 import { getAuthSessionEpoch } from '../auth/tokenStore'
+import { hasAllocations } from '../domain/transactionAllocations'
+import { filterPersonalPull, pushPersonalItem } from './personalItems'
 import {
   applyTombstones,
   getSyncCursor,
@@ -138,6 +140,22 @@ const processPushResult = async (result: PushResult, attempts: number, capture: 
         assertSyncCapture(capture.session)
         if (entityType && serverEntity?._id && localId && localId !== String(serverEntity._id)) {
           const current = await getCachedEntity<Record<string, unknown>>(entityType, localId)
+          if (entityType === 'transactions' && current && hasAllocations(capture.entity)) {
+            // До подтверждения следующий CRUD общего платежа заблокирован.
+            // Публикуем серверную запись, удаление local и квитанцию одной
+            // фиксацией SQLite, чтобы сумма не задваивалась даже после сбоя.
+            // Ссылки на локальный платёж в других формах недоступны.
+            const serverId = String(serverEntity._id)
+            const database = await getDatabase()
+            assertSyncCapture(capture.session)
+            await upsertEntities(entityType, [serverEntity], async () => {
+              await recordLocalEntityId(entityType, localId, serverId, capture.identity)
+              await database.runAsync('DELETE FROM entity_cache WHERE entity_type = ? AND entity_id = ?', entityType, localId)
+              await updateOperationStatus(result.operationId, 'synced')
+              assertSyncCapture(capture.session)
+            })
+            return
+          }
           // Save may have completed while create was on the network. Preserve only
           // edits since capture; the server still owns ID and syncVersion.
           const edits = Object.fromEntries(Object.entries(current || {}).filter(([key, value]) =>
@@ -177,6 +195,16 @@ const processPushResult = async (result: PushResult, attempts: number, capture: 
   }
   if (result.status === 'conflict') {
     await saveConflicts(result)
+    if (result.entityType === 'transactions' && result.entityId &&
+      result.conflicts?.some(item => item.path === 'allocations') && result.entity !== undefined) {
+      // Отменяем и оптимистичное удаление, и неподтверждённое поступление.
+      // Сервер мог отклонить их без изменения своей даты updatedAt.
+      if (result.entity?._id === result.entityId) {
+        await upsertEntities('transactions', [{ ...result.entity, _id: result.entityId }])
+      } else if (result.entity === null) {
+        await removeCachedEntity('transactions', result.entityId)
+      }
+    }
     await updateOperationStatus(result.operationId, 'conflict', {
       lastError: 'Требуется разрешить конфликт',
     })
@@ -200,11 +228,15 @@ const pushOutbox = async (session: SyncCapture) => {
     let requestOperation = operation
     if (!operation) return
     const isLocalCreate = operation.method === 'create' && operation.entityId.startsWith('local-')
-    if (!isLocalCreate) await withSyncWrite(session, () => updateOperationStatus(operation.operationId, 'syncing', {
+    if (!isLocalCreate && operation.entityType !== 'personalItems') await withSyncWrite(session, () => updateOperationStatus(operation.operationId, 'syncing', {
       attempts: operation.attempts,
     }))
     let capture: LocalCreateCapture | null = null
     try {
+      if (operation.entityType === 'personalItems') {
+        await pushPersonalItem(operation, () => assertSyncCapture(session))
+        continue
+      }
       if (isLocalCreate) {
         const identity = await localEntityIdentity()
         capture = await withSyncWrite(session, async () => {
@@ -222,15 +254,17 @@ const pushOutbox = async (session: SyncCapture) => {
         await assertLocalEntityIdentity(capture.identity)
       }
       assertSyncCapture(session)
+      const allocationWrite = requestOperation.entityType === 'transactions' &&
+        Object.prototype.hasOwnProperty.call(requestOperation.payload, 'allocations')
       const response = await api.post<{
         success: true
         data: { results: PushResult[] }
-      }>('/mobile/v1/sync/push', { operations: [requestOperation] }, {
+      }>(allocationWrite ? '/mobile/v1/sync/allocations' : '/mobile/v1/sync/push', { operations: [requestOperation] }, {
         assertCurrent: () => assertSyncCapture(session),
       })
       assertSyncCapture(session)
       const result = response.data.results[0]
-      if (!result) throw new Error('Сервер не вернул результат синхронизации')
+      if (!result || result.operationId !== requestOperation.operationId) throw new Error('Сервер не вернул результат синхронизации')
       if (capture && result.status === 'applied') {
         await processPushResult(result, requestOperation.attempts, capture)
       } else {
@@ -252,27 +286,41 @@ const pushOutbox = async (session: SyncCapture) => {
 }
 
 const pullChanges = async (capture: SyncCapture, fullPull: boolean) => {
-  let cursor = fullPull ? '' : await getSyncCursor()
+  // The old cursor may be newer than personal records created in Web/PWA.
+  const scope = 'with-personal-items'
+  let cursor = fullPull ? '' : await getSyncCursor(scope)
+  // Если push создания прошёл, но ответ потерялся, до повтора на телефоне
+  // ещё есть local-копия. Не загружаем вторую запись с тем же requestId.
+  const summary = await getOutboxSummary()
+  const pending = summary.failed ? await (await getDatabase()).getAllAsync<{ operation_id: string }>(
+    `SELECT operation_id FROM outbox WHERE entity_type = 'transactions' AND method = 'create'
+       AND status = 'failed' AND json_array_length(payload, '$.allocations') > 0 LIMIT 100`) : []
+  const headers = pending.length
+    ? { 'x-pending-allocation-ids': pending.map(item => item.operation_id).join(',') } : undefined
   const tombstones: PullPayload['tombstones'] = []
   for (let page = 0; page < 100; page += 1) {
-    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+    const query = '?personalItems=1' + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '')
     assertSyncCapture(capture)
     const response = await api.get<{ success: true; data: PullPayload }>(
       `/mobile/v1/sync/pull${query}`,
-      { assertCurrent: () => assertSyncCapture(capture) }
+      { ...(headers && { headers }), assertCurrent: () => assertSyncCapture(capture) }
     )
     assertSyncCapture(capture)
     await withSyncWrite(capture, async () => {
       for (const [entityType, entities] of Object.entries(response.data.entities)) {
         assertSyncCapture(capture)
-        await upsertEntities(entityType, entities)
+        const incoming = entityType === 'personalItems' ? await filterPersonalPull(entities) : entities
+        await upsertEntities(entityType, incoming)
       }
       tombstones.push(...response.data.tombstones)
       if (!response.data.hasMore) {
         assertSyncCapture(capture)
-        await applyTombstones(tombstones)
+        const personal = tombstones.filter(item => item.entityType === 'personalItems')
+        await applyTombstones(personal.length
+          ? [...tombstones.filter(item => item.entityType !== 'personalItems'), ...await filterPersonalPull(personal, true)]
+          : tombstones)
         assertSyncCapture(capture)
-        await setSyncCursor(response.data.cursor)
+        await setSyncCursor(response.data.cursor, scope)
       }
     })
     cursor = response.data.cursor

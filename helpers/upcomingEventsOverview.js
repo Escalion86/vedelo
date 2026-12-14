@@ -21,7 +21,7 @@ export const getEventAddressLine = (event) => {
 
 export const getPendingAttentionCount = (items) =>
   (Array.isArray(items) ? items : []).filter(
-    (item) => item?.reminderType !== 'additional_done'
+    (item) => !['additional_done', 'personal_done'].includes(item?.reminderType)
   ).length
 
 export const getPostponeActionsForSegment = (segment) => {

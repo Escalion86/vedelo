@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import Users from '@models/Users'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
+import { googleImportUserFilter } from '@server/googleImportContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import {
   normalizeCalendarReminders,
@@ -14,8 +15,8 @@ import {
 export const runtime = 'nodejs'
 
 export const POST = async (req) => {
-  const { user } = await getTenantContext()
-  if (!user?._id) {
+  const { user, tenantId } = await getTenantContext()
+  if (!user?._id || !tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
       { status: 401 }
@@ -39,7 +40,8 @@ export const POST = async (req) => {
   )
 
   await dbConnect()
-  const dbUser = await Users.findById(user._id)
+  const filter = googleImportUserFilter(user._id, tenantId)
+  const dbUser = await Users.findOne(filter)
   if (!dbUser) {
     return NextResponse.json(
       { success: false, error: 'Пользователь не найден' },
@@ -64,15 +66,18 @@ export const POST = async (req) => {
     body?.skipTransferredFromCalendar !== undefined
       ? Boolean(body.skipTransferredFromCalendar)
       : Boolean(settings.skipTransferredFromCalendar)
-  dbUser.googleCalendar = {
-    ...settings,
-    reminders,
-    statusColors,
-    syncSettings,
-    deleteCanceledFromCalendar,
-    skipTransferredFromCalendar,
-  }
-  await dbUser.save()
+  // Do not restore an old OAuth connection or opt-in from this form's snapshot.
+  const result = await Users.updateOne(filter, {
+    $set: {
+      'googleCalendar.reminders': reminders,
+      'googleCalendar.statusColors': statusColors,
+      'googleCalendar.syncSettings': syncSettings,
+      'googleCalendar.deleteCanceledFromCalendar': deleteCanceledFromCalendar,
+      'googleCalendar.skipTransferredFromCalendar': skipTransferredFromCalendar,
+    },
+  })
+  if (!result.matchedCount)
+    return NextResponse.json({ success: false, error: 'Пользователь не найден' }, { status: 404 })
 
   return NextResponse.json(
     {

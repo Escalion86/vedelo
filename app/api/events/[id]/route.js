@@ -3,6 +3,7 @@ import { validateDocumentPaymentLinks } from '@server/documentPaymentLinks'
 import mongoose from 'mongoose'
 import Events from '@models/Events'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
 import {
   getGoogleCalendarSyncAccount,
@@ -37,6 +38,10 @@ import {
   hasObligationPaymentMethod,
 } from '@helpers/transactionObligation'
 import { getEventCloseBlockedReason } from '@helpers/eventCloseSuggestion'
+import {
+  canCloseAfterPayment,
+  isCloseAfterPaymentRequest,
+} from '@server/paymentCloseCandidates'
 import { getTenantWorkItemTerminology } from '@server/tenantTerminology'
 import { getDocumentStorageKeys } from '@helpers/entityDocuments'
 
@@ -133,7 +138,6 @@ export const GET = async (req, { params }) => {
 
 export const PUT = async (req, { params }) => {
   const { id } = await params
-  const body = await req.json()
   const context = await getRequestContext(req)
   const { tenantId, user } = context
   if (!tenantId || !user?._id) {
@@ -142,6 +146,15 @@ export const PUT = async (req, { params }) => {
       { status: 401 }
     )
   }
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return NextResponse.json({ success: false, error: 'Некорректный запрос' }, { status: 400 })
+  const afterPayment = Object.hasOwn(body, 'afterPayment')
+  if (afterPayment && !isCloseAfterPaymentRequest(body, id))
+    return NextResponse.json(
+      { success: false, error: 'Проверьте параметры закрытия после оплаты.' },
+      { status: 400 }
+    )
   const access = await getUserTariffAccess(user._id)
   if (!access?.trialActive && !access?.hasTariff) {
     return NextResponse.json(
@@ -166,13 +179,24 @@ export const PUT = async (req, { params }) => {
     )
 
   const nextStatus = getNextStatus(oldEvent?.status, body)
-  if (nextStatus === 'closed') {
-    const eventTransactions = await Transactions.find({
+  if (
+    body.clientId !== undefined &&
+    String(normalizeObjectId(body.clientId) || '') !== String(oldEvent.clientId || '') &&
+    await Transactions.exists({ tenantId, 'allocations.eventId': id })
+  ) {
+    return NextResponse.json(
+      { success: false, error: 'Перед сменой клиента измените распределение платежа' },
+      { status: 409 }
+    )
+  }
+  if (nextStatus === 'closed' && !afterPayment) {
+    const payments = await Transactions.find({
       tenantId,
-      eventId: id,
+      ...transactionEventFilter(id),
     })
-      .select('type amount category paymentMethod')
+      .select('eventId allocations type amount category paymentMethod')
       .lean()
+    const eventTransactions = transactionsForEvent(payments, id)
     const financialFieldsChanged =
       body.contractSum !== undefined || body.isByContract !== undefined
     const error =
@@ -327,10 +351,20 @@ export const PUT = async (req, { params }) => {
     user: calendarAccount,
     access,
   })
+  // После подтверждения сверяем распределение и все условия на свежих
+  // данных непосредственно перед записью. Ручная смена статуса остаётся выше.
+  if (afterPayment && !(await canCloseAfterPayment(tenantId, oldEvent, body.afterPayment)))
+    return NextResponse.json(
+      { success: false, error: 'Данные изменились. Проверьте оплату, дату и задачи перед закрытием.' },
+      { status: 409 }
+    )
   let event = null
   try {
     event = await Events.findOneAndUpdate(
-      { _id: id, tenantId, syncVersion: oldEvent.syncVersion ?? null },
+      {
+        _id: id, tenantId, syncVersion: oldEvent.syncVersion ?? null,
+        ...(afterPayment ? { status: 'active', updatedAt: oldEvent.updatedAt ?? null } : {}),
+      },
       { ...calendarUpdate, $set: { ...update, ...calendarUpdate.$set } },
       { returnDocument: 'after' }
     )
@@ -461,7 +495,7 @@ export const DELETE = async (req, { params }) => {
   const terms = await getTenantWorkItemTerminology(tenantId)
   const transactionsCount = await Transactions.countDocuments({
     tenantId,
-    eventId: id,
+    ...transactionEventFilter(id),
   })
   if (transactionsCount > 0) {
     return NextResponse.json(

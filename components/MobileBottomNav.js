@@ -1,6 +1,6 @@
 'use client'
 
-import AiBadge from '@components/AiBadge'
+import CreateMenuGroups from '@components/CreateMenuGroups'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
@@ -13,6 +13,7 @@ import {
   faChevronRight,
   faClock,
   faExclamationCircle,
+  faListCheck,
   faUser,
 } from '@fortawesome/free-solid-svg-icons'
 import AddIcon from '@mui/icons-material/Add'
@@ -21,12 +22,17 @@ import { pages, pagesGroups } from '@helpers/constants'
 import isPageAllowedForRole from '@helpers/pageAccess'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import windowDimensionsTailwindSelector from '@state/selectors/windowDimensionsTailwindSelector'
-import { additionalEventsOverdueCountAtom } from '@state/selectors/additionalEventsOverdueCountAtom'
+import { useOverdueTaskCount } from '@helpers/usePersonalItems'
 import { useSupportSummaryQuery } from '@helpers/useSupportTickets'
 import useEventCreateMenu from '@helpers/useEventCreateMenu'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 
-const EVENTS_PAGES = ['events', 'eventsUpcoming', 'eventsPast']
+const EVENTS_SUBMENU = [
+  { key: 'eventsUpcoming', label: 'Предстоящие', icon: faCalendarCheck },
+  { key: 'eventsPast', label: 'Прошедшие', icon: faClock },
+  { key: 'tasks', label: 'Задачи', icon: faListCheck },
+]
+const EVENTS_PAGES = ['events', ...EVENTS_SUBMENU.map(({ key }) => key)]
 const ATTENTION_PAGE = 'attention'
 const CLIENTS_PAGES = ['clients']
 
@@ -39,11 +45,6 @@ const MENU_SHEET_GROUP_ORDER = [7, 5, 9, 13, 11, 12, 6, 10, 99, 4]
 
 // Группы «Меню» с несколькими пунктами сворачиваются в аккордеон
 const COLLAPSIBLE_GROUP_MIN_ITEMS = 2
-
-const EVENTS_SUBMENU = [
-  { key: 'eventsUpcoming', label: 'Предстоящие', icon: faCalendarCheck },
-  { key: 'eventsPast', label: 'Прошедшие', icon: faClock },
-]
 
 const buildMenuSheetGroups = (role, workItemTerms) =>
   pagesGroups
@@ -153,7 +154,6 @@ const MobileBottomNav = () => {
   const pathname = usePathname()
   const device = useAtomValue(windowDimensionsTailwindSelector)
   const loggedUser = useAtomValue(loggedUserAtom)
-  const overdueCount = useAtomValue(additionalEventsOverdueCountAtom)
   const supportSummary = useSupportSummaryQuery()
   const { items: createItems, draftModals } = useEventCreateMenu()
   const workItemTerms = useWorkItemTerminology()
@@ -162,6 +162,7 @@ const MobileBottomNav = () => {
   const [lastPathname, setLastPathname] = useState(pathname)
 
   const isPhone = device === 'phoneV' || device === 'phoneH'
+  const overdueCount = useOverdueTaskCount(isPhone)
   const currentPage = pathname?.split('/').filter(Boolean)?.[1] || ''
   const role = loggedUser?.role ?? 'user'
   const feedbackUnread = Number(supportSummary.data?.data?.unreadCount || 0)
@@ -312,44 +313,9 @@ const MobileBottomNav = () => {
           {createOpen ? (
             <div
               key="create-menu"
-              className="mobile-bottomnav-create-menu no-scrollbar absolute bottom-[calc(100%+12px)] left-1/2 z-10 flex w-[calc(100vw-24px)] max-w-sm -translate-x-1/2 flex-col items-center gap-2"
+              className="mobile-bottomnav-create-menu create-menu-list no-scrollbar absolute bottom-[calc(100%+20px)] left-1/2 z-10 flex w-[calc(100vw-24px)] max-w-sm -translate-x-1/2 flex-col gap-3"
             >
-              <motion.p
-                initial={{ opacity: 0, y: 12, scale: 0.9 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                transition={{ duration: 0.16, ease: 'easeOut' }}
-                className="mobile-bottomnav-create-title text-sm font-semibold whitespace-nowrap"
-              >
-                {`Создать / редактировать ${workItemTerms.accusative}`}
-              </motion.p>
-              {createItems.map((item, index) => (
-                <motion.button
-                  key={item.key}
-                  type="button"
-                  initial={{ opacity: 0, y: 12, scale: 0.9 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                  transition={{
-                    duration: 0.16,
-                    delay: index * 0.03,
-                    ease: 'easeOut',
-                  }}
-                  className="ui-surface-card mobile-bottomnav-create-item flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-full py-2.5 pr-5 pl-4 text-sm font-semibold"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setOpenPanel(null)
-                    item.onClick?.()
-                  }}
-                >
-                  <span className="flex h-5 w-5 items-center justify-center text-[var(--ui-primary)]">
-                    {item.icon}
-                  </span>
-                  <span className="min-w-0 text-left">{item.label}</span>
-                  {item.usesAi ? <AiBadge /> : null}
-                </motion.button>
-              ))}
-
+              <CreateMenuGroups items={createItems} onClose={closePanel} />
             </div>
           ) : null}
         </AnimatePresence>
@@ -367,14 +333,14 @@ const MobileBottomNav = () => {
           label={workItemTerms.pluralCapitalized}
           active={eventsActive}
           onClick={() => togglePanel('events')}
-          ariaLabel={`${workItemTerms.pluralCapitalized}: предстоящие и прошедшие`}
+          ariaLabel={`${workItemTerms.pluralCapitalized}: предстоящие, прошедшие и задачи`}
         />
         <div className="relative flex flex-1 items-start justify-center">
           <motion.button
             type="button"
-            aria-label={`Добавить заявку или ${workItemTerms.accusative}`}
+            aria-label={`Добавить заявку, ${workItemTerms.accusative}, задачу или событие`}
             aria-expanded={createOpen}
-            title={`Добавить заявку или ${workItemTerms.accusative}`}
+            title={`Добавить заявку, ${workItemTerms.accusative}, задачу или событие`}
             animate={{ rotate: createOpen ? 45 : 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
             className="mobile-bottomnav-fab"

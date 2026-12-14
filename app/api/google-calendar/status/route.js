@@ -31,6 +31,7 @@ export const GET = async () => {
           ...settings.tasksBeta, available: true, authorized: hasGoogleTasksScope(user),
         } : null,
         enabled: settings.enabled,
+        syncPersonalItems: settings.syncPersonalItems,
         calendarId: settings.calendarId,
         calendarName: settings.calendarName,
         connectedAt: settings.connectedAt,

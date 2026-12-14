@@ -2,6 +2,7 @@ export const SYNC_STREAMS = [
   'events',
   'clients',
   'transactions',
+  'personalItems',
   'services',
   'serviceGroups',
   'tombstones',

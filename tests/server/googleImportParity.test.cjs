@@ -50,6 +50,11 @@ test('Google import: real Mongo, mobile context, separate OAuth and durable repl
     const syncNormalizer = load('server/googleUserCalendarClient.js', { googleapis: { google: {} }, '@helpers/constants': { DEFAULT_GOOGLE_CALENDAR_REMINDERS: { useDefault: true, overrides: [] } } }).normalizeCalendarSettings
     let listSyncCalendars = async () => [{ id: 'target', summary: 'Target', accessRole: 'writer' }, { id: 'read-only', accessRole: 'reader' }]
     const syncMocks = { ...common, '@server/getRequestContext': async () => context, '@server/mobile/routeHelpers': mobileHelpers, '@server/mobile/googleCalendar': syncHelpers, '@server/googleUserCalendarClient': { ...calendar, normalizeCalendarSettings: syncNormalizer, listUserCalendars: (...args) => listSyncCalendars(...args) } }
+    const personalSettings = load('app/api/google-calendar/personal-items/settings.js', {
+      '@server/personalCalendarSync': { queuePersonalCalendarBackfill: () => assert.fail('opt-in is off') },
+    })
+    syncMocks['../../../../google-calendar/personal-items/settings'] = personalSettings
+    syncMocks['../../../../../google-calendar/personal-items/settings'] = personalSettings
     const syncSettings = load('app/api/mobile/v1/integrations/google-calendar/route.js', syncMocks)
     const syncSelect = load('app/api/mobile/v1/integrations/google-calendar/select/route.js', syncMocks).POST
     const syncCalendars = load('app/api/mobile/v1/integrations/google-calendar/calendars/route.js', syncMocks).GET

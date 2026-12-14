@@ -58,4 +58,4 @@ export const getMenuSection = (section: unknown): MenuItem | undefined =>
 
 export const badgeLabel = (count: number) => count > 99 ? '99+' : String(count)
 export const isMenuRoute = (path: string) =>
-  /^\/(more|finance|tasks|profile|history|support|sync|billing|calls)(\/|$)/.test(path.replace('/(tabs)', ''))
+  /^\/(more|finance|profile|history|support|sync|billing|calls)(\/|$)/.test(path.replace('/(tabs)', ''))

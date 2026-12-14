@@ -37,7 +37,7 @@ export const GET = async () => {
     {
       success: true,
       data: {
-        calendars,
+        calendars: calendars.filter((item) => ['owner', 'writer'].includes(item.accessRole)),
         selectedId: settings.calendarId || 'primary',
       },
     },

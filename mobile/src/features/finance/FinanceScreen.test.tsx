@@ -105,6 +105,20 @@ it.each([['light', lightPalette], ['dark', darkPalette]] as const)('T: карт�
   fireEvent.press(screen.getByTestId('transaction-card-local-in'))
   expect(router.push).toHaveBeenCalledWith('/finance/edit/local-in')
 })
+it('показывает один общий платёж без изменения и удаления в меню', () => {
+  mockTransactions.data = [{ ...income, category: 'other', eventId: null, allocations: [
+    { eventId: 'a', amount: 30, category: 'deposit' }, { eventId: 'b', amount: 70, category: 'final_payment' },
+  ] }]
+  const screen = setup()
+  expect(screen.getByText('Заказы · 2')).toBeTruthy()
+  expect(screen.getByTestId('transaction-amount-local-in')).toHaveTextContent('+100 ₽')
+  fireEvent.press(screen.getByLabelText('Действия с транзакцией'), { stopPropagation: jest.fn() })
+  expect(screen.queryByText('Удалить транзакцию')).toBeNull()
+  expect(screen.queryByText('Редактировать')).toBeNull()
+  fireEvent.press(screen.getByText('Посмотреть распределение'))
+  expect(router.push).toHaveBeenCalledWith('/finance/edit/local-in')
+  expect(mockDelete).not.toHaveBeenCalled()
+})
 it('T: обязательство без знака, плановая дата; menu не открывает редактор и удаление подтверждается', async () => {
   mockTransactions.data = [obligation]
   const alert = jest.spyOn(Alert, 'alert')

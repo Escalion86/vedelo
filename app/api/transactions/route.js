@@ -8,6 +8,12 @@ import { normalizeOptionalRelationId } from '@server/transactionsCore'
 import { OBLIGATION_PAYMENT_METHOD } from '@helpers/transactionObligation'
 import { recordActivityHistory } from '@server/activityHistory'
 import { normalizeTransactionCategory as normalizeCategory } from '@helpers/transactionCategory.mjs'
+import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
+import { prepareAllocationChange } from '@server/transactionAllocations'
+import {
+  prepareResourceCreation,
+  withCreationErrors,
+} from '@server/idempotentResourceCreation'
 
 export const GET = async (req) => {
   const { tenantId } = await getRequestContext(req)
@@ -25,7 +31,8 @@ export const GET = async (req) => {
     .filter(Boolean)
   const clientId = (searchParams.get('clientId') || '').trim()
   const query = { tenantId }
-  if (eventIds.length > 0) query.eventId = { $in: eventIds }
+  if (eventIds.length > 0)
+    Object.assign(query, transactionEventFilter({ $in: eventIds }))
   if (clientId) query.clientId = clientId
   const transactions = await Transactions.find(query)
     .sort({ date: -1, createdAt: -1 })
@@ -36,8 +43,7 @@ export const GET = async (req) => {
   )
 }
 
-export const POST = async (req) => {
-  const body = await req.json()
+export const POST = withCreationErrors(async (req) => {
   const context = await getRequestContext(req)
   const { tenantId } = context
   if (!tenantId) {
@@ -46,7 +52,37 @@ export const POST = async (req) => {
       { status: 401 }
     )
   }
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return NextResponse.json(
+      { success: false, error: 'Некорректный запрос' },
+      { status: 400 }
+    )
   await dbConnect()
+
+  // Сначала проверяем повтор. После потери ответа работа уже могла закрыться
+  // или пользователь мог исправить платёж на другом устройстве.
+  const allocating = Object.hasOwn(body, 'allocations')
+  const creation = allocating && body.requestId !== undefined
+    ? await prepareResourceCreation({
+        model: Transactions,
+        kind: 'transaction-allocation',
+        context,
+        body,
+        includeCreationStatus: true,
+      })
+    : null
+  if (creation?.existing)
+    return NextResponse.json({ success: true, data: creation.existing })
+
+  const split = allocating
+    ? await prepareAllocationChange({ tenantId, body })
+    : null
+  if (split?.error)
+    return NextResponse.json(
+      { success: false, error: split.error },
+      { status: split.status }
+    )
 
   const eventId = normalizeOptionalRelationId(body.eventId)
   const bodyClientId = normalizeOptionalRelationId(body.clientId)
@@ -69,7 +105,7 @@ export const POST = async (req) => {
 
   const clientId = event?.clientId ? String(event.clientId) : bodyClientId
 
-  if (clientId) {
+  if (clientId && !split) {
     const client = await Clients.findOne({ _id: clientId, tenantId }).lean()
     if (!client)
       return NextResponse.json(
@@ -80,13 +116,17 @@ export const POST = async (req) => {
 
   const paymentMethod =
     body.paymentMethod &&
-    ['transfer', 'account', 'cash', 'barter', OBLIGATION_PAYMENT_METHOD].includes(
-      body.paymentMethod
-    )
+    [
+      'transfer',
+      'account',
+      'cash',
+      'barter',
+      OBLIGATION_PAYMENT_METHOD,
+    ].includes(body.paymentMethod)
       ? body.paymentMethod
       : 'transfer'
 
-  const transaction = await Transactions.create({
+  const draft = {
     tenantId,
     eventId,
     clientId,
@@ -96,7 +136,12 @@ export const POST = async (req) => {
     date: body.date ? new Date(body.date) : new Date(),
     comment: body.comment ?? '',
     paymentMethod,
-  })
+    ...split?.fields,
+  }
+  const { item: transaction, created } = creation
+    ? await creation.create(draft)
+    : { item: await Transactions.create(draft), created: true }
+  if (!created) return NextResponse.json({ success: true, data: transaction })
 
   await recordActivityHistory({
     req,
@@ -104,7 +149,7 @@ export const POST = async (req) => {
     entityType: 'transaction',
     entityId: transaction._id,
     operation: 'create',
-    after: transaction.toJSON(),
+    after: transaction.toJSON?.() ?? transaction,
   })
 
   if (body.contractSum !== undefined && eventId) {
@@ -116,5 +161,8 @@ export const POST = async (req) => {
     )
   }
 
-  return NextResponse.json({ success: true, data: transaction }, { status: 201 })
-}
+  return NextResponse.json(
+    { success: true, data: transaction },
+    { status: 201 }
+  )
+})

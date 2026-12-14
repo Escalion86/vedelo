@@ -17,6 +17,7 @@ const FIELD_CONFIG = Object.freeze({
   },
   transaction: {
     eventId: 'Мероприятие', clientId: 'Клиент', amount: 'Сумма', type: 'Тип', category: 'Категория',
+    allocations: 'Распределение платежа',
     date: 'Дата', comment: 'Комментарий', paymentMethod: 'Способ оплаты',
   },
 })
@@ -56,6 +57,16 @@ export const getHistoryEntityLabel = (entityType, item = {}) => {
   return title ? `${prefix}: ${title}` : prefix
 }
 
+const historyValue = (field, value) => {
+  const safe = safeValue(value)
+  if (field !== 'allocations' || !Array.isArray(safe)) return safe
+  // Оба клиента показывают title в истории изменений списков.
+  return safe.map(({ eventId, amount, category }) => ({
+    eventId, amount, category,
+    title: `ID …${String(eventId).slice(-6)} · ${category === 'deposit' ? 'Задаток' : 'Остаток оплаты'} · ${Number(amount).toLocaleString('ru-RU')} ₽`,
+  }))
+}
+
 export const buildHistoryChanges = ({ entityType, before, after, operation }) => {
   const result = []
   for (const [field, label] of Object.entries(FIELD_CONFIG[entityType] || {})) {
@@ -64,7 +75,7 @@ export const buildHistoryChanges = ({ entityType, before, after, operation }) =>
     if (operation === 'update' && JSON.stringify(safeValue(oldValue)) === JSON.stringify(safeValue(newValue))) continue
     if (operation === 'create' && (newValue === undefined || newValue === null || newValue === '')) continue
     if (operation === 'delete' && oldValue === undefined) continue
-    result.push({ field, label, oldValue: operation === 'create' ? null : safeValue(oldValue), newValue: operation === 'delete' ? null : safeValue(newValue) })
+    result.push({ field, label, oldValue: operation === 'create' ? null : historyValue(field, oldValue), newValue: operation === 'delete' ? null : historyValue(field, newValue) })
   }
   return result
 }

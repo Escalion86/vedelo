@@ -1,6 +1,10 @@
 import DepositReminderCard from '@components/DepositReminderCard'
 import receiveDepositFunc from './receiveDepositFunc'
 import AppButton from '@components/AppButton'
+import Notice from '@components/Notice'
+import PersonalItemCard from '@components/PersonalItemCard'
+import { usePersonalItems } from '@helpers/usePersonalItems'
+import { personalAttentionRows } from '@helpers/personalItems.mjs'
 import LoadingSpinner from '@components/LoadingSpinner'
 import ModalSection from '@components/ModalSection'
 import TaskPostponeActions from '@components/TaskPostponeActions'
@@ -149,6 +153,7 @@ const getInitials = (name) =>
     .toUpperCase()
 
 export const UpcomingEventsOverview = ({ closeModal }) => {
+  const personal = usePersonalItems()
   const { data: eventsPayload, isPending: isEventsPending } = useEventsQuery({
     scope: 'upcoming',
   })
@@ -240,11 +245,11 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
         ...item,
         reminderType: 'additional',
       }))
-    const depositsBySegment = { overdue: [], today: [], tomorrow: [] }
+    const extraBySegment = { overdue: [], today: [], tomorrow: [] }
     waitingDepositEvents.forEach((event) => {
       const segment = getAdditionalEventSegment(event.depositDueAt, now)
       if (segment) {
-        depositsBySegment[segment].push({
+        extraBySegment[segment].push({
           eventId: event._id,
           date: event.depositDueAt,
           index: -1,
@@ -259,14 +264,14 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
       return date ? date.getTime() : 0
     }
 
-    const overdue = withType(segmentedAdditional.overdue)
-      .concat(depositsBySegment.overdue)
-      .sort((a, b) => parseTime(a?.date) - parseTime(b?.date))
-
     const doneBySegment = {
       overdue: [],
       today: [],
       tomorrow: [],
+    }
+    for (const row of personalAttentionRows(personal.data ?? [], now)) {
+      const groups = row.reminderType === 'personal_done' ? doneBySegment : extraBySegment
+      groups[row.segment].push(row)
     }
     ;(Array.isArray(events) ? events : []).forEach((event) => {
       ;(Array.isArray(event?.additionalEvents)
@@ -307,17 +312,20 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
     })
 
     return {
-      overdue: overdue.concat(doneBySegment.overdue),
+      overdue: withType(segmentedAdditional.overdue)
+        .concat(extraBySegment.overdue)
+        .sort((a, b) => parseTime(a.date) - parseTime(b.date))
+        .concat(doneBySegment.overdue),
       today: withType(segmentedAdditional.today)
-        .concat(depositsBySegment.today)
+        .concat(extraBySegment.today)
         .sort((a, b) => parseTime(a.date) - parseTime(b.date))
         .concat(doneBySegment.today),
       tomorrow: withType(segmentedAdditional.tomorrow)
-        .concat(depositsBySegment.tomorrow)
+        .concat(extraBySegment.tomorrow)
         .sort((a, b) => parseTime(a.date) - parseTime(b.date))
         .concat(doneBySegment.tomorrow),
     }
-  }, [events, now, waitingDepositEvents, segmentedAdditional])
+  }, [events, now, waitingDepositEvents, segmentedAdditional, personal.data])
 
   const getEventById = (eventId) =>
     (events ?? []).find((item) => String(item?._id) === String(eventId))
@@ -625,6 +633,7 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
   const syncButtonDisabled =
     !isOnline || queueSummary.ready === 0 || queueSummary.syncing > 0
   const isOverviewPending =
+    personal.isLoading ||
     isEventsPending ||
     isDraftsPending ||
     isTransactionsPending ||
@@ -650,6 +659,12 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
 
   return (
     <div className="flex flex-col gap-3 pb-2">
+      {personal.isError ? (
+        <Notice tone="error" role="alert">
+          Не удалось загрузить задачи и события без привязки.{' '}
+          <AppButton size="sm" variant="secondary" onClick={() => personal.refetch()}>Повторить</AppButton>
+        </Notice>
+      ) : null}
       {summaryChips.length > 0 ? (
         <div className="attention-summary">
           {summaryChips.map((chip) => (
@@ -729,6 +744,13 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
                 items={items}
                 className="mt-2 flex flex-col gap-2"
                 renderItem={(item, idx) => {
+                  if (item.personal) {
+                    return (
+                      <PersonalItemCard key={`personal:${item.personal._id}`} attention
+                        item={item.personal}
+                        client={clients.find((client) => client._id === item.personal.clientId)} />
+                    )
+                  }
                   const eventAddressLine = getEventAddressLine({
                     address: item.eventAddress,
                   })

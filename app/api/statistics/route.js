@@ -3,6 +3,7 @@ import Clients from '@models/Clients'
 import Events from '@models/Events'
 import Services from '@models/Services'
 import Transactions from '@models/Transactions'
+import { transactionEventFilter, transactionsForStatistics } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
@@ -96,11 +97,12 @@ export const GET = async (req) => {
     const eventIds = events.map((event) => String(event._id)).filter(Boolean)
     const transactionConditions = []
     if (eventIds.length > 0) {
-      transactionConditions.push({ eventId: { $in: eventIds } })
+      transactionConditions.push(...transactionEventFilter({ $in: eventIds }).$or)
     }
     if (!town) {
       const unlinkedQuery = {
-        $or: [{ eventId: null }, { eventId: { $exists: false } }],
+        eventId: null,
+        'allocations.0': { $exists: false },
       }
       if (year) {
         unlinkedQuery.date = {
@@ -127,7 +129,10 @@ export const GET = async (req) => {
           events,
           clients,
           services,
-          transactions,
+          // Полную выборку использует и экспорт с одной строкой на платёж.
+          transactions: year || town || status !== 'all'
+            ? transactionsForStatistics(transactions, eventIds)
+            : transactions,
           filters: { year, town, status },
         },
       },

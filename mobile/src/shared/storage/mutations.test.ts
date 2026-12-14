@@ -1,4 +1,4 @@
-import { saveLocalEntity } from './mutations'
+import { deleteLocalEntity, saveLocalEntity } from './mutations'
 
 const mockGet = jest.fn(), mockUpsert = jest.fn(), mockEnqueue = jest.fn()
 const mockOperation = jest.fn()
@@ -10,6 +10,15 @@ jest.mock('./localEntityIds', () => ({ localEntityIdentity: async () => 'user:te
 jest.mock('./localEntityCoordination', () => ({ localDataEpoch: () => 1, assertLocalDataEpoch: () => {}, withLocalEntityWrite: (fn: () => unknown) => fn() }))
 
 beforeEach(() => { jest.clearAllMocks(); mockOperation.mockReset() })
+it('не меняет общий платёж в кэше и не ставит его в очередь даже из устаревшей формы', async () => {
+  const payment = { _id: 'p', allocations: [{ eventId: 'one' }, { eventId: 'two' }] }
+  mockGet.mockResolvedValue(payment)
+  await expect(saveLocalEntity({ entityType: 'transactions', entityId: 'p', values: { amount: 1 } })).rejects.toThrow('Откройте его заново')
+  await expect(deleteLocalEntity('transactions', 'p')).rejects.toThrow('Откройте его заново')
+  await expect(saveLocalEntity({ entityType: 'transactions', values: { ...payment, clientId: 'local-client' } })).rejects.toThrow('синхронизируйте')
+  expect(mockUpsert).not.toHaveBeenCalled()
+  expect(mockEnqueue).not.toHaveBeenCalled()
+})
 it('keeps newer untouched cache fields but compares changed fields against the opened form version', async () => {
   const original = { _id: 'event', eventType: 'Исходное', description: 'Было', syncVersion: 2 }
   mockGet.mockResolvedValue({ ...original, description: 'Из PWA', eventType: 'Другое в PWA', syncVersion: 3, agreedProposal: { title: 'Согласовано' } })

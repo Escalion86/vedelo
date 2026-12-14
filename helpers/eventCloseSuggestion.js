@@ -11,7 +11,7 @@ const normalizeTransactions = (transactions) =>
 const getIncomeTotal = (transactions) =>
   normalizeTransactions(transactions)
     .filter((item) => item?.type === 'income')
-    .reduce((sum, item) => sum + Number(item?.amount ?? 0), 0)
+    .reduce((sum, item) => sum + Math.round(Number(item?.amount ?? 0) * 100), 0) / 100
 
 const hasTaxesTransaction = (transactions) =>
   normalizeTransactions(transactions).some((item) => item?.category === 'taxes')

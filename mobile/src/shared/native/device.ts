@@ -1,6 +1,7 @@
 import { Platform } from 'react-native'
 import { requireOptionalNativeModule } from 'expo-modules-core'
 import { clearSharedDraft } from './shareDraft'
+import { canUseCallerCoach } from './callerCoach'
 
 export type DeviceStatus = {
   roleAvailable: boolean; roleHeld: boolean; overlayAllowed: boolean; callerEnabled: boolean
@@ -12,12 +13,20 @@ export type PhoneContact = { id: string; name: string; phones: string[] }
 export type AppLockStatus = { generation: string | null; requiresAuthentication: boolean; visible: boolean }
 export type AppUpdateInstallState = 'ready' | 'permission' | 'missing'
 export type AppUpdateDownloadProgress = { versionCode: number; receivedBytes: number; totalBytes?: number }
+type CallerCoachEvent = { generation: string; listenerId: string } & (
+  | { action: 'read'; id: string; phone: string; script: string }
+  | { action: 'detach' }
+)
 export const device = Platform.OS === 'android' ? requireOptionalNativeModule<{
   pushCapabilities(): Promise<{ googleAvailable: boolean; ruStoreConfigured: boolean; ruStoreAvailable: boolean }>
   ruStorePushToken(): Promise<string>
   activatePush(generation: string, provider: 'expo' | 'rustore'): boolean
   clearPush(): void
   addListener(name: 'pushTokenChanged' | 'appLockChanged', listener: () => void): { remove(): void }
+  addListener(name: 'callerCoachPoll', listener: (event: CallerCoachEvent) => void): { remove(): void }
+  isCallerCoachRequestCurrent?(id: string): boolean
+  setCallerCoachAccess?(generation: string, allowed: boolean): void
+  receiveCallerCoachTip?(id: string, state: string, tip: string, ttl: number): Promise<void>
   addListener(name: 'appUpdateDownloadProgress', listener: (progress: AppUpdateDownloadProgress) => void): { remove(): void }
   downloadAppUpdate?(downloadUrl: string, versionCode: number): Promise<void>
   getAppUpdateInstallState?(versionCode: number): Promise<AppUpdateInstallState>
@@ -51,15 +60,21 @@ export const device = Platform.OS === 'android' ? requireOptionalNativeModule<{
 
 let session: { identity: string; generation: string } | null = null
 let epoch = 0
-export const activateDeviceSession = async (user: { _id: string; tenantId?: string }) => {
+export const activateDeviceSession = async (user: { _id: string; tenantId?: string; role?: string }) => {
   if (!device) return
   const identity = JSON.stringify([user._id, user.tenantId || user._id])
-  if (session?.identity === identity) return
+  if (session?.identity === identity) {
+    device.setCallerCoachAccess?.(session.generation, canUseCallerCoach(user))
+    return
+  }
   const ticket = ++epoch
   clearSharedDraft()
   session = null
   const generation = await device.beginSession(identity)
-  if (ticket === epoch) session = { identity, generation }
+  if (ticket === epoch) {
+    session = { identity, generation }
+    device.setCallerCoachAccess?.(generation, canUseCallerCoach(user))
+  }
 }
 export const clearDeviceSession = async (preserveAnonymousShare = false) => {
   clearSharedDraft()

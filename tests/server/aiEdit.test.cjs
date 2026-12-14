@@ -69,6 +69,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       '@server/googleCalendarSyncRequest': { queueSavedEventCalendarSync: async ({ event }) => event },
       '@server/taskPushNotifications': { notifyTaskCreated: async () => {}, notifyTaskUpdated: async () => {}, notifyTaskCompleted: async () => {} },
       '@helpers/aiEditContract.mjs': contract,
+      '@helpers/transactionAllocations.mjs': await import('../../helpers/transactionAllocations.mjs'),
       '@helpers/aiEventDraftContacts.mjs': await import('../../helpers/aiEventDraftContacts.mjs'),
       '@helpers/aiEventRequestKind.mjs': await import('../../helpers/aiEventRequestKind.mjs'),
       '@helpers/clientMessengerAvailability': load('helpers/clientMessengerAvailability.js', {}),

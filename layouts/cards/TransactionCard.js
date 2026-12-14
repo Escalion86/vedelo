@@ -1,6 +1,8 @@
 'use client'
 
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
+import { hasAllocations } from '@helpers/transactionAllocations.mjs'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import loadingAtom from '@state/atoms/loadingAtom'
 import errorAtom from '@state/atoms/errorAtom'
 import PropTypes from 'prop-types'
@@ -64,6 +66,8 @@ const TransactionCard = ({
 }) => {
   const loading = useAtomValue(loadingAtom('transaction' + transaction._id))
   const error = useAtomValue(errorAtom('transaction' + transaction._id))
+  const terms = useWorkItemTerminology()
+  const split = hasAllocations(transaction) && !transaction.eventId
   const clientName = client
     ? getPersonFullName(client, { fallback: 'Без клиента' })
     : 'Без клиента'
@@ -112,7 +116,7 @@ const TransactionCard = ({
     PAYMENT_METHOD_LABELS[transaction.paymentMethod] ||
     transaction.paymentMethod ||
     'Способ не указан'
-  const title = categoryLabel || transaction.comment || 'Транзакция'
+  const title = split ? 'Общий платёж' : categoryLabel || transaction.comment || 'Транзакция'
 
   return (
     <CardWrapper
@@ -174,9 +178,24 @@ const TransactionCard = ({
           <div className="card-meta truncate text-sm font-medium">
             {relatedByEvent ? 'По связанной работе' : clientName || '-'}
           </div>
-          <div className="card-muted truncate text-xs">
-            {eventTitleWithDate}
-          </div>
+          {split ? (
+            <button
+              type="button"
+              aria-label={`Открыть распределение платежа. ${terms.pluralCapitalized} · ${transaction.allocations.length}`}
+              disabled={loading}
+              onClick={(event) => {
+                event.stopPropagation()
+                onEdit?.()
+              }}
+              className="card-muted w-fit max-w-full cursor-pointer truncate text-left text-xs underline underline-offset-2 focus-visible:outline-2"
+            >
+              {terms.pluralCapitalized} · {transaction.allocations.length}
+            </button>
+          ) : (
+            <div className="card-muted truncate text-xs">
+              {eventTitleWithDate}
+            </div>
+          )}
           {transaction.comment && transaction.comment !== title ? (
             <div className="card-muted line-clamp-1 text-xs">
               {transaction.comment}
@@ -208,6 +227,7 @@ TransactionCard.propTypes = {
     type: PropTypes.string,
     clientId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     eventId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    allocations: PropTypes.arrayOf(PropTypes.object),
     comment: PropTypes.string,
     amount: PropTypes.number,
     category: PropTypes.string,

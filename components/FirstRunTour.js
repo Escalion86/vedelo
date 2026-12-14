@@ -12,7 +12,7 @@ import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 const steps = [
   {
     title: 'Поступил запрос',
-    text: 'Откройте раздел «Клиент и прочие контакты», нажмите на поле «Клиент» и выберите Анну из списка. Для новой заявки достаточно выбрать клиента. Запрос, услуги, дату и тип события можно уточнить позже.',
+    text: 'Откройте раздел «Клиент и прочие контакты», нажмите на поле «Клиент» и выберите Анну из списка. Для новой заявки достаточно выбрать клиента. Комментарий, услуги, дату и тип события можно добавить позже.',
   },
   {
     title: 'Запланируйте контакт',
@@ -175,9 +175,6 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
             fullWidth
           />
           </div>
-          <InputWrapper label="Запрос клиента" fullWidth>
-            <p className="min-w-0 whitespace-normal text-sm">{preset.demo.description}</p>
-          </InputWrapper>
           <p className="first-run-muted mt-2 text-xs">Прочие контакты можно добавить здесь же.</p>
         </Section>
         <Section title="Услуги и тип события" icon={faPlus} summary={preset.demo.eventType}>
@@ -229,7 +226,10 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
         <Section title="Файлы и документы" icon={faPaperclip} summary="Нет файлов">
           <p className="text-sm">После подтверждения здесь можно хранить файлы и работать с документами в рамках своего тарифа.</p>
         </Section>
-        <Section title="Другие детали" icon={faSliders} summary="Дата заявки, передача коллеге">
+        <Section title="Другие детали" icon={faSliders} summary="Комментарий, дата заявки, передача коллеге" wrapSummary>
+          <InputWrapper label="Комментарий" fullWidth>
+            <p className="min-w-0 whitespace-normal text-sm">{preset.demo.description}</p>
+          </InputWrapper>
           <p className="text-sm">Дополнительные настройки — дата заявки и передача коллеге, если она включена.</p>
         </Section>
         <Section title={`Статус: ${confirmed ? 'Подтверждено' : 'Заявка'}`} summary="Изменить"

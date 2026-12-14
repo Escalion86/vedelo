@@ -1,6 +1,7 @@
 import formatAddress from '@helpers/formatAddress'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
+import { expandTransactions, hasAllocations } from '@helpers/transactionAllocations.mjs'
 
 const EVENT_STATUS_LABELS = Object.freeze({
   draft: 'Заявка',
@@ -90,7 +91,7 @@ export const buildExportDatasets = ({
   )
   const financeMap = new Map()
 
-  transactions.forEach((transaction) => {
+  expandTransactions(transactions).forEach((transaction) => {
     if (!transaction?.eventId) return
     const finance = financeMap.get(transaction.eventId) || {
       income: 0,
@@ -211,10 +212,17 @@ export const buildExportDatasets = ({
     ID: transaction._id,
     Дата: formatDateTime(transaction.date),
     Тип: transaction.type ?? '',
-    Категория: transaction.category ?? '',
+    Категория: hasAllocations(transaction) ? 'Распределённый платёж' : transaction.category ?? '',
     Сумма: Number(transaction.amount ?? 0),
     Клиент: resolveClientName(transaction.clientId),
-    [transactionEventHeader]: resolveEventTitle(eventsMap.get(transaction.eventId)),
+    [transactionEventHeader]: hasAllocations(transaction)
+      ? transaction.allocations.map((part) => {
+          const event = eventsMap.get(part.eventId)
+          const title = event?.title || event?.eventType || resolveEventTitle(event) || part.eventId
+          const category = part.category === 'deposit' ? 'Задаток' : 'Остаток оплаты'
+          return [title, formatDateTime(event?.eventDate), category, `${part.amount} ₽`].filter(Boolean).join(' • ')
+        }).join(' | ')
+      : resolveEventTitle(eventsMap.get(transaction.eventId)),
     Комментарий: transaction.comment ?? '',
   }))
 

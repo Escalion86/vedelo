@@ -1,5 +1,7 @@
 import fieldHelp from '@helpers/fieldHelp.json'
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
+import { transactionDeletePrompt, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
+import useSnackbar from '@helpers/useSnackbar'
 import CompactEventForm from '@components/CompactEventForm'
 import { EVENT_STATUSES } from '@helpers/constants'
 import DateTimePicker from '@components/DateTimePicker'
@@ -56,7 +58,6 @@ import ActionIconButton from '@components/ActionIconButton'
 import selectEventServicesFunc from './selectEventServicesFunc'
 import serviceFunc from './serviceFunc'
 import openEventAdditionalEventEditorModal from './eventAdditionalEventEditorModal'
-import servicesAtom from '@state/atoms/servicesAtom'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
   getEventCloseSuggestionState,
@@ -66,9 +67,11 @@ import { shouldShowEventConflictWarning } from '@helpers/eventConflictWarning'
 import { getEventTransactionAction } from '@helpers/eventTransactionAction'
 import {
   useDeleteTransactionMutation,
+  useEventTransactionsQuery,
   useTransactionsQuery,
 } from '@helpers/useTransactionsQuery'
 import { useClientsQuery } from '@helpers/useClientsQuery'
+import useEventServices from '@helpers/useEventServices'
 import { useEventQuery, useEventsQuery } from '@helpers/useEventsQuery'
 import {
   getCloseBlockedByObligationsMessage,
@@ -215,11 +218,12 @@ const eventFunc = (
       [clients]
     )
     const modalsFunc = useAtomValue(modalsFuncAtom)
-    const { data: transactions = [] } = useTransactionsQuery(undefined, {
+    const snackbar = useSnackbar()
+    const { data: cachedTransactions = [] } = useTransactionsQuery(undefined, {
       enabled: false,
     })
     const tariffs = useAtomValue(tariffsAtom)
-    const services = useAtomValue(servicesAtom)
+    const { services, servicesStatus } = useEventServices(siteSettings)
     const { data: eventsPayload } = useEventsQuery({
       scope: 'all',
       enabled: false,
@@ -230,6 +234,7 @@ const eventFunc = (
     )
     const deleteTransactionMutation = useDeleteTransactionMutation()
     const closeModalRef = useRef(closeModal)
+    const checkedAfterPayment = useRef(null)
     const [aiHighlightedFields, setAiHighlightedFields] = useState(
       () =>
         new Set(
@@ -577,6 +582,7 @@ const eventFunc = (
     const sourceEventId = clone
       ? null
       : (persistedEventId ?? event?._id ?? null)
+    const { data: transactions = cachedTransactions } = useEventTransactionsQuery(sourceEventId)
 
     useEffect(() => {
       const editing = !clone && Boolean(sourceEventId)
@@ -613,8 +619,7 @@ const eventFunc = (
 
     const eventTransactions = useMemo(
       () =>
-        (transactions ?? [])
-          .filter((transaction) => transaction.eventId === sourceEventId)
+        transactionsForEvent(transactions, sourceEventId)
           .sort(
             (a, b) =>
               new Date(b.date ?? 0).getTime() - new Date(a.date ?? 0).getTime()
@@ -635,6 +640,7 @@ const eventFunc = (
         incomeTransactions.some(
           (item) =>
             ['deposit', 'advance'].includes(String(item?.category ?? '')) &&
+            item.paymentMethod !== OBLIGATION_PAYMENT_METHOD &&
             Number(item?.amount ?? 0) > 0
         ),
       [incomeTransactions]
@@ -747,17 +753,14 @@ const eventFunc = (
     )
 
     const getTransactionsForEvent = useCallback(
-      (targetEventId) =>
-        (transactions ?? []).filter(
-          (transaction) =>
-            String(transaction?.eventId) === String(targetEventId)
-        ),
+      (targetEventId) => transactionsForEvent(transactions, targetEventId),
       [transactions]
     )
 
     const shouldSuggestClosingAfterSave = useCallback(
       (savedEvent) => {
         if (!savedEvent?._id) return false
+        if (checkedAfterPayment.current === savedEvent._id) return false
         const savedEventTransactions = getTransactionsForEvent(savedEvent._id)
         return getEventCloseSuggestionState(
           {
@@ -787,6 +790,7 @@ const eventFunc = (
     const shouldSuggestClosingOnDismiss = useCallback(() => {
       const persistedEvent = getPersistedEventForCloseSuggestion()
       if (!persistedEvent?._id) return false
+      if (checkedAfterPayment.current === persistedEvent._id) return false
 
       return shouldSuggestEventClosingOnDismiss(
         persistedEvent,
@@ -1419,14 +1423,6 @@ const eventFunc = (
         ? options.initialClient
         : null
     }, [clientId, clients])
-    const selectedServiceTitles = useMemo(
-      () =>
-        (services ?? [])
-          .filter((item) => (servicesIds ?? []).includes(item._id))
-          .map((item) => item?.title)
-          .filter(Boolean),
-      [services, servicesIds]
-    )
     const hasDoneAdditionalEvents = useMemo(
       () => (additionalEvents ?? []).some((item) => Boolean(item?.done)),
       [additionalEvents]
@@ -1518,17 +1514,20 @@ const eventFunc = (
     const [financeLoading, setFinanceLoading] = useState(false)
 
     const handleDeleteTransaction = async (id) => {
-      if (!id) return
+      const payment = transactions.find((item) => item._id === id)
+      if (!payment) return
       modalsFunc.confirm({
         title: 'Удаление транзакции',
-        text: 'Вы уверены, что хотите удалить транзакцию?',
+        text: transactionDeletePrompt(payment),
         onConfirm: async () => {
           setFinanceError('')
           setFinanceLoading(true)
           try {
-            await deleteTransactionMutation.mutateAsync(id)
-          } catch {
-            setFinanceError('Не удалось удалить транзакцию')
+            await deleteTransactionMutation.mutateAsync(payment)
+            checkedAfterPayment.current = null
+            snackbar.success('Транзакция удалена')
+          } catch (error) {
+            setFinanceError(error?.payload?.error || 'Не удалось удалить транзакцию')
           }
           setFinanceLoading(false)
         },
@@ -1662,9 +1661,20 @@ const eventFunc = (
           return
         }
 
+        const afterPayment = {
+          onPaymentSaved: (payment) => {
+            // Сохраняем отказ от закрытия и при последующем выходе из карточки.
+            checkedAfterPayment.current = payment?.allocations?.some(
+              (part) => part.eventId === targetEventId
+            ) ? targetEventId : null
+          },
+          onCurrentClosed: () => closeModalRef.current(),
+        }
         if (transactionId)
           modalsFunc.transaction?.edit(targetEventId, transactionId, {
+            ...afterPayment,
             contractSum: targetContractSum,
+            initialTransaction: transactions.find((item) => item._id === transactionId),
           })
         else {
           const initialValues =
@@ -1676,6 +1686,7 @@ const eventFunc = (
                 }
               : undefined
           modalsFunc.transaction?.add(targetEventId, {
+            ...afterPayment,
             contractSum: targetContractSum,
             initialValues,
           })
@@ -1836,7 +1847,7 @@ const eventFunc = (
       services: (
         <>
           <AiFieldHighlight active={isAiFieldHighlighted('servicesIds')}>
-            {useCompactForm ? (
+            {servicesStatus || (useCompactForm ? (
               servicesIds.length ? (
                 <AddIconButton
                   title="Выбрать услуги"
@@ -1856,6 +1867,7 @@ const eventFunc = (
             ) : (
               <ServiceMultiSelect
                 help={fieldHelp['event.services']}
+                services={services}
                 value={servicesIds}
                 onChange={(value) => {
                   clearAiFields('servicesIds')
@@ -1866,7 +1878,7 @@ const eventFunc = (
                 error={errors.servicesIds}
                 onClearError={() => removeError('servicesIds')}
               />
-            )}
+            ))}
           </AiFieldHighlight>
         </>
       ),
@@ -1970,7 +1982,8 @@ const eventFunc = (
         <>
           <AiFieldHighlight active={isAiFieldHighlighted('description')}>
             <Textarea
-              label={useCompactForm ? 'Запрос клиента' : 'Описание'}
+              label="Комментарий"
+              ariaLabel="Комментарий"
               help={fieldHelp['event.description']}
               onChange={(value) => {
                 clearAiFields('description')
@@ -2434,6 +2447,9 @@ const eventFunc = (
                         <div className="flex flex-1 flex-wrap gap-3 text-sm">
                           <span className="font-semibold text-gray-900">
                             {transaction.amount.toLocaleString()} руб.
+                            {transaction.allocatedFromAmount != null && (
+                              <> из платежа на {transaction.allocatedFromAmount.toLocaleString('ru-RU')} ₽</>
+                            )}
                           </span>
                           <span className="text-emerald-700">
                             {TRANSACTION_TYPES.find(
@@ -2641,7 +2657,7 @@ const eventFunc = (
                 removeError('clientId')
               })
             }
-            services={services ?? []}
+            services={services}
             servicesIds={servicesIds}
             onRemoveService={(id) => {
               clearAiFields('servicesIds')
@@ -2672,6 +2688,7 @@ const eventFunc = (
             depositExpectedAmount={depositExpectedAmount}
             additionalEvents={additionalEvents}
             otherContacts={otherContacts}
+            showColleagueTransferControls={showColleagueTransferControls}
             isTransferred={isTransferred}
             colleague={selectedColleague}
             proposalsEnabled={canUseProposals}

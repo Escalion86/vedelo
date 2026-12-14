@@ -6,6 +6,8 @@ export const queryKeys = {
   calls: (params = {}) => ['calls', params],
   call: (callId) => ['call', callId],
   events: (params = {}) => ['events', params],
+  personalItems: (tenantId, ownerId) => ['personalItems', tenantId, ownerId],
+  personalCalendar: (tenantId, ownerId, calendarId) => ['personalCalendar', tenantId, ownerId, calendarId],
   event: (eventId) => ['event', eventId],
   proposalStatuses: ['proposalStatuses'],
   expiredProposals: ['expiredProposals'],
