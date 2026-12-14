@@ -18,7 +18,7 @@ const mocks = {
   '@helpers/switchImpersonation': `export default ()=>{}`,
   '@helpers/useSnackbar': `export default ()=>({success(){},error(){},warning(){},info(){}})`,
   '@helpers/useEntityQueries': `export const useUsersQuery=()=>({data:[{_id:'user-1',firstName:'Алексей'}]})`,
-  '@helpers/useWorkItemTerminology': `export default ()=>({mode:'events',label:'мероприятие',labelCapitalized:'Мероприятие',plural:'мероприятия',pluralAccusative:'мероприятия'})`,
+  '@helpers/useWorkItemTerminology': `export default ()=>({mode:'events',label:'мероприятие',labelCapitalized:'Мероприятие',plural:'мероприятия',pluralAccusative:'мероприятия',instrumental:'мероприятием'})`,
   '@helpers/useHistoriesQuery': `export function useHistoriesQuery(filters){window.qaHistory=(window.qaHistory||[]).concat({...filters});return {data:{pages:[{data:[{id:'h1',entityType:'event',entityId:'e1',entityLabel:'Тестовая работа',summary:'Создана работа',operation:'create',source:'web',actorLabel:'Алексей',occurredAt:'2026-10-08T12:11:00Z',entityExists:true,changes:[]}]}]},isPending:false,isError:false,hasNextPage:false}}`,
   '@helpers/useClientReviews': `export function useClientReviews(filters){window.qaReviews=(window.qaReviews||[]).concat({...filters});return {data:{total:60,allowClientReviews:true,items:[{_id:'r1',status:'submitted',rating:5,createdAt:'2026-10-08T12:00:00Z',note:'',comment:'Тестовый отзыв',clientName:'Тестовый клиент'}]},isPending:false,isError:false}};export const useReviewAction=()=>({mutateAsync:async()=>{},isPending:false});`,
   '@helpers/usePaymentOperationsQuery': `export function usePaymentOperationsQuery(filters){window.qaBilling=(window.qaBilling||[]).concat({...filters});return {data:{data:[],meta:{total:60,pageCount:3,page:filters.page}},isLoading:false,isError:false}}`,
@@ -87,6 +87,8 @@ async function noOverflow(page) {
 test('TransactionsContent: настоящий список/фильтрация, marks проведённых/плановых дней и контекстные пресеты', async () => {
   const page = await openPage('transactions')
   await page.waitForFunction(() => window.qaTransactionCount === 3)
+  const filters = page.getByRole('button', { name: /^Фильтры транзакций/ })
+  await filters.click()
   await page.getByRole('button', { name: /^Период:/ }).click()
   await page.getByRole('button', { name: 'Выбрать даты', exact: true }).click()
   for (const key of ['2026-10-09', '2026-10-10'])
@@ -95,6 +97,7 @@ test('TransactionsContent: настоящий список/фильтрация,
       'true'
     )
   await page.keyboard.press('Escape')
+  assert.equal(await filters.getAttribute('aria-expanded'), 'true')
   await enterRange(page, '09.10.2026', '10.10.2026')
   await page.getByRole('button', { name: 'Применить', exact: true }).click()
   await page.waitForFunction(() => window.qaTransactionCount === 2)
@@ -409,7 +412,7 @@ test(
     ]) {
       const page = await openPage(consumer)
       await page.locator('#root > *').waitFor()
-      if (['history', 'reviews'].includes(consumer))
+      if (['transactions', 'history', 'reviews'].includes(consumer))
         await page.getByRole('button', { name: /^Фильтры/ }).click()
       await page.locator('[data-period-picker]').waitFor()
       for (const [width, height] of [

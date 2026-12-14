@@ -1,106 +1,41 @@
-import PropTypes from 'prop-types'
-import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
-import InputWrapper from '@components/InputWrapper'
-import getPersonFullName from '@helpers/getPersonFullName'
-import IconActionButton from '@components/IconActionButton'
 import { useAtomValue } from 'jotai'
 import { modalsFuncAtom } from '@state/atoms'
+import useSnackbar from '@helpers/useSnackbar'
+import ClientPicker from './ClientPicker'
 
-const ColleaguePicker = ({
-  selectedColleague,
-  selectedColleagueId,
-  onSelectClick,
-  disabled,
-  label,
-  required,
-  error,
-  paddingY,
-  fullWidth,
-  compact,
-}) => {
-  const modalsFunc = useAtomValue(modalsFuncAtom)
-  const handleEdit = () => {
-    if (selectedColleagueId && !disabled)
-      modalsFunc.client?.edit(selectedColleagueId)
+export default function ColleaguePicker({
+  selectedColleague, selectedColleagueId, onChange, ...field
+}) {
+  const { client } = useAtomValue(modalsFuncAtom)
+  const snackbar = useSnackbar()
+
+  const createColleague = (done, options) => {
+    client.add((created) => {
+      if (!created?._id) return
+      if (created.clientType !== 'colleague') {
+        snackbar.warning('Выберите клиента с типом «Коллега»')
+        return
+      }
+      done(created)
+    }, { ...options, initialClientDraft: { clientType: 'colleague' } })
   }
 
   return (
-    <InputWrapper
-      label={label}
-      required={required}
-      error={error}
-      paddingY={paddingY}
-      fullWidth={fullWidth}
-      disabled={disabled}
-    >
-      <div className="flex w-full flex-wrap items-center gap-2">
-        <div
-          className={[
-            'hover:shadow-card flex flex-1 cursor-pointer justify-between rounded border border-gray-300 bg-white shadow-sm transition',
-            compact ? 'px-3 py-2 text-sm' : 'p-3',
-          ].join(' ')}
-          onClick={disabled ? undefined : onSelectClick}
-        >
-          <div
-            className={[
-              'font-semibold text-gray-900',
-              compact ? 'text-sm' : 'text-base',
-            ].join(' ')}
-          >
-            {getPersonFullName(selectedColleague, { fallback: 'Не выбрано' })}
-          </div>
-          {selectedColleague && (
-            <div className="text-sm text-gray-600">
-              {selectedColleague?.phone
-                ? `+${selectedColleague.phone}`
-                : 'Телефон не указан'}
-            </div>
-          )}
-        </div>
-        {selectedColleagueId && !disabled && (
-          <IconActionButton
-            icon={faPencilAlt}
-            onClick={handleEdit}
-            title="Редактировать коллегу"
-            variant="warning"
-            size={compact ? 'sm' : 'lg'}
-          />
-        )}
-      </div>
-    </InputWrapper>
+    <ClientPicker
+      {...field}
+      colleague
+      label="Коллега"
+      selectedClient={selectedColleague}
+      selectedClientId={selectedColleagueId}
+      onChange={onChange}
+      onSelect={() => client.select(onChange, 'Выбор коллеги', {
+        clientTypes: ['colleague'], createClient: createColleague,
+      })}
+      onCreate={() => createColleague((created) => onChange(created._id))}
+      onEdit={() => client.edit(selectedColleagueId, (saved) => {
+        if (saved?._id) onChange(saved.clientType === 'colleague' ? saved._id : null)
+      })}
+      clearTitle="Очистить выбор коллеги"
+    />
   )
 }
-
-ColleaguePicker.propTypes = {
-  selectedColleague: PropTypes.shape({
-    firstName: PropTypes.string,
-    secondName: PropTypes.string,
-    phone: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  }),
-  selectedColleagueId: PropTypes.oneOfType([
-    PropTypes.string,
-    PropTypes.number,
-  ]),
-  onSelectClick: PropTypes.func.isRequired,
-  disabled: PropTypes.bool,
-  label: PropTypes.string,
-  required: PropTypes.bool,
-  error: PropTypes.oneOfType([PropTypes.string, PropTypes.bool]),
-  paddingY: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]),
-  fullWidth: PropTypes.bool,
-  compact: PropTypes.bool,
-}
-
-ColleaguePicker.defaultProps = {
-  selectedColleague: null,
-  selectedColleagueId: null,
-  disabled: false,
-  label: 'Коллега',
-  required: false,
-  error: null,
-  paddingY: true,
-  fullWidth: false,
-  compact: false,
-}
-
-export default ColleaguePicker

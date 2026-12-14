@@ -32,6 +32,8 @@ test.before(async () => {
   await loadBindings()
   const addressHelpers = compile('helpers/addressPool.js')
   addressEditorFunc = compile('layouts/modals/modalsFunc/addressEditorFunc.js', (id) => {
+    if (id === '@helpers/fieldHelp.json') return require('../../helpers/fieldHelp.json')
+    if (id === '@components/FieldHelp') return () => null
     if (id === '@components/AddressPicker') return (props) => {
       pickerProps = props
       return React.createElement('div', null, props.address.street)

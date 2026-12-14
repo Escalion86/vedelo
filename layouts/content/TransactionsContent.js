@@ -10,7 +10,9 @@ import HeaderActions from '@components/HeaderActions'
 import LoadingSpinner from '@components/LoadingSpinner'
 import Notice from '@components/Notice'
 import TransactionDateRangeFilter from '@components/TransactionDateRangeFilter'
-import DropDown from '@components/DropDown'
+import ComboBox from '@components/ComboBox'
+import ListFiltersMenu from '@components/ListFiltersMenu'
+import QuickActionButtons from '@components/QuickActionButtons'
 import SectionCard from '@components/SectionCard'
 import TransactionCard from '@layouts/cards/TransactionCard'
 import { useAtomValue } from 'jotai'
@@ -20,6 +22,7 @@ import loadingAtom from '@state/atoms/loadingAtom'
 import errorAtom from '@state/atoms/errorAtom'
 import { setAtomValue } from '@state/storeHelpers'
 import useUiDensity from '@helpers/useUiDensity'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import { toDateInputValue } from '@helpers/transactionDateRange'
 import { filterTransactions } from '@helpers/transactionFilters'
 import { transactionDeletePrompt } from '@helpers/transactionAllocations.mjs'
@@ -32,123 +35,24 @@ import {
 import { useClientsQuery } from '@helpers/useClientsQuery'
 import { useEventsQuery } from '@helpers/useEventsQuery'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import FiltersButton from '@components/FiltersButton'
-import {
-  faCheck,
-  faChevronDown,
-  faFilter,
-  faLink,
-  faMoneyBill,
-  faUnlink,
-} from '@fortawesome/free-solid-svg-icons'
+import { faFilter, faMoneyBill } from '@fortawesome/free-solid-svg-icons'
 
 const TRANSACTION_TYPE_OPTIONS = [
-  { value: 'all', label: 'Все транзакции' },
-  { value: 'income', label: 'Доходы' },
-  { value: 'expense', label: 'Расходы' },
-  { value: 'obligation', label: 'Обязательства' },
+  { value: 'all', name: 'Все транзакции' },
+  { value: 'income', name: 'Доходы' },
+  { value: 'expense', name: 'Расходы' },
+  { value: 'obligation', name: 'Обязательства' },
+]
+const RELATION_OPTIONS = [
+  { key: 'all', label: 'Все', linked: true, unlinked: true },
+  { key: 'linked', label: 'Связанные', linked: true, unlinked: false },
+  { key: 'unlinked', label: 'Без связи', linked: false, unlinked: true },
 ]
 const EMPTY_TRANSACTIONS = []
 
-const TransactionTypeFilter = ({ value, onChange }) => {
-  const activeOption =
-    TRANSACTION_TYPE_OPTIONS.find((item) => item.value === value) ??
-    TRANSACTION_TYPE_OPTIONS[0]
-
-  return (
-    <DropDown
-      renderInPortal
-      menuPadding={false}
-      menuClassName="filter-menu w-[min(276px,calc(100vw-24px))] flex-col items-stretch overflow-hidden"
-      trigger={
-        <button
-          type="button"
-          className="filter-control filter-control--primary min-w-[72px]"
-          aria-label="Выбрать тип транзакций"
-        >
-          {activeOption.value === 'all' ? 'Все' : activeOption.label}
-          <FontAwesomeIcon icon={faChevronDown} className="h-3 w-3" />
-        </button>
-      }
-    >
-      {TRANSACTION_TYPE_OPTIONS.map((option) => {
-        const active = option.value === value
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="menuitemradio"
-            aria-checked={active}
-            className={`filter-menu-item ${
-              active ? 'filter-menu-item--active' : ''
-            }`}
-            onClick={() => onChange(option.value)}
-          >
-            {option.label}
-            {active ? (
-              <FontAwesomeIcon icon={faCheck} className="h-4 w-4" />
-            ) : null}
-          </button>
-        )
-      })}
-    </DropDown>
-  )
-}
-
-const TransactionRelationFilter = ({ value, onChange }) => {
-  const activeCount = Number(!value.linked) + Number(!value.unlinked)
-  const toggle = (key) => {
-    const next = { ...value, [key]: !value[key] }
-    if (!next.linked && !next.unlinked) return
-    onChange(next)
-  }
-
-  return (
-    <DropDown
-      renderInPortal
-      turnOffAutoClose="inside"
-      menuPadding="sm"
-      menuClassName="min-w-52 flex-col items-stretch !border-gray-200 !bg-white"
-      trigger={
-        <FiltersButton
-          active={activeCount > 0}
-          count={activeCount}
-          aria-label={
-            activeCount > 0
-              ? 'Дополнительные фильтры транзакций, есть активные фильтры'
-              : 'Дополнительные фильтры транзакций'
-          }
-        />
-      }
-    >
-      <div className="w-full p-1">
-        {[
-          { key: 'linked', label: 'Связанные', icon: faLink },
-          { key: 'unlinked', label: 'Без связи', icon: faUnlink },
-        ].map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className="flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-gray-700 hover:bg-gray-50"
-            onClick={() => toggle(item.key)}
-          >
-            <FontAwesomeIcon icon={item.icon} className="h-4 w-4" />
-            <span className="flex-1">{item.label}</span>
-            {value[item.key] ? (
-              <FontAwesomeIcon
-                icon={faCheck}
-                className="h-4 w-4 text-[var(--ui-primary)]"
-              />
-            ) : null}
-          </button>
-        ))}
-      </div>
-    </DropDown>
-  )
-}
-
 const TransactionsContent = ({ onHeaderCountChange }) => {
   const { isCompact } = useUiDensity()
+  const terms = useWorkItemTerminology()
   const transactionsQuery = useTransactionsQuery(undefined, {
     queryKey: queryKeys.transactionsList,
   })
@@ -167,15 +71,22 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
   const events = useMemo(() => eventsPayload?.data ?? [], [eventsPayload?.data])
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const [typeMode, setTypeMode] = useState('all')
-  const [relationFilter, setRelationFilter] = useState({
-    linked: true,
-    unlinked: true,
-  })
+  const [relationFilter, setRelationFilter] = useState(RELATION_OPTIONS[0])
   const [dateRange, setDateRange] = useState({
     from: '',
     to: '',
   })
   const itemHeight = isCompact ? 116 : 128
+  const activeFilters =
+    Number(typeMode !== 'all') +
+    Number(Boolean(dateRange.from || dateRange.to)) +
+    Number(relationFilter.key !== 'all')
+
+  const resetFilters = () => {
+    setTypeMode('all')
+    setRelationFilter(RELATION_OPTIONS[0])
+    setDateRange({ from: '', to: '' })
+  }
 
   const typeFilter = useMemo(
     () => ({
@@ -325,20 +236,44 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
       <ContentHeader>
         <HeaderActions
           left={
-            <div className="ml-2 flex min-w-0 flex-wrap items-end gap-2">
-              <TransactionTypeFilter value={typeMode} onChange={setTypeMode} />
-              <TransactionDateRangeFilter
-                value={dateRange}
-                onChange={setDateRange}
-                activeDateKeys={activeTransactionDateKeys}
+            <ListFiltersMenu
+              label="Фильтры транзакций"
+              active={activeFilters > 0}
+              count={activeFilters}
+              onReset={resetFilters}
+            >
+              <ComboBox
+                label="Тип транзакции"
+                items={TRANSACTION_TYPE_OPTIONS}
+                value={typeMode}
+                onChange={setTypeMode}
+                fullWidth
+                noMargin
               />
-              <TransactionRelationFilter
-                value={relationFilter}
-                onChange={setRelationFilter}
-              />
-            </div>
+              {/* Календарь в портале не должен закрывать меню при выборе дня. */}
+              <div onClick={(event) => event.stopPropagation()}>
+                <TransactionDateRangeFilter
+                  value={dateRange}
+                  onChange={setDateRange}
+                  activeDateKeys={activeTransactionDateKeys}
+                />
+              </div>
+              <fieldset className="min-w-0">
+                <legend className="input-label mb-1 px-1 text-xs font-semibold">
+                  Связь с клиентом или {terms.instrumental}
+                </legend>
+                <QuickActionButtons
+                  buttonClassName="min-h-10 flex-auto rounded-full px-2! shadow-none!"
+                  actions={RELATION_OPTIONS.map((option) => ({
+                    key: option.key,
+                    label: option.label,
+                    selected: option.key === relationFilter.key,
+                    onClick: () => setRelationFilter(option),
+                  }))}
+                />
+              </fieldset>
+            </ListFiltersMenu>
           }
-          leftClassName="min-w-0 flex-wrap"
           right={
             <AddIconButton
               onClick={() => modalsFunc.transaction?.add()}
@@ -412,11 +347,7 @@ const TransactionsContent = ({ onHeaderCountChange }) => {
             title="По выбранным фильтрам транзакций нет"
             hint="Попробуйте изменить период или сбросить фильтры."
             actionLabel="Сбросить фильтры"
-            onAction={() => {
-              setTypeMode('all')
-              setRelationFilter({ linked: true, unlinked: true })
-              setDateRange({ from: '', to: '' })
-            }}
+            onAction={resetFilters}
           />
         )}
       </SectionCard>

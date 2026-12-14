@@ -5,9 +5,8 @@ import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import InputDuration from '@components/InputDuration'
 import InputImages from '@components/InputImages'
-import Select from '@components/Select'
+import RelationSelect from '@components/RelationSelect'
 import Textarea from '@components/Textarea'
-import AddIconButton from '@components/AddIconButton'
 import { DEFAULT_SERVICE } from '@helpers/constants'
 import compareArrays from '@helpers/compareArrays'
 import useErrors from '@helpers/useErrors'
@@ -52,10 +51,10 @@ const serviceFunc = (serviceId, clone = false, onSuccess) => {
     const [errors, checkErrors, , removeError] = useErrors()
 
     const groupOptions = [
-      { value: '', label: 'Без группы' },
-      ...serviceGroups
+      { value: '', name: 'Без группы' },
+      ...[...serviceGroups]
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-        .map((g) => ({ value: g._id, label: g.title })),
+        .map((g) => ({ value: g._id, name: g.title })),
     ]
 
     const onClickConfirm = async () => {
@@ -126,28 +125,21 @@ const serviceFunc = (serviceId, clone = false, onSuccess) => {
             error={errors.title}
             required
           />
-          <div className="flex items-end mt-4 gap-x-1">
-            {/* <div className="flex-1"> */}
-            <Select
-              label="Группа"
-              help={fieldHelp['service.group']}
-              value={groupId || ''}
-              onChange={setGroupId}
-              options={groupOptions}
-              fullWidth
-              noMargin
-            />
-            {/* </div> */}
-            <AddIconButton
-              onClick={() =>
-                modalsFunc?.serviceGroup?.add((newGroup) => {
-                  if (newGroup?._id) setGroupId(newGroup._id)
-                })
-              }
-              title="Добавить группу"
-              size="md"
-            />
-          </div>
+          <RelationSelect
+            label="Группа"
+            help={fieldHelp['service.group']}
+            value={groupId}
+            onChange={(id) => setGroupId(id ?? '')}
+            items={groupOptions}
+            onEdit={() => modalsFunc.serviceGroup.edit(groupId)}
+            editTitle="Редактировать группу"
+            onClear={() => setGroupId('')}
+            clearTitle="Очистить выбор группы"
+            onCreate={() => modalsFunc.serviceGroup.add((created) => {
+              if (created?._id) setGroupId(created._id)
+            })}
+            createTitle="Добавить группу"
+          />
           <Textarea
             label="Описание"
             help={fieldHelp['service.description']}

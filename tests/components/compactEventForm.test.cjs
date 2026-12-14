@@ -80,6 +80,8 @@ function load(file, customMocks = mocks) {
     if (id in customMocks) return customMocks[id]
     if (id === '@state/atoms') return atoms
     if (id.startsWith('@state/')) return atoms[path.basename(id)]
+    if (id === '@components/IconActionButton') return load('components/IconActionButton.js')
+    if (id === '@components/ClientPicker') return load('components/ClientPicker.js')
     if (id.startsWith('@components/')) return Box
     if (id.startsWith('@helpers/')) {
       const target = `helpers/${id.slice(9)}`
@@ -98,11 +100,6 @@ function load(file, customMocks = mocks) {
 let eventFunc
 let Compact
 let transactionFunc
-const componentMocks = {
-  './FieldHelp': () => null,
-  '@fortawesome/react-fontawesome': { FontAwesomeIcon: () => null },
-  './InputWrapper': ({ label, children }) => React.createElement('div', null, label, children),
-}
 const transactionMocks = {
   ...mocks,
   '@helpers/useEventsQuery': { useEventsQuery: () => ({ data: { data: [] } }), useEventQuery: () => ({}) },
@@ -121,7 +118,7 @@ const transactionMocks = {
 test.before(async () => {
   await loadBindings()
   eventFunc = load('layouts/modals/modalsFunc/eventFunc.js').default
-  Compact = load('components/CompactEventForm.js', componentMocks).default
+  Compact = load('components/CompactEventForm.js').default
   transactionFunc = load('layouts/modals/modalsFunc/transactionFunc.js', transactionMocks).default
 })
 test.after(() => dom.window.close())
@@ -886,19 +883,69 @@ test('retrying validation reopens a manually collapsed invalid section', async (
   assert.equal(section.open, true)
 })
 
+test('выбор, редактирование и создание клиента в компактном заказе работают независимо', async (t) => {
+  const actions = []
+  let created
+  clients = [{ _id: 'first', firstName: 'Надежда' }, { _id: 'second', firstName: 'Анна' }]
+  atoms.modalsFuncAtom.client = {
+    select(done) { actions.push('select'); done('first') },
+    view(id) { actions.push(['view', id]) },
+    edit(id) { actions.push(['edit', id]) },
+    add(done) { actions.push('add'); created = done },
+  }
+  renderCompact = true
+  t.after(() => {
+    renderCompact = false
+    clients = empty
+    delete atoms.modalsFuncAtom.client
+  })
+  const { el } = await mount(t, modalHarness(eventFunc(null, false, 'draft').Children))
+  const field = el.querySelector('[data-relation-field]')
+  const select = field.querySelector('button[aria-label="Выбрать клиента"]')
+  const add = () => field.querySelector('button[aria-label="Создать нового клиента"]')
+  const edit = () => field.querySelector('button[aria-label="Редактировать клиента"]')
+  const view = () => field.querySelector('button[aria-label="Просмотреть клиента"]')
+  const clear = () => field.querySelector('button[aria-label="Очистить выбор клиента"]')
+  assert.equal(el.textContent.includes('Новый клиент'), false)
+  assert.equal(edit(), null)
+  assert.ok(add().classList.contains('action-icon-button--success'))
+  assert.equal(add().textContent, '')
+  await React.act(async () => add().click())
+  assert.equal(compactProps.selectedClient, null)
+  await React.act(async () => select.click())
+  assert.equal(select.textContent, 'Надежда')
+  assert.equal(view().nextElementSibling, edit())
+  assert.equal(edit().nextElementSibling, clear())
+  assert.equal(clear().nextElementSibling, add())
+  await React.act(async () => view().click())
+  await React.act(async () => edit().click())
+  await React.act(async () => add().click())
+  assert.equal(select.textContent, 'Надежда')
+  await React.act(async () => created(clients[1]))
+  assert.equal(select.textContent, 'Анна')
+  await React.act(async () => edit().click())
+  await React.act(async () => clear().click())
+  assert.equal(compactProps.selectedClient, null)
+  assert.equal(field.querySelectorAll('[data-relation-actions] button').length, 1)
+  await React.act(async () => el.querySelector('[data-save]').click())
+  assert.equal(compactProps.errors.clientId, 'Выберите клиента')
+  await React.act(async () => select.click())
+  assert.ok(!compactProps.errors.clientId)
+  assert.deepEqual(actions, ['add', 'select', ['view', 'first'], ['edit', 'first'], 'add', ['edit', 'second'], 'select'])
+})
 
-test('client pencil edits the selection without opening the picker and respects closed orders', async (t) => {
-  let edits = 0, selections = 0
-  const props = { ...compactBase, selectedClient: { _id: 'client-1', firstName: 'Надежда' }, onEditClient: () => { edits += 1 }, onSelectClient: () => { selections += 1 } }
-  const { el, root } = await mount(t, Compact, props)
-  const edit = el.querySelector('button[title="Редактировать клиента"]')
-  assert.ok(edit)
-  assert.equal(edit.closest('button'), edit)
-  await React.act(async () => edit.click())
-  assert.equal(edits, 1)
-  assert.equal(selections, 0)
-  await React.act(async () => root.render(React.createElement(Compact, { ...props, isClosed: true })))
-  assert.equal(el.querySelector('button[title="Редактировать клиента"]').disabled, true)
-  await React.act(async () => root.render(React.createElement(Compact, { ...props, selectedClient: null })))
-  assert.equal(el.querySelector('button[title="Редактировать клиента"]'), null)
+test('в закрытом заказе заблокированы выбор клиента и все четыре действия', async (t) => {
+  renderCompact = true
+  atoms.modalsFuncAtom.client = { view: noop }
+  eventFromQuery = { _id: 'closed', status: 'closed', clientId: 'first' }
+  t.after(() => {
+    renderCompact = false
+    eventFromQuery = undefined
+    delete atoms.modalsFuncAtom.client
+  })
+  const { el } = await mount(t, modalHarness(eventFunc('closed').Children))
+  const buttons = el.querySelectorAll('[data-relation-field] button')
+  assert.equal(buttons.length, 6)
+  assert.equal(el.querySelector('[data-relation-toggle]').getAttribute('aria-expanded'), 'false')
+  assert.ok([...buttons].every(button => button.disabled))
 })

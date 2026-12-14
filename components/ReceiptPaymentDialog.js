@@ -1,15 +1,14 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import ComboBox from '@components/ComboBox'
+import ReceiptPaymentPicker from '@components/ReceiptPaymentPicker'
 import Notice from '@components/Notice'
-import { isReceiptPayment } from '@helpers/documentWorkflow'
 import { apiJson } from '@helpers/apiClient'
 
 export default function ReceiptPaymentDialog({
   document,
   eventId,
-  payments,
+  onOpenPayment,
   onSaved,
   closeModal,
   setOnConfirmFunc,
@@ -52,21 +51,13 @@ export default function ReceiptPaymentDialog({
   return (
     <div className="space-y-3">
       {error ? <Notice tone="error">{error}</Notice> : null}
-      <ComboBox
+      <ReceiptPaymentPicker
         label="Оплата"
+        eventId={eventId}
         value={transactionId}
-        onChange={(value) => setTransactionId(value || '')}
-        items={[
-          { value: '', name: 'Без связи с оплатой' },
-          ...payments
-            .filter(isReceiptPayment)
-            .map((item) => ({
-              value: String(item._id),
-              name: `${Number(item.amount).toLocaleString('ru-RU')} ₽ · ${new Date(item.date).toLocaleDateString('ru-RU')}`,
-            })),
-        ]}
-        noMargin
-        fullWidth
+        onChange={setTransactionId}
+        onOpenPayment={onOpenPayment}
+        disabled={busy}
       />
     </div>
   )

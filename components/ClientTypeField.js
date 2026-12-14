@@ -8,6 +8,7 @@ import AddIconButton from './AddIconButton'
 import clientTypesFunc from '@layouts/modals/modalsFunc/clientTypesFunc'
 import listItemNameFunc from '@layouts/modals/modalsFunc/listItemNameFunc'
 import ComboBox from './ComboBox'
+import SelectActions from './SelectActions'
 import Notice from './Notice'
 import { useClientTypes } from '@helpers/useClientTypes'
 import { clientTypeOptions, validateClientTypes } from '@helpers/clientTypes.mjs'
@@ -35,10 +36,10 @@ export default function ClientTypeField({ value, onChange }) {
   return <div className="flex min-w-0 flex-col gap-2">
     <ComboBox label="Тип клиента" help={fieldHelp['client.type']} value={value} onChange={onChange}
       items={clientTypeOptions(query.items, value)} className="min-w-0 flex-1" noMargin fullWidth
-      postfix={<div className="flex shrink-0 items-center gap-1">
+      postfix={<SelectActions label="Тип клиента">
         <IconActionButton icon={faPencilAlt} variant="warning" size="sm" title="Редактировать типы клиентов" onClick={() => modals.add(clientTypesFunc(onChange))} />
         <AddIconButton size="sm" title="Добавить тип клиента" onClick={addType} />
-      </div>} />
+      </SelectActions>} />
     {query.error ? <Notice tone="error">Не удалось загрузить типы клиентов</Notice> : null}
   </div>
 }

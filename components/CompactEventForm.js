@@ -8,18 +8,13 @@ import { faLocationDot } from '@fortawesome/free-solid-svg-icons/faLocationDot'
 import { faRubleSign } from '@fortawesome/free-solid-svg-icons/faRubleSign'
 import { faBell } from '@fortawesome/free-solid-svg-icons/faBell'
 import { faPaperclip } from '@fortawesome/free-solid-svg-icons/faPaperclip'
-import { faChevronRight } from '@fortawesome/free-solid-svg-icons/faChevronRight'
 import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus'
 import { faXmark } from '@fortawesome/free-solid-svg-icons/faXmark'
 import { faUser } from '@fortawesome/free-solid-svg-icons/faUser'
 import { faSliders } from '@fortawesome/free-solid-svg-icons/faSliders'
 import { EVENT_STATUSES } from '@helpers/constants'
 import Section from './CompactEventSection'
-import InputWrapper from './InputWrapper'
 import AppButton from './AppButton'
-import IconActionButton from './IconActionButton'
-import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
-import AiFieldHighlight from './AiFieldHighlight'
 import getPersonFullName from '@helpers/getPersonFullName'
 import formatAddress from '@helpers/formatAddress'
 import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
@@ -47,10 +42,6 @@ export default function CompactEventForm({
   isDraft,
   isNew,
   selectedClient,
-  clientHighlighted,
-  onSelectClient,
-  onEditClient,
-  onCreateClient,
   services,
   servicesIds,
   onRemoveService,
@@ -136,58 +127,7 @@ export default function CompactEventForm({
             invalid={Boolean(errors.clientId)}
             aiHighlighted={hasAiHighlight('clientId')}
           >
-            <AiFieldHighlight active={clientHighlighted}>
-              <InputWrapper
-                label="Клиент"
-                help={fieldHelp['event.client']}
-                required
-                error={errors.clientId}
-                value={selectedClient?._id}
-                fullWidth
-              >
-                <button
-                  type="button"
-                  onClick={onSelectClient}
-                  className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
-                >
-                  <FontAwesomeIcon icon={faUser} className="text-gray-400" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {getPersonFullName(selectedClient, {
-                      fallback: 'Имя или телефон',
-                    })}
-                  </span>
-                  <FontAwesomeIcon
-                    icon={faChevronRight}
-                    className="text-xs text-gray-400"
-                  />
-                </button>
-                {selectedClient?._id && onEditClient ? (
-                  <IconActionButton
-                    icon={faPencilAlt}
-                    title="Редактировать клиента"
-                    variant="warning"
-                    size="base"
-                    className="ml-2 shrink-0 self-center disabled:cursor-not-allowed disabled:opacity-40"
-                    disabled={isClosed}
-                    onClick={onEditClient}
-                  />
-                ) : null}
-              </InputWrapper>
-              {errors.clientId ? (
-                <p role="alert" className="text-sm text-red-600">
-                  {errors.clientId}
-                </p>
-              ) : null}
-              {!selectedClient ? (
-                <button
-                  type="button"
-                  onClick={onCreateClient}
-                  className="compact-event-link"
-                >
-                  <FontAwesomeIcon icon={faPlus} /> Новый клиент
-                </button>
-              ) : null}
-            </AiFieldHighlight>
+            {fields.client}
             {fields.contacts}
           </Section>
         </div>

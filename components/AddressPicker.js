@@ -4,8 +4,7 @@ import fieldHelp from '@helpers/fieldHelp.json'
 import FormWrapper from './FormWrapper'
 import Input from './Input'
 import InputWrapper from './InputWrapper'
-import ComboBox from './ComboBox'
-import AddIconButton from './AddIconButton'
+import RelationSelect from './RelationSelect'
 import { useMemo, useRef } from 'react'
 
 const AddressPicker = ({
@@ -62,7 +61,7 @@ const AddressPicker = ({
       style={{ overscrollBehaviorX: 'none' }}
     >
       <FormWrapper className="mt-3 flex flex-wrap gap-x-2 gap-y-3">
-        <ComboBox
+        <RelationSelect
           label="Город"
           items={townItems}
           value={address.town}
@@ -72,15 +71,10 @@ const AddressPicker = ({
           fullWidth
           error={errors?.address?.town}
           className="w-full min-w-0"
-          postfix={
-            allowTownCreate && (
-              <AddIconButton
-                onClick={handleCreateTown}
-                title="Добавить город"
-                size="sm"
-              />
-            )
-          }
+          onClear={() => onChange({ ...address, town: '' })}
+          clearTitle="Очистить выбор города"
+          onCreate={allowTownCreate ? handleCreateTown : undefined}
+          createTitle="Добавить город"
         />
       </FormWrapper>
       <FormWrapper className="mt-1 grid grid-cols-2 gap-x-2 gap-y-3">

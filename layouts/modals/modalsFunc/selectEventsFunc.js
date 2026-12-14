@@ -1,14 +1,10 @@
-import EventStatusToggleButtons from '@components/IconToggleButtons/EventStatusToggleButtons'
-import { EventItem } from '@components/ItemCards'
-import Search from '@components/Search'
-import filterItems from '@helpers/filterItems'
-import eventStatusFunc from '@helpers/eventStatus'
-import isObject from '@helpers/isObject'
-import sortFunctions from '@helpers/sortFunctions'
-import ListWrapper from '@layouts/lists/ListWrapper'
-import formatAddress from '@helpers/formatAddress'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import AppButton from '@components/AppButton'
+import EventSelectList from '@components/EventSelectList'
+import LoadingSpinner from '@components/LoadingSpinner'
+import Notice from '@components/Notice'
 import { useEventsQuery } from '@helpers/useEventsQuery'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 
 const selectEventsFunc = (
   state,
@@ -21,187 +17,109 @@ const selectEventsFunc = (
   title,
   showCountNumber
 ) => {
+  const initialIds = Array.isArray(state)
+    ? state.filter((id) => typeof id === 'string' && id)
+    : []
+  const single = maxEvents === 1
+
   const SelectEventsModal = ({
     closeModal,
     setOnConfirmFunc,
-    setOnDeclineFunc,
-    setOnShowOnCloseConfirmDialog,
     setDisableConfirm,
-    setDisableDecline,
-    setComponentInFooter,
+    setTitle,
   }) => {
-    const { data: eventsPayload } = useEventsQuery({
+    const terms = useWorkItemTerminology()
+    const { data, isLoading, isError, refetch } = useEventsQuery({
       scope: 'all',
-      enabled: false,
     })
-    const events = eventsPayload?.data ?? []
-    const [selectedEvents, setSelectedEvents] = useState(
-      isObject(state)
-        ? state.filter((item) => typeof item === 'string' && item !== '')
-        : []
-    )
-    const [showErrorMax, setShowErrorMax] = useState(false)
+    const [selected, setSelected] = useState(initialIds)
+    const [showLimit, setShowLimit] = useState(false)
 
-    const [filter, setFilter] = useState({
-      active: true,
-      finished: true,
-      closed: true,
-      canceled: true,
-    })
-
-    const [searchText, setSearchText] = useState('')
-
-    const preparedEvents = events.map((event) => ({
-      ...event,
-      addressString: formatAddress(event.address, event.location ?? ''),
-    }))
-
-    var filteredEvents = filterItems(
-      preparedEvents.filter((event) => {
-        const status = eventStatusFunc(event)
-        if (status === 'canceled') return filter.canceled
-        if (status === 'closed') return filter.closed
-        if (status === 'finished') return filter.finished
-        return filter.active
-      }),
-      searchText,
-      exceptedIds,
-      {},
-      ['addressString']
+    const events = useMemo(
+      () =>
+        (data?.data ?? []).filter(
+          (event) =>
+            !exceptedIds?.includes(event._id) &&
+            (!acceptedIds || acceptedIds.includes(event._id)) &&
+            (typeof filterRules !== 'function' || filterRules(event))
+        ),
+      [data]
     )
 
-    if (exceptedIds) {
-      filteredEvents = filteredEvents.filter(
-        (event) => !exceptedIds.includes(event._id)
-      )
-    }
+    useEffect(() => {
+      if (!title) {
+        setTitle(`Выбор ${single ? terms.genitive : terms.pluralGenitive}`)
+      }
+    }, [setTitle, terms])
 
-    const sortedEvents = [...filteredEvents].sort(sortFunctions.eventDate.asc)
+    useEffect(() => {
+      setDisableConfirm(!canSelectNone && selected.length === 0)
+      setOnConfirmFunc(() => {
+        onConfirm(selected)
+        closeModal()
+      })
+    }, [selected, closeModal, setDisableConfirm, setOnConfirmFunc])
 
-    const onClick = (eventId) => {
-      const index = selectedEvents.indexOf(eventId)
-      // Клик по уже выбранному зрителю?
-      if (index >= 0) {
-        setShowErrorMax(false)
-        setSelectedEvents((state) => state.filter((item) => item !== eventId)) //state.splice(index, 1)
+    const toggle = (id) => {
+      setShowLimit(false)
+      if (selected.includes(id)) {
+        setSelected(selected.filter((item) => item !== id))
+      } else if (single) {
+        setSelected([id])
+      } else if (maxEvents && selected.length >= maxEvents) {
+        setShowLimit(true)
       } else {
-        if (!maxEvents || selectedEvents.length < maxEvents) {
-          setShowErrorMax(false)
-          setSelectedEvents((state) => [...state, eventId])
-        } else {
-          if (maxEvents === 1) {
-            setSelectedEvents([eventId])
-          } else setShowErrorMax(true)
-        }
+        setSelected([...selected, id])
       }
     }
 
-    const handleConfirm = useCallback(() => {
-      onConfirm(selectedEvents)
-      closeModal()
-    }, [closeModal, selectedEvents])
-
-    useEffect(() => {
-      // const isFormChanged =
-      //   assistantsIds !== eventAssistantsIds ||
-      //   mansIds !== eventMansIds ||
-      //   womansIds !== eventWomansIds ||
-      //   reservedParticipantsIds !== eventReservedParticipantsIds ||
-      //   bannedParticipantsIds !== eventBannedParticipantsIds
-      // maxEvents !== 1 &&
-      setComponentInFooter(
-        <div className="flex text-lg gap-x-1 teblet:text-base flex-nowrap">
-          <span>Выбрано:</span>
-          <span className="font-bold">{selectedEvents.length}</span>
-          {maxEvents && (
-            <>
-              <span>/</span>
-              <span>{maxEvents}</span>
-            </>
-          )}
-          <span>меропр.</span>
-        </div>
+    if (isLoading)
+      return <LoadingSpinner text={`Загрузка ${terms.pluralGenitive}`} />
+    if (isError && !data) {
+      return (
+        <Notice tone="error" role="alert">
+          Не удалось загрузить список {terms.pluralGenitive}
+          <AppButton
+            variant="secondary"
+            className="ml-2"
+            onClick={() => refetch()}
+          >
+            Повторить
+          </AppButton>
+        </Notice>
       )
-      setOnConfirmFunc(handleConfirm)
-      // setOnShowOnCloseConfirmDialog(isFormChanged)
-      // setDisableConfirm(!isFormChanged)
-    }, [
-      handleConfirm,
-      selectedEvents,
-      setComponentInFooter,
-      setOnConfirmFunc,
-      // mansIds,
-      // womansIds,
-      // assistantsIds,
-      // reservedParticipantsIds,
-      // bannedParticipantsIds,
-    ])
-
-    useEffect(() => {
-      if (!canSelectNone) setDisableConfirm(selectedEvents.length === 0)
-    }, [selectedEvents, setDisableConfirm])
+    }
 
     return (
-      <div className="flex flex-col w-full h-full max-h-full gap-y-0.5">
-        <EventStatusToggleButtons value={filter} onChange={setFilter} />
-        <Search
-          searchText={searchText}
-          show={true}
-          onChange={setSearchText}
-          className="h-[38px] min-h-[38px]"
+      <div className="tablet:h-[min(65dvh,42rem)] flex h-full min-h-0 flex-col gap-2">
+        <EventSelectList
+          events={events}
+          initialIds={initialIds}
+          selected={selected}
+          onToggle={toggle}
+          showCountNumber={showCountNumber}
+          terms={terms}
         />
-        <div
-          style={{ height: sortedEvents.length * 34 + 2 }}
-          className={`tablet:flex-none border-gray-700 border-t flex-col tablet:max-h-[calc(100dvh-185px)]`}
-        >
-          <ListWrapper itemCount={sortedEvents.length} itemSize={34}>
-            {({ index, style }) => (
-              <div style={style} className="border-b border-gray-700">
-                <EventItem
-                  key={sortedEvents[index]._id}
-                  item={sortedEvents[index]}
-                  active={
-                    showCountNumber
-                      ? selectedEvents.indexOf(sortedEvents[index]._id) + 1
-                      : selectedEvents.includes(sortedEvents[index]._id)
-                  }
-                  onClick={() => onClick(sortedEvents[index]._id)}
-                />
-              </div>
-            )}
-          </ListWrapper>
-        </div>
-        {showErrorMax && (
-          <div className="text-danger">
-            Выбрано максимальное количество мероприятий
+        {!single && (
+          <div className="text-sm text-gray-700" role="status">
+            Выбрано {selected.length}
+            {maxEvents ? ` из ${maxEvents}` : ''}
           </div>
         )}
-
-        {/* <div className="flex-1 overflow-y-auto max-h-200">
-          {sortedEvents.map((event) => (
-            <EventItem
-              key={event._id}
-              item={event}
-              active={selectedEvents.includes(event._id)}
-              onClick={() => onClick(event._id)}
-            />
-          ))}
-
-          {showErrorMax && (
-            <div className="text-danger">
-              Выбрано максимальное количество мероприятий
-            </div>
-          )}
-        </div> */}
+        {showLimit && (
+          <Notice tone="warning" role="status">
+            Можно выбрать не больше {maxEvents} {terms.pluralGenitive}
+          </Notice>
+        )}
       </div>
     )
   }
 
   return {
-    title:
-      title ?? (maxEvents === 1 ? `Выбор мероприятия` : `Выбор мероприятий`),
+    title,
     confirmButtonName: 'Применить',
-    // showConfirm: true,
+    declineButtonShow: false,
+    closeButtonName: 'Отмена',
     Children: SelectEventsModal,
   }
 }

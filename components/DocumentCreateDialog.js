@@ -14,7 +14,7 @@ import {
   getDocumentDefaultTitle,
   getDocumentTitleAfterTypeChange,
 } from '@helpers/documentTypes'
-import { isReceiptPayment } from '@helpers/documentWorkflow'
+import ReceiptPaymentPicker from '@components/ReceiptPaymentPicker'
 import { apiJson } from '@helpers/apiClient'
 import { getActivityProfile } from '@helpers/activityProfile.mjs'
 import {
@@ -38,7 +38,7 @@ export default function DocumentCreateDialog({
   entityType,
   entityLabel,
   templates,
-  payments = [],
+  onOpenPayment,
   initialType = 'other',
   initialTransactionId = '',
   hasAgreedProposal = false,
@@ -75,10 +75,6 @@ export default function DocumentCreateDialog({
   const canGenerate = entityType === 'events' && type !== 'receipt'
   const key = JSON.stringify({ type, templateId, date, source, templateFields })
   const currentPreview = preview?.key === key ? preview.data : null
-  const paymentOptions = payments.filter(isReceiptPayment).map((item) => ({
-    value: String(item._id),
-    name: `${Number(item.amount).toLocaleString('ru-RU')} ₽ · ${new Date(item.date).toLocaleDateString('ru-RU')}${item.comment ? ` · ${item.comment}` : ''}`,
-  }))
   const handleConfirm = async () => {
     if (inFlight.current) return
     inFlight.current = true
@@ -337,18 +333,13 @@ export default function DocumentCreateDialog({
               />
             </label>
           )}
-          {type === 'receipt' && paymentOptions.length ? (
-            <ComboBox
-              label="К какой оплате относится чек"
-              help="Связь помогает увидеть, для какой оплаты уже добавлен чек. Её можно не указывать: чек останется в документах."
-              items={[
-                { value: '', name: 'Без связи с оплатой' },
-                ...paymentOptions,
-              ]}
+          {type === 'receipt' && entityType === 'events' && entityId ? (
+            <ReceiptPaymentPicker
+              eventId={entityId}
               value={transactionId}
-              onChange={(value) => setTransactionId(value || '')}
-              noMargin
-              fullWidth
+              onChange={setTransactionId}
+              onOpenPayment={onOpenPayment}
+              disabled={busy}
             />
           ) : null}
         </>

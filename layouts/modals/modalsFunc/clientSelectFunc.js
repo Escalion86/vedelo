@@ -1,4 +1,5 @@
 import Input from '@components/Input'
+import AddIconButton from '@components/AddIconButton'
 import ClipboardActionButton from '@components/ClipboardActionButton'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
@@ -58,6 +59,8 @@ const clientSelectFunc = (onSelect, title = 'Выбор клиента', options
       closeModal()
     }
 
+    const createClient = options.createClient ?? modalsFunc.client.add
+
     return (
       <div className="flex h-full flex-col gap-2">
         <div className="flex items-end gap-2">
@@ -77,25 +80,13 @@ const clientSelectFunc = (onSelect, title = 'Выбор клиента', options
             title="Вставить из буфера обмена"
             ariaLabel="Вставить из буфера обмена в поиск клиента"
           />
+          <AddIconButton
+            title={options.createClient ? 'Создать нового коллегу' : 'Создать нового клиента'}
+            onClick={() => createClient((created) => {
+              if (created?._id) onPick(created)
+            }, { initialPhone: getInitialClientPhone(search) })}
+          />
         </div>
-        <button
-          type="button"
-          className="rounded bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow transition hover:bg-emerald-700"
-          onClick={() => {
-            const initialPhone = getInitialClientPhone(search)
-            modalsFunc.client?.add(
-              (created) => {
-                if (created?._id) {
-                  onSelect && onSelect(created._id)
-                  closeModal()
-                }
-              },
-              { initialPhone }
-            )
-          }}
-        >
-          Создать клиента
-        </button>
         <div className="flex-1 overflow-auto rounded border border-gray-200">
           {filteredClients.length === 0 ? (
             <div className="p-3 text-sm text-gray-500">

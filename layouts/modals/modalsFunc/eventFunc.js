@@ -44,6 +44,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import Input from '@components/Input'
 import ComboBox from '@components/ComboBox'
+import SelectActions from '@components/SelectActions'
 import AddressPoolPicker from '@components/AddressPoolPicker'
 import InputWrapper from '@components/InputWrapper'
 import LabeledContainer from '@components/LabeledContainer'
@@ -1534,11 +1535,10 @@ const eventFunc = (
       })
     }
 
-    const openClientSelectModal = () => {
-      modalsFunc.client?.select((newClientId) => {
-        clearAiFields('clientId')
-        setClientId(newClientId)
-      })
+    const changeClient = (id) => {
+      clearAiFields('clientId')
+      setClientId(id)
+      if (id) removeError('clientId')
     }
 
     const openServiceCreateModal = () => {
@@ -1569,30 +1569,10 @@ const eventFunc = (
       [colleagueId, colleagues]
     )
 
-    const openColleagueSelectModal = () => {
-      modalsFunc.client?.select(
-        (newColleagueId) => {
-          setColleagueId(newColleagueId)
-        },
-        'Выбор коллеги',
-        { clientTypes: ['colleague'] }
-      )
-    }
-
-    const handleOtherContactSelect = (index) => {
-      modalsFunc.client?.select((newClientId) => {
-        setOtherContacts((prev) =>
-          prev.map((item, idx) =>
-            idx === index ? { ...item, clientId: newClientId } : item
-          )
-        )
-      })
-    }
-
-    const handleOtherContactCommentChange = (index, value) => {
+    const handleOtherContactChange = (index, patch) => {
       setOtherContacts((prev) =>
         prev.map((item, idx) =>
-          idx === index ? { ...item, comment: value } : item
+          idx === index ? { ...item, ...patch } : item
         )
       )
     }
@@ -1639,7 +1619,9 @@ const eventFunc = (
 
     const performTransactionAction = async (
       transactionAction,
-      transactionId
+      transactionId,
+      onSaved,
+      initialTransaction
     ) => {
       try {
         setFinanceError('')
@@ -1663,6 +1645,7 @@ const eventFunc = (
 
         const afterPayment = {
           onPaymentSaved: (payment) => {
+            onSaved?.(payment)
             // Сохраняем отказ от закрытия и при последующем выходе из карточки.
             checkedAfterPayment.current = payment?.allocations?.some(
               (part) => part.eventId === targetEventId
@@ -1674,7 +1657,7 @@ const eventFunc = (
           modalsFunc.transaction?.edit(targetEventId, transactionId, {
             ...afterPayment,
             contractSum: targetContractSum,
-            initialTransaction: transactions.find((item) => item._id === transactionId),
+            initialTransaction: initialTransaction ?? transactions.find((item) => item._id === transactionId),
           })
         else {
           const initialValues =
@@ -1701,7 +1684,7 @@ const eventFunc = (
       }
     }
 
-    const openTransactionModal = (transactionId) => {
+    const openTransactionModal = (transactionId, onSaved, initialTransaction) => {
       const requiresAutosaveForTransactions =
         !sourceEventId || lastSavedPayloadKey !== currentSavePayloadKey
       const transactionAction = getEventTransactionAction({
@@ -1726,7 +1709,7 @@ const eventFunc = (
           )
           return
         }
-        return performTransactionAction(transactionAction, transactionId)
+        return performTransactionAction(transactionAction, transactionId, onSaved, initialTransaction)
       }
 
       if (transactionAction.promoteDraft) {
@@ -1902,7 +1885,7 @@ const eventFunc = (
                 className="min-w-38 flex-1"
                 error={errors.eventType}
                 postfix={
-                  <div className="flex shrink-0 items-center gap-1">
+                  <SelectActions label="Тип события">
                     <IconActionButton
                       icon={faPencilAlt}
                       variant="warning"
@@ -1915,7 +1898,7 @@ const eventFunc = (
                       title="Добавить тип события"
                       size="sm"
                     />
-                  </div>
+                  </SelectActions>
                 }
               />
             </div>
@@ -2014,13 +1997,13 @@ const eventFunc = (
                 <ColleaguePicker
                   selectedColleague={selectedColleague}
                   selectedColleagueId={colleagueId}
-                  onSelectClick={openColleagueSelectModal}
-                  label="Коллега"
+                  onChange={(id) => {
+                    setColleagueId(id)
+                    if (id) removeError('colleagueId')
+                  }}
+                  disabled={isClosed}
                   required={isTransferred}
                   error={errors.colleagueId}
-                  compact
-                  paddingY
-                  fullWidth
                 />
               )}
             </>
@@ -2069,50 +2052,31 @@ const eventFunc = (
         </>
       ),
       client: (
-        <>
-          <AiFieldHighlight active={isAiFieldHighlighted('clientId')}>
-            <ClientPicker
-              selectedClient={selectedClient}
-              selectedClientId={clientId}
-              onSelectClick={openClientSelectModal}
-              onViewClick={() => modalsFunc.client?.view(clientId)}
-              onEditClick={() => modalsFunc.client?.edit(clientId)}
-              onCreateClick={() =>
-                modalsFunc.client?.add((newClient) => {
-                  if (!newClient?._id) return
-                  clearAiFields('clientId')
-                  setClientId(newClient._id)
-                  removeError('clientId')
-                })
-              }
-              label="Клиент"
-              help={fieldHelp['event.client']}
-              required
-              error={errors.clientId}
-              paddingY
-              fullWidth
-              compact
-              showSelectButton
-            />
-          </AiFieldHighlight>
-        </>
+        <AiFieldHighlight active={isAiFieldHighlighted('clientId')}>
+          <ClientPicker
+            selectedClient={selectedClient}
+            selectedClientId={clientId}
+            onChange={changeClient}
+            placeholder={useCompactForm ? 'Имя или телефон' : 'Не выбрано'}
+            showPhone={!useCompactForm}
+            help={fieldHelp['event.client']}
+            disabled={isClosed}
+            required
+            error={errors.clientId}
+          />
+          {errors.clientId ? (
+            <p role="alert" className="text-danger text-sm">{errors.clientId}</p>
+          ) : null}
+        </AiFieldHighlight>
       ),
       contacts: (
         <>
           <OtherContactsPicker
             contacts={otherContacts}
             clients={clients}
-            onSelectContact={handleOtherContactSelect}
-            onChangeComment={handleOtherContactCommentChange}
+            onChangeContact={handleOtherContactChange}
+            disabled={isClosed}
             onRemoveContact={handleOtherContactRemove}
-            onEditContact={(index) => {
-              const contact = otherContacts[index]
-              if (contact?.clientId) modalsFunc.client?.edit(contact.clientId)
-            }}
-            onViewContact={(index) => {
-              const contact = otherContacts[index]
-              if (contact?.clientId) modalsFunc.client?.view(contact.clientId)
-            }}
             onAddContact={handleOtherContactAdd}
           />
         </>
@@ -2376,6 +2340,7 @@ const eventFunc = (
                   entityLabel={workItemTerms.accusative}
                   documentTemplates={documentTemplates}
                   payments={eventTransactions}
+                  onOpenPayment={sourceEventId && !isClosed && !clone ? openTransactionModal : undefined}
                   hasAgreedProposal={Boolean(agreedProposal)}
                   noMargin
                 />
@@ -2646,17 +2611,6 @@ const eventFunc = (
             isDraft={isDraft}
             isNew={!sourceEventId}
             selectedClient={selectedClient}
-            clientHighlighted={isAiFieldHighlighted('clientId')}
-            onSelectClient={openClientSelectModal}
-            onEditClient={() => modalsFunc.client?.edit(clientId)}
-            onCreateClient={() =>
-              modalsFunc.client?.add((newClient) => {
-                if (!newClient?._id) return
-                clearAiFields('clientId')
-                setClientId(newClient._id)
-                removeError('clientId')
-              })
-            }
             services={services}
             servicesIds={servicesIds}
             onRemoveService={(id) => {

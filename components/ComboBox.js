@@ -65,7 +65,7 @@ const ComboBox = ({
       postfixClassName={postfixClassName}
     >
       <NativeSelect
-        wrapperClassName="flex flex-1 max-w-full"
+        wrapperClassName={cn('flex flex-1 max-w-full', postfix && 'min-w-0')}
         className={cn(
           'h-7 max-w-full flex-1 cursor-pointer bg-transparent px-1 outline-none',
           (

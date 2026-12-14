@@ -1186,6 +1186,54 @@ body.theme-dark .home-page .text-gray-500 {
   background-color: rgba(255, 255, 255, 0.95);
 }
 
+@media (width < 768px) {
+  [data-relation-toggle][aria-expanded='false'] + .select-actions-panel {
+    display: none;
+  }
+
+  /* Границы задаёт рамка InputWrapper. Справа остаётся кнопка закрытия. */
+  .select-actions-panel {
+    position: absolute;
+    inset: 0 2.5rem 0 0;
+    z-index: 1;
+    display: flex;
+    justify-content: flex-end;
+    overflow: hidden;
+    pointer-events: none;
+    container-type: inline-size;
+  }
+
+  .select-actions-panel > [data-relation-actions] {
+    pointer-events: auto;
+    padding: 0 0.25rem 0 1.25rem;
+    mask-image: linear-gradient(to right, transparent, black 1.15rem);
+  }
+
+  @container (width < 11.25rem) {
+    .select-actions-panel > [data-relation-actions] {
+      padding-left: 0.25rem;
+      gap: 0.125rem;
+      mask-image: none;
+    }
+
+    .select-actions-panel .action-icon-button {
+      --action-icon-button-size: 2rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .select-actions-panel > [data-relation-actions] {
+      animation: select-actions-in 180ms ease-out;
+    }
+  }
+}
+
+@keyframes select-actions-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
 .event-profit-card--zero {
   background-color: #ffffff;
   border-color: #cbd5e1;
@@ -5314,15 +5362,13 @@ body.theme-dark .compact-event-section--ai-highlighted > summary {
 .compact-event-chevron { width: 10px; opacity: .6; transition: transform .15s; }
 .compact-event-section[open] > summary .compact-event-chevron { transform: rotate(90deg); }
 .compact-event-section-body { padding: 0 0 16px; }
-.compact-event-link, .compact-event-service {
+.compact-event-service {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 40px;
   cursor: pointer;
   color: var(--ui-secondary-hover-text);
-}
-.compact-event-service {
   max-width: 100%;
   border: 1px solid var(--ui-secondary-border);
   background: var(--ui-secondary-bg);

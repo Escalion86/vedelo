@@ -10,11 +10,12 @@ import {
   getDocumentDefaultTitle,
   getDocumentTitleAfterTypeChange,
 } from '@helpers/documentTypes'
-import { isReceiptPayment } from '@helpers/documentWorkflow'
+import ReceiptPaymentPicker from '@components/ReceiptPaymentPicker'
 
 export default function DocumentEditDialog({
   document,
-  payments = [],
+  eventId,
+  onOpenPayment,
   onSave,
   closeModal,
   setOnConfirmFunc,
@@ -36,10 +37,6 @@ export default function DocumentEditDialog({
   const [error, setError] = useState('')
   const confirmRef = useRef(null)
   const inFlight = useRef(false)
-  const paymentOptions = payments.filter(isReceiptPayment).map((item) => ({
-    value: String(item._id),
-    name: `${Number(item.amount).toLocaleString('ru-RU')} ₽ · ${new Date(item.date).toLocaleDateString('ru-RU')}${item.comment ? ` · ${item.comment}` : ''}`,
-  }))
 
   useEffect(() => {
     confirmRef.current = async () => {
@@ -147,17 +144,13 @@ export default function DocumentEditDialog({
         />
       ) : null}
       {document.url ? <DocumentLinkInput value={url} onChange={setUrl} /> : null}
-      {type === 'receipt' && paymentOptions.length ? (
-        <ComboBox
-          label="К какой оплате относится чек"
-          items={[
-            { value: '', name: 'Без связи с оплатой' },
-            ...paymentOptions,
-          ]}
+      {type === 'receipt' && eventId ? (
+        <ReceiptPaymentPicker
+          eventId={eventId}
           value={transactionId}
-          onChange={(value) => setTransactionId(value || '')}
-          noMargin
-          fullWidth
+          onChange={setTransactionId}
+          onOpenPayment={onOpenPayment}
+          disabled={busy}
         />
       ) : null}
     </div>

@@ -10,7 +10,7 @@ import IconActionButton from '@components/IconActionButton'
 import DocumentCreateDialog from '@components/DocumentCreateDialog'
 import DocumentEditDialog from '@components/DocumentEditDialog'
 import ReceiptPaymentDialog from '@components/ReceiptPaymentDialog'
-import { getPaymentsWithoutReceipts } from '@helpers/documentWorkflow'
+import { getPaymentsWithoutReceipts, isReceiptPayment } from '@helpers/documentWorkflow'
 import {
   getDocumentDefaultTitle,
   getDocumentTypeLabel,
@@ -46,6 +46,7 @@ const DocumentsEditor = ({
   help,
   documentTemplates = [],
   payments = [],
+  onOpenPayment,
   hasAgreedProposal = false,
 }) => {
   const [error, setError] = useState('')
@@ -161,7 +162,7 @@ const DocumentsEditor = ({
       Children: (props) => (
         <ReceiptPaymentDialog
           {...props}
-          payments={payments}
+          onOpenPayment={onOpenPayment}
           document={document}
           eventId={entityId}
           onSaved={async (data) => {
@@ -185,7 +186,8 @@ const DocumentsEditor = ({
         <DocumentEditDialog
           {...props}
           document={document}
-          payments={payments}
+          eventId={entityType === 'events' ? entityId : null}
+          onOpenPayment={onOpenPayment}
           onSave={async (changes) => {
             if (entityType === 'events' && entityId) {
               const payload = await apiJson(
@@ -228,7 +230,7 @@ const DocumentsEditor = ({
           entityType={entityType}
           entityLabel={entityLabel}
           templates={documentTemplates}
-          payments={payments}
+          onOpenPayment={onOpenPayment}
           initialType={initialType}
           initialTransactionId={initialTransactionId}
           hasAgreedProposal={hasAgreedProposal}
@@ -348,7 +350,7 @@ const DocumentsEditor = ({
               {entityType === 'events' &&
               entityId &&
               document.type === 'receipt' &&
-              payments.length ? (
+              (onOpenPayment || document.transactionId || payments.some(isReceiptPayment)) ? (
                 <div className="mt-2 flex justify-end">
                   <button
                     type="button"

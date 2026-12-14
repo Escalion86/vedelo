@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react'
-import { useAtomValue } from 'jotai'
-import { modalsFuncAtom } from '@state/atoms'
 import AppButton from '@components/AppButton'
 import ClientPicker from '@components/ClientPicker'
 import ComboBox from '@components/ComboBox'
@@ -17,7 +15,6 @@ import useSnackbar from '@helpers/useSnackbar'
 const PersonalItemForm = ({
   item, kind, initialClient, closeModal, setOnConfirmFunc, setOnShowOnCloseConfirmDialog,
 }) => {
-  const modals = useAtomValue(modalsFuncAtom)
   const { data: clients = [] } = useClientsQuery()
   const { mutateAsync } = usePersonalMutation()
   const snackbar = useSnackbar()
@@ -154,14 +151,11 @@ const PersonalItemForm = ({
           required fullWidth noMargin />
       ) : null}
       {fieldError('remindAt')}
-      <ClientPicker label="Клиент" compact fullWidth showSelectButton
+      <ClientPicker label="Клиент"
         selectedClientId={form.clientId}
         selectedClient={clients.find((client) => client._id === form.clientId) ??
           (initialClient?._id === form.clientId ? initialClient : null)}
-        onClear={() => change({ clientId: null })}
-        onSelectClick={() => modals.client.select((clientId) => change({ clientId }))}
-        onEditClick={() => modals.client.edit(form.clientId)}
-        onViewClick={() => modals.client.view(form.clientId)} />
+        onChange={(clientId) => change({ clientId })} />
       <Textarea label="Описание" value={form.description} rows={3} maxLength={5000}
         onChange={(description) => change({ description })} noMargin />
       {error ? <Notice tone="error" role="alert">{error}</Notice> : null}

@@ -17,7 +17,7 @@ const mocks = {
   '@components/DateTimePicker': 'export default ()=>null;',
   '@state/storeHelpers': 'export const setAtomValue=()=>{};',
   '@helpers/useClientsQuery': 'const data=[];export const useClientsQuery=()=>({data});export const useClientRelationsQuery=()=>({data:{events:window.transactionProps.events||[],transactions:window.transactionProps.transactions||[]}});',
-  '@helpers/useEventsQuery': 'const data={data:[]};export const useEventsQuery=()=>({data});export const useEventQuery=()=>({});',
+  '@helpers/useEventsQuery': 'const data={data:[]};export const useEventsQuery=()=>({data});export const useEventQuery=()=>({});export const useEventActions=()=>({});',
   '@helpers/useEntityQueries': 'const data=[];export const useServiceGroupsQuery=()=>({data});',
 }
 
@@ -209,6 +209,65 @@ test('общий платёж открывается из одной строк�
   }
 })
 
+test('тип, период и связь транзакций доступны из одного меню в обеих темах', { skip: !browserEnabled }, async (t) => {
+  const transactions = [
+    { ...transaction('linked', '09', 'Связанный доход'), clientId: 'client' },
+    transaction('free', '10', 'Доход без связи'),
+    { ...transaction('cost', '09', 'Расход'), type: 'expense' },
+    { ...transaction('due', '10', 'План'), paymentMethod: 'obligation' },
+  ]
+  for (const width of [320, 390, 1365]) for (const dark of [false, true]) {
+    await t.test(`${width}px, ${dark ? 'тёмная' : 'светлая'} тема`, async (t) => {
+      const page = await openPage(t, {
+        width, dark, props: { transactions, transactionsComplete: true },
+        reply: route => route.fulfill(response(transactions)),
+      })
+      await page.emulateMedia({ colorScheme: dark ? 'light' : 'dark' })
+      const errors = []
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+      const filters = page.getByRole('button', { name: /^Фильтры транзакций/ })
+      const type = page.getByRole('combobox', { name: 'Тип транзакции' })
+      const period = page.getByRole('button', { name: /^Период:/ })
+      const linked = page.getByRole('button', { name: 'Связанные', exact: true })
+      await waitCount(page, 4)
+      assert.equal(await filters.getAttribute('aria-expanded'), 'false')
+      assert.equal(await type.count() + await period.count() + await linked.count(), 0)
+      await filters.press('Enter')
+      await type.waitFor()
+      await page.keyboard.press('Tab')
+      assert.ok(await type.evaluate(el => el === document.activeElement))
+      const menu = page.locator('.filter-menu')
+      assert.ok(await menu.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth
+      }))
+      await type.selectOption('income')
+      await waitCount(page, 2)
+      await linked.click()
+      await waitCount(page, 1)
+      await period.click()
+      await page.getByRole('button', { name: 'Выбрать даты', exact: true }).click()
+      assert.equal(await page.locator('[data-date="2026-10-09"]').getAttribute('data-active'), 'true')
+      assert.notEqual(await page.locator('[data-date="2026-10-10"]').getAttribute('data-active'), 'true')
+      await page.keyboard.press('Escape')
+      await period.click()
+      await page.getByRole('button', { name: /^Сегодня:/ }).click()
+      assert.equal(await filters.textContent(), 'Фильтры (3)')
+      await linked.press('Escape')
+      assert.equal(await filters.getAttribute('aria-expanded'), 'false')
+      await filters.click()
+      assert.equal(await type.inputValue(), 'income')
+      assert.equal(await linked.getAttribute('aria-pressed'), 'true')
+      await page.getByRole('button', { name: 'Без связи', exact: true }).click()
+      await waitCount(page, 0)
+      await menu.getByRole('button', { name: 'Сбросить', exact: true }).click()
+      await waitCount(page, 4)
+      assert.equal(await filters.textContent(), 'Фильтры')
+      assert.deepEqual(errors, [])
+    })
+  }
+})
+
 test('финансы сохраняют полный кэш при частичном SSR и ошибке обновления, фильтр использует обновлённые строки', { skip: !browserEnabled }, async (t) => {
   const today = transaction('today', '09', 'Оплата сегодня')
   const tomorrow = transaction('tomorrow', '10', 'Оплата завтра')
@@ -239,9 +298,12 @@ test('финансы сохраняют полный кэш при частич�
   await page.evaluate(() => window.readLedger())
   await page.getByText('Не удалось обновить транзакции. Показаны сохранённые данные.').waitFor()
   await waitCount(page, 2)
+  const filters = page.getByRole('button', { name: /^Фильтры транзакций/ })
+  await filters.click()
   await page.getByRole('button', { name: /^Период:/ }).click()
   await page.getByRole('button', { name: /^Завтра:/ }).click()
   await waitCount(page, 1)
+  await filters.click()
   assert.equal(await page.getByText('Оплата завтра', { exact: true }).isVisible(), true)
   assert.equal(await page.getByText('Оплата сегодня', { exact: true }).count(), 0)
 
@@ -249,7 +311,9 @@ test('финансы сохраняют полный кэш при частич�
   await page.getByText('Новая оплата завтра', { exact: true }).waitFor()
   await waitCount(page, 1)
   assert.equal(await page.getByText('Оплата завтра', { exact: true }).count(), 0)
+  await filters.click()
   await page.getByRole('button', { name: 'Сбросить период' }).click()
+  await filters.click()
   await waitCount(page, 2)
   assert.equal(await page.getByText('Оплата сегодня', { exact: true }).isVisible(), true)
   assert.equal(requests, 2)

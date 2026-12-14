@@ -67,6 +67,9 @@ const suggestedAllocation = (event, transactions) => {
   }
 }
 
+const canLinkEvent = (event) =>
+  event?.status !== 'draft' && event?.status !== 'closed'
+
 const transactionFunc = ({
   eventId,
   transactionId,
@@ -245,7 +248,7 @@ const transactionFunc = ({
     const openEventSelectModal = useCallback(() => {
       modalsFunc.selectEvents(
         [selectedEventId],
-        [],
+        canLinkEvent,
         (data) => setSelectedEventId(data[0] ?? null),
         [],
         null,
@@ -285,6 +288,32 @@ const transactionFunc = ({
           : null,
       [clients, selectedClientId]
     )
+
+    const changeClient = (id) => {
+      // При сохранении сервер всегда отдаёт приоритет клиенту работы.
+      if (selectedEventId && (
+        !selectedEvent || (selectedEvent.clientId && selectedEvent.clientId !== id)
+      )) {
+        setSelectedEventId(null)
+      }
+      setSelectedClientId(id)
+    }
+
+    const createEvent = () => {
+      modalsFunc.event.create('active', {
+        initialClient: selectedClient,
+        onSaved: (saved) => {
+          if (!saved?._id) return
+          if (!canLinkEvent(saved)) {
+            setError(`Для привязки транзакции выберите ${terms.accusative} со статусом «Подтверждено» или «Отменено».`)
+            return
+          }
+          setError('')
+          setSelectedEventId(saved._id)
+          setSelectedClientId(saved.clientId ?? null)
+        },
+      })
+    }
 
     const isFormChanged = useMemo(
       () =>
@@ -507,13 +536,11 @@ const transactionFunc = ({
           <EventPicker
             selectedEvent={selectedEvent}
             selectedEventId={selectedEventId}
-            onSelectClick={openEventSelectModal}
+            onSelect={openEventSelectModal}
             onClear={() => setSelectedEventId(null)}
-            label={terms.labelCapitalized}
+            onCreate={createEvent}
             help={fieldHelp['transaction.event']}
-            disabled={isReadOnly}
-            showEditButton={!!selectedEventId}
-            fullWidth
+            disabled={isReadOnly || loading}
           />
         )}
         {!rows &&
@@ -534,26 +561,16 @@ const transactionFunc = ({
         {showRelations && !rows && (
           <ClientPicker
             selectedClient={selectedClient}
-            onClear={() => {
-              setSelectedClientId(null)
-              if (selectedEvent?.clientId) setSelectedEventId(null)
-            }}
+            onChange={changeClient}
             clearTitle={
               selectedEvent?.clientId
                 ? `Очистить выбор клиента и связанного ${terms.genitive}`
                 : 'Очистить выбор клиента'
             }
             selectedClientId={selectedClientId}
-            onSelectClick={() =>
-              modalsFunc.client?.select((newClientId) => {
-                setSelectedClientId(newClientId)
-              })
-            }
-            onViewClick={() => modalsFunc.client?.view(selectedClientId)}
             label="Клиент"
             help={fieldHelp['transaction.client']}
-            disabled={isReadOnly}
-            fullWidth
+            disabled={isReadOnly || loading}
           />
         )}
         {rows && (

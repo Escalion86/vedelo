@@ -4,6 +4,7 @@ import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import useErrors from '@helpers/useErrors'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
+import serviceGroupsAtom from '@state/atoms/serviceGroupsAtom'
 import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 
@@ -16,7 +17,9 @@ const serviceGroupFunc = (serviceGroupId, clone = false, onSuccess) => {
     setDisableConfirm,
     setDisableDecline,
   }) => {
-    const [title, setTitle] = useState('')
+    const groups = useAtomValue(serviceGroupsAtom)
+    const initialTitle = groups.find((group) => group._id === serviceGroupId)?.title ?? ''
+    const [title, setTitle] = useState(initialTitle)
     const [errors, checkErrors, , removeError] = useErrors()
     const setServiceGroup = useAtomValue(itemsFuncAtom).serviceGroup.set
 
@@ -47,14 +50,14 @@ const serviceGroupFunc = (serviceGroupId, clone = false, onSuccess) => {
     }, [onClickConfirm])
 
     useEffect(() => {
-      const isFormChanged = title !== ''
+      const isFormChanged = title !== initialTitle
 
       setOnConfirmFunc(
         isFormChanged ? () => onClickConfirmRef.current() : undefined
       )
       setOnShowOnCloseConfirmDialog(isFormChanged)
       setDisableConfirm(!isFormChanged)
-    }, [title])
+    }, [title, initialTitle])
 
     return (
       <>
