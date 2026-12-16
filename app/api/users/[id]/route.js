@@ -94,11 +94,15 @@ export const PUT = async (req, { params }) => {
     )
   }
 
+  if (user.role !== 'dev' && (body?.role === 'dev' || existing.role === 'dev')) {
+    return NextResponse.json({ success: false, error: 'Нет доступа' }, { status: 403 })
+  }
+
   const protectedKeys = [
     'promoRedemptions', 'allowedTariffIds', 'pendingTariffChange', 'pendingBillingReceipt',
     'ozonBillingCredits', 'tariffPaymentCredits', 'billingRevision', 'bankRefundAdjustments',
     'tariffPeriods', 'walletSources', 'walletCredits', 'bonusBalance', 'tariffAutoRenew', 'subscriptionCancellations',
-    'manualBalanceCharges', 'paymentReversals', 'referralRewardCredits', 'aiFileImportBudgets',
+    'manualBalanceCharges', 'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets',
   ]
   if (Object.keys(body).some((key) => key.startsWith('$') || key.includes('.') || protectedKeys.includes(key))) {
     return NextResponse.json({ success: false, error: 'Используйте управление доступом к тарифам' }, { status: 400 })

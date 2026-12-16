@@ -42,7 +42,22 @@ export function ReferralsSection() {
     {session.loading ? <ActivityIndicator accessibilityLabel="Загрузка рефералов" color={palette.primary} /> : null}
     {session.error ? <Notice tone="danger" message={session.error} /> : null}
     {session.data ? <>
-      <Surface><SectionTitle>Ваша реферальная ссылка</SectionTitle><Text style={styles.meta}>Поделитесь ссылкой с новым пользователем.</Text>{link ? <Text testID="referral-link" selectable style={styles.link}>{link}</Text> : <Notice tone="danger" message="Не удалось сформировать ссылку для текущего профиля." />}{link ? <ReferralQr key={link} link={link} /> : null}<Button title="Скопировать ссылку" onPress={() => act('copy')} disabled={!link || busy} /><Button title="Поделиться ссылкой" variant="secondary" onPress={() => act('share')} disabled={!link || busy || typeof Share.share !== 'function'} /></Surface>
+      <Surface>
+        <SectionTitle>Ваша реферальная ссылка</SectionTitle>
+        {session.data.percent === undefined ? (
+          <Text style={styles.meta}>Поделитесь ссылкой с новым пользователем.</Text>
+        ) : (
+          <Text style={styles.text}>
+            {session.data.percent === 0
+              ? 'Бонусы за пополнения сейчас не начисляются (0\u00a0%).'
+              : `Вы получаете ${session.data.percent.toLocaleString('ru-RU', { maximumFractionDigits: 20 })}\u00a0% от пополнений баланса приглашённых пользователей.`}
+          </Text>
+        )}
+        {link ? <Text testID="referral-link" selectable style={styles.link}>{link}</Text> : <Notice tone="danger" message="Не удалось сформировать ссылку для текущего профиля." />}
+        {link ? <ReferralQr key={link} link={link} /> : null}
+        <Button title="Скопировать ссылку" onPress={() => act('copy')} disabled={!link || busy} />
+        <Button title="Поделиться ссылкой" variant="secondary" onPress={() => act('share')} disabled={!link || busy || typeof Share.share !== 'function'} />
+      </Surface>
       <Surface variant="kpi"><Text style={styles.text}>Приглашено: {session.data.referralsCount}</Text><Text style={styles.text}>Начислено: {money(session.data.rewardsTotal)}</Text><Text style={styles.meta}>Начислений: {session.data.rewardsCount}</Text></Surface>
       {!session.data.referrals.length ? <EmptyState title="Рефералов пока нет" description="Пока никто не зарегистрировался по вашей ссылке." /> : session.data.referrals.map((row) => <Surface key={row.user._id}><Text style={styles.title}>{referralName(row.user)}</Text><Text style={styles.meta}>Регистрация: {day(row.user.createdAt)}</Text><Text style={styles.text}>{money(row.rewardsTotal)} · Начислений: {row.rewardsCount}</Text><Text style={styles.meta}>Последнее начисление: {day(row.lastRewardAt)}</Text></Surface>)}
     </> : null}

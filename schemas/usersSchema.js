@@ -214,6 +214,7 @@ const usersSchema = {
     ref: 'Tariffs',
     default: null,
   },
+  referralPercentOverride: { type: Number, min: 0, max: 100, select: false },
   referrerId: {
     type: Schema.Types.ObjectId,
     ref: 'Users',

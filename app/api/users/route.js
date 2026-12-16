@@ -75,7 +75,8 @@ export const POST = async (req) => {
       { status: 401 }
     )
   }
-  if (!['dev', 'admin'].includes(user?.role)) {
+  if (!['dev', 'admin'].includes(user?.role) ||
+      (user.role !== 'dev' && body?.role === 'dev')) {
     return NextResponse.json(
       { success: false, error: 'Нет доступа' },
       { status: 403 }
@@ -106,7 +107,7 @@ export const POST = async (req) => {
     if (['promoRedemptions', 'ozonBillingCredits', 'tariffPaymentCredits', 'bankRefundAdjustments',
       'tariffPeriods', 'pendingBillingReceipt', 'bonusBalance', 'walletSources', 'walletCredits',
       'tariffAutoRenew', 'subscriptionCancellations', 'balance', 'billingRevision', 'manualBalanceCharges',
-      'paymentReversals', 'referralRewardCredits', 'aiFileImportBudgets'].includes(key.split('.')[0]))
+      'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets'].includes(key.split('.')[0]))
       delete payload[key]
   }
 

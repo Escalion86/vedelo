@@ -353,6 +353,7 @@ test(
           _id: tenantA,
           tenantId: tenantA,
           firstName: 'Tenant A',
+          referralPercentOverride: 7.5,
           phone: '79000000001',
           whatsapp: 79000000011,
           telegram: 'tenant_a',
@@ -984,6 +985,7 @@ test(
           assert.equal('user' in bootstrapA.body.data.access, false)
           assert.equal('tariff' in bootstrapA.body.data.access, false)
           const bootstrapJson = JSON.stringify(bootstrapA.body)
+          assert.equal(bootstrapJson.includes('referralPercentOverride'), false)
           for (const secret of [
             'MobilePassword123!',
             'google-refresh-secret-a',
@@ -1050,6 +1052,8 @@ test(
             JSON.stringify(referralsA.body)
           )
           assert.equal(referralsA.body.data.referralsCount, 1)
+          assert.equal(referralsA.body.data.percent, 7.5)
+          assert.equal('referralPercentOverride' in referralsA.body.data.referrals[0].user, false)
           assert.equal(
             referralsA.body.data.referrals[0].user.firstName,
             'Реферал tenant A'

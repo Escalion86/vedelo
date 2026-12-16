@@ -79,7 +79,7 @@ it.each([0,150,300])('тариф %s ₽ ИИ: отдельные строки, i
  const tariff={_id:'t',title:'Профи',price:100,eventsPerMonth:20,allowAi:sum>0,aiIncludedRubPerMonth:sum,allowCalendarSync:true,allowStatistics:true,allowDocuments:true,allowProposals:true,allowClientReviews:true,allowTelephony:true,allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:true,allowPublicLeadApi:true}
  mockGet.mockResolvedValue({success:true,data:{account:{balance:800},currentTariff:null,tariffs:[tariff]}})
  const screen=render(<BillingScreen/>);await screen.findByText('Профи'); await act(async()=>{})
- expect(within(screen.getByTestId('tariff-features-t')).getAllByRole('button')).toHaveLength(12)
+ expect(within(screen.getByTestId('tariff-features-t')).getAllByRole('button')).toHaveLength(14)
  fireEvent.press(screen.getByLabelText(/Подсказка: ИИ-возможности/))
  if(!sum){ expect(screen.getByTestId('field-help-panel')).toHaveTextContent(/В этом тарифе ИИ-возможности не подключены\./);expect(screen.getByTestId('field-help-panel')).not.toHaveTextContent(/оплачиваются с баланса/) }
  else {expect(screen.getByTestId('field-help-panel')).toHaveTextContent(new RegExp(`В этом тарифе на ИИ включено ${sum} ₽ в месяц`))}
@@ -129,9 +129,13 @@ it('сбой QR сохраняет ссылку и копирование, по�
  fireEvent.press(screen.getByText('Скопировать ссылку'));await waitFor(()=>expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1))
  fireEvent.press(screen.getByText('Повторить загрузку QR-кода'));await screen.findByTestId('referral-qr-image');expect(mockFetch).toHaveBeenCalledTimes(2)
 })
-it('смена профиля не оставляет QR предыдущей реферальной ссылки',async()=>{
+it('смена профиля не оставляет QR и процент предыдущего пользователя',async()=>{
+ const previous = referralData()
+ mockGet.mockResolvedValueOnce({ ...previous, data: { ...previous.data, percent: 18.5 } })
  const screen=render(draw('referrals'));await screen.findByTestId('referral-qr-image')
+ expect(screen.getByText(/18,5\s%/)).toBeTruthy()
  mockUser={_id:'b'.repeat(24),tenantId:'tenant-b',role:'user'};screen.rerender(draw('referrals'));await screen.findByTestId('referral-qr-image')
+ expect(screen.queryByText(/18,5\s%/)).toBeNull()
  await waitFor(()=>expect(mockFetch).toHaveBeenCalledTimes(2));expect(JSON.parse(mockFetch.mock.calls[1][1].body).data.url).toBe(`https://current.example/register?ref=${mockUser._id}`)
  expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true)
 })

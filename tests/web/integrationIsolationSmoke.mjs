@@ -98,6 +98,29 @@ export const runIntegrationIsolationSmoke = async ({ t, baseUrl, db, password, p
       }
     })
   }
+  await t.test('Реферальный процент меняет только dev, владелец видит свою ставку', async () => {
+    const endpoint = `/api/users/${tenantB}/referral-percent`
+    const setRate = (actor, percentOverride) => send(actor, endpoint, 'PUT', { percentOverride })
+    const actor = { _id: tenantA, tenantId: tenantA }
+    const percent = async (viewer) => (await (await viewer('/api/referrals')).json()).data.percent
+    const original = await percent(userB)
+    assert.equal((await anonymous(endpoint)).status, 401)
+    assert.equal((await setRate(userB, 50)).status, 403)
+    assert.equal((await userA(endpoint)).status, 403)
+    try {
+      await db.collection('users').updateOne(actor, { $set: { role: 'admin' } })
+      assert.equal((await setRate(userA, 50)).status, 403)
+      await db.collection('users').updateOne(actor, { $set: { role: 'dev' } })
+      assert.equal((await setRate(userA, 12.5)).status, 200)
+      assert.equal((await (await userA(endpoint)).json()).data.percentOverride, 12.5)
+      assert.equal(await percent(userB), 12.5)
+      assert.equal(await percent(userA), original)
+      assert.equal((await setRate(userA, null)).status, 200)
+      assert.equal(await percent(userB), original)
+    } finally {
+      await db.collection('users').updateOne(actor, { $set: { role: 'user' } })
+    }
+  })
   await t.test('История платежей: чужие операции и внутренние поля скрыты', async () => {
     const response = await userA(`/api/billing/history?tenantId=${tenantB}`)
     assert.equal(response.status, 200)
@@ -390,6 +413,7 @@ export const runIntegrationIsolationSmoke = async ({ t, baseUrl, db, password, p
       assert.equal(conversation.unreadCount, 1)
     }
     assert.equal((await deliver(0, { tenantId: String(tenantB), deleted_business_messages: {
+      business_connection_id: payload.business_message.business_connection_id,
       chat: { id: 919191 }, message_ids: [919191],
     } })).status, 200)
     assert.equal(await db.collection('telegrammessages').countDocuments({ ...messageFilter, tenantId: tenantA }), 0)

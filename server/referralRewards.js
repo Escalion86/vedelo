@@ -29,11 +29,29 @@ export const normalizeReferralPercent = (value) => {
   return Math.min(Math.max(percent, 0), 100)
 }
 
+export const resolveReferralPercent = (referrer, globalPercent) => {
+  const override = referrer?.referralPercentOverride
+  return Number.isFinite(override) && override >= 0 && override <= 100
+    ? override
+    : normalizeReferralPercent(globalPercent)
+}
+
 export const calculateReferralRewardAmount = ({ amount, percent }) => {
   const normalizedAmount = Number(amount ?? 0)
   const normalizedPercent = normalizeReferralPercent(percent)
   if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) return 0
   if (!Number.isFinite(normalizedPercent) || normalizedPercent <= 0) return 0
+  // Use integer kopecks and basis points so 8.2% of 1500 is exactly 123.
+  const kopecks = Math.round(normalizedAmount * 100)
+  const basisPoints = Math.round(normalizedPercent * 100)
+  if (
+    kopecks / 100 === normalizedAmount &&
+    basisPoints / 100 === normalizedPercent &&
+    Number.isSafeInteger(kopecks * basisPoints)
+  ) {
+    return Math.floor((kopecks * basisPoints) / 1_000_000)
+  }
+  // Preserve the original precision of existing higher-precision settings.
   return Math.floor((normalizedAmount * normalizedPercent) / 100)
 }
 
@@ -106,7 +124,7 @@ export const createReferralRewardForBalanceTopup = async ({
   }
 
   const referrer = await UsersModel.findById(referrerId).select(
-    '+referralRewardCredits'
+    '+referralRewardCredits +referralPercentOverride'
   )
   if (!referrer) return finish({ ok: true, skipped: 'referrer_not_found' })
   const tenantId = referrer.tenantId ?? referrer._id
@@ -119,7 +137,10 @@ export const createReferralRewardForBalanceTopup = async ({
   }
 
   if (!reward) {
-    const percent = await getGlobalReferralPercent({ SiteSettingsModel })
+    const percent = resolveReferralPercent(
+      referrer,
+      await getGlobalReferralPercent({ SiteSettingsModel })
+    )
     const rewardAmount = calculateReferralRewardAmount({
       amount: payment.amount,
       percent,

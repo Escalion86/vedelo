@@ -3,7 +3,16 @@ const date = z.string().refine((value) => Number.isFinite(Date.parse(value))).nu
 const count = z.number().int().nonnegative()
 const amount = z.number().finite().nonnegative()
 const row = z.object({ user: z.object({ _id: z.string().min(1), firstName: z.string(), secondName: z.string(), thirdName: z.string(), registrationType: z.string(), createdAt: date }), rewardsTotal: amount, rewardsCount: count, lastRewardAt: date })
-const schema = z.object({ success: z.literal(true), data: z.object({ referrals: z.array(row), referralsCount: count, rewardsTotal: amount, rewardsCount: count }) })
+const schema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    referrals: z.array(row),
+    referralsCount: count,
+    rewardsTotal: amount,
+    rewardsCount: count,
+    percent: z.number().min(0).max(100).optional(),
+  }),
+})
 export function readReferrals(response: unknown) {
   const parsed = schema.safeParse(response)
   if (!parsed.success || parsed.data.data.referralsCount !== parsed.data.data.referrals.length) throw new Error('INVALID_REFERRALS')

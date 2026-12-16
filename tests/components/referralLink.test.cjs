@@ -14,13 +14,14 @@ global.IS_REACT_ACT_ENVIRONMENT = true
 const { createRoot } = require('react-dom/client')
 let copied = ''
 let qrUrls = []
+let percent = 12.5
 Object.defineProperty(global, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => { copied = value } } } })
 global.fetch = async (url, options) => {
   if (String(url).includes('/qr/generate')) {
     qrUrls.push(JSON.parse(options.body).data.url)
     return new Response(new Blob(['qr'], { type: 'image/png' }))
   }
-  return Response.json({ success: true, data: url === '/api/site/referral' ? { percent: 5 } : { referrals: [], referralsCount: 0 } })
+  return Response.json({ success: true, data: { percent, referrals: [], referralsCount: 0 } })
 }
 const Box = ({ children }) => React.createElement('div', null, children)
 const mocks = {
@@ -56,6 +57,7 @@ test('Web: показ, копирование и QR используют /regist
   try {
     await React.act(async () => { root.render(React.createElement(load())); await new Promise((resolve) => setTimeout(resolve, 30)) })
     const expected = `https://vedelo.ru/register?ref=${ref}`
+    assert.match(container.textContent, /12,5\s%/)
     assert.ok(container.textContent.includes(expected), `Отображается короткая ссылка: ${container.textContent}`)
     const button = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Скопировать ссылку')
     assert.ok(button)
@@ -66,5 +68,18 @@ test('Web: показ, копирование и QR используют /regist
   } finally {
     await React.act(async () => root.unmount())
     container.remove()
+  }
+})
+
+test('При нулевой ставке владелец ссылки не видит обещания бонусов', async () => {
+  percent = 0
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  try {
+    await React.act(async () => root.render(React.createElement(load())))
+    assert.match(container.textContent, /бонусы не начисляются \(0\s%\)/)
+    assert.doesNotMatch(container.textContent, /5\s%/)
+  } finally {
+    await React.act(async () => root.unmount())
   }
 })

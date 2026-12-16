@@ -12,8 +12,6 @@ import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-const DEFAULT_PERCENT = 5
-
 const getUserName = (user) => {
   const name = [user?.secondName, user?.firstName, user?.thirdName]
     .filter(Boolean)
@@ -27,11 +25,11 @@ const ReferralsContent = () => {
   const loggedUser = useAtomValue(loggedUserAtom)
   const snackbar = useSnackbar()
   const [origin, setOrigin] = useState('')
-  const [percent, setPercent] = useState(DEFAULT_PERCENT)
   const [qrSrc, setQrSrc] = useState('')
   const [isQrLoading, setIsQrLoading] = useState(false)
   const [qrErrorText, setQrErrorText] = useState('')
   const [referralsData, setReferralsData] = useState(null)
+  const percent = referralsData?.percent
   const [isReferralsLoading, setIsReferralsLoading] = useState(true)
   const [referralsErrorText, setReferralsErrorText] = useState('')
 
@@ -43,7 +41,6 @@ const ReferralsContent = () => {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       // Фактический origin браузера неизвестен при серверном рендере.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setOrigin(window.location.origin)
     }
   }, [])
@@ -54,6 +51,7 @@ const ReferralsContent = () => {
     const loadReferrals = async () => {
       if (!loggedUserId) return
       setIsReferralsLoading(true)
+      setReferralsData(null)
       setReferralsErrorText('')
       try {
         const response = await fetch('/api/referrals', {
@@ -81,32 +79,6 @@ const ReferralsContent = () => {
       cancelled = true
     }
   }, [loggedUserId])
-
-  useEffect(() => {
-    let cancelled = false
-
-    const loadReferralSettings = async () => {
-      try {
-        const response = await fetch('/api/site/referral', {
-          cache: 'no-store',
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok || result?.success === false) return
-        const nextPercent = Number(result?.data?.percent ?? DEFAULT_PERCENT)
-        if (!cancelled && Number.isFinite(nextPercent)) {
-          setPercent(nextPercent)
-        }
-      } catch {
-        if (!cancelled) setPercent(DEFAULT_PERCENT)
-      }
-    }
-
-    loadReferralSettings()
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   const referralPath = useMemo(() => {
     if (!loggedUserId) return ''
@@ -198,9 +170,12 @@ const ReferralsContent = () => {
                 Ваша реферальная ссылка
               </div>
               <MutedText as="p" className="mt-1 text-gray-500">
-                Поделитесь ссылкой с новым пользователем. После регистрации по
-                ней вы будете получать {percent}% от каждого его пополнения
-                баланса.
+                Поделитесь ссылкой с новым пользователем.{' '}
+                {percent === 0
+                  ? 'Сейчас за пополнения бонусы не начисляются (0 %).'
+                  : Number.isFinite(percent)
+                    ? `Вы получаете ${percent.toLocaleString('ru-RU')} % от пополнений баланса приглашённых пользователей.`
+                    : null}
               </MutedText>
             </div>
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm break-all text-gray-800">

@@ -6,6 +6,7 @@ import {
   calculateReferralRewardAmount,
   createReferralRewardForBalanceTopup,
   normalizeReferralPercent,
+  resolveReferralPercent,
 } from './referralRewards.js'
 
 const createQuery = (value) => ({
@@ -87,6 +88,21 @@ test('normalizeReferralPercent falls back to default percent for empty values', 
 test('calculateReferralRewardAmount floors reward from topup amount and percent', () => {
   assert.equal(calculateReferralRewardAmount({ amount: 999, percent: 5 }), 49)
   assert.equal(calculateReferralRewardAmount({ amount: 1000, percent: 7 }), 70)
+  assert.equal(calculateReferralRewardAmount({ amount: 1500, percent: 8.2 }), 123)
+  assert.equal(calculateReferralRewardAmount({ amount: 1499.99, percent: 8.2 }), 122)
+  assert.equal(calculateReferralRewardAmount({ amount: 10000, percent: 0.57 }), 57)
+  assert.equal(calculateReferralRewardAmount({ amount: 10000, percent: 12.349 }), 1234)
+})
+
+test('персональный процент заменяет общий, включая ноль и дробные значения', () => {
+  for (const percent of [0, 7.5, 100]) {
+    assert.equal(resolveReferralPercent({ referralPercentOverride: percent }, 9), percent)
+  }
+  for (const percent of [undefined, null, '', -1, 101, NaN, true]) {
+    assert.equal(resolveReferralPercent({ referralPercentOverride: percent }, 9), 9)
+  }
+  assert.equal(resolveReferralPercent({}, 0), 0)
+  assert.equal(resolveReferralPercent({}), DEFAULT_REFERRAL_PERCENT)
 })
 
 test('createReferralRewardForBalanceTopup ignores non-positive percent', async () => {
@@ -294,7 +310,7 @@ test('createReferralRewardForBalanceTopup ignores non-balance and system payment
 })
 
 test('createReferralRewardForBalanceTopup requires explicit opt-in for manual topup', async () => {
-  const referrer = { _id: 'referrer-1', balance: 100 }
+  const referrer = { _id: 'referrer-1', balance: 100, referralPercentOverride: 7.5 }
   const referred = { _id: 'user-1', referrerId: referrer._id, balance: 500 }
   const payments = []
   const payment = {
@@ -327,7 +343,7 @@ test('createReferralRewardForBalanceTopup requires explicit opt-in for manual to
     ...deps,
     allowManualReward: true,
   })
-  assert.equal(result.rewardAmount, 50)
-  assert.equal(referrer.balance, 150)
+  assert.equal(result.rewardAmount, 75)
+  assert.equal(referrer.balance, 175)
   assert.equal(payments.length, 1)
 })

@@ -78,9 +78,7 @@ export const buildAdminReferralGroups = ({
   referrals = [],
   rewardPayments = [],
 }) => {
-  const referrersById = new Map(
-    referrers.map((user) => [toId(user?._id), serializeUser(user)])
-  )
+  const referrersById = new Map(referrers.map((user) => [toId(user?._id), user]))
   const referralsByReferrer = referrals.reduce((map, referral) => {
     const referrerId = toId(referral?.referrerId)
     if (!referrerId) return map
@@ -89,6 +87,12 @@ export const buildAdminReferralGroups = ({
     map.set(referrerId, current)
     return map
   }, new Map())
+  // A developer can configure a rate before the first invitation.
+  for (const [id, user] of referrersById) {
+    if (user.referralPercentOverride != null && !referralsByReferrer.has(id)) {
+      referralsByReferrer.set(id, [])
+    }
+  }
   const rewardsByReferrer = rewardPayments.reduce((map, payment) => {
     if (
       payment?.referralReward?.rewardFor !== REFERRAL_REWARD_FOR_BALANCE_TOPUP
@@ -123,15 +127,11 @@ export const buildAdminReferralGroups = ({
         lastRewardAt: null,
       }
 
+      const owner = referrersById.get(referrerId)
       return {
-        referrer: referrersById.get(referrerId) ?? {
-          _id: referrerId,
-          firstName: '',
-          secondName: '',
-          thirdName: '',
-          registrationType: '',
-          createdAt: null,
-        },
+        referrer: serializeUser(owner ?? { _id: referrerId }),
+        percentOverride: owner?.referralPercentOverride ?? null,
+        canEditPercent: Boolean(owner && !owner.archive),
         referrals: rows,
         referralsCount: rows.length,
         rewardsTotal: rewards.rewardsTotal,

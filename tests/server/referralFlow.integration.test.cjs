@@ -135,6 +135,49 @@ test(
           ...overrides,
         })
       const balance = async (id) => (await Users.findById(id)).balance
+      const devId = new mongoose.Types.ObjectId()
+      const dev = { _id: devId, tenantId: devId, role: 'dev' }
+      const referralApi = {
+        '@models/Users': Users,
+        '@models/SiteSettings': SiteSettings,
+        '@server/dbConnect': async () => {},
+        '@server/referralRewards': rewards,
+      }
+      const personalTariffs = await import('../../helpers/personalTariffs.mjs')
+      const percentApiAs = (context) => {
+        const routes = compile('app/api/users/[id]/referral-percent/route.js', {
+          ...referralApi,
+          '@helpers/personalTariffs.mjs': personalTariffs,
+          '@server/getTenantContext': async () => context,
+        })
+        return (id, body) => {
+          const method = body === undefined ? 'GET' : 'PUT'
+          return routes[method](
+            new Request(`http://localhost/api/users/${id}/referral-percent`, {
+              method,
+              body: JSON.stringify(body),
+            }),
+            { params: Promise.resolve({ id: String(id) }) }
+          )
+        }
+      }
+      const devPercent = percentApiAs({ user: dev, tenantId: devId })
+      const referralPercent = async (id, percentOverride) => {
+        const body = percentOverride === undefined ? undefined : { percentOverride }
+        const response = await devPercent(id, body)
+        assert.equal(response.status, 200)
+        return (await response.json()).data
+      }
+      const referralsRoute = compile('app/api/referrals/route.js', {
+        ...referralApi,
+        '@models/Payments': Payments,
+        '@server/getRequestContext': async ({ viewer }) => ({ user: viewer, tenantId: viewer?.tenantId }),
+        '@server/referralSummary': compile('server/referralSummary.js', {
+          './referralRewards.js': rewards,
+        }),
+      })
+      const getReferrals = (viewer, query = '') =>
+        referralsRoute.GET({ url: 'http://localhost/api/referrals' + query, viewer })
 
       const wallet = await import('../../server/billingWallet.mjs')
       const charges = compile('server/manualBalanceCharge.js', { './billingWallet.mjs': wallet })
@@ -162,6 +205,103 @@ test(
       const funds = async (id) => wallet.walletFields(
         await Users.findById(id).select('+walletSources').lean()
       )
+
+      await t.test('читать и менять ставку может только разработчик без подмены пользователя', async () => {
+        const { referrerId, otherId } = await invite()
+        const owner = { _id: referrerId, role: 'user' }
+        const impersonation = { active: true }
+        await referralPercent(referrerId, 17)
+        for (const [context, status] of [
+          [{}, 401],
+          [{ user: dev, tenantId: null }, 401],
+          [billingContext, 403],
+          [{ user: owner, tenantId: referrerId }, 403],
+          [{ user: { _id: otherId, role: 'user' }, tenantId: otherId }, 403],
+          [{ user: { ...dev, archive: true }, tenantId: devId }, 403],
+          [{ user: { ...dev, impersonation }, tenantId: devId }, 403],
+          [{ user: dev, tenantId: devId, session: { user: { impersonation } } }, 403],
+        ]) {
+          const request = percentApiAs(context)
+          assert.equal((await request(referrerId)).status, status)
+          assert.equal((await request(referrerId, { percentOverride: 100 })).status, status)
+        }
+        assert.equal((await referralPercent(referrerId)).percentOverride, 17)
+        await Users.updateOne(
+          { _id: referrerId, tenantId: referrerId },
+          { $set: { archive: true } }
+        )
+        for (const [id, status] of [
+          [referrerId, 404], [new mongoose.Types.ObjectId(), 404], ['bad-id', 400],
+        ]) {
+          assert.equal((await devPercent(id)).status, status)
+          assert.equal((await devPercent(id, { percentOverride: null })).status, status)
+        }
+      })
+
+      await t.test('API ставки отвергает подмену полей, неверный тип, диапазон и лишние знаки', async () => {
+        const { referrerId, otherId } = await invite()
+        await referralPercent(referrerId, 0.57)
+        for (const body of [
+          null, {}, { percentOverride: 10, tenantId: otherId },
+          { percentOverride: 10, userId: otherId }, { percentOverride: 10, role: 'dev' },
+          { $set: { referralPercentOverride: 10 } },
+          ...[-0.01, 100.01, 7.001, 12.349, '', '12', false, [10], { $ne: null }]
+            .map((percentOverride) => ({ percentOverride })),
+        ]) {
+          assert.equal((await devPercent(referrerId, body)).status, 400, JSON.stringify(body))
+        }
+        assert.equal((await referralPercent(referrerId)).percentOverride, 0.57)
+        assert.equal((await referralPercent(otherId)).percentOverride, null)
+      })
+
+      await t.test('создание и редактирование профиля не дают назначить процент или получить права разработчика', async () => {
+        const { referrerId } = await invite()
+        await referralPercent(referrerId, 15)
+        const common = {
+          ...referralApi,
+          '@models/Events': { aggregate: async () => [] },
+          '@helpers/userEventStats': { applyUserEventStats: users => users },
+          '@server/getTenantContext': async () => billingContext,
+          '@helpers/protectedAuthFields.mjs': await import('../../helpers/protectedAuthFields.mjs'),
+        }
+        const create = compile('app/api/users/route.js', {
+          ...common,
+          '@server/registrationTrial': { buildRegistrationTrialUserFields: async () => ({}) },
+          '@server/userMutationActivity': {},
+        })
+        const edit = compile('app/api/users/[id]/route.js', {
+          ...common,
+          '@models/Histories': {},
+          '@models/Tariffs': {},
+          '@server/personalTariffs': {},
+          '@helpers/personalTariffs.mjs': personalTariffs,
+          '@helpers/maxContact': compile('helpers/maxContact.js'),
+        })
+        const post = (body) => create.POST({ json: async () => body })
+        const put = (body, id = referrerId) => edit.PUT(
+          { json: async () => body }, { params: Promise.resolve({ id: String(id) }) }
+        )
+        const created = await post({ referralPercentOverride: 98, role: 'user' })
+        assert.equal(created.status, 201)
+        assert.equal((await referralPercent((await created.json()).data._id)).percentOverride, null)
+        assert.equal((await post({ role: 'dev' })).status, 403)
+        assert.equal((await put({ role: 'dev' })).status, 403)
+        const developer = await Users.create({ role: 'dev' })
+        assert.equal((await put({ role: 'user' }, developer._id)).status, 403)
+        assert.equal((await put({ referralPercentOverride: 98 })).status, 400)
+        assert.equal((await put({ $set: { referralPercentOverride: 98 } })).status, 400)
+        assert.equal((await put({ firstName: 'Анна' })).status, 200)
+        assert.equal((await referralPercent(referrerId)).percentOverride, 15)
+      })
+
+      await t.test('разработчик назначает 100% пользователю с legacy tenantId null', async () => {
+        const { _id } = await Users.create({ tenantId: null })
+        const owner = { _id, role: 'user', tenantId: _id }
+        await referralPercent(_id, 100)
+        assert.equal((await referralPercent(_id)).percentOverride, 100)
+        assert.equal((await (await getReferrals(owner)).json()).data.percent, 100)
+        assert.equal((await Users.findById(_id)).tenantId, null)
+      })
 
       await t.test('отмена ручного списания возвращает бонусы и остаток исходного платежа ровно один раз', async () => {
         const { otherId } = await invite()
@@ -317,6 +457,55 @@ test(
       )
 
       await t.test(
+        'процент принадлежит пригласившему, ноль отключает начисления, сброс возвращает общую ставку',
+        async () => {
+          const { payment, referrerId, referredId } = await invite()
+          const other = await invite()
+          const owner = { _id: referrerId, tenantId: referrerId, role: 'user' }
+          const mine = async () => (await (await getReferrals(owner)).json()).data
+          const adminGroups = async () => {
+            const response = await getReferrals(dev, '?scope=admin')
+            assert.equal(response.status, 200)
+            return (await response.json()).data.groups
+          }
+          const defaults = { globalPercent: 5, percentOverride: null }
+          const custom = { globalPercent: 5, percentOverride: 12.5 }
+          assert.deepEqual(await referralPercent(referrerId), defaults)
+          assert.deepEqual(await referralPercent(referrerId, 12.5), custom)
+          assert.deepEqual(await referralPercent(referrerId), custom)
+          await referralPercent(referredId, 99)
+          assert.equal((await mine()).percent, 12.5)
+          const groups = await adminGroups()
+          const groupFor = (id) => groups.find((group) => group.referrer._id === String(id))
+          assert.equal(groupFor(referrerId).percentOverride, 12.5)
+          assert.equal(groupFor(referredId).percentOverride, 99)
+          assert.equal(groupFor(referredId).referralsCount, 0)
+          assert.equal(groupFor(other.referrerId).percentOverride, null)
+          assert.equal((await Users.findById(referrerId).lean()).referralPercentOverride, undefined)
+          assert.equal((await award(payment)).rewardAmount, 125)
+          assert.equal((await award(other.payment)).rewardAmount, 50)
+          const nextPayment = () => Payments.create({
+            userId: referredId, tenantId: referredId, amount: 1000,
+            type: 'topup', source: 'yookassa', purpose: 'balance',
+            status: 'succeeded', referralRewardPending: true,
+          })
+          await referralPercent(referrerId, 0)
+          assert.equal((await mine()).percent, 0)
+          const disabled = await nextPayment()
+          assert.equal((await award(disabled)).skipped, 'reward_amount_zero')
+          assert.equal((await Payments.findById(disabled._id)).referralRewardPending, false)
+          assert.deepEqual(await referralPercent(referrerId, null), defaults)
+          assert.deepEqual(await referralPercent(referrerId), defaults)
+          assert.equal((await mine()).percent, 5)
+          assert.equal((await award(await nextPayment())).rewardAmount, 50)
+          assert.equal((await award(payment)).reward.referralReward.percent, 12.5)
+          assert.equal(await balance(referrerId), 275)
+          assert.equal(await balance(other.referrerId), 150)
+          assert.equal(await balance(referredId), 0)
+        }
+      )
+
+      await t.test(
         'failure before balance write is retried using the original reward amount',
         async () => {
           const { payment, referrerId } = await invite()
@@ -336,6 +525,7 @@ test(
           })
           assert.equal(pending.status, 'pending')
           assert.equal(await balance(referrerId), 100)
+          await referralPercent(referrerId, 0)
           await SiteSettings.updateOne(
             { tenantId: null },
             { $set: { 'referralProgram.percent': 9 } }
@@ -769,30 +959,17 @@ test(
               },
             })
           )
-          let user = null
-          const summary = compile('server/referralSummary.js', {
-            './referralRewards.js': rewards,
-          })
-          const { GET } = compile('app/api/referrals/route.js', {
-            '@models/Users': Users,
-            '@models/Payments': Payments,
-            '@server/dbConnect': async () => {},
-            '@server/getRequestContext': async () => ({ user }),
-            '@server/referralSummary': summary,
-            '@server/referralRewards': rewards,
-          })
-          const get = (query = '') =>
-            GET(new Request('http://localhost/api/referrals' + query))
-          assert.equal((await get()).status, 401)
-          user = { _id: referrerId, tenantId: referrerId, role: 'user' }
-          assert.equal((await get('?scope=admin')).status, 403)
+          assert.equal((await getReferrals(null)).status, 401)
+          const user = { _id: referrerId, tenantId: referrerId, role: 'user' }
+          assert.equal((await getReferrals(user, '?scope=admin')).status, 403)
+          assert.equal((await getReferrals({ ...user, tenantId: otherId })).status, 403)
           const result = await (
-            await get(`?userId=${otherId}&tenantId=${otherId}`)
+            await getReferrals(user, `?userId=${otherId}&tenantId=${otherId}`)
           ).json()
           assert.equal(result.data.referralsCount, 1)
           assert.equal(result.data.rewardsTotal, 0)
           await award(payment)
-          assert.equal((await (await get()).json()).data.rewardsTotal, 50)
+          assert.equal((await (await getReferrals(user)).json()).data.rewardsTotal, 50)
         }
       )
     } finally {

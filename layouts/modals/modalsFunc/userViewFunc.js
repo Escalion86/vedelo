@@ -21,6 +21,7 @@ import {
 import Button from '@components/Button'
 import Notice from '@components/Notice'
 import PromoCodeHistory from '@components/PromoCodeHistory'
+import UserReferralPercent from '@components/UserReferralPercent'
 import switchImpersonation from '@helpers/switchImpersonation'
 import { faUserSecret } from '@fortawesome/free-solid-svg-icons'
 
@@ -205,6 +206,9 @@ const userViewFunc = (userId, params = {}) => {
             <h3 className="text-sm font-semibold text-gray-800">
               Рефералы ({referrals.length})
             </h3>
+            {isLoggedUserDev && !loggedUser?.impersonation?.active && !user.archive && (
+              <UserReferralPercent user={user} />
+            )}
             {referrals.length > 0 ? (
               <div className="mt-2 grid gap-3">
                 {referrals.map((referral) => (

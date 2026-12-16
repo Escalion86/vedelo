@@ -4,6 +4,7 @@ import Button from '@components/Button'
 import Input from '@components/Input'
 import LoadingSpinner from '@components/LoadingSpinner'
 import MutedText from '@components/MutedText'
+import { ReferralPercentControl } from '@components/UserReferralPercent'
 import formatDate from '@helpers/formatDate'
 import { formatMoney } from '@helpers/formatMoney'
 import useSnackbar from '@helpers/useSnackbar'
@@ -22,7 +23,7 @@ const getUserName = (user) => {
 const SiteReferralSettingsContent = () => {
   const snackbar = useSnackbar()
   const [percent, setPercent] = useState(DEFAULT_PERCENT)
-  const [initialPercent, setInitialPercent] = useState(DEFAULT_PERCENT)
+  const [initialPercent, setInitialPercent] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [errorText, setErrorText] = useState('')
@@ -122,7 +123,16 @@ const SiteReferralSettingsContent = () => {
     }
   }
 
-  const hasChanges = Number(percent) !== Number(initialPercent)
+  const hasChanges = initialPercent != null && Number(percent) !== initialPercent
+
+  const updatePercent = (id, { percentOverride }) => {
+    setReportData((previous) => ({
+      ...previous,
+      groups: previous.groups
+        .map((group) => group.referrer._id === id ? { ...group, percentOverride } : group)
+        .filter((group) => group.referralsCount > 0 || group.percentOverride != null),
+    }))
+  }
 
   if (isLoading) {
     return (
@@ -138,11 +148,11 @@ const SiteReferralSettingsContent = () => {
         <div className="flex max-w-xl flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
           <div>
             <div className="text-lg font-semibold text-gray-900">
-              Реферальный процент
+              Общий реферальный процент
             </div>
             <MutedText as="p" className="mt-1 text-gray-500">
-              Этот процент начисляется пригласившему пользователю от каждого
-              успешного пополнения баланса приглашенного пользователя.
+              По этой ставке начисляются бонусы за пополнения баланса рефералов.
+              Она действует для всех, кому вы не задали персональный процент.
             </MutedText>
           </div>
           <Input
@@ -152,6 +162,7 @@ const SiteReferralSettingsContent = () => {
             max={100}
             step={1}
             value={percent}
+            disabled={isSaving || initialPercent == null}
             onChange={setPercent}
             postfix="%"
             noMargin
@@ -177,8 +188,8 @@ const SiteReferralSettingsContent = () => {
               Рефереры и рефералы
             </div>
             <MutedText as="p" className="mt-1 text-gray-500">
-              Общий developer-отчет по пользователям, которые пригласили новых
-              пользователей по реферальной ссылке.
+              Здесь можно изменить процент приглашающего. Чтобы назначить его
+              до первого приглашения, откройте профиль в разделе «Пользователи».
             </MutedText>
           </div>
 
@@ -210,7 +221,17 @@ const SiteReferralSettingsContent = () => {
                     </div>
                   </div>
 
-                  <div className="mt-3 overflow-x-auto">
+                  {group.canEditPercent && initialPercent != null && (
+                    <div className="mt-2">
+                      <ReferralPercentControl
+                        user={group.referrer}
+                        globalPercent={initialPercent}
+                        percentOverride={group.percentOverride}
+                        onSaved={(data) => updatePercent(group.referrer._id, data)}
+                      />
+                    </div>
+                  )}
+                  {group.referralsCount > 0 && <div className="mt-3 overflow-x-auto">
                     <table className="min-w-full text-left text-sm">
                       <thead className="border-b border-gray-200 text-xs text-gray-500 uppercase">
                         <tr>
@@ -241,7 +262,7 @@ const SiteReferralSettingsContent = () => {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>

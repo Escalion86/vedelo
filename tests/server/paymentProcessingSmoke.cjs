@@ -18,11 +18,20 @@ const compile = (file, resolve = require) => {
 
 exports.runPaymentProcessingSmoke = async ({ db }) => {
   await loadBindings()
-  // Реальные Mongo-записи в изолированных коллекциях; внешние побочные действия
-  // (тариф, рефералы, аналитика) заменены заглушками. Код обработчиков настоящий.
+  // Пополнения и реферальные начисления используют изолированные коллекции.
+  // Не запускаем аналитику, смену тарифа и запросы к банкам.
+  const wallet = await import('../../server/billingWallet.mjs')
+  const bankRefunds = await import('../../helpers/bankRefunds.mjs')
+  const referralRewards = compile('server/referralRewards.js')
+  const config = compile('server/billingConfig.js', () => ({}))
   const Users = db.model(
     'PaymentSmokeUsers',
-    new mongoose.Schema({ balance: Number }, { strict: false })
+    new mongoose.Schema({
+      balance: Number,
+      referrerId: mongoose.Schema.Types.ObjectId,
+      referralPercentOverride: { type: Number, select: false },
+      referralRewardCredits: { type: mongoose.Schema.Types.Mixed, select: false },
+    }, { strict: false })
   )
   const Payments = db.model(
     'PaymentSmokePayments',
@@ -40,29 +49,27 @@ exports.runPaymentProcessingSmoke = async ({ db }) => {
   )
   let barrier
   const usersAdapter = {
-    findById: async (...args) => {
-      const user = await Users.findById(...args)
-      if (barrier) await barrier()
-      return user
+    findById: Users.findById.bind(Users),
+    findOne: Users.findOne.bind(Users),
+    updateOne: async (...args) => {
+      if (barrier && Array.isArray(args[1])) await barrier()
+      return Users.updateOne(...args)
     },
-    updateOne: (...args) => Users.updateOne(...args),
   }
   const resolve = (name) => {
+    if (name === './billingWallet.mjs') return wallet
+    if (name === '../helpers/bankRefunds.mjs') return bankRefunds
     if (name === '@models/Users') return usersAdapter
     if (name === '@models/Payments') return Payments
-    if (name === '@models/SiteSettings') return {}
+    if (name === '@models/SiteSettings') return { findOne: async () => null }
     if (name === '@server/billing')
       return { applyTariffPurchase: async () => ({ ok: true }) }
-    if (name === '@server/referralRewards')
-      return { createReferralRewardForBalanceTopup: async () => {} }
+    if (name === '@server/referralRewards') return referralRewards
+    if (name === '@server/billingConfig') return config
     if (name === '@server/acquisitionFunnel')
       return { recordPaymentSucceeded: async () => {} }
-    if (
-      ['@server/billingConfig', '@server/yookassa', '@server/tochka'].includes(
-        name
-      )
-    )
-      return compile(`${name.replace('@server/', 'server/')}.js`)
+    if (['@server/yookassa', '@server/tochka'].includes(name))
+      return compile(`${name.replace('@server/', 'server/')}.js`, resolve)
     return require(name)
   }
   for (const [provider, exportName] of [
@@ -73,13 +80,16 @@ exports.runPaymentProcessingSmoke = async ({ db }) => {
       `server/${provider}PaymentProcessing.js`,
       resolve
     )[exportName]
-    const user = await Users.create({ balance: 10 })
+    const referrer = await Users.create({ balance: 0, referralPercentOverride: 12.5 })
+    const user = await Users.create({ balance: 10, referrerId: referrer._id })
     const unrelated = await Users.create({ balance: 77 })
     const createPayment = (amount) =>
       Payments.create({
         userId: user._id,
         tenantId: user._id,
         amount,
+        type: 'topup',
+        source: provider,
         status: 'pending',
         purpose: 'balance',
         providerPaymentId: `${provider}-${amount}`,
@@ -98,6 +108,7 @@ exports.runPaymentProcessingSmoke = async ({ db }) => {
       })
     const duplicate = await createPayment(50)
     await Promise.all([pay(duplicate), pay(duplicate)])
+    assert.equal((await Users.findById(referrer._id)).balance, 6)
     assert.equal(
       (await Users.findById(user._id)).balance,
       60,
@@ -130,6 +141,9 @@ exports.runPaymentProcessingSmoke = async ({ db }) => {
       `${provider}: два разных платежа не должны терять начисление`
     )
     assert.equal((await Users.findById(unrelated._id)).balance, 77)
+    // По 12,5 % от 50, 100 и 200 ₽, каждое начисление округляется вниз.
+    assert.equal((await Users.findById(referrer._id)).balance, 6 + 12 + 25)
+    assert.equal(await Payments.countDocuments({ userId: referrer._id, status: 'succeeded' }), 3)
     await Users.updateOne({ _id: user._id }, { $set: { balance: null } })
     assert.equal((await pay(await createPayment(10))).ok, true)
     assert.equal((await Users.findById(user._id)).balance, 10)
