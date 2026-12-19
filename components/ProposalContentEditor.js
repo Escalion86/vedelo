@@ -1,7 +1,9 @@
 'use client'
 
 import dynamic from 'next/dynamic'
+import FieldHelp from '@components/FieldHelp'
 import Input from '@components/Input'
+import fieldHelp from '@helpers/fieldHelp.json'
 import { getProposalBlockContentHtml } from '@helpers/proposalRichText'
 import {
   hasProposalEditorSections,
@@ -58,7 +60,7 @@ export default function ProposalContentEditor({
     const enabled = Boolean(block && block.enabled !== false)
     return (
       <section className="min-w-0 space-y-3" aria-label={label}>
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
+        <label className="cabinet-choice">
           <input
             type="checkbox"
             checked={enabled}
@@ -79,6 +81,10 @@ export default function ProposalContentEditor({
   }
   return (
     <div className="proposal-content-editor min-w-0 space-y-5">
+      <h2 className="flex items-center gap-1 text-base font-semibold">
+        Разделы страницы
+        <FieldHelp text={fieldHelp['proposal.blocks']} label="Разделы страницы" />
+      </h2>
       <section className="min-w-0 space-y-3" aria-label="Шапка">
         <h3 className="font-semibold">Шапка</h3>
         {appearanceEditor}
@@ -86,7 +92,7 @@ export default function ProposalContentEditor({
       </section>
       {description('packagesIntro', 'Описание под шапкой')}
       <section className="min-w-0 space-y-3" aria-label="Варианты и цены">
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
+        <label className="cabinet-choice">
           <input
             type="checkbox"
             checked={packages.enabled !== false}

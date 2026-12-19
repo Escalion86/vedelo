@@ -63,11 +63,12 @@ export const runOfflineSmoke = async ({ page, context, viewport }) => {
       }
     })
     assert.match(failure, /Не удалось сохранить изменение/)
+    // Уведомление начинается с доступного для скринридера обозначения «Ошибка».
     await page
-      .getByText(
-        'Не удалось сохранить изменение на устройстве. Не закрывайте форму и повторите сохранение.',
-        { exact: true }
-      )
+      .getByRole('alert')
+      .filter({
+        hasText: 'Не удалось сохранить изменение на устройстве. Не закрывайте форму и повторите сохранение.',
+      })
       .waitFor()
   } finally {
     await context.setOffline(false)

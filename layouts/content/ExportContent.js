@@ -4,7 +4,6 @@ import { useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useRouter } from 'next/navigation'
 import Button from '@components/Button'
-import CheckBox from '@components/CheckBox'
 import EmptyState from '@components/EmptyState'
 import SectionCard from '@components/SectionCard'
 import tariffsAtom from '@state/atoms/tariffsAtom'
@@ -14,6 +13,7 @@ import { getUserTariffAccess } from '@helpers/tariffAccess'
 import { useStatisticsQuery } from '@helpers/useStatisticsQuery'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
+import styles from './CabinetServices.module.css'
 
 const ExportContent = () => {
   const router = useRouter()
@@ -73,34 +73,30 @@ const ExportContent = () => {
   }
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
-      <SectionCard className="p-4">
-        <div className="flex flex-col gap-4">
+    <div className={styles.export}>
+        <div className={styles.stack}>
           <div>
-            <div className="text-base font-semibold text-gray-900">
-              Выберите данные для экспорта
-            </div>
-            <div className="mt-1 text-sm text-gray-500">
-              Будут экспортированы все данные без фильтров по году и городу.
-            </div>
+            <h2 className={styles.heading}>Какие данные нужны?</h2>
           </div>
-          <div className="flex flex-col gap-3">
+          <div className={styles.box}>
             {exportOptions.map(({ key, label }) => (
-              <CheckBox
-                key={key}
-                checked={selected[key]}
-                onClick={() =>
-                  setSelected((current) => ({
-                    ...current,
-                    [key]: !current[key],
-                  }))
-                }
-                label={label}
-                noMargin
-                wrapperClassName="min-h-10"
-              />
+              <label className={styles.option} key={key}>
+                <input type="checkbox" checked={selected[key]} onChange={() =>
+                  setSelected(current => ({...current, [key]: !current[key]}))}
+                />
+                {label}
+              </label>
             ))}
           </div>
+        </div>
+        <div className={styles.box + ' ' + styles.stack}>
+          <h2 className={styles.title}>Экспорт в CSV</h2>
+          <p className={styles.note}>Выгрузка за всё время по всем городам. Для каждого раздела будет создан отдельный файл.</p>
+          {!statisticsQuery.isError && !statisticsQuery.isLoading && hasSelection &&
+            <dl className={styles.data}>
+              {exportOptions.filter(({ key }) => selected[key]).map(({ key, label }) =>
+                <div key={key}><dt>{label}</dt><dd>{datasets[key].rows.length}</dd></div>)}
+            </dl>}
           {statisticsQuery.isError ? (
             <div className="text-sm text-red-600">
               Не удалось загрузить данные для экспорта
@@ -115,7 +111,6 @@ const ExportContent = () => {
             />
           </div>
         </div>
-      </SectionCard>
     </div>
   )
 }

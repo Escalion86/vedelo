@@ -32,7 +32,7 @@ it.each(['light', 'dark'] as const)('клиент %s: имя первым, пл�
   jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 390, height: 800, scale: 1, fontScale: 1 })
   const screen = render(<ThemeProvider forcedMode={mode} storage={null}><MobileClientCard client={{ ...client, firstName: 'Анна', secondName: 'Иванова', thirdName: 'Ивановна', messengerPushMuted: true }} summary={clientSummary(client._id, [{ _id: 'e', clientId: client._id, status: 'active', eventDate: '2099-01-01' }])} onDelete={jest.fn()} /></ThemeProvider>)
   expect(screen.getByText('Анна Иванова Ивановна')).toBeTruthy()
-  expect(screen.getByTestId('client-shell-local-a')).toHaveStyle({ minHeight: 178, padding: 10.4 })
+  expect(screen.getByTestId('client-shell-local-a')).toHaveStyle({ minHeight: 178, padding: 12 })
   expect(screen.getByLabelText('Push-уведомления отключены')).toHaveStyle({ width: 28, height: 28, borderRadius: 999, borderWidth: 1 })
   expect(screen.getByText('События 1')).toBeTruthy()
 })

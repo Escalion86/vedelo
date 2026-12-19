@@ -6,12 +6,18 @@ import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { spacing, typography, type Palette } from '../../shared/ui/theme'
 import { MenuRow } from './MenuRow'
 
-export function CreateWorkItemMenu({ onSelect }: { onSelect: (choice: CreateWorkItemChoice) => void }) {
+export function CreateWorkItemMenu({ onSelect, financeFirst = false }: { financeFirst?: boolean; onSelect: (choice: CreateWorkItemChoice) => void }) {
   const terms = useWorkItemTerminology()
   const access = useAiDraftAccess()
   const styles = useThemeStyles(createStyles)
+  const finance = <View testID="create-finance-group" style={!financeFirst && styles.personal}>
+    <Text accessibilityRole="header" style={styles.heading}>Транзакция</Text>
+    <MenuRow title="Доход" icon="arrow-bottom-left" onPress={() => onSelect('income')} />
+    <MenuRow title="Расход" icon="arrow-top-right" onPress={() => onSelect('expense')} />
+  </View>
   return <>
-    <View testID="create-work-group">
+    {financeFirst ? finance : null}
+    <View testID="create-work-group" style={financeFirst && styles.personal}>
       <Text accessibilityRole="header" style={styles.heading}>Заявка или {terms.label}</Text>
       <MenuRow title="Форма" icon="file-document-edit-outline" onPress={() => onSelect('draft')} />
       {access.allowAi ? <>
@@ -28,6 +34,7 @@ export function CreateWorkItemMenu({ onSelect }: { onSelect: (choice: CreateWork
       <MenuRow title="Задачи" icon="checkbox-marked-circle-outline" onPress={() => onSelect('task')} />
       <MenuRow title="События" icon="calendar-plus" onPress={() => onSelect('event')} />
     </View>
+    {!financeFirst ? finance : null}
   </>
 }
 const createStyles = (palette: Palette) => StyleSheet.create({

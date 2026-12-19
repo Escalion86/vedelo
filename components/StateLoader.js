@@ -91,6 +91,7 @@ const StateLoader = (props) => {
 
   useEffect(() => {
     const itemsFunc = itemsFuncGenerator(snackbar, loggedUser, {
+      siteSettings: siteSettingsState,
       disableServerSync: serverSyncDisabled,
       eventActions,
       clientActions,

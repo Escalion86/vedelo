@@ -34,8 +34,8 @@
     },
     "webFieldEvidence": {
       "path": "components/OtherContactsPicker.js",
-      "line": 21,
-      "anchor": "<InputWrapper label={label}"
+      "line": 22,
+      "anchor": "help={fieldHelp['event.otherContacts']}"
     }
   },
   "event.description": {
@@ -96,10 +96,10 @@
       "sharedControl": "layouts/modals/modalsFunc/eventFunc.js",
       "evidence": {
         "path": "components/CompactEventForm.js",
-        "line": 109,
-        "anchor": "Клиент и прочие контакты"
+        "line": 161,
+        "anchor": "{fields.client}"
       },
-      "note": "Отдельный InputWrapper label=\"Клиент\", не fields.client: подключить help также здесь."
+      "note": "Классическая и компактная формы используют общий ClientPicker из fields.client."
     },
     "android": {
       "state": "есть",
@@ -113,8 +113,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/eventFunc.js",
-      "line": 1897,
-      "anchor": "label=\"Клиент\""
+      "line": 2097,
+      "anchor": "help={fieldHelp['event.client']}"
     }
   },
   "event.contactRole": {
@@ -231,8 +231,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/eventFunc.js",
-      "line": 1717,
-      "anchor": "label=\"Тип события\""
+      "line": 1906,
+      "anchor": "help={fieldHelp['event.type']}"
     }
   },
   "event.dates": {
@@ -302,7 +302,7 @@
       "state": "есть",
       "evidence": {
         "path": "mobile/src/features/events/EventFinanceSection.tsx",
-        "line": 92,
+        "line": 108,
         "anchor": "label=\"Договорная сумма\""
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -380,7 +380,7 @@
       "state": "есть",
       "evidence": {
         "path": "mobile/src/features/events/EventFinanceSection.tsx",
-        "line": 106,
+        "line": 125,
         "anchor": "label=\"Сумма задатка\""
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -524,12 +524,12 @@
     },
     "webCompact": {
       "path": "components/CompactEventForm.js",
-      "placement": "Задачи/События",
+      "placement": "Задачи и события",
       "sharedControl": "layouts/modals/modalsFunc/eventFunc.js",
       "evidence": {
         "path": "components/CompactEventForm.js",
-        "line": 278,
-        "anchor": "Задачи/События"
+        "line": 286,
+        "anchor": "Задачи и события"
       },
       "note": "label общего контейнера скрыт; help у внешнего Section."
     },
@@ -545,8 +545,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/eventFunc.js",
-      "line": 1931,
-      "anchor": "Задачи/События"
+      "line": 2124,
+      "anchor": "help={fieldHelp['event.tasks']}"
     }
   },
   "event.taskDone": {
@@ -564,12 +564,12 @@
     },
     "webCompact": {
       "path": "components/CompactEventForm.js",
-      "placement": "Задачи/События",
+      "placement": "Задачи и события",
       "sharedControl": "layouts/modals/modalsFunc/eventAdditionalEventEditorModal.js",
       "evidence": {
         "path": "components/CompactEventForm.js",
-        "line": 278,
-        "anchor": "Задачи/События"
+        "line": 286,
+        "anchor": "Задачи и события"
       }
     },
     "android": {
@@ -750,11 +750,13 @@
     "source": "layouts/modals/modalsFunc/clientFunc.js",
     "webClassic": {
       "path": "layouts/modals/modalsFunc/clientFunc.js",
-      "placement": "Тип клиента — у подписи поля/раздела или действия, общий экран"
+      "placement": "Тип клиента — у подписи поля/раздела или действия, общий экран",
+      "sharedControl": "components/ClientTypeField.js"
     },
     "webCompact": {
       "path": "layouts/modals/modalsFunc/clientFunc.js",
-      "placement": "Тип клиента — у подписи поля/раздела или действия, общий экран"
+      "placement": "Тип клиента — у подписи поля/раздела или действия, общий экран",
+      "sharedControl": "components/ClientTypeField.js"
     },
     "android": {
       "state": "есть",
@@ -766,9 +768,9 @@
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
     },
     "webFieldEvidence": {
-      "path": "layouts/modals/modalsFunc/clientFunc.js",
-      "line": 618,
-      "anchor": "label=\"Тип клиента\""
+      "path": "components/ClientTypeField.js",
+      "line": 37,
+      "anchor": "<ComboBox label=\"Тип клиента\" help={fieldHelp['client.type']} value={value} onChange={onChange}"
     }
   },
   "client.preferredChannel": {
@@ -793,8 +795,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/clientFunc.js",
-      "line": 636,
-      "anchor": "label=\"Приоритетный канал связи\""
+      "line": 813,
+      "anchor": "help={fieldHelp['client.preferredChannel']}"
     }
   },
   "client.comment": {
@@ -845,8 +847,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/clientFunc.js",
-      "line": 709,
-      "anchor": "label=\"Значимые даты\""
+      "line": 853,
+      "anchor": "help={fieldHelp['client.significantDates']}"
     }
   },
   "client.requisites": {
@@ -949,8 +951,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/clientContactMergeFunc.js",
-      "line": 407,
-      "anchor": "Привяжите внешние диалоги"
+      "line": 583,
+      "anchor": "text={fieldHelp['client.conversationLink']}"
     }
   },
   "transaction.event": {
@@ -975,8 +977,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/transactionFunc.js",
-      "line": 365,
-      "anchor": "label=\"Мероприятие\""
+      "line": 800,
+      "anchor": "help={fieldHelp['transaction.event']}"
     }
   },
   "transaction.client": {
@@ -994,15 +996,15 @@
       "state": "есть",
       "evidence": {
         "path": "mobile/app/finance/edit/[id].tsx",
-        "line": 118,
+        "line": 254,
         "anchor": "testID=\"transaction-client\""
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/transactionFunc.js",
-      "line": 386,
-      "anchor": "label=\"Клиент\""
+      "line": 791,
+      "anchor": "help={fieldHelp['transaction.client']}"
     }
   },
   "transaction.category": {
@@ -1027,8 +1029,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/transactionFunc.js",
-      "line": 438,
-      "anchor": "label=\"Категория\""
+      "line": 724,
+      "anchor": "help={fieldHelp['transaction.category']}"
     }
   },
   "transaction.referral": {
@@ -1053,8 +1055,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/transactionFunc.js",
-      "line": 438,
-      "anchor": "label=\"Категория\""
+      "line": 905,
+      "anchor": "? fieldHelp['transaction.referral']"
     }
   },
   "transaction.paymentMethod": {
@@ -1079,8 +1081,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/transactionFunc.js",
-      "line": 457,
-      "anchor": "label=\"Метод оплаты\""
+      "line": 930,
+      "anchor": "help={fieldHelp['transaction.paymentMethod']}"
     }
   },
   "transaction.date": {
@@ -1105,8 +1107,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/transactionFunc.js",
-      "line": 479,
-      "anchor": "label={dateLabel}"
+      "line": 774,
+      "anchor": "help={fieldHelp['transaction.date']}"
     }
   },
   "transaction.taxShortcut": {
@@ -1202,7 +1204,7 @@
       "state": "есть",
       "evidence": {
         "path": "mobile/src/features/services/ServiceEditor.tsx",
-        "line": 131,
+        "line": 141,
         "anchor": "label=\"Цена, ₽\""
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
@@ -1228,7 +1230,7 @@
       "state": "есть",
       "evidence": {
         "path": "mobile/src/features/services/ServiceEditor.tsx",
-        "line": 130,
+        "line": 140,
         "anchor": "label=\"Продолжительность, минут\""
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
@@ -1544,11 +1546,13 @@
     "source": "components/ProposalPackagesEditor.js",
     "webClassic": {
       "path": "components/ProposalPackagesEditor.js",
-      "placement": "Рекомендуем — вариант КП — у подписи поля/раздела или действия, общий экран"
+      "placement": "Рекомендуем — вариант КП — у подписи поля/раздела или действия, общий экран",
+      "sharedControl": "components/ProposalPackageForm.js"
     },
     "webCompact": {
       "path": "components/ProposalPackagesEditor.js",
-      "placement": "Рекомендуем — вариант КП — у подписи поля/раздела или действия, общий экран"
+      "placement": "Рекомендуем — вариант КП — у подписи поля/раздела или действия, общий экран",
+      "sharedControl": "components/ProposalPackageForm.js"
     },
     "android": {
       "state": "нет: редактора КП нет",
@@ -1560,9 +1564,9 @@
       "webTransition": "Нет редактора, пункта КП и кнопки веб-перехода. /more/documents содержит DOCX, не КП."
     },
     "webFieldEvidence": {
-      "path": "components/ProposalPackagesEditor.js",
-      "line": 224,
-      "anchor": "label=\"Рекомендуем\""
+      "path": "components/ProposalPackageForm.js",
+      "line": 176,
+      "anchor": "text={fieldHelp['proposal.recommended']}"
     }
   },
   "proposal.blocks": {
@@ -1570,25 +1574,27 @@
     "source": "components/EventProposalsSection.js",
     "webClassic": {
       "path": "components/EventProposalsSection.js",
-      "placement": "Дополнительные тексты / Блоки КП — у подписи поля/раздела или действия, общий экран"
+      "placement": "Разделы страницы",
+      "sharedControl": "components/ProposalContentEditor.js"
     },
     "webCompact": {
       "path": "components/EventProposalsSection.js",
-      "placement": "Дополнительные тексты / Блоки КП — у подписи поля/раздела или действия, общий экран"
+      "placement": "Разделы страницы",
+      "sharedControl": "components/ProposalContentEditor.js"
     },
     "android": {
-      "state": "нет: редактора КП нет",
+      "state": "есть",
       "evidence": {
-        "path": "mobile/src/features/navigation/menu.ts",
-        "line": 6,
-        "anchor": "pendingDescription"
+        "path": "mobile/src/features/proposals/ProposalEditorScreen.tsx",
+        "line": 812,
+        "anchor": "<SectionTitle help={getFieldHelp('proposal.blocks')}>"
       },
-      "webTransition": "Нет редактора, пункта КП и кнопки веб-перехода. /more/documents содержит DOCX, не КП."
+      "webTransition": "Открывается в мобильном приложении."
     },
     "webFieldEvidence": {
-      "path": "components/EventProposalsSection.js",
-      "line": 656,
-      "anchor": "Тексты страницы"
+      "path": "components/ProposalContentEditor.js",
+      "line": 86,
+      "anchor": "<FieldHelp text={fieldHelp['proposal.blocks']} label=\"Разделы страницы\" />"
     }
   },
   "proposal.apply": {
@@ -1622,25 +1628,25 @@
     "source": "components/EventProposalsSection.js",
     "webClassic": {
       "path": "components/EventProposalsSection.js",
-      "placement": "Редактировать в новой версии — у подписи поля/раздела или действия, общий экран"
+      "placement": "Редактирование опубликованного предложения"
     },
     "webCompact": {
       "path": "components/EventProposalsSection.js",
-      "placement": "Редактировать в новой версии — у подписи поля/раздела или действия, общий экран"
+      "placement": "Редактирование опубликованного предложения"
     },
     "android": {
-      "state": "нет: редактора КП нет",
+      "state": "есть",
       "evidence": {
-        "path": "mobile/src/features/navigation/menu.ts",
-        "line": 6,
-        "anchor": "pendingDescription"
+        "path": "mobile/src/features/proposals/ProposalEditorScreen.tsx",
+        "line": 699,
+        "anchor": "<Notice message={getFieldHelp('proposal.newVersion')} />"
       },
-      "webTransition": "Нет редактора, пункта КП и кнопки веб-перехода. /more/documents содержит DOCX, не КП."
+      "webTransition": "Открывается в мобильном приложении."
     },
     "webFieldEvidence": {
       "path": "components/EventProposalsSection.js",
-      "line": 896,
-      "anchor": "Редактировать в новой версии"
+      "line": 655,
+      "anchor": "text={fieldHelp['proposal.newVersion']}"
     }
   },
   "attention.withoutNextStep": {
@@ -1665,8 +1671,8 @@
     },
     "webFieldEvidence": {
       "path": "components/RequestsWithoutNextStep.js",
-      "line": 80,
-      "anchor": "title=\"Заявки без следующего шага\""
+      "line": 84,
+      "anchor": "title={<span className=\"inline-flex items-center gap-1\">Заявки без следующего шага <FieldHelp text={fieldHelp['attention.withoutNextStep']} label=\"Заявки без следующего шага\" /></span>}"
     }
   },
   "attention.pastRequests": {
@@ -1691,8 +1697,8 @@
     },
     "webFieldEvidence": {
       "path": "components/PastRequests.js",
-      "line": 34,
-      "anchor": "title=\"Заявки с прошедшей датой\""
+      "line": 38,
+      "anchor": "title={<span className=\"inline-flex items-center gap-1\">Заявки с прошедшей датой <FieldHelp text={fieldHelp['attention.pastRequests']} label=\"Заявки с прошедшей датой\" /></span>}"
     }
   },
   "statistics.profitMargin": {
@@ -1700,25 +1706,27 @@
     "source": "layouts/content/StatisticsContent.js",
     "webClassic": {
       "path": "layouts/content/StatisticsContent.js",
-      "placement": "Чистая прибыль / Маржа — статистика — у подписи поля/раздела или действия, общий экран"
+      "placement": "Как считаются показатели — Чистая прибыль и Маржа",
+      "sharedControl": "layouts/content/StatisticsContentPanels.js"
     },
     "webCompact": {
       "path": "layouts/content/StatisticsContent.js",
-      "placement": "Чистая прибыль / Маржа — статистика — у подписи поля/раздела или действия, общий экран"
+      "placement": "Как считаются показатели — Чистая прибыль и Маржа",
+      "sharedControl": "layouts/content/StatisticsContentPanels.js"
     },
     "android": {
       "state": "есть",
       "evidence": {
         "path": "mobile/src/features/statistics/StatisticsSection.tsx",
-        "line": 56,
+        "line": 74,
         "anchor": "Финансовый результат"
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
     },
     "webFieldEvidence": {
-      "path": "layouts/content/StatisticsContent.js",
-      "line": 860,
-      "anchor": "Чистая прибыль"
+      "path": "layouts/content/StatisticsContentPanels.js",
+      "line": 81,
+      "anchor": "<FieldHelp text={fieldHelp['statistics.profitMargin']} label=\"Чистая прибыль\" />"
     }
   },
   "statistics.expectedProfit": {
@@ -1733,13 +1741,13 @@
       "placement": "Ожидаемая прибыль — диаграмма — у подписи поля/раздела или действия, общий экран"
     },
     "android": {
-      "state": "нет: прогноза/диаграммы нет; есть остаток к оплате, это не тот же показатель",
+      "state": "есть",
       "evidence": {
-        "path": "mobile/src/features/statistics/StatisticsSection.tsx",
-        "line": 56,
-        "anchor": "Финансовый результат"
+        "path": "mobile/src/features/statistics/MonthlyProfitChart.tsx",
+        "line": 94,
+        "anchor": "<HelpLabel label=\"Ожидаемая прибыль\" help={getFieldHelp('statistics.expectedProfit')} style={styles.text} />"
       },
-      "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
+      "webTransition": "Открывается в мобильном приложении."
     },
     "webFieldEvidence": {
       "path": "layouts/content/StatisticsContent.js",
@@ -1889,12 +1897,12 @@
       "placement": "Классическая / Компактная форма — у подписи поля/раздела или действия, общий экран"
     },
     "android": {
-      "state": "реализовано: общая настройка классической или компактной формы",
+      "state": "только веб: в Android всегда используется компактная форма",
       "evidence": {
-        "path": "mobile/src/features/settings/WorkspaceSettings.tsx",
-        "anchor": "getFieldHelp('settings.eventForm')"
+        "path": "mobile/app/events/edit/[id].tsx",
+        "anchor": "<CompactEventForm draft={draft}"
       },
-      "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
+      "webTransition": "Из приложения перехода к выбору формы нет."
     },
     "webFieldEvidence": {
       "path": "layouts/content/SettingsContent.js",
@@ -2068,11 +2076,11 @@
       "placement": "Что отправлять в Google Calendar — у подписи поля/раздела или действия, общий экран"
     },
     "android": {
-      "state": "нет: только сообщение о доступности в Web/PWA; кнопки перехода нет",
+      "state": "нет: настройка состава записи доступна, подсказка к ней не подключена",
       "evidence": {
         "path": "mobile/src/features/integrations/GoogleCalendarForm.tsx",
-        "line": 114,
-        "anchor": "состав данных и цвета"
+        "line": 136,
+        "anchor": "Состав записи в календаре"
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
     },
@@ -2224,11 +2232,11 @@
       "placement": "Автосоздание клиентов Telegram — у подписи поля/раздела или действия, общий экран"
     },
     "android": {
-      "state": "нет: Telegram только просмотр, управления автосозданием нет",
+      "state": "нет: автосоздание клиентов доступно, подсказка к переключателю не подключена",
       "evidence": {
         "path": "mobile/src/features/integrations/TelegramSection.tsx",
-        "line": 15,
-        "anchor": "только просмотр"
+        "line": 51,
+        "anchor": "Создавать клиентов из новых переписок"
       },
       "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом"
     },
@@ -2260,8 +2268,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/content/IntegrationsContent.js",
-      "line": 2036,
-      "anchor": "label=\"Провайдер AI-анализа\""
+      "line": 2188,
+      "anchor": "help={fieldHelp['integrations.aiProvider']}"
     }
   },
   "integrations.aiModels": {
@@ -2442,8 +2450,8 @@
     },
     "webFieldEvidence": {
       "path": "components/PushNotificationsSettings.js",
-      "line": 551,
-      "anchor": "Время ежедневных напоминаний"
+      "line": 588,
+      "anchor": "<FieldHelp text={fieldHelp['notifications.reminderTime']} label=\"Время ежедневной сводки\" />"
     }
   },
   "proposal.section": {
@@ -2481,8 +2489,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/modals/modalsFunc/eventFunc.js",
-      "line": 2192,
-      "anchor": "label=\"Коммерческие предложения\""
+      "line": 2400,
+      "anchor": "help={fieldHelp['proposal.section']}"
     }
   },
   "proposal.message": {
@@ -2533,8 +2541,8 @@
     },
     "webFieldEvidence": {
       "path": "components/ProposalTemplateEditor.js",
-      "line": 320,
-      "anchor": "label=\"Сообщение для чата\""
+      "line": 332,
+      "anchor": "help={fieldHelp['proposal.templateMessage']}"
     }
   },
   "admin.tariffMonthlyLimit": {
@@ -2637,8 +2645,8 @@
     },
     "webFieldEvidence": {
       "path": "layouts/content/RegistrationTrialSettingsContent.js",
-      "line": 124,
-      "anchor": "Автоматически подключать пробный тариф"
+      "line": 167,
+      "anchor": "help={fieldHelp['admin.trial']}"
     }
   },
   "admin.chargeType": {

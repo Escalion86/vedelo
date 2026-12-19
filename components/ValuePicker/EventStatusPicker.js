@@ -7,7 +7,7 @@ import cn from 'classnames'
 const EVENT_STATUS_DESCRIPTIONS = Object.freeze({
   draft: 'Без подтверждения',
   active: 'Заказ подтверждён',
-  canceled: 'Мероприятие отменено',
+  canceled: 'Работа отменена',
   closed: 'Завершено и оплачено',
 })
 const EMPTY_VALUES = Object.freeze([])
@@ -17,6 +17,7 @@ const EventStatusPicker = ({
   status,
   onChange = null,
   label = 'Статус мероприятия',
+  activeDescription = EVENT_STATUS_DESCRIPTIONS.active,
   help,
   required = false,
   disabledValues = EMPTY_VALUES,
@@ -38,7 +39,7 @@ const EventStatusPicker = ({
     <div
       className="event-status-picker__options"
       role="radiogroup"
-      aria-label="Статус мероприятия"
+      aria-label={typeof label === 'string' && label ? label : 'Статус'}
     >
       {EVENT_STATUSES.map((item) => {
         const isActive = item.value === status
@@ -77,7 +78,7 @@ const EventStatusPicker = ({
             <span className="event-status-picker__copy">
               <span className="event-status-picker__name">{item.name}</span>
               <span className="event-status-picker__description">
-                {EVENT_STATUS_DESCRIPTIONS[item.value]}
+                {item.value === 'active' ? activeDescription : EVENT_STATUS_DESCRIPTIONS[item.value]}
               </span>
             </span>
           </button>

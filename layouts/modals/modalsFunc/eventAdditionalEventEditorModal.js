@@ -11,7 +11,7 @@ import Input from '@components/Input'
 import Textarea from '@components/Textarea'
 import IconCheckBox from '@components/IconCheckBox'
 import Notice from '@components/Notice'
-import { faCircleCheck } from '@fortawesome/free-solid-svg-icons'
+import styles from './AdditionalEvent.module.css'
 
 const buildDefaultAdditionalEvent = () => ({
   title: '',
@@ -146,7 +146,7 @@ const openEventAdditionalEventEditorModal = ({
     }, [date, description, done, localTitle, effectiveMode, duration])
 
     return (
-      <div className="mt-2 flex flex-col gap-y-2.5">
+      <div className={styles.editor}>
         {saveError ? (
           <Notice tone="error" role="alert">{saveError}</Notice>
         ) : null}
@@ -155,104 +155,35 @@ const openEventAdditionalEventEditorModal = ({
             {introText}
           </Notice>
         ) : null}
-        <div className="mt-2 text-xs font-semibold text-gray-700">
-          Быстрый заголовок
+        <div className={styles.field}>
+          <Input label="Заголовок" value={localTitle} onChange={setLocalTitle}
+            placeholder="Например, отправить смету" noMargin fullWidth />
+          <QuickActionButtons
+            wrapperClassName={styles.presets + ' ' + styles.titles}
+            buttonClassName={styles.preset}
+            actions={['Узнать что решили', 'Встреча', 'Жду задаток'].map(label => ({
+              key: label, label, selected: localTitle === label, onClick: () => setLocalTitle(label),
+            }))}
+          />
         </div>
-        <QuickActionButtons
-          actions={[
-            {
-              key: 'title-follow-up',
-              label: 'Узнать что решили',
-              onClick: () => setLocalTitle('Узнать что решили'),
-            },
-            {
-              key: 'title-meeting',
-              label: 'Встреча',
-              onClick: () => setLocalTitle('Встреча'),
-            },
-            {
-              key: 'title-deposit',
-              label: 'Жду задаток',
-              onClick: () => setLocalTitle('Жду задаток'),
-            },
-          ]}
-        />
-        <Input
-          label="Заголовок"
-          value={localTitle}
-          onChange={setLocalTitle}
-          noMargin
-          fullWidth
-        />
-        <div className="text-xs font-semibold text-gray-700">
-          Быстрая дата и время
+        <div className={styles.field}>
+          <DateTimePicker value={date ?? null} onChange={value => setDate(value ?? null)}
+            label="Дата и время" noMargin fullWidth />
+          <QuickActionButtons
+            wrapperClassName={styles.presets + ' ' + styles.days}
+            buttonClassName={styles.preset}
+            actions={[[1, 'Завтра'], [2, 'Послезавтра'], [3, 'Через 3 дня'], [7, 'Через неделю']].map(([days, label]) => ({
+              key: days, label, selected: isPresetDateSelected(days), onClick: () => applyPresetDateFromToday(days),
+            }))}
+          />
+          <QuickActionButtons
+            wrapperClassName={styles.presets}
+            buttonClassName={styles.preset}
+            actions={[11, 12, 18, 19].map(hour => ({
+              key: hour, label: hour + ':00', selected: isPresetTimeSelected(hour, 0), onClick: () => applyPresetTime(hour, 0),
+            }))}
+          />
         </div>
-        <QuickActionButtons
-          wrapperClassName="grid grid-cols-4"
-          buttonClassName="min-h-10 min-w-0 whitespace-normal rounded px-1!"
-          actions={[
-            {
-              key: 'date-tomorrow',
-              selected: isPresetDateSelected(1),
-              label: 'Завтра',
-              onClick: () => applyPresetDateFromToday(1),
-            },
-            {
-              key: 'date-after-tomorrow',
-              selected: isPresetDateSelected(2),
-              label: 'Послезавтра',
-              onClick: () => applyPresetDateFromToday(2),
-            },
-            {
-              key: 'date-plus-2',
-              selected: isPresetDateSelected(3),
-              label: 'Через 2 дня',
-              onClick: () => applyPresetDateFromToday(3),
-            },
-            {
-              key: 'date-plus-7',
-              selected: isPresetDateSelected(7),
-              label: 'Через неделю',
-              onClick: () => applyPresetDateFromToday(7),
-            },
-          ]}
-        />
-        <QuickActionButtons
-          wrapperClassName="grid grid-cols-4"
-          buttonClassName="min-h-10 min-w-0 rounded"
-          actions={[
-            {
-              key: 'time-11',
-              selected: isPresetTimeSelected(11, 0),
-              label: '11:00',
-              onClick: () => applyPresetTime(11, 0),
-            },
-            {
-              key: 'time-12',
-              selected: isPresetTimeSelected(12, 0),
-              label: '12:00',
-              onClick: () => applyPresetTime(12, 0),
-            },
-            {
-              key: 'time-18',
-              selected: isPresetTimeSelected(18, 0),
-              label: '18:00',
-              onClick: () => applyPresetTime(18, 0),
-            },
-            {
-              key: 'time-19',
-              selected: isPresetTimeSelected(19, 0),
-              label: '19:00',
-              onClick: () => applyPresetTime(19, 0),
-            },
-          ]}
-        />
-        <DateTimePicker
-          value={date ?? null}
-          onChange={(value) => setDate(value ?? null)}
-          label="Дата и время"
-          noMargin
-        />
         <Textarea
           label="Описание"
           value={description}
@@ -267,8 +198,9 @@ const openEventAdditionalEventEditorModal = ({
           onClick={() => setDone((prev) => !prev)}
           label="Сделано"
           help={fieldHelp['event.taskDone']}
-          checkedIcon={faCircleCheck}
-          checkedIconColor="#16A34A"
+          wrapperClassName={styles.completed}
+          checkedIconColor="var(--cabinet-primary)"
+          uncheckedIconColor="var(--cabinet-muted)"
           noMargin
         />
       </div>
@@ -276,6 +208,7 @@ const openEventAdditionalEventEditorModal = ({
   }
 
   modalsFunc.add({
+    contentClassName: 'cabinet-task-detail',
     title: title ?? `${index !== null ? 'Редактирование' : 'Создание'} задачи`,
     confirmButtonName,
     declineButtonName,

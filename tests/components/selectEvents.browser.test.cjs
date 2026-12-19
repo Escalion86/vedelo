@@ -41,6 +41,9 @@ const app = `
   ]
   query.setQueryData(queryKeys.clients(), clients)
   if (!params.has('load')) query.setQueryData(queryKeys.events({scope:'all'}), {data:events})
+  window.closeOrder = (id) => query.setQueryData(queryKeys.events({scope:'all'}), {
+    data: events.map(event => event._id === id ? {...event, status: 'closed'} : event),
+  })
   store.set(servicesAtom, [{_id:'s', title:'Ведущий'}])
   store.set(windowDimensionsAtom, {width:innerWidth, height:innerHeight})
   store.set(siteSettingsAtom, {custom:{primaryEntityTerminology:params.has('orders')?'orders':'events'}})
@@ -74,7 +77,7 @@ test.before(async () => {
     '@state/storeHelpers': 'export const setAtomValue = () => {}',
     'next/navigation': 'export const useRouter = () => ({})',
     'next/image': 'export default () => null',
-    '@components/DateTimePicker': 'export default () => null',
+    '@components/DateTimePicker': 'export default ({label, value}) => <input aria-label={label} value={value} readOnly />',
   })
 })
 test.after(async () => harness?.close())
@@ -111,6 +114,7 @@ for (const width of [320, 390, 1365])
         page.getByRole('listitem').filter({ hasText: text }).getByRole('button')
       const apply = button('Применить')
       await page.getByText('Найдено 204').waitFor()
+      await page.getByText(/Заявку нужно подтвердить/).waitFor()
       assert.ok(await apply.isDisabled())
       await row('Свадьба').press('Enter')
       await page
@@ -166,6 +170,9 @@ for (const width of [320, 390, 1365])
       await row('Отменено').waitFor()
       await search.fill('Черновик')
       await page.getByText(/не найдены/).waitFor()
+      await button('Сбросить поиск и фильтры').click()
+      await page.getByText('Найдено 204').waitFor()
+      assert.equal(await search.inputValue(), '')
       await search.fill('ИВАНОВА 02.06.2099 мира ведущий')
       await row('Свадьба').waitFor()
       await search.fill('08.03.2020')
@@ -185,6 +192,41 @@ for (const width of [320, 390, 1365])
       await open.getByText(/Конференция/).waitFor()
     })
   }
+
+test('если работа закрылась во время выбора, подтвердить её нельзя', async (t) => {
+  const page = await openPage(t)
+  await page.goto(harness.origin + '?orders')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('Выбрать заказ').click()
+  await page.getByRole('listitem').filter({ hasText: 'Свадьба' }).getByRole('button').click()
+  await page.evaluate(() => window.closeOrder('one'))
+  await page.getByText(/Выбор больше недоступен/).waitFor()
+  assert.ok(await button('Применить').isDisabled())
+  await page.getByRole('listitem').filter({ hasText: 'Выпускной' }).getByRole('button').click()
+  await button('Применить').click()
+  await button('Выбрать заказ').getByText(/Выпускной/).waitFor()
+})
+
+test('тип операции, назначение, способы и плановая дата доступны с клавиатуры', async (t) => {
+  const page = await openPage(t, 390)
+  await page.goto(harness.origin + '?orders')
+  const button = name => page.getByRole('button', { name, exact: true })
+  const methods = page.getByRole('group', { name: 'Способ оплаты' }).getByRole('button')
+  assert.deepEqual(await methods.allTextContents(), [
+    'Перевод', 'Расчетный счет', 'Наличка', 'Бартер', 'Обязательство',
+  ])
+  await page.getByLabel('Дата и время', { exact: true }).waitFor()
+  await button('Задаток').press('Enter')
+  assert.equal(await button('Задаток').getAttribute('aria-pressed'), 'true')
+  await button('Расход').press('Enter')
+  assert.equal(await button('Задаток').count(), 0)
+  await button('Другое').press('Enter')
+  await page.getByText('Уточните назначение в комментарии.').waitFor()
+  await page.getByPlaceholder('Комментарий').fill('Такси')
+  await button('Обязательство').press('Enter')
+  await page.getByLabel('Плановая дата и время', { exact: true }).waitFor()
+  assert.equal(await page.getByPlaceholder('Комментарий').inputValue(), 'Такси')
+})
 
 test('Несколько записей, исключения и ограничение количества', async (t) => {
   const page = await openPage(t)

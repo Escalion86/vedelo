@@ -61,6 +61,29 @@ const fixture: Event = { _id: 'local-event', status: 'active', eventType: 'За�
   description: '<p>Описание &amp; условия</p>', clientId: 'local-client',
   contractSum: 100, servicesIds: ['archived-service'], calendarImportChecked: false }
 
+it('важное сохраняется отдельно от комментария и задач, копируется и явно очищается', () => {
+  const draft = createEventDraft(fixture)
+  expect(draft.values.importantNote).toBe('')
+  expect(serializeEventChanges(draft, allowed)).toEqual({})
+  const text = 'Не включать свет\nДо выхода < 5 минут'
+  draft.values.importantNote = '  ' + text + '\n'
+  expect(serializeEventChanges(draft, allowed)).toEqual({ importantNote: text })
+  const source = { ...fixture, importantNote: text }
+  const edit = createEventDraft(source)
+  expect(serializeEventChanges(edit, allowed)).toEqual({})
+  expect(serializeEventDraft(createEventDraft(source, true), allowed)).toMatchObject({
+    importantNote: text, description: fixture.description, additionalEvents: [],
+  })
+  edit.values.importantNote = ' \n '
+  expect(serializeEventChanges(edit, allowed)).toEqual({ importantNote: '' })
+})
+it('применяет предел 500 после обрезки внешних пробелов и не сохраняет урезанную заметку молча', () => {
+  const draft = createEventDraft(fixture)
+  draft.values.importantNote = '  ' + 'ы'.repeat(500) + ' '
+  expect(serializeEventDraft(draft, allowed).importantNote).toHaveLength(500)
+  draft.values.importantNote = 'ы'.repeat(501)
+  expect(() => serializeEventDraft(draft, allowed)).toThrow('500')
+})
 it('правка названия не отправляет неизменённые данные PWA и настройки следующего контакта', () => {
   const source: Event = { ...fixture, additionalEvents: [{ _id: 'task', title: 'Позвонить',
     date: fixture.eventDate, description: '<p>Уточнить</p>', googleCalendarEventId: 'google-event',
@@ -161,19 +184,28 @@ it('сериализует общие поля и проверку импорт�
     .toMatchObject({ _id: undefined, done: false, doneAt: null })
 })
 
-it('ALIGN: тип/описание/услуги необязательны, клиент обязателен, дата не нужна только draft', () => {
+it('дата нужна для подтверждения и закрытия, для отмены обязательна причина', () => {
   const draft = createEventDraft()
   expect(validateEventDraft(draft)).toBe('Выберите клиента')
   draft.values.clientId = 'local-client'
   expect(validateEventDraft(draft)).toBe('')
+  draft.values.status = 'closed'
+  expect(validateEventDraft(draft)).toBe('Укажите дату начала')
   draft.values.status = 'active'
   expect(validateEventDraft(draft)).toBe('Укажите дату начала')
   draft.values.eventDate = '2026-10-15'
   expect(validateEventDraft(draft)).toBe('')
   draft.values.status = 'canceled'
   expect(validateEventDraft(draft)).toBe('Укажите причину отмены')
+  draft.values.eventDate = ''
+  draft.values.cancelReason = '  '
+  expect(validateEventDraft(draft)).toBe('Укажите причину отмены')
   draft.values.cancelReason = ' Передумал '
-  expect(serializeEventDraft(draft, allowed).cancelReason).toBe('Передумал')
+  expect(serializeEventDraft(draft, allowed)).toMatchObject({
+    status: 'canceled', cancelReason: 'Передумал', eventDate: null, dateEnd: null,
+  })
+  draft.values.eventDate = 'не дата'
+  expect(validateEventDraft(draft)).toContain('Дата должна быть')
 })
 
 it('ALIGN: при возврате отменённой заявки в работу прежняя причина очищается', () => {

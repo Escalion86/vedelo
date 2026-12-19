@@ -30,6 +30,10 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 const DOWNLOAD_TIMEOUT_MS = 15000
 const CLOUD_TIMEOUT_MS = 45000
 const VOICE_DRAFT_WHISPER_PROMPT = 'Заказ, мероприятие, заявка, заказчик, предоплата, задаток, выезд, площадка, смета, коммерческое предложение.'
+const VOICE_COMMAND_CONTEXT = 'Голосовая команда или уточнение для CRM «Ведело» на русском языке. В речи встречаются имена клиентов, даты, время, суммы в рублях и способы оплаты.'
+const VOICE_COMMAND_TERMS = ['мероприятие', 'заказ', 'заявка', 'задача', 'транзакция', 'доход', 'расход', 'задаток', 'предоплата']
+const CALL_CONTEXT = 'Телефонный разговор на русском языке между специалистом и клиентом. В разговоре могут обсуждаться услуги, даты и время, адреса, количество гостей, цены и условия оплаты.'
+const CALL_TERMS = ['мероприятие', 'площадка', 'смета', 'предоплата', 'задаток', 'договор']
 
 const normalizeProviderName = (value) => String(value ?? '').trim().toLowerCase()
 
@@ -38,7 +42,7 @@ const getSelectedLocalTranscription = (settings) =>
     ? getLocalAiProvider('transcription', process.env, settings)
     : null
 
-const getTranscriptionProviderConfig = (settings = {}) => {
+const getTranscriptionProviderConfig = (settings = {}, { feature = 'call_transcription', live = false } = {}) => {
   const choice = normalizeProviderName(settings.aiTranscriptionProvider)
   const savedCloud = choice === 'local' ? normalizeProviderName(settings.aiTranscriptionFallbackProvider) : choice
   const configuredCloud = normalizeProviderName(process.env.AI_TRANSCRIPTION_PROVIDER)
@@ -51,6 +55,15 @@ const getTranscriptionProviderConfig = (settings = {}) => {
       error: 'TRANSCRIPTION_PROVIDER_UNSUPPORTED',
     }
   }
+  // Live fragments share a billing feature with recordings but have a much
+  // shorter deadline. Keep their existing model and personal keys independent.
+  let model = settings.aiTranscriptionModel || process.env[provider.modelEnv] || provider.defaultModel
+  if (providerName === 'artistcrm' && !live) {
+    if (feature === 'voice_transcription')
+      model = process.env.AITUNNEL_VOICE_TRANSCRIPTION_MODEL?.trim() || 'gpt-transcribe'
+    if (feature === 'call_transcription')
+      model = process.env.AITUNNEL_CALL_TRANSCRIPTION_MODEL?.trim() || 'gpt-transcribe'
+  }
   return {
     name: providerName,
     apiUrl: process.env.AI_TRANSCRIPTION_API_URL || provider.apiUrl,
@@ -58,10 +71,7 @@ const getTranscriptionProviderConfig = (settings = {}) => {
       providerName === 'aitunnel'
         ? settings.aitunnelKey || ''
         : process.env[provider.apiKeyEnv],
-    model:
-      settings.aiTranscriptionModel ||
-      process.env[provider.modelEnv] ||
-      provider.defaultModel,
+    model,
   }
 }
 
@@ -111,6 +121,7 @@ const transcribeBlobWithOpenAiCompatible = async ({
   groupId = '',
   timeoutMs,
   allowEmpty = false,
+  live = false,
 }) => {
   let reservation = null
   if (provider.name === 'artistcrm') {
@@ -125,10 +136,16 @@ const transcribeBlobWithOpenAiCompatible = async ({
   }
   const formData = new FormData()
   formData.set('model', provider.model)
-  formData.set('language', 'ru')
+  const gptTranscribe = provider.name !== 'local' &&
+    ['gpt-transcribe', 'openai/gpt-transcribe'].includes(provider.model)
+  formData.set(gptTranscribe ? 'languages[]' : 'language', 'ru')
   formData.set('response_format', 'json')
   formData.set('file', audioBlob, fileName || 'recording.webm')
-  if (feature === 'voice_transcription' && provider.name !== 'local' && provider.model === 'whisper-1') {
+  if (gptTranscribe && !live) {
+    const dictation = feature === 'voice_transcription'
+    formData.set('prompt', dictation ? VOICE_COMMAND_CONTEXT : CALL_CONTEXT)
+    for (const term of dictation ? VOICE_COMMAND_TERMS : CALL_TERMS) formData.append('keywords[]', term)
+  } else if (feature === 'voice_transcription' && provider.name !== 'local' && provider.model === 'whisper-1') {
     formData.set('prompt', VOICE_DRAFT_WHISPER_PROMPT)
   }
 
@@ -182,7 +199,7 @@ export const transcribeAudioBlob = async (
     if (!result) throw new Error('FU02_TRANSCRIPTION_UNAVAILABLE')
     return options.includeProvider ? { ...result, provider: 'fu02' } : result.transcript
   }
-  const cloud = getTranscriptionProviderConfig(settings)
+  const cloud = getTranscriptionProviderConfig(settings, options)
   let result = await tryLocalAiProvider(getSelectedLocalTranscription(settings), send, undefined, () => {
     console.warn('[local-ai] transcription fallback', { provider: cloud.name })
   })

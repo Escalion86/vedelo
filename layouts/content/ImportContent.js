@@ -9,6 +9,8 @@ import { getUserTariffAccess } from '@helpers/tariffAccess'
 import Notice from '@components/Notice'
 import GoogleCalendarImportSettings from '@components/GoogleCalendarImportSettings'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import { ServiceRow, ServiceWorkspace } from './CabinetServices'
+import styles from './CabinetServices.module.css'
 
 const FileImportSettings = dynamic(
   () => import('@components/FileImportSettings')
@@ -16,6 +18,7 @@ const FileImportSettings = dynamic(
 
 const ImportContent = () => {
   const [source, setSource] = useState('calendar')
+  const [opened, setOpened] = useState(false)
   const [fileVisited, setFileVisited] = useState(false)
   const user = useAtomValue(loggedUserAtom)
   const tariffs = useAtomValue(tariffsAtom)
@@ -32,31 +35,16 @@ const ImportContent = () => {
       </div>
     )
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2 sm:p-4">
-        <div
-          className="mb-4 flex flex-wrap gap-2"
-          role="group"
-          aria-label="Источник импорта"
-        >
-          {[
-            ['calendar', 'Google Calendar'],
-            ['file', 'Из файла'],
-          ].map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={source === value}
-              className={`cursor-pointer rounded border px-3 py-2 text-sm ${source === value ? 'bg-general border-transparent text-white' : 'border-gray-500'}`}
-              onClick={() => {
-                setSource(value)
-                if (value === 'file') setFileVisited(true)
-              }}
-            >
-              {label}
-            </button>
-          ))}
+    <ServiceWorkspace opened={opened} paneKey={source} onClose={() => setOpened(false)}
+      backLabel="К источникам" list={<>
+        <h2 className={styles.heading}>Откуда загрузить данные?</h2>
+        <div className={styles.menu} role="group" aria-label="Источник импорта">
+          <ServiceRow icon="date" title="Google Calendar" caption="Календарь и период"
+            selected={source === 'calendar'} onClick={() => { setSource('calendar'); setOpened(true) }} />
+          <ServiceRow icon="file" title="Из файла" caption="XLSX, CSV, TXT или DOCX"
+            selected={source === 'file'} onClick={() => { setSource('file'); setOpened(true); setFileVisited(true) }} />
         </div>
+      </>}>
         <div hidden={source !== 'calendar'}>
           <GoogleCalendarImportSettings />
         </div>
@@ -65,8 +53,7 @@ const ImportContent = () => {
             <FileImportSettings />
           </div>
         ) : null}
-      </div>
-    </div>
+    </ServiceWorkspace>
   )
 }
 

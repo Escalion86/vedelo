@@ -188,6 +188,7 @@ const AI_FIELD = 'ИИ включён на сумму (₽/мес)'
 test('редактор сохраняет тариф на полгода и не передаёт пустой список сроков', async () => {
   const view = await mountModal({ ...DEFAULT_TARIFF, _id: 'six', title: 'Профи', price: 500 })
   await view.click('1 месяц')
+  await view.click('3 месяца')
   await view.click('12 месяцев')
   assert.equal(view.state.disables.at(-1), false)
   await view.click('6 месяцев')

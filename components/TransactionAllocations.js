@@ -85,7 +85,7 @@ const TransactionAllocations = ({
         const name = `${terms.labelCapitalized} ${index + 1}`
         const inactive = row.eventId && !active.some((item) => item._id === row.eventId)
         return (
-          <div className="border-input mt-2 border-t pt-2" key={index}>
+          <div className="mt-2 min-w-0 rounded-2xl bg-[var(--cabinet-paper)] px-3 pt-3 pb-1" key={index}>
             <div className="flex items-end gap-2">
               <fieldset disabled={fixed} className="min-w-0 flex-1">
                 <ComboBox

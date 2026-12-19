@@ -16,25 +16,25 @@ const data: StatisticsPayload = {
 it('считает один платёж, каждую часть относит к году соответствующей работы', () => {
   const split = { ...data, transactions: [transaction('shared', 'active', 300), transaction('shared', 'old', 700)] }
   const all = selectStatistics(split, { year: null, town: '', includeRequests: false })
-  expect(calculateStatistics(all.data)).toMatchObject({ transactionCount: 1, income: 1000, paymentLeft: 1000 })
+  expect(calculateStatistics(all.data)).toMatchObject({ transactionCount: 1, income: 1000, paymentLeft: 700 })
   const selected = selectStatistics(split, { year: 2026, town: '', includeRequests: false })
   expect(calculateStatistics(selected.data)).toMatchObject({ transactionCount: 1, income: 300, paymentLeft: 700 })
 })
-it('PWA defaults exclude requests, canceled and undated work from money but retain canceled chart counts', () => {
+it('У отменённых учитываются фактические платежи без остатка договора', () => {
   const result = selectStatistics(data, { year: 2026, town: '', includeRequests: false })
-  expect(result.data.events.map(e => e._id)).toEqual(['active'])
+  expect(result.data.events.map(e => e._id)).toEqual(['active', 'canceled'])
   // Linked payment follows the work year, not the payment year.
-  expect(result.data.transactions.map(t => t._id)).toEqual(['one', 'unlinked'])
+  expect(result.data.transactions.map(t => t._id)).toEqual(['one', 'three', 'unlinked'])
   const calculated = calculateStatistics(result.data, new Date('2026-10-31'), result.chartCountEvents)
-  expect(calculated.income).toBe(150)
+  expect(calculated.income).toBe(450)
   expect(calculated.paymentLeft).toBe(900)
   expect(calculated.months.reduce((sum, month) => sum + month.eventCounts.canceled, 0)).toBe(1)
 })
 it('request switch adds to confirmed work; city excludes unlinked transactions; all years includes old work', () => {
   const selected = selectStatistics(data, { year: 2026, town: 'Красноярск', includeRequests: true })
-  expect(selected.data.events.map(e => e._id)).toEqual(['active', 'draft'])
-  expect(selected.data.transactions.map(t => t._id)).toEqual(['one', 'two'])
-  expect(calculateStatistics(selected.data).income).toBe(300)
-  expect(selectStatistics(data, { year: null, town: '', includeRequests: false }).data.events.map(e => e._id)).toEqual(['active', 'old'])
+  expect(selected.data.events.map(e => e._id)).toEqual(['active', 'draft', 'canceled'])
+  expect(selected.data.transactions.map(t => t._id)).toEqual(['one', 'two', 'three'])
+  expect(calculateStatistics(selected.data).income).toBe(600)
+  expect(selectStatistics(data, { year: null, town: '', includeRequests: false }).data.events.map(e => e._id)).toEqual(['active', 'canceled', 'old'])
   expect(statisticsYears(data)).toEqual([2026, 2020])
 })

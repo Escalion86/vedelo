@@ -9,8 +9,11 @@ import test from 'node:test'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (path) => readFileSync(resolve(root, path), 'utf8')
 const approved = JSON.parse(read('docs/field-help/APPROVED.json'))
+const revisions = JSON.parse(read('docs/field-help/REVISIONS.json'))
 const matrix = JSON.parse(read('docs/field-help/MATRIX.json'))
 const texts = JSON.parse(read('helpers/fieldHelp.json'))
+const webCoverage = JSON.parse(read('docs/field-help/WEB-COVERAGE.json'))
+const androidCoverage = JSON.parse(read('docs/field-help/ANDROID-COVERAGE.json'))
 
 test('Согласованный источник сохранён побайтно: 91 новая запись и 3 обновления', () => {
   assert.equal(createHash('sha256').update(readFileSync(resolve(root, 'docs/field-help/APPROVED.json'))).digest('hex'), 'f13c42dc7a18aa5459e28bea41741e92f80a78c9d0615da8e17d38fdc6ec922c')
@@ -19,9 +22,27 @@ test('Согласованный источник сохранён побайт�
   assert.equal(approved.filter((entry) => entry.status !== 'Добавить').length, 3)
 })
 
-test('94 смысловых ключа однозначно покрывают источник и сохраняют тексты', () => {
+test('Отдельно перечислены все уточнения к исходным формулировкам', () => {
+  assert.deepEqual(Object.keys(revisions).sort(), [
+    'proposal.blocks', 'proposal.newVersion', 'statistics.expectedProfit',
+  ])
+  for (const [key, revision] of Object.entries(revisions)) {
+    assert.ok(Object.hasOwn(matrix, key), key)
+    assert.deepEqual(Object.keys(revision).sort(), ['reason', 'text'])
+    assert.ok(revision.reason.trim(), key)
+    assert.ok(revision.text.trim(), key)
+  }
+  assert.match(texts['proposal.blocks'], /Включите разделы/)
+  assert.match(texts['proposal.newVersion'], /по прежней ссылке/)
+  assert.match(texts['proposal.newVersion'], /выбрать вариант заново/)
+  assert.equal(texts['statistics.expectedProfit'], 'К фактической прибыли прибавляем остатки договоров и вычитаем запланированные расходы. Обещанные поступления не прибавляем повторно. У отменённых и закрытых работ остаток равен нулю.')
+})
+
+test('94 смысловых ключа однозначно покрывают источник и учитывают только явные уточнения', () => {
   assert.equal(Object.keys(matrix).length, 94)
   assert.deepEqual(Object.keys(texts), Object.keys(matrix))
+  assert.deepEqual(Object.keys(webCoverage).sort(), Object.keys(matrix).sort())
+  assert.deepEqual(Object.keys(androidCoverage).sort(), Object.keys(matrix).sort())
   const covered = new Set()
   for (const [key, row] of Object.entries(matrix)) {
     assert.match(key, /^[a-z][a-zA-Z]*\.[a-z][a-zA-Z]*$/)
@@ -29,7 +50,9 @@ test('94 смысловых ключа однозначно покрывают �
     assert.equal(matches.length, 1, key)
     assert.equal(covered.has(matches[0]), false, key)
     covered.add(matches[0])
-    assert.equal(texts[key], matches[0].text, key)
+    const revision = revisions[key]
+    if (revision) assert.notEqual(revision.text, matches[0].text, key)
+    assert.equal(texts[key], revision?.text ?? matches[0].text, key)
     assert.ok(texts[key].trim(), key)
   }
   assert.equal(covered.size, 94)
@@ -38,10 +61,10 @@ test('94 смысловых ключа однозначно покрывают �
 test('Матрица содержит обе веб-формы, честный Android-статус и существующие якоря', () => {
   for (const [key, row] of Object.entries(matrix)) {
     const web = row.webFieldEvidence
-    const webCoverage = JSON.parse(read('docs/field-help/WEB-COVERAGE.json'))[key]
-    assert.equal(webCoverage.status, 'implemented', key)
-    assert.ok(webCoverage.host.length > 0, key)
-    for (const host of webCoverage.host) {
+    const webRow = webCoverage[key]
+    assert.equal(webRow.status, 'implemented', key)
+    assert.ok(webRow.host.length > 0, key)
+    for (const host of webRow.host) {
       const source = read(host.path)
       assert.ok(source.includes(host.anchor), `${key}/webHost`)
       assert.ok(source.includes(`fieldHelp['${key}']`), `${key}/webHelp`)
@@ -60,7 +83,7 @@ test('Матрица содержит обе веб-формы, честный A
     assert.ok(row.android.webTransition, key)
     // Матрица описывает исходный срез; help-пропы меняют буквальный JSX-якорь.
     // Для внедрённых полей проверяем актуальные host-якоря, не ослабляя проверку ключа.
-    const coverage = JSON.parse(read('docs/field-help/ANDROID-COVERAGE.json'))[key]
+    const coverage = androidCoverage[key]
     if (coverage.status === 'implemented') {
       assert.ok(coverage.host.length > 0, key)
       for (const host of coverage.host) {

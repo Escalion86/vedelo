@@ -39,6 +39,7 @@ async function transcribeFragment(form, settings) {
           ? 'voice_transcription'
           : 'call_transcription',
         timeoutMs: COACH_TIMEOUT_MS,
+        live: true,
         allowEmpty: true,
       }
     )

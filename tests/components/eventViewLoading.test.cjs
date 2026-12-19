@@ -91,8 +91,11 @@ function loadComponent(file) {
     if (id in mocks) return mocks[id]
     if (id === '@state/atoms') return atoms
     if (id.startsWith('@state/')) return atoms[path.basename(id)]
+    if (id === '../../cards/RecordPhone') return loadComponent('layouts/cards/RecordPhone.js')
     if (id === '@components/CardButtons') return loadComponent('components/CardButtons.js')
     if (id === '@components/Notice') return loadComponent('components/Notice.js')
+    if (id === '@components/ImportantNote') return loadComponent('components/ImportantNote.js')
+    if (id === './CabinetIcon') return loadComponent('components/CabinetIcon.js')
     if (id.startsWith('@components/') || id === 'next/image') return Box
     if (id.startsWith('@helpers/')) {
       const helperFile = `helpers/${id.slice(9)}`
@@ -102,7 +105,9 @@ function loadComponent(file) {
       return ({ tooltipText, onClick }) => React.createElement('button', { onClick }, tooltipText)
     }
     if (id === './DropDown') {
-      return ({ trigger, children }) => React.createElement('div', null, trigger, children)
+      return ({ trigger, children }) => React.createElement(
+        'div', null, typeof trigger === 'function' ? trigger(false) : trigger, children
+      )
     }
     if (id.startsWith('./')) {
       if (filename.startsWith(path.resolve('helpers') + path.sep)) {
@@ -215,13 +220,19 @@ test('event view with an empty detail cache shows loading and no header actions'
     }
     await React.act(async () => root.render(React.createElement(Harness)))
     assert.ok(container.querySelector('header button'))
+    assert.doesNotMatch(container.textContent, /Важно /)
+    const importantNote = '<b>Вход со двора</b>\n' + 'я'.repeat(450)
+    queryState.data = { ...queryState.data, importantNote }
+    await React.act(async () => root.render(React.createElement(Harness)))
+    assert.ok(container.textContent.includes('Важно ' + importantNote))
+    assert.ok(container.textContent.indexOf(importantNote) < container.textContent.indexOf(queryState.data.eventType))
     assert.ok([...container.querySelectorAll('h3')].some((title) => title.textContent === 'Комментарий'))
     assert.match(container.textContent, /Проверить время заезда/)
     assert.match(container.textContent, /Ведущий/)
     assert.doesNotMatch(container.textContent, /Загружаем мероприятие/)
-    assert.match(container.textContent, /Задачи\/События/)
+    assert.match(container.textContent, /Задачи и события/)
     assert.match(container.textContent, /Задач пока нет/)
-    const addTask = [...container.querySelectorAll('button')].find(button => button.textContent === 'Добавить задачу')
+    const addTask = container.querySelector('button[aria-label="Добавить задачу"]')
     assert.ok(addTask)
     await React.act(async () => addTask.click())
     const existing = { title: 'Сохранено в другом редакторе' }
@@ -256,7 +267,7 @@ test('closed event view loads its own payments with an empty cabinet cache and r
   const initialCabinetReads = cabinetTransactionsReads
   const render = () => React.act(async () => root.render(React.createElement(View)))
   const getMetric = (label) => {
-    const metric = [...container.querySelectorAll('.event-view-kpi')].find(
+    const metric = [...container.querySelectorAll('[data-finance-metric]')].find(
       (item) => item.firstElementChild.textContent === label
     )
     return metric?.lastElementChild.textContent.replace(/\s+/g, ' ')
@@ -317,6 +328,13 @@ test('closed event view loads its own payments with an empty cabinet cache and r
     assert.equal(getMetric('Получено'), '40 000 ₽')
     assert.equal(getMetric('Расходы'), '4 000 ₽')
     assert.equal(getMetric('Итог'), '36 000 ₽')
+    const balance = container.querySelector('[data-finance-metric]').closest('button[aria-expanded]')
+    assert.equal(balance.getAttribute('aria-expanded'), 'false')
+    assert.equal(balance.querySelector('[data-highlight="true"]').textContent.replace(/\s+/g, ' '), '36 000 ₽')
+    assert.equal(balance.nextElementSibling.hidden, true)
+    await React.act(async () => balance.click())
+    assert.equal(balance.getAttribute('aria-expanded'), 'true')
+    assert.equal(balance.nextElementSibling.hidden, false)
     assert.match(container.textContent, /Операции \(3\)/)
     assert.match(container.textContent, /Импорт из календаря: оплата остатка/)
 
@@ -335,6 +353,25 @@ test('closed event view loads its own payments with an empty cabinet cache and r
     assert.match(container.textContent, /Операции \(1\)/)
     assert.match(container.textContent, /из платежа на 50\s000 ₽/)
     assert.doesNotMatch(container.textContent, /35\s000/)
+
+    queryState = { ...queryState, data: { ...queryState.data, status: 'active' } }
+    eventTransactionsState = {
+      ...eventTransactionsState,
+      data: [
+        ...eventTransactionsState.data,
+        { _id: 'tip', eventId, type: 'income', amount: 500, category: 'tips' },
+        { _id: 'refund', eventId, type: 'expense', amount: 1000, category: 'refund' },
+        { _id: 'future', eventId, type: 'income', amount: 6000, category: 'final_payment', paymentMethod: 'obligation' },
+        { _id: 'tax', eventId, type: 'expense', amount: 100, category: 'taxes', paymentMethod: 'obligation' },
+      ],
+    }
+    await render()
+    assert.equal(getMetric('Получено'), '15 500 ₽')
+    assert.equal(getMetric('Расходы'), '1 000 ₽')
+    assert.equal(getMetric('Итог'), '14 500 ₽')
+    assert.match(container.textContent, /По договору получено 14\s000 ₽/)
+    assert.match(container.textContent, /Осталось получить 6\s000 ₽/)
+    assert.match(container.textContent, /Ожидаемая прибыль 20\s400 ₽/)
 
     eventTransactionsState = emptyTransactionsState
     await render()

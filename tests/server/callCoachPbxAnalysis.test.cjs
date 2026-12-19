@@ -77,6 +77,7 @@ test('Звук АТС попадает в распознавание как WAV 
     assert.deepEqual(params, {
       feature: localAiFu02Selected ? 'voice_transcription' : 'call_transcription',
       timeoutMs: 12000,
+      live: true,
       allowEmpty: true,
     })
     const samples = Buffer.from(await file.arrayBuffer())

@@ -6,7 +6,6 @@ import {
   faCalendarAlt,
   faCalendarPlus,
   faClockRotateLeft,
-  faEllipsisV,
   faExternalLinkAlt,
   faMoneyBill,
   faMicrophone,
@@ -17,6 +16,7 @@ import {
   faUser,
   faUserSecret,
 } from '@fortawesome/free-solid-svg-icons'
+import CabinetIcon from '@components/CabinetIcon'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { EVENT_STATUSES, SERVICE_USER_STATUSES } from '@helpers/constants'
 import { modalsFuncAtom } from '@state/atoms'
@@ -36,40 +36,27 @@ import { shouldShowAdditionalEventsAction } from '@helpers/eventCardActions'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import switchImpersonation from '@helpers/switchImpersonation'
 import useSnackbar from '@helpers/useSnackbar'
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
+import styles from './CardButtons.module.css'
 
-const MENU_ITEM_TONE = {
-  red: {
-    base: 'bg-white text-red-500',
-    hover: 'hover:bg-red-600 hover:text-white',
-    active: 'bg-red-500 text-white',
-  },
-  orange: {
-    base: 'bg-white text-orange-500',
-    hover: 'hover:bg-orange-600 hover:text-white',
-    active: 'bg-orange-500 text-white',
-  },
-  blue: {
-    base: 'bg-white text-blue-500',
-    hover: 'hover:bg-blue-600 hover:text-white',
-    active: 'bg-blue-500 text-white',
-  },
-  green: {
-    base: 'bg-white text-green-500',
-    hover: 'hover:bg-green-600 hover:text-white',
-    active: 'bg-green-500 text-white',
-  },
-  purple: {
-    base: 'bg-white text-purple-600',
-    hover: 'hover:bg-purple-700 hover:text-white',
-    active: 'bg-purple-600 text-white',
-  },
-  gray: {
-    base: 'bg-white text-gray-500',
-    hover: 'hover:bg-gray-600 hover:text-white',
-    active: 'bg-gray-500 text-white',
-  },
+const menuKeys = ['ArrowUp', 'ArrowDown', 'Home', 'End']
+
+function focusMenuItem(panel, key) {
+  const items = [...(panel?.querySelectorAll('[role="menuitem"]:enabled') ?? [])]
+  if (!items.length) return
+  const current = items.indexOf(document.activeElement)
+  const next = key === 'Home' ? 0
+    : key === 'End' ? items.length - 1
+      : key === 'ArrowUp' ? current - 1 : current + 1
+  items[(next + items.length) % items.length].focus()
 }
+
+const menuIcons = new Map([
+  [faPencilAlt, 'edit'], [faCopy, 'copy'], [faTrashAlt, 'trash'],
+  [faUser, 'user'], [faCalendarPlus, 'add'], [faCalendarAlt, 'date'],
+  [faClockRotateLeft, 'history'], [faMoneyBill, 'wallet'], [faLink, 'link'],
+  [faArrowsRotate, 'sync'], [faMicrophone, 'voice'], [faExternalLinkAlt, 'date'],
+])
 
 const MenuItem = ({
   active,
@@ -78,26 +65,25 @@ const MenuItem = ({
   color = 'red',
   tooltipText,
   usesAi = false,
+  destructive = false,
   badges = [],
 }) => {
-  const tone = MENU_ITEM_TONE[color] || MENU_ITEM_TONE.red
-
+  const name = menuIcons.get(icon)
   return (
     <button
       type="button"
       role="menuitem"
-      className={cn(
-        'flex h-9 w-full cursor-pointer items-center gap-x-2 px-2 text-left text-base font-normal duration-300',
-        tone.hover,
-        active ? tone.active : tone.base
-      )}
+      className={cn(styles.option, active && styles.active)}
+      data-tone={destructive ? 'danger' : color}
       onClick={(e) => {
         e.stopPropagation()
         onClick && onClick()
       }}
     >
-      <FontAwesomeIcon icon={icon} className="h-7 w-7" />
-      <span className="prevent-select-text whitespace-nowrap">{tooltipText}</span>
+      {name
+        ? <CabinetIcon name={name} size={19} className={styles.icon} />
+        : <FontAwesomeIcon icon={icon} className={styles.icon} />}
+      <span className="prevent-select-text">{tooltipText}</span>
       {usesAi ? <AiBadge /> : null}
       {badges.length > 0 ? (
         <span className="ml-auto flex items-center gap-1">
@@ -527,6 +513,7 @@ const CardButtons = ({
       {show.deleteBtn && (
         <ItemComponent
           icon={faTrashAlt}
+          destructive
           onClick={() => {
             if (onDelete) onDelete()
             else modalsFunc[typeOfItem].delete(item._id)
@@ -539,28 +526,100 @@ const CardButtons = ({
   )
 
   return isCompact ? (
+    <CardActionsMenu
+      className={className}
+      compactTriggerClassName={compactTriggerClassName}
+      dropDownPlacement={dropDownPlacement}
+    >
+      {items}
+    </CardActionsMenu>
+  ) : (
+    <div className={cn('flex', className)}>{items}</div>
+  )
+}
+
+export { MenuItem as CardMenuItem }
+
+export function CardActionsMenu({
+  label = 'Открыть меню действий',
+  className,
+  compactTriggerClassName,
+  dropDownPlacement = 'right',
+  children,
+}) {
+  const menuId = useId()
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
+  const pendingFocus = useRef(null)
+
+  return (
     <DropDown
-      trigger={
+      trigger={(open) => (
         <button
+          ref={triggerRef}
           type="button"
-          className={cn(
-            'card-buttons-compact-trigger text-general hover:border-general/30 hover:bg-general/10 flex h-8 min-h-8 w-8 cursor-pointer items-center justify-center rounded-bl-2xl border border-transparent p-0 transition',
-            compactTriggerClassName
-          )}
-          aria-label="Открыть меню действий"
+          className={cn('card-buttons-compact-trigger', compactTriggerClassName, styles.trigger)}
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && open) {
+              event.stopPropagation()
+              event.currentTarget.click()
+              return
+            }
+            if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) return
+            event.preventDefault()
+            event.stopPropagation()
+            const key = event.key === 'ArrowUp' ? 'End' : 'Home'
+            if (open) focusMenuItem(menuRef.current, key)
+            else {
+              pendingFocus.current = key
+              event.currentTarget.click()
+            }
+          }}
         >
-          <FontAwesomeIcon icon={faEllipsisV} className="h-5 min-h-5 w-5" />
+          <CabinetIcon name="dots" size={20} />
         </button>
-      }
+      )}
       className={className}
       menuPadding={false}
+      menuClassName={styles.menu}
       placement={dropDownPlacement}
       renderInPortal
     >
-      <div className="overflow-hidden rounded-lg">{items}</div>
+      <div
+        ref={(node) => {
+          menuRef.current = node
+          if (!node || !pendingFocus.current) return
+          // Портал скрыт, пока DropDown не вычислит его положение.
+          const key = pendingFocus.current
+          pendingFocus.current = null
+          const focusWhenVisible = () => {
+            if (menuRef.current !== node) return
+            if (getComputedStyle(node).visibility === 'hidden') {
+              requestAnimationFrame(focusWhenVisible)
+              return
+            }
+            focusMenuItem(node, key)
+          }
+          requestAnimationFrame(focusWhenVisible)
+        }}
+        id={menuId}
+        className={styles.options}
+        onKeyDown={(event) => {
+          if (menuKeys.includes(event.key)) {
+            event.preventDefault()
+            focusMenuItem(menuRef.current, event.key)
+          } else if (event.key === 'Escape' || event.key === 'Tab') {
+            event.stopPropagation()
+            triggerRef.current?.click()
+            triggerRef.current?.focus({ preventScroll: true })
+          }
+        }}
+      >{children}</div>
     </DropDown>
-  ) : (
-    <div className={cn('flex', className)}>{items}</div>
   )
 }
 

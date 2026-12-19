@@ -44,6 +44,7 @@ export const getBillingConfig = async () => {
   return {
     paymentProvider,
     tariffDiscounts: {
+      3: isTariffDiscount(discounts?.[3]) ? discounts[3] : 0,
       6: isTariffDiscount(discounts?.[6]) ? discounts[6] : discounts ? 0 : 10,
       12: isTariffDiscount(discounts?.[12]) ? discounts[12] : discounts ? 0 : 20,
     },

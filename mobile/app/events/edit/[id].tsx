@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router, useLocalSearchParams, useNavigation, useFocusEffect } from 'expo-router'
 import { usePreventRemove } from '@react-navigation/native'
 import { useQueryClient } from '@tanstack/react-query'
-import { createEventDraft, EVENT_SECTIONS, eventSection, formatEventDateInput, parseEventDateInput, serializeEventChanges, validateEventDraft, type EventDraft } from '../../../src/shared/domain/eventForm'
+import { createEventDraft, eventSection, formatEventDateInput, parseEventDateInput, serializeEventChanges, validateEventDraft, type EventDraft } from '../../../src/shared/domain/eventForm'
 import { consumePendingEventClient } from '../../../src/shared/domain/eventClientHandoff'
 import { consumeSharedDraft, readSharedDraft } from '../../../src/shared/native/shareDraft'
 import { deviceSession } from '../../../src/shared/native/device'
@@ -13,12 +13,9 @@ import { getCachedEntity, listCachedEntities, upsertEntities } from '../../../sr
 import { deleteLocalEntity, saveLocalEntity } from '../../../src/shared/storage/mutations'
 import { Button, ErrorNotice, Notice, PageHeader, Screen, Surface } from '../../../src/shared/ui/components'
 import { localDay, manualDay } from '../../../src/shared/ui/periodPickerDates'
-import { radius, spacing, typography, type Palette } from '../../../src/shared/ui/theme'
+import { spacing, typography, type Palette } from '../../../src/shared/ui/theme'
 import { useTheme, useThemeStyles } from '../../../src/shared/ui/ThemeProvider'
-import { EventContactsSection } from '../../../src/features/events/EventContactsSection'
-import { EventFinanceSection } from '../../../src/features/events/EventFinanceSection'
 import { eventTransactionsFor, hasDepositPaidTransaction } from '../../../src/features/events/eventFinance'
-import { EventGeneralSection } from '../../../src/features/events/EventGeneralSection'
 import { api } from '../../../src/shared/api/client'
 import { PhotoDraftSection, type PhotoDraftMetadata, type PhotoDraftFields } from '../../../src/features/events/PhotoDraftSection'
 import { CompactEventForm } from '../../../src/features/events/CompactEventForm'
@@ -33,6 +30,7 @@ import { localDataEpoch } from '../../../src/shared/storage/localEntityCoordinat
 import { discardAiCreateReview, readAiCreateReview, saveAiCreatedEvent, type AiCreateReview } from '../../../src/features/events/aiCreateReview'
 import { resolveLocalEntityId } from '../../../src/shared/storage/localEntityIds'
 import { ConfirmedAiEvent } from '../../../src/features/events/ConfirmedAiForm'
+import { rememberEventSave } from '../../../src/features/events/eventSaveFeedback'
 
 const countEventDocuments = (event?: Event | null) =>
   event ? (event.documents?.length || 0) + (event.documentFiles?.length || 0) : 0
@@ -42,7 +40,7 @@ export default function EventEditScreen() {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const params = useLocalSearchParams<{ id: string; clientId?: string; cloneId?: string; initialStatus?: string | string[]; mode?: string | string[]; section?: string | string[]; decision?: string; addTask?: string; shareDraft?: string; aiPlan?: string; aiDraft?: string }>()
-  // Freeze the entry context: URL updates and tab switches must not rehydrate a dirty form.
+  // Изменения URL не должны перезаписывать введённые данные.
   const [entry] = useState(params)
   const [aiScope] = useState(() => entry.aiPlan || entry.aiDraft ? { epoch: localDataEpoch(), auth: getAuthSessionEpoch() } : null)
   const alive = useRef(true)
@@ -58,6 +56,7 @@ export default function EventEditScreen() {
   const queryClient = useQueryClient()
   const navigation = useNavigation()
   const [clients, setClients] = useState<Client[]>([])
+  const returnToContact = useRef<((clientId: string | null) => void) | undefined>(undefined)
   const [services, setServices] = useState<Service[]>([])
   const [settings, setSettings] = useState<MobileSettings>()
   const [transactions, setTransactions] = useState<Transaction[]>([])
@@ -72,7 +71,6 @@ export default function EventEditScreen() {
     initial.values.status = isNew && !isClone ? initialWorkItemStatus(entry.initialStatus) : 'draft'
     return initial
   })
-  const [section, setSection] = useState(() => eventSection(entry.section))
   const [initialMode] = useState(() => sharedDraft?.mode || (isNew && !isClone ? initialWorkItemMode(entry.mode) : 'manual'))
   const [ready, setReady] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -80,10 +78,15 @@ export default function EventEditScreen() {
   const [error, setError] = useState('')
   const [photoMetadata, setPhotoMetadata] = useState<PhotoDraftMetadata | null>(null)
   const [aiFields, setAiFields] = useState<Set<string>>(() => new Set())
-  const [openSections, setOpenSections] = useState<Set<CompactSectionId>>(() => new Set<CompactSectionId>(
-    entry.addTask === '1' ? ['tasks'] : sharedDraft ? ['details'] :
-      entry.section === 'contacts' ? ['client'] : entry.section === 'finance' ? ['finance'] : []
-  ))
+  const [openSections, setOpenSections] = useState<Set<CompactSectionId>>(() => {
+    const section = eventSection(entry.section)
+    if (entry.addTask === '1') return new Set<CompactSectionId>(['tasks'])
+    if (sharedDraft) return new Set<CompactSectionId>(['details'])
+    if (entry.decision === 'canceled') return new Set<CompactSectionId>(['status'])
+    // Ссылки на клиента и на следующий контакт используют один параметр.
+    if (section === 'contacts') return new Set<CompactSectionId>(['client', 'tasks'])
+    return new Set<CompactSectionId>(section === 'finance' ? ['finance'] : [])
+  })
   const [invalid, setInvalid] = useState<{ section: CompactSectionId; message: string }>()
   const scrollRef = useRef<ScrollView>(null)
   const contentRef = useRef<View>(null)
@@ -103,7 +106,6 @@ export default function EventEditScreen() {
   const formClients = aiReview?.plan.clientPatch
     ? clients.map(client => client._id === aiReview.plan.clientPatch?._id ? { ...client, ...aiReview.plan.clientPatch, _id: client._id } as Client : client)
     : clients
-  const compact = settings?.custom?.eventFormVariant !== 'classic'
   const previousValidStart = useRef<string | null>(null)
   const endEdited = useRef(false)
   const onManualEdit = (keys: string[]) => {
@@ -225,7 +227,11 @@ export default function EventEditScreen() {
           const pendingId = consumePendingEventClient()
           const pendingClient = pendingId ? await resolveLocalEntityId('clients', pendingId) : null
           if (!active) return
-          if (pendingClient && clientItems.some((client) => client._id === pendingClient)) {
+          if (returnToContact.current) {
+            const resume = returnToContact.current
+            returnToContact.current = undefined
+            resume(pendingClient)
+          } else if (pendingClient && clientItems.some((client) => client._id === pendingClient)) {
             setDirty(true)
             setAiFields(current => { const next = new Set(current); next.delete('clientId'); return next })
             setDraft((current) => ({ ...current, values: { ...current.values, clientId: pendingClient } }))
@@ -247,7 +253,7 @@ export default function EventEditScreen() {
       })()
     }
     return () => { active = false }
-  }, [ready, savedWorkId, section, entry.aiDraft]))
+  }, [ready, savedWorkId, entry.aiDraft]))
   const applyPhoto = async (fields: PhotoDraftFields, metadata?: PhotoDraftMetadata) => {
     let verifiedClients = clients
     if (typeof fields.clientId === 'string' && !clients.some((client) => client._id === fields.clientId)) {
@@ -311,10 +317,6 @@ export default function EventEditScreen() {
         const id = validationSection(validationError)
         setInvalid({ section: id, message: validationError })
         setOpenSections(current => new Set([...current, id]))
-        if (!compact) {
-          setSection(id === 'client' || id === 'tasks' ? 'contacts' : id === 'finance' ? 'finance' : 'general')
-          setError(validationError)
-        }
         return
       }
       const payload = confirmedPayload ?? serializeEventChanges(draft, {
@@ -333,7 +335,6 @@ export default function EventEditScreen() {
         if (!alive.current || epoch !== localDataEpoch() || auth !== getAuthSessionEpoch()) return
         if (!confirmed) {
           setOpenSections(current => new Set([...current, 'dates']))
-          if (!compact) setSection('general')
           return
         }
       }
@@ -351,15 +352,19 @@ export default function EventEditScreen() {
         setSavedPath(`/events/${saved._id}`)
         return
       }
+      const epoch = localDataEpoch(), auth = getAuthSessionEpoch()
       const entity = await saveLocalEntity({ entityType: 'events', entityId: savedLocalId.current || (isNew || isClone ? undefined : entry.id), values: payload,
         baseSnapshot: !isNew && !isClone ? draft.source : undefined })
+      if (!alive.current || epoch !== localDataEpoch() || auth !== getAuthSessionEpoch()) return
       void queryClient.invalidateQueries({ queryKey: ['cached-entities', 'events'] }).catch(() => undefined)
       savedLocalId.current = entity._id
       const saved = await getCachedEntity<Event>('events', entity._id)
+      if (!alive.current || epoch !== localDataEpoch() || auth !== getAuthSessionEpoch()) return
       if (!saved) throw new Error('Не удалось перечитать сохранённую работу. Повторите сохранение')
       savedLocalId.current = saved._id
       setAiFields(new Set())
       setPhotoMetadata(null)
+      if (Object.keys(payload).length) rememberEventSave(queryClient, entity._id, saved._id)
       setSavedPath(`/events/${saved._id}`)
     } catch (reason) {
       setError(aiReview || aiCreate ? aiReviewError(reason) : reason instanceof Error ? reason.message : 'Не удалось сохранить')
@@ -416,50 +421,30 @@ export default function EventEditScreen() {
     {aiCreate?.eventAttempt ? <Notice message="Создание подтверждено. Повтор продолжит сохранение этой же заявки без повторного ИИ-разбора. Введённая форма сохранена на устройстве." /> : null}
     {aiCreate?.eventAttempt ? <ConfirmedAiEvent draft={aiCreate.eventAttempt.form} clients={clients} services={services} /> : null}
     {aiReview ? <><AiPlanSummary plan={aiReview.plan} started={!!aiReview.attempt} manualChanges={aiReview.attempt?.manualChanges} clients={formClients} services={services} /><Button title="Проверить выполненные действия" variant="secondary" disabled={loading} onPress={() => void checkAiReview()} /></> : null}
-    {!compact ? <View style={styles.options}>{EVENT_SECTIONS.map(([key, label]) => <Pressable key={key} testID={`event-section-${key}`}
-      accessibilityRole="tab" accessibilityState={{ selected: section === key, disabled: loading }} disabled={loading}
-      onPress={() => setSection(key)} style={[styles.option, section === key && styles.optionActive]}>
-      <Text style={[styles.optionText, section === key && styles.optionTextActive]}>{label}</Text>
-    </Pressable>)}</View> : null}
     {photoMetadata ? <Surface testID="event-photo-source"><Text style={styles.photoSource} selectable>{photoMetadata.sourceText}</Text>
       <Notice tone="warning" message="Поля заполнены ИИ. Проверьте данные по оригиналу перед сохранением." />
       {photoMetadata.aiWarnings.map((warning, index) => <Notice key={index} tone="warning" message={warning} />)}
     </Surface> : null}
     <View style={styles.section} pointerEvents={loading || formLocked ? 'none' : 'auto'} accessibilityElementsHidden={formLocked} importantForAccessibility={formLocked ? 'no-hide-descendants' : 'auto'}>
-      {showAssistant && !savedWorkId && initialMode === 'photo' ? (
-        <View style={!compact && section !== 'general' ? styles.hidden : undefined}
-          accessibilityElementsHidden={!compact && section !== 'general'} importantForAccessibility={compact || section === 'general' ? 'auto' : 'no-hide-descendants'}>
-          <PhotoDraftSection onApply={applyPhoto} />
-        </View>
-      ) : null}
-      {compact ? <CompactEventForm draft={draft} onChange={changeDraft} clients={formClients}
+      {showAssistant && !savedWorkId && initialMode === 'photo' ? <PhotoDraftSection onApply={applyPhoto} /> : null}
+      <CompactEventForm draft={draft} onChange={changeDraft} clients={formClients}
         services={services.filter(service => !service.archive || draft.serviceIds.includes(service._id))}
         eventTypes={(settings?.custom?.eventTypes || []).filter(value => typeof value === 'string')}
         towns={(settings?.towns || []).filter(value => typeof value === 'string')}
         showTransfer={settings?.custom?.showColleagueTransferFields === true || Boolean(draft.source?.isTransferred)} genitive={terms.genitive}
         aiFields={aiFields} onManualEdit={onManualEdit} openSections={openSections} onToggle={toggleCompact} invalid={invalid} onRevealInvalid={revealInvalid}
-        contacts={{ onCreateClient: () => router.push({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event' } } as never),
+        contacts={{ onCreateClient: resume => {
+            returnToContact.current = resume
+            router.push({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event' } } as never)
+          },
           onOpenClient: clientId => router.push(`/clients/edit/${clientId}` as never) }}
         finance={{ documentsCount, eventId: savedWorkId, transactions: relatedTransactions, transactionsError,
           onAddTransaction: openNewTransaction, onDeleteTransaction: removeTransaction, onOpenTransaction: openTransaction,
           onOpenDocuments: () => router.push(`/events/${savedWorkId}/documents` as never), onRetryTransactions: () => { void loadTransactions() } }}
-      /> : null}
-      {!compact && section === 'general' ? <EventGeneralSection draft={draft} onChange={changeDraft} aiFields={aiFields} onManualEdit={onManualEdit}
-        services={services.filter((service) => !service.archive || draft.serviceIds.includes(service._id))} clients={formClients}
-        eventTypes={(settings?.custom?.eventTypes || []).filter((value) => typeof value === 'string')}
-        towns={(settings?.towns || []).filter((value) => typeof value === 'string')}
-        showTransfer={settings?.custom?.showColleagueTransferFields === true || Boolean(draft.source?.isTransferred)} genitive={terms.genitive} /> : null}
-      {!compact && section === 'contacts' ? <EventContactsSection clients={formClients} draft={draft} onChange={changeDraft} aiFields={aiFields} onManualEdit={onManualEdit}
-        onCreateClient={() => router.push({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event' } } as never)}
-        onOpenClient={(clientId) => router.push(`/clients/edit/${clientId}` as never)} /> : null}
-      {!compact && section === 'finance' ? <EventFinanceSection documentsCount={documentsCount} draft={draft} eventId={savedWorkId}
-        onChange={changeDraft} aiFields={aiFields} onManualEdit={onManualEdit} onAddTransaction={openNewTransaction} onDeleteTransaction={removeTransaction}
-        onOpenDocuments={() => router.push(`/events/${savedWorkId}/documents` as never)} onOpenTransaction={openTransaction}
-        onRetryTransactions={() => { void loadTransactions() }} transactions={relatedTransactions}
-        transactionsError={transactionsError} /> : null}
+      />
     </View>
-    {clientsError ? <ErrorNotice message="Не удалось обновить клиентов. Вернитесь к вкладке, чтобы повторить загрузку." /> : null}
-    {showAssistant && (compact || section === 'general') ? savedWorkId ? (
+    {clientsError ? <ErrorNotice message="Не удалось обновить клиентов. Вернитесь на этот экран, чтобы повторить загрузку." /> : null}
+    {showAssistant ? savedWorkId ? (
       <Button title="Изменить с ИИ" usesAi variant="secondary" onPress={() => router.push({ pathname: '/events/assistant', params: { eventId: savedWorkId } } as never)} disabled={loading || dirty || savedWorkId.startsWith('local-')} />
     ) : initialMode !== 'photo' ? (
       <Button title="Помощник ИИ" usesAi variant="secondary" disabled={loading || dirty} onPress={() => router.push('/events/assistant' as never)} />
@@ -480,22 +465,9 @@ export default function EventEditScreen() {
 const createStyles = (colors: Palette) => StyleSheet.create({
   editor: { flex: 1, padding: 0, paddingBottom: 0, gap: 0 },
   content: { gap: spacing.md, padding: spacing.md, paddingBottom: spacing.xl },
-  hidden: { display: 'none' },
   footer: { backgroundColor: colors.toolbarBackground, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm, padding: spacing.md },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   action: { flexBasis: 124, flexGrow: 1, paddingHorizontal: spacing.sm },
   section: { gap: spacing.md },
   photoSource: { fontFamily: typography.fontFamily, color: colors.text, fontSize: 14, lineHeight: 20 },
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  option: {
-    minHeight: 42,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: radius.pill,
-    backgroundColor: colors.kpiBackground,
-  },
-  optionActive: { backgroundColor: colors.primary },
-  optionText: { color: colors.cardMuted, fontSize: 12, fontWeight: '700' },
-  optionTextActive: { color: colors.onPrimary },
 })

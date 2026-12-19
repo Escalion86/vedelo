@@ -44,16 +44,19 @@ it.each(['draft', 'active', 'closed', 'canceled'] as const)('статус %s: ф
   fireEvent.press(screen.getByLabelText('Действия с работой'))
   if (status !== 'active') expect(screen.getByText('Оплату или расход можно добавить только в статусе «Подтверждено».')).toBeTruthy()
   expect(screen.getByText('История появится после первой синхронизации.')).toBeTruthy()
-  fireEvent.press(screen.getByText('Изменить: Финансы и Документы'))
+  fireEvent.press(screen.getByText('Изменить: Финансы'))
   expect(router.push).toHaveBeenCalledWith({ pathname: '/events/edit/[id]', params: { id: 'local-event', section: 'finance' } })
 })
 it.each([false, true])('просмотр использует палитру dark=%s и сохраняет порядок блоков', (dark) => {
+  mockEvent.importantNote = 'Вход через служебный двор. '.repeat(8).trim()
   const screen = setup(dark)
   const palette = dark ? darkPalette : lightPalette
+  expect(screen.getByTestId('event-important')).toHaveStyle({ backgroundColor: palette.rowSelected })
+  expect(screen.getByText(mockEvent.importantNote).props.numberOfLines).toBeUndefined()
   expect(screen.getByText('Комментарий')).toBeTruthy()
   expect(screen.getByText('Описание заказа')).toHaveStyle({ color: palette.text })
   const tree = JSON.stringify(screen.toJSON())
-  const blocks = ['event-place-status', 'event-dates', 'event-description', 'event-finance-summary', 'event-details', 'event-contacts', 'event-tasks', 'event-navigation']
+  const blocks = ['event-important', 'event-place-status', 'event-dates', 'event-description', 'event-finance-summary', 'event-details', 'event-contacts', 'event-tasks', 'event-navigation']
   blocks.slice(1).forEach((block, index) => expect(tree.indexOf(block)).toBeGreaterThan(tree.indexOf(blocks[index])))
 })
 it.each([false, true])('пустой блок задач открывает редактор текущей работы, dark=%s', (dark) => {

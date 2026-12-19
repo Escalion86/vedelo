@@ -34,10 +34,13 @@ const resolve = async (req) => {
   const self = id === String(context.user._id) &&
     String(user.tenantId ?? user._id) === String(context.tenantId) &&
     !context.user.impersonation?.active && !context.session?.user?.impersonation?.active && !user.archive
-  return { user, admin, self }
+  const developer = context.user.role === 'dev' && !context.user.archive &&
+    !context.user.impersonation?.active && !context.session?.user?.impersonation?.active &&
+    String(context.user.tenantId ?? context.user._id) === String(context.tenantId)
+  return { user, admin, self, developerId: developer ? context.user._id : null }
 }
 
-const response = async (user, admin) => {
+const response = async (user, { admin, developerId }) => {
   const all = await Tariffs.find({}).sort({ price: 1, title: 1 }).lean()
   const tariffs = await withAiIncludedEstimates(
     all.filter((tariff) => admin || canSelectTariff(user, tariff))
@@ -55,7 +58,11 @@ const response = async (user, admin) => {
         balance: Number(user.balance ?? 0),
         allowedTariffIds: user.allowedTariffIds || [],
         tariffId: user.tariffId,
-        tariffActiveUntil: user.tariffActiveUntil,
+        tariffActiveUntil: user.tariffActiveUntil ?? null,
+        nextChargeAt: user.nextChargeAt ?? null,
+        canGiftTariff: Boolean(developerId && !user.archive && tariffs.some(
+          (tariff) => String(tariff._id) === String(user.tariffId) && tariff.price > 0
+        )),
         pendingTariffChange: pending
           ? {
               ...pending,
@@ -72,22 +79,33 @@ const response = async (user, admin) => {
 export const GET = async (req) => {
   const context = await resolve(req)
   if (context.error) return context.error
-  return response(context.user, context.admin)
+  return response(context.user, context)
 }
 
 export const POST = async (req) => {
   const context = await resolve(req)
   if (context.error) return context.error
   const body = await req.json().catch(() => null)
-  if (!body || !['grant', 'schedule', 'cancel', 'autoRenew', 'terminate'].includes(body.action))
+  if (!body || !['grant', 'schedule', 'cancel', 'autoRenew', 'terminate', 'gift'].includes(body.action))
     return fail('Некорректное действие', 400)
+  if (body.action === 'gift') {
+    if (!context.developerId || context.user.archive) return fail('Нет доступа', 403)
+    if (Object.keys(body).some((key) => !['action', 'tariffId', 'expectedUntil', 'unit', 'count'].includes(key)))
+      return fail('Укажите только тариф и срок продления', 400)
+    const result = await personalTariffs.gift({
+      user: context.user, developerId: context.developerId,
+      tariffId: body.tariffId, expectedUntil: body.expectedUntil, unit: body.unit, count: body.count,
+    })
+    if (!result.ok) return fail(result.error, result.status)
+    return response(result.user, context)
+  }
   if (body.action === 'autoRenew' || body.action === 'terminate') {
     if (!context.self) return fail('Нет доступа', 403)
     const result = body.action === 'autoRenew'
       ? await personalTariffs.setAutoRenew({ user: context.user, enabled: body.enabled })
       : await personalTariffs.terminate({ user: context.user, quoteKey: body.quoteKey })
     if (!result.ok) return fail(result.error, result.status)
-    return response(result.user, context.admin)
+    return response(result.user, context)
   }
   if (
     body.action === 'grant' &&
@@ -113,5 +131,5 @@ export const POST = async (req) => {
           enabled: body.enabled,
         })
   if (!result.ok) return fail(result.error, result.status)
-  return response(result.user, context.admin)
+  return response(result.user, context)
 }

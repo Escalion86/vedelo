@@ -6,7 +6,6 @@ import dynamic from 'next/dynamic'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import {
-  faPhone,
   faHeadset,
   faPlus,
   faUserPlus,
@@ -23,8 +22,8 @@ import Input from '@components/Input'
 import NativeSelect from '@components/NativeSelect'
 import Notice from '@components/Notice'
 import Textarea from '@components/Textarea'
-import CardWrapper from '@components/CardWrapper'
-import CardActions from '@components/CardActions'
+import { ExtraDetail, ExtraRow, ExtraTabs, useSplitView } from './CabinetExtraWorkspace'
+import s from './CabinetExtraWorkspace.module.css'
 import CardButtons from '@components/CardButtons'
 import SurfaceCard from '@components/SurfaceCard'
 import { modalsFuncAtom } from '@state/atoms'
@@ -248,7 +247,8 @@ const CallDetailsModalContent = ({
   onOpenEventDraft,
   onOpenClientView,
 }) => {
-  const [call, setCall] = useState(initialCall)
+  const [updated, setCall] = useState(null)
+  const call = setTitle ? updated || initialCall : initialCall
   const [uploading, setUploading] = useState(!initialCall)
   const [activeAction, setActiveAction] = useState(null)
   const [issue, setIssue] = useState('')
@@ -263,6 +263,7 @@ const CallDetailsModalContent = ({
   const callId = normalizeId(call?._id)
 
   useEffect(() => {
+    if (!setTitle) return
     setTitle(uploading ? 'Загрузить аудио' : 'Звонок')
     setCloseButtonShow(!uploading || !canUpload)
     setTopLeftComponent(canView && call && !uploading ? (
@@ -353,6 +354,7 @@ const CallDetailsModalContent = ({
   return (
     <div className="flex flex-col gap-3 text-sm">
       <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
+        {setTitle && <>
         <CallInfoRow label="Номер">
           {call.phone || call.normalizedPhone || 'Без номера'}
         </CallInfoRow>
@@ -362,6 +364,7 @@ const CallDetailsModalContent = ({
         <CallInfoRow label="Время">
           {formatDateTime(call.startedAt)}
         </CallInfoRow>
+        </>}
         <CallInfoRow label="Длительность">
           {callDurationLabel(call)}
         </CallInfoRow>
@@ -655,6 +658,8 @@ const CallEditorModal = ({
 
 const CallsContent = () => {
   const [status, setStatus] = useState('all')
+  const wide = useSplitView()
+  const [picked, setPicked] = useState(null)
   const [coachOwner, setCoachOwner] = useState(null)
   const loggedUser = useAtomValue(loggedUserAtom)
   const siteSettings = useAtomValue(siteSettingsAtom)
@@ -672,6 +677,7 @@ const CallsContent = () => {
     !resolveServerSyncDisabled(siteSettings)
   const {
     data: callsPayload,
+    isError,
     isLoading,
     refetch,
   } = useCallsQuery({
@@ -681,6 +687,15 @@ const CallsContent = () => {
   })
   // A disabled query can still return the previous tariff's cached journal.
   const calls = canUseTelephony ? callsPayload?.data ?? [] : []
+  const selected = calls.find(row => row._id === picked) || calls[0]
+  const days = new Map()
+  for (const call of calls) {
+    const timestamp = new Date(call.startedAt)
+    const key = call.startedAt && !Number.isNaN(+timestamp)
+      ? timestamp.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Без даты'
+    if (!days.has(key)) days.set(key, [])
+    days.get(key).push(call)
+  }
   const { data: clients = [] } = useClientsQuery()
   const callActions = useCallActions()
   const clientActions = useClientActions()
@@ -804,17 +819,8 @@ const CallsContent = () => {
   }
 
   return (
-    <div className="tablet:px-4 tablet:pb-0 desktop:px-6 flex h-full min-h-0 flex-col gap-3 px-3 pb-3">
-      <div className="tablet:flex-row tablet:items-center tablet:justify-between flex flex-col gap-2">
-        <div>
-          <div className="text-xl font-semibold text-gray-900">Звонки</div>
-          <div className="text-sm text-gray-600">
-            {canUseCoach && !canUseTelephony
-              ? 'Подсказки по вашему сценарию во время разговора'
-              : 'Журнал разговоров и AI-черновики заявок'}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2 [&_button.ui-btn]:min-h-10">
+    <div className={s.frame}>
+      <div className={s.actions}>
           {canUseCoach && (
             <AppButton
               variant="secondary"
@@ -822,7 +828,7 @@ const CallsContent = () => {
               className="gap-2"
             >
               <FontAwesomeIcon icon={faHeadset} className="h-4 w-4" />
-              Помощник разговора
+              Помощник
             </AppButton>
           )}
           {canUpload && (
@@ -839,27 +845,14 @@ const CallsContent = () => {
             <FontAwesomeIcon icon={faPlus} className="h-4 w-4" />
             Добавить вручную
           </AppButton>
-        </div>
       </div>
-
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {STATUS_OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${
-              status === option.value
-                ? 'border-general bg-general text-white'
-                : 'border-gray-300 bg-white text-gray-700'
-            }`}
-            onClick={() => setStatus(option.value)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={s.grid} data-full={!wide || !selected}>
+        <section className={s.catalog} aria-label="Журнал звонков">
+          {canUseTelephony && <ExtraTabs label="Статус звонка" options={STATUS_OPTIONS.map(row => [row.value,row.label])}
+            value={status} onChange={setStatus} />}
+          {canUseTelephony && isError && <Notice tone="error" role="alert">
+            Не удалось загрузить журнал. <button type="button" className={s.link} onClick={() => refetch()}>Повторить</button>
+          </Notice>}
         <AndroidCallResults user={loggedUser} />
         {!canUseTelephony && (
           <Notice tone="warning" className="rounded-md p-5">
@@ -874,93 +867,50 @@ const CallsContent = () => {
         {canUseTelephony && isLoading && (
           <div className="py-6 text-gray-600">Загрузка...</div>
         )}
-        {canUseTelephony && !isLoading && calls.length === 0 && (
+        {canUseTelephony && !isLoading && !isError && calls.length === 0 && (
           <div className="rounded-md border border-dashed border-gray-300 p-5 text-sm text-gray-600">
             Звонков пока нет. До подключения IP-телефонии можно добавить
             тестовый звонок вручную и проверить AI-черновик.
           </div>
         )}
-        <div className="desktop:grid-cols-2 grid grid-cols-1 gap-3">
-          {calls.map((call) => {
-            const linkedClientId = normalizeId(call?.linkedClientId)
-            const client = linkedClientId
-              ? clientsById.get(linkedClientId)
-              : null
-            return (
-              <CardWrapper
-                key={call._id}
-                outerClassName="p-0"
-                onClick={() => openCallDetails(call, client)}
-                className="card-body-pad flex min-h-[104px] cursor-pointer flex-col gap-2 p-3 pr-12 text-left hover:border-gray-300"
-              >
-                <CardActions>
-                  <CardButtons
-                    item={call}
-                    typeOfItem="call"
-                    minimalActions
-                    alwaysCompact
-                    showCloneButton={false}
-                    showDeleteButton={false}
-                    showHistoryButton={false}
-                    showStatusButton={false}
-                    onEdit={() => openCallEditor(call)}
-                  />
-                </CardActions>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="card-title flex items-center gap-2 text-base">
-                      <FontAwesomeIcon icon={faPhone} className="h-4 w-4" />
-                      <span className="truncate">
-                        {call.phone || call.normalizedPhone || 'Без номера'}
-                      </span>
-                    </div>
-                    <div className="card-muted mt-1 text-sm">
-                      {callDirectionLabel(call)} ·{' '}
-                      {formatDateTime(call.startedAt)}
-                    </div>
-                  </div>
-                  <span className="status-chip status-chip--neutral shrink-0">
-                    {STATUS_LABELS[call.status] || 'Новый'}
-                  </span>
-                </div>
-
-                <div className="card-meta tablet:grid-cols-2 grid grid-cols-1 gap-1 text-sm">
-                  <div>
-                    <span className="card-muted">Клиент: </span>
-                    {client ? (
-                      <span className="card-title font-medium">
-                        {getClientLabel(client)}
-                      </span>
-                    ) : call.linkedClientId ? (
-                      <CallClientName
-                        client={client}
-                        linkedClientId={call.linkedClientId}
-                      />
-                    ) : (
-                      'не связан'
-                    )}
-                  </div>
-                  <div>
-                    <span className="card-muted">Длительность: </span>
-                    {callDurationLabel(call)}
-                  </div>
-                </div>
-
-                {call.aiSummary && (
-                  <div className="card-meta line-clamp-2 text-sm leading-5">
-                    {call.aiSummary}
-                  </div>
-                )}
-
-                {call.processingError && (
-                  <div className="text-sm text-red-600">
-                    {call.processingError}
-                  </div>
-                )}
-              </CardWrapper>
-            )
-          })}
-        </div>
+          {Array.from(days, ([day, entries]) => <section key={day}>
+            <h3 className={s.label}>{day}</h3>
+            <div className={s.list}>
+              {entries.map(call => {
+                const clientId = normalizeId(call.linkedClientId)
+                const client = clientsById.get(clientId)
+                const phone = call.phone || call.normalizedPhone || 'Без номера'
+                const time = call.startedAt ? new Date(call.startedAt).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }) : ''
+                return <ExtraRow key={call._id} icon="phone" selected={wide && call === selected}
+                  title={clientId ? <CallClientName client={client} linkedClientId={clientId} /> : phone}
+                  sub={[time, callDirectionLabel(call), callDurationLabel(call)].filter(Boolean).join(' · ')}
+                  badge={STATUS_LABELS[call.status] || 'Новый'}
+                  tone={call.status === 'linked' ? 'ok' : call.status === 'failed' ? 'warn' : 'gold'}
+                  onClick={() => wide ? setPicked(call._id) : openCallDetails(call, client)}>
+                  {clientId && <small>{phone}</small>}
+                  {call.aiSummary && <small>{call.aiSummary}</small>}
+                  {call.processingError && <small>{call.processingError}</small>}
+                </ExtraRow>
+              })}
+            </div>
+          </section>)}
+        </section>
+        {wide && selected && <ExtraDetail key={selected._id}
+          title={selected.phone || selected.normalizedPhone || 'Звонок'}
+          sub={formatDateTime(selected.startedAt) + ' · ' + callDirectionLabel(selected)}
+          actions={<button type="button" className={s.link}
+            onClick={() => openCallDetails(selected, clientsById.get(normalizeId(selected.linkedClientId)))}>Открыть</button>}>
+          <CallDetailsModalContent initialCall={selected}
+            client={clientsById.get(normalizeId(selected.linkedClientId))}
+            scope={callScope(loggedUser)}
+            onUploaded={() => { setStatus('all'); refetch() }}
+            onOpenEditor={openCallEditor}
+            onAnalyze={analyzeCall}
+            onProcessRecording={processRecording}
+            onCreateClient={createClientFromCall}
+            onOpenEventDraft={openEventDraft}
+            onOpenClientView={openClientView} />
+        </ExtraDetail>}
       </div>
     </div>
   )

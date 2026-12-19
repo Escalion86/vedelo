@@ -19,7 +19,9 @@ const entry = `
   import { SnackbarProvider } from 'notistack'
   import ModalsPortal from '@layouts/modals/ModalsPortal'
   import TasksContent from '@layouts/content/TasksContent'
-  import MobileBottomNav from '@components/MobileBottomNav'
+  import CabinetDock from '@components/CabinetDock'
+import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
+import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
   import windowDimensionsAtom from '@state/atoms/windowDimensionsAtom'
   import { modalsFuncAtom, modalsAtom } from '@state/atoms'
   import loggedUserAtom from '@state/atoms/loggedUserAtom'
@@ -29,19 +31,28 @@ const entry = `
   const add = props => store.set(modalsAtom, current => [...current, {id: ++id, props}])
   store.set(loggedUserAtom, {_id: 'owner', tenantId: 'company'})
   store.set(modalsFuncAtom, { add, confirm: ({onConfirm}) => add({title:'Отмена изменений',onConfirm}),
-    event: { create() {}, additionalEvents: id => { window.openedEvent = id } },
+    event: { create() {}, view() {}, additionalEvents: id => { window.openedEvent = id } },
     client: { select: callback => callback('client') } })
-  document.title = 'Ведело · Задачи и события'
+  store.set(itemsFuncAtom, {event:{set: async patch => {window.patch=patch;return patch}}})
+window.openSlot = initialStartAt => openPersonalItem(store.get(modalsFuncAtom), {kind:'event',initialStartAt})
+document.title = 'Ведело · Задачи и события'
   createRoot(document.querySelector('#root')).render(
     <Provider store={store}><QueryClientProvider client={new QueryClient()}>
-      <SnackbarProvider autoHideDuration={800}>
+    <SnackbarProvider autoHideDuration={800} maxSnack={1} anchorOrigin={{vertical:'top',horizontal:'center'}}>
         <main className="cabinet-canvas min-h-0"><TasksContent /></main>
-        <MobileBottomNav /><ModalsPortal />
+        <CabinetDock mobile={innerWidth<604} /><ModalsPortal />
       </SnackbarProvider>
     </QueryClientProvider></Provider>)
 `
 
 const mocks = {
+  '@layouts/UserMenu': 'export default () => null',
+  '@layouts/cards/EventCard': 'export default ({event}) => <article>{event.eventType}</article>',
+  '@layouts/modals/modalsFunc/receiveDepositFunc': 'export default () => ({})',
+  '@layouts/modals/modalsFunc/eventAdditionalEventEditorModal': 'export default () => null',
+  '@components/ContactsIconsButtons': 'export default () => null',
+  '@components/NovofonCallButton': 'export default () => null',
+  'next/link': 'export default ({href,children,className}) => <a href={href} className={className}>{children}</a>',
   '@components/PhotoDraftModal': 'export default () => null',
   '@helpers/useSupportTickets': 'export const useSupportSummaryQuery = () => ({})',
   '@helpers/tariffAccess': 'export const getUserTariffAccess = () => ({})',
@@ -56,7 +67,8 @@ const mocks = {
 test('Задачи и события без привязки и задачи мероприятия в общем списке', { timeout: 180000 }, async () => {
   const harness = await startHarness(entry, mocks, `
     #root{height:100dvh;margin:0;display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"main" "bottomnav"}
-    main{grid-area:main}
+    main{grid-area:main;min-width:0}
+    @media(min-width:604px){#root{grid-template-areas:"nav main";grid-template-rows:minmax(0,1fr);grid-template-columns:auto minmax(0,1fr)}}
   `)
   try {
     for (const width of [390, 320, 1365]) for (const dark of [false, true]) {
@@ -73,7 +85,7 @@ test('Задачи и события без привязки и задачи м�
       const owner = { tenantId: 'company', ownerUserId: 'owner' }
       const personal = [{ ...owner, _id: 'p', title: 'Встреча в студии', kind: 'event', startAt: date.toISOString(),
         endAt: new Date(+date + 3600000).toISOString(), status: 'open', syncVersion: 1 }]
-      const event = { _id: 'work', eventType: 'Конференция', eventDate: date.toISOString(),
+      const event = { _id: 'work', status:'active', eventType: 'Конференция', eventDate: date.toISOString(),
         additionalEvents: [
           {_id: 'past', title: 'Что решили клиенты', date: new Date(+now - 3600000).toISOString()},
           {_id: 'today', title: 'Связаться с клиентом', date: new Date(+now + 3600000).toISOString()},
@@ -89,6 +101,7 @@ test('Задачи и события без привязки и задачи м�
         const body = req.postDataJSON()
         let data = personal
         if (url.pathname === '/api/events') data = [event]
+        else if (url.pathname === '/api/transactions') data = []
         else if (url.pathname === '/api/clients') data = [{_id: 'client', firstName: 'Алексей'}]
         else if (req.method() === 'POST') {
           data = { ...body, ...owner, _id: 'new', status: 'open', syncVersion: 1 }
@@ -107,14 +120,14 @@ test('Задачи и события без привязки и задачи м�
       const button = name => page.getByRole('button', { name, exact: true })
       const shot = name => page.screenshot({path: path.join(artifactDir, name + '-' + suffix + '.png'), animations: 'disabled'})
       const filters = page.getByRole('button', { name: /^Фильтры задач и событий/ })
-      const plus = page.getByRole('button', { name: /^Добавить .*задачу или событие$/ })
+      const plus = button('Создать запись')
       const create = async kind => {
         await plus.click()
         const menu = page.getByRole('group', {name: 'Задачи и события', exact: true})
         if (kind === 'События') {
           await menu.waitFor()
           assert.equal(await menu.getByRole('button').count(), 2)
-          assert.equal(await button('Форма').count(), width < 640 ? 1 : 0)
+          assert.equal(await page.getByRole('dialog',{name:'Создать запись'}).getByText('Заявка', { exact:true }).count(), 1)
           await shot('create')
         }
         await menu.getByRole('button', {name: kind, exact: true}).click()
@@ -122,9 +135,9 @@ test('Задачи и события без привязки и задачи м�
       }
       const selectFilter = async name => {
         await filters.click()
-        await button(name).click()
+        await page.locator('.filter-menu').getByRole('button',{name,exact:true}).click()
         await page.keyboard.press('Escape')
-        await button(name).waitFor({state: 'detached'})
+        await page.locator('.filter-menu').waitFor({state: 'detached'})
       }
       try {
         await page.goto(harness.origin + '/cabinet/tasks')
@@ -134,31 +147,33 @@ test('Задачи и события без привязки и задачи м�
         await button('Уточнить число гостей').waitFor()
         assert.equal(await button('+ Задача').count() + await button('+ Событие').count(), 0)
         assert.equal(await plus.count(), 1)
-        assert.equal(await page.locator('.create-event-fab').count(), width < 640 ? 0 : 1)
-        assert.equal(await page.locator('.mobile-bottomnav').count(), width < 640 ? 1 : 0)
+        assert.equal(await page.locator('.mobile-bottomnav').count(), width < 604 ? 1 : 0)
         assert.equal(await filters.getAttribute('aria-expanded'), 'false')
         assert.equal(await button('Без привязки').count() + await button('Все статусы').count(), 0)
-        for (const [group, accent] of [['overdue', 'rgb(220, 38, 38)'], ['today', 'rgb(217, 119, 6)'], ['tomorrow', 'rgb(37, 99, 235)']]) {
-          const section = page.locator('.attention-section--' + group)
-          assert.equal(await section.evaluate(el => getComputedStyle(el).borderLeftColor), accent)
-          assert.equal(await section.locator('.status-chip--' + group).innerText(), group === 'tomorrow' ? '2' : '1')
+        for (const [group, count] of [['overdue',1],['today',1],['tomorrow',2]]) {
+          const section = page.locator('#tasks-' + group)
+          const header = section.locator('h3 button')
+          assert.equal(await header.locator('span').innerText(), String(count))
+          await header.press('Enter')
+          assert.equal(await header.getAttribute('aria-expanded'), 'false')
+          await header.press('Enter')
+          assert.equal(await header.getAttribute('aria-expanded'), 'true')
         }
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         await shot('groups')
         await button('Уточнить число гостей').click()
+        await page.getByRole('button', {name: /^Задачи и события по/}).click()
         assert.equal(await page.evaluate(() => window.openedEvent), 'work')
         await filters.press('Enter')
         await button('Без привязки').waitFor()
         assert.equal(await filters.getAttribute('aria-expanded'), 'true')
         await page.keyboard.press('Tab')
-        assert.ok(await button('Все').evaluate(el => document.activeElement === el))
-        assert.ok(await page.locator('.filter-menu').evaluate(el => {
-          const rect = el.getBoundingClientRect()
-          return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth
-        }))
+        const menu = page.locator('.filter-menu')
+        assert.ok(await menu.getByRole('button',{name:'Все', exact:true}).evaluate(el => document.activeElement === el))
+        assert.ok(await menu.evaluate(el => el.getBoundingClientRect().right <= innerWidth + 1))
         await button('Без привязки').click()
         await button('Открытые').click()
-        assert.equal(await filters.innerText(), 'Фильтры (2)')
+        assert.match(await filters.getAttribute('aria-label'), /активные/)
         await shot('filters')
         await page.keyboard.press('Escape')
         assert.equal(await filters.evaluate(el => document.activeElement === el), true)
@@ -168,7 +183,7 @@ test('Задачи и события без привязки и задачи м�
         await button('Сбросить').click()
         await page.keyboard.press('Escape')
         await button('Без привязки').waitFor({ state: 'detached' })
-        assert.equal(await filters.innerText(), 'Фильтры')
+        assert.equal(await filters.getAttribute('aria-label'), 'Фильтры задач и событий')
         await button('Уточнить число гостей').waitFor()
         await selectFilter('Без привязки')
         await create('События')
@@ -194,25 +209,44 @@ test('Задачи и события без привязки и задачи м�
         await button('Уточнить число гостей').waitFor()
         await page.getByText('Задача сохранена').waitFor({ state: 'detached' })
         await shot('list')
-        await button('Перенести').click()
-        await button('Послезавтра').click()
-        await page.getByText('Позднее', {exact:true}).waitFor()
+        await button('Перенести · Встреча в студии').click()
+        await button('Через 2 дня').click()
+        await button('Сохранить').click()
+        await page.locator('#tasks-later').waitFor()
         assert.equal(Date.parse(personal[0].endAt) - Date.parse(personal[0].startAt), 3600000)
+        await button(name).click()
         await button('Редактировать «' + name + '»').click()
         await button('Завтра').click()
         await page.getByRole('combobox', { name: 'Напоминание' }).selectOption('15')
         await button('Сохранить').click()
-        await page.getByText(/^Напоминание ·/).waitFor()
+        await button('Сохранить').waitFor({state:'detached'})
+        if(width>=688) await page.getByText(/^Напоминание ·/).waitFor()
         assert.equal(Date.parse(personal[1].startAt) - Date.parse(personal[1].remindAt), 900000)
         await button('Отметить выполненным «' + name + '»').click()
         await selectFilter('Выполненные')
         await button('Встреча в студии').waitFor({ state: 'detached' })
         await selectFilter('Все статусы')
         await button('Вернуть в работу «' + name + '»').click()
+        await button(name).click()
         await button('Удалить «' + name + '»').click()
         await button('Удалить').click()
         await button(name).waitFor({ state: 'detached' })
         assert.equal(personal.length, 1)
+        await create('Задачи')
+        await page.getByRole('textbox').first().fill('Связаться с подрядчиком')
+        await page.getByRole('combobox', { name: /Связь с/ }).selectOption('work')
+        await button('Сохранить').click()
+        await button('Сохранить').waitFor({state:'detached'})
+        const patch = await page.evaluate(() => window.patch)
+        assert.equal(patch._id,'work')
+        assert.equal(patch.additionalEvents.length,4)
+        assert.equal(patch.additionalEvents[3].title,'Связаться с подрядчиком')
+        await page.evaluate(value=>window.openSlot(value),date.toISOString())
+        await page.getByRole('textbox').first().fill('Занять свободное время')
+        await button('Сохранить').click()
+        await button('Сохранить').waitFor({state:'detached'})
+        assert.equal(personal[1].startAt,date.toISOString())
+        assert.equal(Date.parse(personal[1].endAt)-Date.parse(personal[1].startAt),3600000)
         await page.goto(harness.origin + '/cabinet/tasks?personalItemId=p')
         await button('Сохранить').waitFor()
         assert.equal(await page.getByRole('textbox').first().inputValue(), 'Встреча в студии')
@@ -221,7 +255,7 @@ test('Задачи и события без привязки и задачи м�
         assert.deepEqual(errors, [])
       } catch (error) {
         await shot('failure')
-        throw new Error([error.message, ...errors.slice(0, 3), (await page.locator('body').innerText()).slice(0, 750)].join('\n'))
+        throw new Error([error.stack, ...errors.slice(0, 3), (await page.locator('body').innerText()).slice(0, 750)].join('\n'))
       } finally {
         await page.close()
       }

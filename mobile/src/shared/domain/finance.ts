@@ -1,5 +1,6 @@
 import type { Event, Transaction } from './types'
 import { groupTransactionsByEvent } from './transactionAllocations'
+import { addMoney, paymentSummary } from './paymentSummary.generated'
 
 export const TRANSACTION_CATEGORIES = [
   { value: 'deposit', label: 'Задаток', type: 'income' },
@@ -39,20 +40,10 @@ export const formatTransactionDateInput = (value?: string | null) => {
   return new Date(date.getTime() - offset).toISOString().slice(0, 10)
 }
 
-export const summarizeTransactions = (transactions: Transaction[]) => transactions.reduce(
-  (summary, transaction) => {
-    const amount = Number(transaction.amount || 0)
-    if (transaction.paymentMethod === 'obligation') {
-      summary.obligation += amount
-    } else if (transaction.type === 'income') {
-      summary.income += amount
-    } else {
-      summary.expense += amount
-    }
-    return summary
-  },
-  { income: 0, expense: 0, obligation: 0 },
-)
+export const summarizeTransactions = (transactions: Transaction[]) => {
+  const { income, expense, promisedIncome, plannedExpense } = paymentSummary(transactions)
+  return { income, expense, obligation: addMoney(promisedIncome, plannedExpense) }
+}
 
 export type EventPaymentControl = {
   event: Event
@@ -69,27 +60,11 @@ export const buildEventPaymentControl = (
 ): EventPaymentControl[] => {
   const byEvent = groupTransactionsByEvent(transactions)
   return events
-    .filter((event) => event.status !== 'canceled' && event.status !== 'draft')
+    .filter((event) => event.status === 'active')
     .map((event) => {
-      const clientPayments = (byEvent.get(event._id) || [])
-        .filter((transaction) => transaction.type === 'income' && transaction.paymentMethod !== 'obligation' &&
-          ['deposit', 'advance', 'final_payment', 'client_payment'].includes(transaction.category || ''))
-      const paid = clientPayments
-        .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-      const depositPaid = clientPayments
-        .filter((transaction) => ['deposit', 'advance'].includes(transaction.category || ''))
-        .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-      const depositExpected = Number(event.depositExpectedAmount || 0)
-      return {
-        event,
-        paid,
-        contractRemaining: Math.max(0, Number(event.contractSum || 0) - paid),
-        depositPaid,
-        depositRemaining: event.waitDeposit
-          ? Math.max(0, depositExpected - depositPaid)
-          : 0,
-        depositPending: Boolean(event.waitDeposit && (depositExpected <= 0 ? !depositPaid : depositPaid < depositExpected)),
-      }
+      const { paid, remaining, depositPaid, depositRemaining, depositPending } =
+        paymentSummary(byEvent.get(event._id) || [], event)
+      return { event, paid, contractRemaining: remaining, depositPaid, depositRemaining, depositPending }
     })
     .filter((row) => row.contractRemaining > 0 || row.depositPending)
     .sort((a, b) => new Date(a.event.eventDate || 0).getTime() - new Date(b.event.eventDate || 0).getTime())

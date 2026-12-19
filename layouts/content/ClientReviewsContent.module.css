@@ -1,16 +1,15 @@
 .panel {
   min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--surface-toolbar-border);
-  border-radius: 12px;
-  background: var(--surface-toolbar-bg);
-  box-shadow: var(--surface-card-shadow);
+  padding: 0;
+  flex-shrink: 0;
+  max-height: 52%;
+  overflow: auto;
 }
 
 .header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 8px;
 }

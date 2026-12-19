@@ -77,6 +77,35 @@ const setupPayment = async () => {
   await upsertEntities('events', ['one', 'two'].map(_id => ({ _id, status: 'active', clientId: 'client' })))
   await upsertEntities('clients', [{ _id: 'client' }])
 }
+it('платёж с участником не теряет поля в офлайне и не отправляется через устаревший push', async () => {
+  const guest = '2'.repeat(24)
+  await upsertEntities('events', [{ _id: 'one', status: 'active', clientId: 'client', otherContacts: [{ clientId: guest }] }])
+  await upsertEntities('clients', [{ _id: 'client' }, { _id: guest }])
+  const values = {
+    amount: 1200, type: 'income', category: 'other', eventId: 'one', clientId: 'client',
+    partyClientId: guest, customPurpose: 'Аренда', comment: 'Второй зал',
+  }
+  const local = await saveLocalEntity({ entityType: 'transactions', values })
+  await runSync()
+  expect(await getCachedEntity('transactions', local._id)).toMatchObject(values)
+  mockOnline = true
+  mockPost.mockRejectedValueOnce(new ApiError('Сервер не поддерживает участников', 404))
+  await runSync()
+  expect(mockPost).toHaveBeenCalledTimes(1)
+  const [url, { operations: [first] }] = mockPost.mock.calls[0]
+  expect(url).toBe('/mobile/v1/sync/participants')
+  expect(first.payload).toMatchObject(values)
+  expect((await getOutboxOperation(first.operationId))?.status).toBe('failed')
+  await retryOutboxOperationNow(first.operationId)
+  mockPost.mockImplementationOnce(async (_url, { operations: [op] }) => ({
+    data: { results: [{ operationId: op.operationId, status: 'applied', entityType: op.entityType,
+      localEntityId: op.entityId, entity: { ...op.payload, _id: 'confirmed', syncVersion: 1 } }] },
+  }))
+  await runSync()
+  expect(mockPost.mock.calls[1][0]).toBe(url)
+  expect(mockPost.mock.calls[1][1].operations[0].operationId).toBe(first.operationId)
+  expect(await getCachedEntity('transactions', 'confirmed')).toMatchObject(values)
+})
 it('после офлайна сверяет квитанцию SQLite и закрывает только выбранную работу без второго платежа', async () => {
   await setupPayment()
   const check = prepareAllocationCheck(['one', 'two'], null)

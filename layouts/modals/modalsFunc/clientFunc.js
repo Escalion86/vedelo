@@ -1,6 +1,10 @@
 import fieldHelp from '@helpers/fieldHelp.json'
-import { isValidAvitoContactUrl, normalizeAvitoContactUrl } from '@helpers/avitoContact.mjs'
+import {
+  isValidAvitoContactUrl,
+  normalizeAvitoContactUrl,
+} from '@helpers/avitoContact.mjs'
 import FieldHelp from '@components/FieldHelp'
+import AppButton from '@components/AppButton'
 import ErrorsList from '@components/ErrorsList'
 import DateInput from '@components/DateInput'
 import FormWrapper from '@components/FormWrapper'
@@ -8,9 +12,10 @@ import CheckBox from '@components/CheckBox'
 import DocumentsEditor from '@components/DocumentsEditor'
 import Input from '@components/Input'
 import InputWrapper from '@components/InputWrapper'
-import LabeledContainer from '@components/LabeledContainer'
+import CabinetIcon from '@components/CabinetIcon'
 import Notice from '@components/Notice'
 import PhoneInput from '@components/PhoneInput'
+import contacts from '@components/ContactFields.module.css'
 import Textarea from '@components/Textarea'
 import { DEFAULT_CLIENT } from '@helpers/constants'
 import ClientTypeField from '@components/ClientTypeField'
@@ -39,7 +44,42 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useClientQuery, useClientsQuery } from '@helpers/useClientsQuery'
 
+const ClientSection = ({ title, icon, count, invalid, children, help }) => {
+  const section = useRef(null)
+  useEffect(() => {
+    if (invalid && section.current) section.current.open = true
+  }, [invalid])
+  return (
+    <details
+      ref={section}
+      className="group mt-3 rounded-2xl border border-[var(--cabinet-divider)] bg-[var(--cabinet-surface)]"
+    >
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-2xl px-3 py-2 text-sm font-semibold text-[var(--cabinet-ink)] hover:bg-[var(--cabinet-paper)] focus-visible:outline-2 focus-visible:outline-[var(--cabinet-primary)]">
+        <CabinetIcon
+          name={icon}
+          size={18}
+          className="shrink-0 text-[var(--cabinet-accent)]"
+        />
+        <span className="min-w-0 flex-1">{title}</span>
+        {count > 0 && (
+          <span className="text-[var(--cabinet-muted)]">{count}</span>
+        )}
+        <CabinetIcon name="down" size={16} className="group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-[var(--cabinet-divider)] px-3 pt-1 pb-3">
+        {help && (
+          <div className="flex justify-end">
+            <FieldHelp text={help} label={title} />
+          </div>
+        )}
+        {children}
+      </div>
+    </details>
+  )
+}
+
 const CONTACT_CHANNELS = [
+  { value: '', name: 'Не выбран' },
   { value: 'phone', name: 'Телефон' },
   { value: 'telegram', name: 'Telegram' },
   { value: 'whatsapp', name: 'WhatsApp' },
@@ -104,7 +144,47 @@ const getRequisitesSummary = ({
 }
 
 const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
-  const ClientModal = ({
+  const ClientModal = (props) => {
+    const { data: clients = [] } = useClientsQuery()
+    const initialClient = useMemo(
+      () => clients.find((item) => item._id === clientId),
+      [clients]
+    )
+    const query = useClientQuery(clientId, initialClient)
+    const client = clientId
+      ? (query.data ?? initialClient)
+      : options.initialClientDraft
+    const waiting = Boolean(clientId) && client?._id !== clientId
+    const { setDisableConfirm, setOnConfirmFunc } = props
+    useEffect(() => {
+      if (waiting) {
+        setDisableConfirm(true)
+        setOnConfirmFunc(undefined)
+      }
+    }, [waiting, setDisableConfirm, setOnConfirmFunc])
+
+    if (waiting) {
+      if (query.isPending || query.isFetching)
+        return <Notice role="status">Загружаем клиента…</Notice>
+      return (
+        <Notice tone="error" role="alert">
+          {query.isError
+            ? 'Не удалось загрузить клиента.'
+            : 'Клиент недоступен.'}
+          <AppButton variant="ghost" onClick={() => query.refetch()}>
+            Повторить
+          </AppButton>
+        </Notice>
+      )
+    }
+
+    // Поля получают значения один раз. Фоновое обновление не сбрасывает правки.
+    return <ClientEditor {...props} client={client} clients={clients} />
+  }
+
+  const ClientEditor = ({
+    client,
+    clients,
     closeModal,
     setOnConfirmFunc,
     setOnDeclineFunc,
@@ -112,16 +192,6 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
     setDisableConfirm,
     setDisableDecline,
   }) => {
-    const { data: clients = [] } = useClientsQuery()
-    const initialClient = useMemo(
-      () => clients.find((item) => item._id === clientId) ?? null,
-      [clients]
-    )
-    const { data: foundClient = initialClient } = useClientQuery(
-      clientId,
-      initialClient
-    )
-    const client = clientId ? foundClient : options.initialClientDraft
     const setClient = useAtomValue(itemsFuncAtom).client.set
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const loggedUser = useAtomValue(loggedUserAtom)
@@ -134,13 +204,16 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
     const [phone, setPhone] = useState(
       client?.phone ?? options?.initialPhone ?? DEFAULT_CLIENT.phone
     )
+    const [email, setEmail] = useState(client?.email ?? '')
     const [whatsapp, setWhatsapp] = useState(
       client?.whatsapp ?? DEFAULT_CLIENT.whatsapp
     )
     const [telegram, setTelegram] = useState(
       client?.telegram ?? DEFAULT_CLIENT.telegram
     )
-    const [telegramPhone, setTelegramPhone] = useState(client?.telegramPhone ?? null)
+    const [telegramPhone, setTelegramPhone] = useState(
+      client?.telegramPhone ?? null
+    )
     const [instagram, setInstagram] = useState(
       client?.instagram ?? DEFAULT_CLIENT.instagram
     )
@@ -256,6 +329,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
       () =>
         getPersonFullName(client ?? DEFAULT_CLIENT) !== fullName ||
         (client?.phone ?? DEFAULT_CLIENT.phone) !== phone ||
+        (client?.email ?? '') !== email ||
         (client?.whatsapp ?? DEFAULT_CLIENT.whatsapp) !== whatsapp ||
         (client?.telegram ?? DEFAULT_CLIENT.telegram) !== telegram ||
         (client?.telegramPhone ?? null) !== telegramPhone ||
@@ -291,6 +365,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
       [
         client,
         fullName,
+        email,
         phone,
         whatsapp,
         telegram,
@@ -328,7 +403,9 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
         customError = true
       }
       if (!isValidAvitoContactUrl(avitoUrl)) {
-        addError({ avitoUrl: 'Укажите HTTPS-ссылку на профиль клиента на avito.ru' })
+        addError({
+          avitoUrl: 'Укажите HTTPS-ссылку на профиль клиента на avito.ru',
+        })
         customError = true
       }
       if (!fullName || !fullName.trim()) {
@@ -341,10 +418,18 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
         })
         customError = true
       }
+      if (
+        email.trim() &&
+        email !== client?.email &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+      ) {
+        addError({ email: 'Проверьте адрес электронной почты' })
+        customError = true
+      }
       const hasAnyContact =
         Boolean(normalizePhoneValue(phone)) ||
         Boolean(normalizePhoneValue(whatsapp)) ||
-        Boolean(String(client?.email || '').trim()) ||
+        Boolean(email.trim()) ||
         Boolean(String(telegram || '').trim()) ||
         Boolean(telegramPhone) ||
         Boolean(String(instagram || '').trim()) ||
@@ -401,6 +486,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
             secondName: '',
             thirdName: '',
             phone: phone ?? null,
+            email: email.trim(),
             whatsapp: whatsapp ?? null,
             telegram: telegram.trim(),
             telegramPhone: telegramPhone ?? null,
@@ -436,6 +522,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
       addError,
       checkErrors,
       client?._id,
+      email,
       client?.email,
       closeModal,
       fullName,
@@ -542,7 +629,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
     ])
 
     return (
-      <FormWrapper>
+      <FormWrapper className="mx-auto max-w-2xl">
         <Input
           label="ФИО"
           value={fullName}
@@ -553,7 +640,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
           required
           error={errors.firstName}
         />
-        <div className="mt-3 flex items-end gap-2">
+        <div className="mt-3 flex flex-wrap items-end gap-2">
           <PhoneInput
             label="Телефон"
             value={phone}
@@ -562,143 +649,185 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
               setPhone(value)
             }}
             error={errors.phone}
-            className="w-full"
+            className="min-w-0 flex-[1_1_16rem]"
             noMargin
             copyPasteButtons
           />
-          <button
-            type="button"
-            className="mb-1 cursor-pointer rounded border border-gray-300 px-3 py-2 text-sm font-semibold whitespace-nowrap text-gray-700 transition hover:bg-gray-50"
+          <AppButton
+            variant="secondary"
+            size="sm"
+            className="ml-auto min-h-10 !rounded-xl !shadow-none"
             onClick={handleCheckPhone}
           >
             Проверить
-          </button>
+          </AppButton>
         </div>
-        <div className="grid gap-x-3 sm:grid-cols-2">
-          <PhoneInput
-            label="Whatsapp"
-            value={whatsapp}
-            onChange={(value) => {
-              removeError('phone')
-              removeError('whatsapp')
-              setWhatsapp(value)
-            }}
-            error={errors.whatsapp}
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-          />
-          <Input
-            label="Telegram"
-            help="Имя пользователя, например username. Полный номер автоматически переносится в поле «Telegram — телефон». Наличие контакта само по себе не привязывает переписку бота."
-            value={telegram}
-            onChange={(value) => {
-              removeError('phone')
-              const phoneContact = normalizeTelegramPhoneInput(value)
-              if (phoneContact) {
+        <ClientSection
+          title="Другие способы связи"
+          icon="chat"
+          invalid={
+            errors.whatsapp ||
+            errors.telegramPhone ||
+            errors.max ||
+            errors.avitoUrl ||
+            errors.email
+          }
+          count={
+            [
+              whatsapp,
+              telegram,
+              telegramPhone,
+              instagram,
+              vk,
+              max,
+              avitoUrl,
+              email,
+            ].filter(Boolean).length
+          }
+        >
+          <div className={contacts.fields}>
+            <PhoneInput
+              label="WhatsApp"
+              value={whatsapp}
+              onChange={(value) => {
+                removeError('phone')
+                removeError('whatsapp')
+                setWhatsapp(value)
+              }}
+              error={errors.whatsapp}
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+            />
+            <Input
+              label="Telegram"
+              help="Имя пользователя, например username. Полный номер автоматически переносится в поле «Telegram — телефон». Наличие контакта само по себе не привязывает переписку бота."
+              value={telegram}
+              onChange={(value) => {
+                removeError('phone')
+                const phoneContact = normalizeTelegramPhoneInput(value)
+                if (phoneContact) {
+                  removeError('telegramPhone')
+                  setTelegramPhone(Number(phoneContact))
+                  setTelegram((current) =>
+                    /^[+\d\s().\-‐‑‒–—]*$/u.test(current) ? '' : current
+                  )
+                } else {
+                  setTelegram(value)
+                }
+              }}
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+              normalizePastedValue={normalizeTelegramInput}
+            />
+            <PhoneInput
+              label="Telegram — телефон"
+              value={telegramPhone}
+              onChange={(value) => {
+                removeError('phone')
                 removeError('telegramPhone')
-                setTelegramPhone(Number(phoneContact))
-                setTelegram((current) => /^[+\d\s().\-‐‑‒–—]*$/u.test(current) ? '' : current)
-              } else {
-                setTelegram(value)
-              }
-            }}
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-            normalizePastedValue={normalizeTelegramInput}
-          />
-          <PhoneInput
-            label="Telegram — телефон"
-            value={telegramPhone}
-            onChange={(value) => {
-              removeError('phone')
-              removeError('telegramPhone')
-              setTelegramPhone(value)
-            }}
-            error={errors.telegramPhone}
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-          />
-          <Input
-            label="Instagram"
-            value={instagram}
-            onChange={(value) => {
-              removeError('phone')
-              setInstagram(value)
-            }}
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-            normalizePastedValue={normalizeInstagramInput}
-          />
-          <Input
-            label="VK"
-            value={vk}
-            onChange={(value) => {
-              removeError('phone')
-              setVk(value)
-            }}
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-            normalizePastedValue={normalizeVkInput}
-          />
-          <Input
-            label="MAX"
-            value={max}
-            onChange={(value) => {
-              removeError('phone')
-              removeError('max')
-              setMax(value)
-            }}
-            error={errors.max}
-            showErrorText
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-            normalizePastedValue={normalizeMaxContactInput}
-            placeholder="Ссылка max.ru или +7 999 123-45-67"
-            maxLength={500}
-          />
-          <Input
-            label="Avito (beta)"
-            ariaLabel="Avito (beta)"
-            help="Ссылка на профиль клиента на Avito. Кнопка в контактах откроет профиль; переписка через интеграцию остаётся в чате Ведело."
-            value={avitoUrl}
-            onChange={(value) => {
-              removeError('phone')
-              removeError('avitoUrl')
-              setAvitoUrl(value)
-            }}
-            error={errors.avitoUrl}
-            showErrorText
-            className="w-full"
-            smallMargin
-            copyPasteButtons
-            placeholder="https://www.avito.ru/user/…/profile"
-            maxLength={2000}
-          />
-        </div>
-        <ClientTypeField value={clientType} onChange={setClientType} />
-        <InputWrapper label="Приоритетный канал связи" help={fieldHelp['client.preferredChannel']} paddingY fitWidth>
-          <div className="flex flex-wrap gap-2">
+                setTelegramPhone(value)
+              }}
+              error={errors.telegramPhone}
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+            />
+            <Input
+              label="Instagram"
+              value={instagram}
+              onChange={(value) => {
+                removeError('phone')
+                setInstagram(value)
+              }}
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+              normalizePastedValue={normalizeInstagramInput}
+            />
+            <Input
+              label="VK"
+              value={vk}
+              onChange={(value) => {
+                removeError('phone')
+                setVk(value)
+              }}
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+              normalizePastedValue={normalizeVkInput}
+            />
+            <Input
+              label="MAX"
+              value={max}
+              onChange={(value) => {
+                removeError('phone')
+                removeError('max')
+                setMax(value)
+              }}
+              error={errors.max}
+              showErrorText
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+              normalizePastedValue={normalizeMaxContactInput}
+              placeholder="Ссылка max.ru или +7 999 123-45-67"
+              maxLength={500}
+            />
+            <Input
+              label="Avito (beta)"
+              ariaLabel="Avito (beta)"
+              help="Ссылка на профиль клиента на Avito. Кнопка в контактах откроет профиль; переписка через интеграцию остаётся в чате Ведело."
+              value={avitoUrl}
+              onChange={(value) => {
+                removeError('phone')
+                removeError('avitoUrl')
+                setAvitoUrl(value)
+              }}
+              error={errors.avitoUrl}
+              showErrorText
+              className="w-full"
+              smallMargin
+              copyPasteButtons
+              placeholder="https://www.avito.ru/user/…/profile"
+              maxLength={2000}
+            />
+            <Input
+              label="Email"
+              value={email}
+              onChange={(value) => {
+                removeError('phone')
+                removeError('email')
+                setEmail(value)
+              }}
+              error={errors.email}
+              maxLength={254}
+              smallMargin
+              copyPasteButtons
+            />
+          </div>
+        </ClientSection>
+        <InputWrapper
+          label="Приоритетный канал"
+          help={fieldHelp['client.preferredChannel']}
+        >
+          <select
+            aria-label="Приоритетный канал"
+            value={preferredContactChannel}
+            onChange={(event) => setPreferredContactChannel(event.target.value)}
+            className="min-h-11 w-full cursor-pointer rounded-xl bg-transparent px-2 text-[var(--cabinet-ink)] focus-visible:outline-2 focus-visible:outline-[var(--cabinet-primary)]"
+          >
             {CONTACT_CHANNELS.map((item) => (
-              <button
+              <option
+                className="bg-[var(--cabinet-surface)]"
                 key={item.value}
-                type="button"
-                className={`cursor-pointer rounded border px-3 py-2 text-sm font-semibold transition ${
-                  preferredContactChannel === item.value
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                    : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                }`}
-                onClick={() => setPreferredContactChannel(item.value)}
+                value={item.value}
               >
                 {item.name}
-              </button>
+              </option>
             ))}
-          </div>
+          </select>
         </InputWrapper>
         {preferredContactChannel === 'other' && (
           <Input
@@ -708,61 +837,26 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
             maxLength={100}
           />
         )}
-        {showMessengerNotificationSettings && (
-          <InputWrapper label="Уведомления из мессенджеров" paddingY fitWidth>
-            <CheckBox
-              checked={messengerPushMuted}
-              onClick={() => setMessengerPushMuted((value) => !value)}
-              label={
-                <span>
-                  Не присылать push по входящим сообщениям этого клиента
-                  <span className="mt-1 block text-sm leading-5 text-gray-500">
-                    Включено для:{' '}
-                    {enabledMessengerIntegrations.join(', ')}. Сообщения
-                    останутся в переписке и в «Важном».
-                  </span>
-                </span>
-              }
-              noMargin
-              wrapperClassName="items-start"
-              labelClassName="text-sm text-gray-700"
-            />
-          </InputWrapper>
-        )}
         <Textarea
           label="Комментарий"
           help={fieldHelp['client.comment']}
           value={comment}
           onChange={(value) => setComment(value.slice(0, 2000))}
-          rows={3}
-          inputClassName="min-h-20 resize-y bg-transparent"
+          rows={2}
+          inputClassName="min-h-16 resize-y bg-transparent"
         />
-        {client?._id && !clone ? (
-          <div className="border-input mt-3.5 mb-1 rounded border-2 bg-white p-3">
-            {canUseDocuments ? (
-              <DocumentsEditor
-                help={fieldHelp['documents.client']}
-                documents={client.documents ?? []}
-                onChange={updateClientDocuments}
-                entityType="clients"
-                entityId={client._id}
-                entityLabel="клиента"
-                maxVisible={3}
-                noMargin
-              />
-            ) : (
-              <Notice tone="warning" className="rounded-md">
-                Файлы и документы недоступны на текущем тарифе.
-              </Notice>
-            )}
-          </div>
-        ) : null}
-        <LabeledContainer label="Значимые даты" help={fieldHelp['client.significantDates']}>
+        <ClientTypeField value={clientType} onChange={setClientType} />
+        <ClientSection
+          title="Значимые даты"
+          icon="date"
+          count={significantDates.length}
+          help={fieldHelp['client.significantDates']}
+        >
           <div className="flex flex-col gap-3">
             {significantDates.map((item, index) => (
               <div
                 key={index}
-                className="rounded border border-gray-200 bg-gray-50 p-3"
+                className="rounded-xl border border-[var(--cabinet-divider)] bg-[var(--cabinet-paper)] p-3"
               >
                 <div className="grid gap-0 sm:grid-cols-[1fr_auto] sm:gap-3">
                   <Input
@@ -798,29 +892,59 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
                   smallMargin
                   inputClassName="min-h-16 resize-y bg-transparent"
                 />
-                <button
-                  type="button"
-                  className="mt-2 cursor-pointer rounded border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 transition hover:bg-white"
+                <AppButton
+                  variant="ghost"
+                  className="mt-2 min-h-10"
                   onClick={() => removeSignificantDate(index)}
                 >
                   Удалить дату
-                </button>
+                </AppButton>
               </div>
             ))}
-            <button
-              type="button"
-              className="w-fit cursor-pointer rounded border border-emerald-500 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100"
+            <AppButton
+              variant="secondary"
+              className="min-h-10 w-fit"
               onClick={addSignificantDate}
             >
               Добавить дату
-            </button>
+            </AppButton>
           </div>
-        </LabeledContainer>
-        <div className="border-input relative mt-3.5 mb-1 overflow-hidden rounded border-2 bg-white">
-          <div className="absolute top-2 right-9"><FieldHelp text={fieldHelp['client.requisites']} label="Реквизиты для договора" /></div>
+        </ClientSection>
+        {client?._id && !clone ? (
+          <ClientSection
+            title="Файлы и документы"
+            icon="attachment"
+            count={canUseDocuments ? client.documents?.length : undefined}
+          >
+            {canUseDocuments ? (
+              <DocumentsEditor
+                showHeading={false}
+                help={fieldHelp['documents.client']}
+                documents={client.documents ?? []}
+                onChange={updateClientDocuments}
+                entityType="clients"
+                entityId={client._id}
+                entityLabel="клиента"
+                maxVisible={3}
+                noMargin
+              />
+            ) : (
+              <Notice tone="warning" className="rounded-md">
+                Файлы и документы недоступны на текущем тарифе.
+              </Notice>
+            )}
+          </ClientSection>
+        ) : null}
+        <div className="relative mt-4 mb-1 overflow-hidden rounded-2xl border border-[var(--cabinet-divider)] bg-[var(--cabinet-surface)]">
+          <div className="absolute top-2 right-9">
+            <FieldHelp
+              text={fieldHelp['client.requisites']}
+              label="Реквизиты для договора"
+            />
+          </div>
           <button
             type="button"
-            className="flex w-full cursor-pointer items-center gap-3 px-3 py-2 pr-16 text-left transition hover:bg-gray-50"
+            className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 pr-16 text-left transition hover:bg-[var(--cabinet-paper)]"
             onClick={() => setIsRequisitesCollapsed((value) => !value)}
             aria-expanded={!isRequisitesCollapsed}
           >
@@ -842,7 +966,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
             />
           </button>
           {!isRequisitesCollapsed && (
-            <div className="border-t border-gray-100 px-2 pb-2">
+            <div className="border-t border-[var(--cabinet-divider)] px-2 pb-2">
               <div className="grid gap-x-3 sm:grid-cols-2">
                 <Input
                   label="Наименование / ФИО"
@@ -912,14 +1036,35 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
             </div>
           )}
         </div>
+        {showMessengerNotificationSettings && (
+          <InputWrapper label="Уведомления из мессенджеров" paddingY fitWidth>
+            <CheckBox
+              checked={messengerPushMuted}
+              onClick={() => setMessengerPushMuted((value) => !value)}
+              label={
+                <span>
+                  Не присылать push по входящим сообщениям этого клиента
+                  <span className="mt-1 block text-sm leading-5 text-gray-500">
+                    Включено для: {enabledMessengerIntegrations.join(', ')}.
+                    Сообщения останутся в переписке и в «Важном».
+                  </span>
+                </span>
+              }
+              noMargin
+              wrapperClassName="items-start"
+              labelClassName="text-sm text-gray-700"
+            />
+          </InputWrapper>
+        )}
         <ErrorsList errors={errors} />
       </FormWrapper>
     )
   }
 
   return {
-    title: `${clientId && !clone ? 'Редактирование' : 'Создание'} клиента`,
-    confirmButtonName: clientId && !clone ? 'Применить' : 'Создать',
+    title: clientId && !clone ? 'Изменить клиента' : 'Новый клиент',
+    confirmButtonName: clientId && !clone ? 'Сохранить' : 'Создать',
+    contentClassName: contacts.clientBody,
     Children: ClientModal,
   }
 }

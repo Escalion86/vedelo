@@ -1,10 +1,11 @@
+import { NumericField } from '../../shared/ui/NumericField'
 import { StyleSheet, View } from 'react-native'
 import { router } from 'expo-router'
 import { categoryLabel } from '../../shared/domain/finance'
 import { isAllocationSynced, suggestAllocation, toKopecks, type AllocationRow } from '../../shared/domain/transactionAllocations'
 import type { Event, Transaction } from '../../shared/domain/types'
 import { useWorkItemTerminology } from '../../shared/hooks/useWorkItemTerminology'
-import { Button, CompactField, Notice } from '../../shared/ui/components'
+import { Button, Notice } from '../../shared/ui/components'
 import { FinanceRelationPicker } from './FinanceRelationPicker'
 
 type Props = {
@@ -67,7 +68,7 @@ export function AllocationFields({ rows, onChange, events, clientId, payments, f
                 onPress={() => replace(index, { ...row, category })} />
             )}
           </View>
-          {!single ? <CompactField label={`Сумма, ${terms.label} ${index + 1}`} testID={`${key}-amount`}
+          {!single ? <NumericField label={`Сумма, ${terms.label} ${index + 1}`} testID={`${key}-amount`}
             value={row.amount} editable={!disabled} keyboardType="decimal-pad" placeholder="0 ₽"
             error={row.amount && !toKopecks(row.amount) ? 'Укажите сумму с точностью до копейки' : undefined}
             onChangeText={amount => replace(index, { ...row, amount })} /> : null}

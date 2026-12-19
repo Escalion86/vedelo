@@ -6,7 +6,7 @@ import Tariffs from '@models/Tariffs'
 import { withAiIncludedEstimates } from '@server/aiIncludedEstimate'
 import { getBillingConfig } from '@server/billingConfig'
 import { calculateTariffChangeQuote } from '@server/billingCalculations'
-import { allowedTariffMonths, TARIFF_MONTHS } from '@helpers/tariffMonths.mjs'
+import { allowedTariffMonths, tariffMonthsLabel, TARIFF_MONTHS } from '@helpers/tariffMonths.mjs'
 import { formatAiIncludedSentence } from '@helpers/aiIncludedEstimate.mjs'
 import {
   formatAiIncludedRowLabel,
@@ -460,7 +460,7 @@ export default async function HomePage() {
       publicTariffs.length > 0
         ? publicTariffs.flatMap((tariff) => tariff.prices.map(({ months, amount }) => ({
             '@type': 'Offer',
-            name: (tariff.title || 'Тариф') + (months > 1 ? ` на ${months} месяцев` : ''),
+            name: (tariff.title || 'Тариф') + (months > 1 ? ` на ${tariffMonthsLabel(months)}` : ''),
             price: amount,
             priceCurrency: 'RUB',
           })))

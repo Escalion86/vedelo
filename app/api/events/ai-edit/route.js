@@ -5,15 +5,24 @@ import dbConnect from '@server/dbConnect'
 import { applyAiEdit, getAiEditPlan, prepareAiEdit, searchAiEditEvents } from '@server/aiEdit'
 import { getAiBalanceErrorMessage, isAiBalanceError } from '@server/aiBilling'
 import { resolveAiEventIntent } from '@server/aiEventIntent'
+import { prepareAiRecordDraft } from '@server/aiRecordDraft'
+import { aiActionTarget, applyAiActions, pendingAiActions, prepareAiActions, reviseAiPlan } from '@server/aiActions'
 import { processEventAiDraft } from '@server/eventAiDraft'
 import { parseClipboardPhone, requestsClipboardPhone } from '@helpers/aiAssistantClipboard.mjs'
-import { aiIntentQuestion, aiReadOnlyQuestion, explicitAiEventRequestKind } from '@helpers/aiEventRequestKind.mjs'
+import { aiAssistantTarget, aiIntentQuestion, aiReadOnlyQuestion, explicitAiEventRequestKind, newWorkTaskIndex } from '@helpers/aiEventRequestKind.mjs'
 
 export async function GET(req) {
   try {
     const context = await getRequestContext(req)
     if (!context.tenantId || !context.user?._id) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
     await dbConnect()
+    if (new URL(req.url).searchParams.get('pendingActions') === '1') {
+      const access = await getUserTariffAccess(context.user._id)
+      if (!access?.allowAi || (!access.hasTariff && !access.trialActive))
+        return NextResponse.json({ error: 'Для помощника нужен действующий тариф с ИИ' }, { status: 403 })
+      return NextResponse.json(await pendingAiActions({ tenantId: context.tenantId, userId: context.user._id }),
+        { headers: { 'Cache-Control': 'private, no-store' } })
+    }
     return NextResponse.json(await getAiEditPlan({
       planId: new URL(req.url).searchParams.get('planId'),
       tenantId: context.tenantId, userId: context.user._id,
@@ -35,10 +44,15 @@ export async function POST(req) {
     let body
     try { body = JSON.parse(raw) } catch { return NextResponse.json({ error: 'Некорректный запрос' }, { status: 400 }) }
     await dbConnect()
-    if (body?.mode === 'apply') return NextResponse.json(await applyAiEdit({ planId: body.planId, context, req, access }))
+    if (body?.mode === 'apply') {
+      const apply = body.actionPlan === true ? applyAiActions : applyAiEdit
+      return NextResponse.json(await apply({ planId: body.planId, context, req, access }))
+    }
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > 12000) return NextResponse.json({ error: 'Введите запрос до 12000 символов' }, { status: 400 })
     if (body.mode === 'create' && !body.eventId) {
+      if (aiAssistantTarget(text) || explicitAiEventRequestKind(text, { allowQuestion: false }) === 'edit')
+        return NextResponse.json({ intent: 'question', question: 'Здесь заполняется новая заявка для выбранного клиента. Для других действий откройте помощника через «+» или из нужной карточки.' })
       return processEventAiDraft({
         text, tenantId: context.tenantId, userId: context.user._id,
         strict: true, skipClientResolution: true,
@@ -46,10 +60,22 @@ export async function POST(req) {
     }
     const auto = body.mode === 'auto' && !body.eventId
     const voice = body.inputSource === 'voice'
+    if (body.revisePlanId !== undefined) {
+      if (!auto || body.supportsActionPlan !== true)
+        return NextResponse.json({ error: 'Уточнение недоступно для этого запроса' }, { status: 400 })
+      return NextResponse.json(await reviseAiPlan({
+        tenantId: context.tenantId, userId: context.user._id, text, access,
+      }, body.revisePlanId, body.actionPlan === true))
+    }
+    const target = auto ? aiAssistantTarget(text) : null
+    const action = auto && !target?.summary ? aiActionTarget(text) : null
     const explicit = explicitAiEventRequestKind(text, { allowQuestion: !(auto && voice) })
-    if (!body.eventId && explicit === 'question')
+    if (!body.eventId && explicit === 'question' && !target?.summary)
       return NextResponse.json({ intent: 'question', question: aiReadOnlyQuestion })
-    if (!body.eventId && explicit === 'clarify')
+    if (body.recordTarget !== undefined && (!action?.entity || !body.recordTarget))
+      return NextResponse.json({ error: 'Выберите подходящую запись' }, { status: 400 })
+    if (!action && target?.question) return NextResponse.json({ intent: 'clarify', question: target.question })
+    if (!action && !body.eventId && explicit === 'clarify')
       return NextResponse.json({ intent: 'clarify', question: aiIntentQuestion })
     const args = {
       tenantId: context.tenantId, userId: context.user._id, text, eventId: body.eventId,
@@ -64,7 +90,18 @@ export async function POST(req) {
       args.text += `\nТелефон клиента из буфера обмена: +${clipboardPhone}.`
       args.clientPhone = clipboardPhone
     }
-    if (auto) {
+    if (action) {
+      if (body.supportsActionPlan !== true)
+        return NextResponse.json({ intent: 'question', question: 'Для этого действия обновите приложение или используйте веб-версию.' })
+      const result = await prepareAiActions({ ...args, access, target: action, recordTarget: body.recordTarget })
+      return NextResponse.json(result.question && !result.recordCandidates?.length ? { intent: 'clarify', ...result } : result)
+    }
+    if (target?.entity) {
+      if (body.supportsRecordDraft === false)
+        return NextResponse.json({ intent: 'question', question: 'Для открытия этой формы обновите приложение или используйте веб-версию.' })
+      return NextResponse.json(await prepareAiRecordDraft({ ...args, ...target }))
+    }
+    if (auto && !target?.summary && !target?.linked) {
       const intent = await resolveAiEventIntent(voice ? { ...args, text } : args)
       if (intent.intent === 'question')
         return NextResponse.json({ intent: 'question', question: aiReadOnlyQuestion })
@@ -72,7 +109,13 @@ export async function POST(req) {
         return NextResponse.json({ intent: 'clarify', question: aiIntentQuestion })
       if (intent.needsClipboardPhone && !clipboardPhone)
         return NextResponse.json({ needsClipboardPhone: true, question: 'Вставьте телефон клиента из буфера обмена и повторите запрос.' })
-      if (intent.intent === 'create') return processEventAiDraft({ ...args, clientPhone: clipboardPhone, strict: true, deferClientCreation: body.deferClientCreation === true })
+      if (intent.intent === 'create') {
+        const taskIndex = newWorkTaskIndex(text)
+        if (taskIndex >= 0 && body.supportsRecordDraft === false)
+          return NextResponse.json({ intent: 'question', question: 'Для создания заявки с задачами обновите приложение или используйте веб-версию.' })
+        return processEventAiDraft({ ...args, clientPhone: clipboardPhone, strict: true, taskIndex,
+          deferClientCreation: body.deferClientCreation === true || taskIndex >= 0 })
+      }
     }
     const result = body.eventId ? await prepareAiEdit(args) : await searchAiEditEvents(args)
     return NextResponse.json({ intent: 'edit', ...result })

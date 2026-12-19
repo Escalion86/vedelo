@@ -21,10 +21,11 @@ import SiteContactsSettingsContent from './SiteContactsSettingsContent'
 import SiteBillingProviderContent from './SiteBillingProviderContent'
 import PhoneAuthSettingsContent from './PhoneAuthSettingsContent'
 import StatisticsContent from './StatisticsContent'
-import ServicesContent from './ServicesContent'
+import ServicesContent, { ServiceHeaderAction } from './ServicesContent'
 import UsersContent from './UsersContent'
 import ProfileContent from './ProfileContent'
 import TariffsContent from './TariffsContent'
+import SectionsContent from './SectionsContent'
 import SiteNewsContent from './SiteNewsContent'
 import TariffSelectContent from './TariffSelectContent'
 import HistoryContent from './HistoryContent'
@@ -42,6 +43,7 @@ const UpcomingEventsContent = (props) => (
 const PastEventsContent = (props) => <EventsContent filter="past" {...props} />
 
 export const CONTENTS = Object.freeze({
+  menu: { Component: SectionsContent, name: 'Меню' },
   'promo-codes': { Component: PromoCodesContent, name: 'Администрирование / Промокоды' },
   'service-analytics': {
     Component: ServiceAnalyticsContent,
@@ -170,7 +172,7 @@ export const CONTENTS = Object.freeze({
   },
   'billing-history': {
     Component: BillingHistoryContent,
-    name: 'Баланс и платежи',
+    name: 'Тариф и баланс',
   },
   'billing-operations': {
     Component: BillingOperationsContent,
@@ -178,6 +180,7 @@ export const CONTENTS = Object.freeze({
   },
   services: {
     Component: ServicesContent,
+    HeaderAction: ServiceHeaderAction,
     name: 'Мои услуги',
   },
   statistics: {

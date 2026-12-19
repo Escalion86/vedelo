@@ -29,6 +29,8 @@ function load(filename, resolve) {
   return compiledModule.exports.default
 }
 function fetcher({
+  dbUser = user,
+  siteSettings = {},
   failClients = false,
   failDb = false,
   failTransactions = false,
@@ -57,8 +59,8 @@ function fetcher({
       }
       return chain
     },
-    findOne: () => ({ lean: async () => ({}) }),
-    findById: () => ({ select: () => ({ lean: async () => user }) }),
+    findOne: () => ({ lean: async () => name === 'SiteSettings' ? siteSettings : {} }),
+    findById: () => ({ select: () => ({ lean: async () => dbUser }) }),
     aggregate: async () => [],
   })
   return load('server/fetchProps.js', (id) => {
@@ -71,6 +73,8 @@ function fetcher({
       }
     if (id.startsWith('@models/'))
       return { default: model(id.split('/').pop()) }
+    if (id === '@server/pastEventsPage.mjs')
+      return require('../../server/pastEventsPage.mjs')
     if (id === '@server/userMutationActivity')
       return { withUserMutationActivity: async (x) => x }
     if (id === '@server/aiIncludedEstimate')
@@ -80,6 +84,8 @@ function fetcher({
     if (id === '@helpers/userEventStats')
       return { applyUserEventStats: (x) => x }
     if (id === '@helpers/personalTariffs.mjs') return { canSelectTariff: () => true }
+    if (id.startsWith('@helpers/') && id.endsWith('.mjs'))
+      return require('../../helpers/' + id.slice('@helpers/'.length))
     return require(id)
   })
 }
@@ -111,6 +117,17 @@ test('fetchProps: общий degraded payload не подтверждает пу
   assert.equal((await fetcher({ failDb: true })(user)).clients, null)
 })
 
+test('fetchProps показывает настройку формы по дате регистрации пользователя из базы', async () => {
+  const siteSettings = { custom: { eventFormVariant: 'classic', eventTypes: ['Праздник'] } }
+  const early = { ...user, createdAt: new Date('2026-12-14T16:59:59.999Z') }
+  const late = { ...user, createdAt: new Date('2026-12-14T17:00:00Z') }
+  const existing = await fetcher({ dbUser: early, siteSettings })(user, 'settings')
+  const recent = await fetcher({ dbUser: late, siteSettings })(early, 'settings')
+  assert.equal(existing.siteSettings.custom.eventFormVariant, 'classic')
+  assert.deepEqual(recent.siteSettings.custom, { eventTypes: ['Праздник'] })
+  assert.equal(siteSettings.custom.eventFormVariant, 'classic')
+})
+
 test('fetchProps подтверждает только полный успешный список транзакций', async () => {
   const transactionReads = []
   const fetchProps = fetcher({ transactionReads })
@@ -122,7 +139,10 @@ test('fetchProps подтверждает только полный успешн
 
   const scoped = await fetchProps(user, 'attention')
   assert.equal(scoped.transactionsComplete, false)
-  assert.deepEqual(transactionReads[1].eventId, { $in: [event._id] })
+  assert.deepEqual(transactionReads[1].$or, [
+    { eventId: { $in: [event._id] } },
+    { 'allocations.eventId': { $in: [event._id] } },
+  ])
 
   const skipped = await fetchProps(user, 'profile')
   assert.equal(skipped.transactionsComplete, false)

@@ -5,18 +5,18 @@ import Input from '@components/Input'
 import ComboBox from '@components/ComboBox'
 import InputWrapper from '@components/InputWrapper'
 import Section from '@components/CompactEventSection'
-import { faUser, faPlus, faCalendarDays, faLocationDot, faRubleSign, faBell, faPaperclip, faSliders, faClock, faPlay } from '@fortawesome/free-solid-svg-icons'
+import { faClock, faPlay } from '@fortawesome/free-solid-svg-icons'
 import { getOnboardingPreset } from '@helpers/onboardingPresets.mjs'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 
 const steps = [
   {
     title: 'Поступил запрос',
-    text: 'Откройте раздел «Клиент и прочие контакты», нажмите на поле «Клиент» и выберите Анну из списка. Для новой заявки достаточно выбрать клиента. Комментарий, услуги, дату и тип события можно добавить позже.',
+    text: 'В поле «Клиент» выберите Анну. Для новой заявки достаточно выбрать клиента. Дату, услуги и комментарий можно добавить позже.',
   },
   {
     title: 'Запланируйте контакт',
-    text: 'В разделе «Задачи/События» запланируйте следующий контакт. Он появится в «Важном». Попробуйте добавить напоминание на завтра.',
+    text: 'Откройте «Задачи и события» и запланируйте контакт с Анной на завтра. Напоминание появится в «Важном».',
   },
   {
     title: 'Клиент согласился',
@@ -24,11 +24,11 @@ const steps = [
   },
   {
     title: 'Возьмите задаток под контроль',
-    text: 'В разделе «Стоимость и задаток» укажите ожидаемую сумму и срок. В примере ждём задаток завтра; до оплаты он будет виден в «Важном».',
+    text: 'В разделе «Финансы» укажите сумму задатка. В примере ждём оплату завтра. До поступления денег напоминание будет в «Важном».',
   },
   {
     title: 'Задаток поступил',
-    text: 'В разделе «Стоимость и задаток» отметьте учебную оплату. Сумма появится в подписи «Оплачено», а ожидание задатка закроется.',
+    text: 'В разделе «Финансы» отметьте учебную оплату. Сумма появится в строке «Получено», и напоминание о задатке закроется.',
   },
 ]
 
@@ -45,7 +45,8 @@ function TrainingCard({ preset, paid, amount }) {
       <article className="ui-surface-card relative min-w-0 overflow-hidden rounded-lg py-3 pl-4 pr-3">
         <span className="absolute bottom-3 left-0 top-3 w-1 rounded-r-full bg-blue-500" aria-hidden="true" />
         <div className="card-title border-b border-gray-200 pb-2 text-base font-semibold break-words">
-          {preset.demo.eventType} • {preset.starterServices[0].title}
+          <div className="truncate">{preset.demo.eventType}</div>
+          <div className="first-run-muted truncate text-sm font-normal">{preset.starterServices[0].title}</div>
         </div>
         <div className="flex min-w-0 gap-3 py-3">
           <div className="flex shrink-0 flex-col border-r border-gray-200 pr-3 text-center">
@@ -160,10 +161,11 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
         </div>
       )}
       {step === steps.length && <TrainingCard preset={preset} paid={paid} amount={amount} />}
-      {current && <section key={step} className="compact-event-form first-run-card" aria-label="Учебная форма">
-        <h3 className="mb-2 font-semibold">{confirmed ? `Редактирование ${terms.genitive}` : terms.newLabel}</h3>
-        <Section title="Клиент и прочие контакты" icon={faUser} summary={clientId ? 'Анна · учебный клиент' : 'Клиент не выбран'} highlighted={step === 0}>
-          <div className={step === 0 && !clientId ? "first-run-action-target" : undefined}>
+      {current && <section key={step} className="compact-event-form" aria-label="Учебная форма">
+        <h3 className="mb-3 font-semibold">{confirmed ? `Редактирование ${terms.genitive}` : 'Новая заявка'}</h3>
+        <fieldset className="m-0 min-w-0 border-0 p-0">
+        <div className="compact-client-block" data-inline>
+          <div className={step === 0 && !clientId ? 'first-run-action-target' : undefined}>
           <ComboBox
             label="Клиент"
             value={clientId}
@@ -175,27 +177,41 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
             fullWidth
           />
           </div>
-          <p className="first-run-muted mt-2 text-xs">Прочие контакты можно добавить здесь же.</p>
-        </Section>
-        <Section title="Услуги и тип события" icon={faPlus} summary={preset.demo.eventType}>
+          <p className="first-run-muted mt-2 text-sm">В рабочей форме здесь же можно добавить дополнительный контакт.</p>
+        </div>
+        <div>
+        <Section title="Тип и услуги" icon="work" summary={preset.demo.eventType}>
           <div className="input-label px-1 text-xs font-semibold">Услуги</div>
           <div className="my-2 inline-flex rounded border border-input px-3 py-2 text-sm">{preset.starterServices[0].title}</div>
           <Input label="Тип события" value={preset.demo.eventType} readOnly fullWidth />
-          <p className="first-run-muted mt-2 text-xs">В рабочей форме кнопка «+» открывает список услуг по группам. Тип события необязателен.</p>
+          <p className="first-run-muted mt-2 text-sm">В рабочей форме нажмите «Выбрать услуги», чтобы открыть список. Тип события необязателен.</p>
         </Section>
-        <Section title="Дата и время" icon={faCalendarDays} summary="Завтра, 14:00 - 15:00">
+        <Section title="Дата и время" icon="date" summary="Завтра, 14:00 – 15:00">
           <p className="text-sm">Дата начала: завтра, 14:00. Дата окончания: завтра, 15:00.</p>
           <p className="first-run-muted mt-2 text-xs">У заявки дата может быть неизвестна. Укажите её перед подтверждением.</p>
         </Section>
-        <Section title="Место проведения" icon={faLocationDot} summary="Не указано">
+        <Section title="Место проведения" icon="pin" noDivider summary="Добавить адрес">
           <p className="text-sm">Здесь можно указать адрес и комментарий, когда согласуете место с клиентом.</p>
         </Section>
-        <Section title="Стоимость и задаток" icon={faRubleSign} wrapSummary highlighted={step === 3 || step === 4}
-          summary={`Оплачено: ${money(paid ? amount : 0)} • Договорная сумма: 30 000 ₽${deposit && !paid ? ` • ждём задаток ${money(amount)}` : ''}`}>
+        </div>
+        <div>
+        <Section title="Финансы" icon="wallet" wrapSummary highlighted={step === 3 || step === 4}
+          summary={`Получено ${money(paid ? amount : 0)} из 30 000 ₽${deposit && !paid ? ` · ждём задаток ${money(amount)}` : ''}`}>
           <Input label="Договорная сумма" value={30000} postfix="₽" readOnly fullWidth />
           {step === 3 ? (
             <div className={!deposit ? 'first-run-action-target' : undefined}>
-              <Input label="Учебный задаток" type="number" value={amount} onChange={(value) => { setAmount(value); setDeposit(false) }} min={1} postfix="₽" fullWidth disabled={busy} />
+              <Input
+                label="Учебный задаток"
+                ariaLabel="Учебный задаток"
+                type="number"
+                inputClassName="min-w-0"
+                value={amount}
+                onChange={(value) => { setAmount(value); setDeposit(false) }}
+                min={1}
+                postfix="₽"
+                fullWidth
+                disabled={busy}
+              />
               <p className="my-2 text-sm">Срок: завтра</p>
               <button type="button" className="first-run-primary w-full" disabled={busy || !validAmount || deposit} onClick={() => setDeposit(true)}>
                 {deposit ? 'Ожидание задатка добавлено' : 'Ожидать задаток завтра'}
@@ -212,7 +228,7 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
             </div>
           )}
         </Section>
-        <Section title="Задачи/События" icon={faBell} highlighted={step === 1}
+        <Section title="Задачи и события" icon="clock" noDivider highlighted={step === 1}
           summary={contact ? 'Завтра, 12:00 · Связаться с Анной' : 'Добавить напоминание'}>
           <p className="text-sm">{contact ? '12:00 — связаться с Анной и уточнить детали.' : 'Следующий контакт: завтра в 12:00 — уточнить детали с Анной.'}</p>
           {step === 1 && !contact && (
@@ -223,15 +239,19 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
             </div>
           )}
         </Section>
-        <Section title="Файлы и документы" icon={faPaperclip} summary="Нет файлов">
+        </div>
+        <div>
+        <Section title="Файлы и документы" icon="attachment" summary="Нет файлов">
           <p className="text-sm">После подтверждения здесь можно хранить файлы и работать с документами в рамках своего тарифа.</p>
         </Section>
-        <Section title="Другие детали" icon={faSliders} summary="Комментарий, дата заявки, передача коллеге" wrapSummary>
+        <Section title="Другие детали" icon="settings" noDivider summary="Комментарий, дата заявки" wrapSummary>
           <InputWrapper label="Комментарий" fullWidth>
             <p className="min-w-0 whitespace-normal text-sm">{preset.demo.description}</p>
           </InputWrapper>
           <p className="text-sm">Дополнительные настройки — дата заявки и передача коллеге, если она включена.</p>
         </Section>
+        </div>
+        <div>
         <Section title={`Статус: ${confirmed ? 'Подтверждено' : 'Заявка'}`} summary="Изменить"
           noDivider
           highlighted={step === 2}
@@ -247,6 +267,8 @@ export default function FirstRunTour({ presetKey, terminology, onExit, busy = fa
             </div>
           )}
         </Section>
+        </div>
+        </fieldset>
       </section>}
       {current ? (
         <section className="flex flex-col gap-3">

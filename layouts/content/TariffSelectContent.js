@@ -8,8 +8,9 @@ import { PendingTariffNotice } from '@components/PersonalTariffSettings'
 import SubscriptionSummary from '@components/SubscriptionSummary'
 import usePersonalTariffs from '@helpers/usePersonalTariffs'
 import { canSelectTariff, hasRemainingTariffPeriod } from '@helpers/personalTariffs.mjs'
-import { TARIFF_MONTHS, allowedTariffMonths, hasMonthlyTariff, tariffMonthsMessage } from '@helpers/tariffMonths.mjs'
-import ContentHeader from '@components/ContentHeader'
+import { TARIFF_MONTHS, allowedTariffMonths, hasMonthlyTariff, tariffMonthsLabel, tariffMonthsMessage } from '@helpers/tariffMonths.mjs'
+import { ServiceRow } from './CabinetServices'
+import styles from './CabinetServices.module.css'
 import EmptyState from '@components/EmptyState'
 import IconCheckBox from '@components/IconCheckBox'
 import TariffFeatureLabel from '@components/TariffFeatureLabel'
@@ -35,7 +36,6 @@ import { formatAiIncludedSentence } from '@helpers/aiIncludedEstimate.mjs'
 const formatRubles = (value) => `${Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`
 const upgradeCost = (quote) => Math.max(0, Math.round((quote.chargeAmount - quote.creditAmount) * 100) / 100)
 const formatDate = (value) => new Date(value).toLocaleDateString('ru-RU')
-const periodLabel = (months) => months === 1 ? '1 месяц' : `${months} месяцев`
 
 const PurchaseSummary = ({ quote, pending, activeUntil, autoRenew, monthly }) => {
   const { chargeAmount, creditAmount, missingAmount, paymentAmount, balanceAfter, months, discountPercent } = quote
@@ -45,7 +45,7 @@ const PurchaseSummary = ({ quote, pending, activeUntil, autoRenew, monthly }) =>
       {chargeAmount > 0 && (
         <dl className="space-y-1 tabular-nums">
           <div className="flex flex-wrap justify-between gap-x-3">
-            <dt>{quote.upgrade ? `За остаток срока до ${formatDate(quote.activeUntil)}` : `За ${periodLabel(months)}`}
+            <dt>{quote.upgrade ? `За остаток срока до ${formatDate(quote.activeUntil)}` : `За ${tariffMonthsLabel(months)}`}
               {discountPercent > 0 && ` со скидкой ${discountPercent}%`}</dt>
             <dd>{formatRubles(chargeAmount)}</dd>
           </div>
@@ -119,6 +119,9 @@ const TariffSelectContent = () => {
   const [isSaving, setIsSaving] = useState(false)
   const [months, setMonths] = useState(1)
   const [revision, setRevision] = useState(0)
+  const [selectedPlanId, setSelectedPlanId] = useState(null)
+  const planList = useRef(null)
+  const planDetail = useRef(null)
   const refreshQuotes = () => setRevision((value) => value + 1)
   const paymentRequestRef = useRef(null)
   const paymentAttemptKeys = useRef(new Map())
@@ -326,17 +329,35 @@ const TariffSelectContent = () => {
 
   const isAdmin = loggedUserActiveRole?.dev || loggedUserActiveRole?.users?.setRole
 
+  const plans = publicTariffs.map(tariff => {
+    const current = tariffUser?.tariffId === tariff._id
+    const switching = paid && !current
+    const available = allowedTariffMonths(tariff)
+    const monthly = available.includes(1)
+    const restricted = tariff.price > 0 && available.length < TARIFF_MONTHS.length
+    const period = !switching && available.includes(selectedMonths) ? selectedMonths : available[0]
+    const quote = tariff.upgrade ?? tariff.quotes?.[period]
+    const canBuy = period && (switching ? Boolean(tariff.upgrade) : !current || period > 1 || restricted)
+    const price = quote?.upgrade ? tariff.price : quote?.chargeAmount ?? (period === 1 ? tariff.price : null)
+    return { tariff, current, switching, available, monthly, restricted, period, quote, canBuy, price }
+  })
+  const highlighted = plans.find(plan => plan.tariff._id === selectedPlanId) || plans.find(plan => plan.current) || plans[0]
+  const orderedPlans = highlighted ? [highlighted, ...plans.filter(plan => plan !== highlighted)] : []
+  const reveal = id => {
+    setSelectedPlanId(id)
+    requestAnimationFrame(() => {
+      const first = planDetail.current?.querySelector('article')
+      first?.scrollIntoView({ block: 'start' })
+      first?.focus({ preventScroll: true })
+    })
+  }
   return (
-    <div className="flex h-full flex-col gap-4">
-      <ContentHeader>
-        <div className="text-sm font-semibold text-gray-700">
-          Баланс {formatRubles(balance)}
+    <div className={styles.tariffs}>
+      <div className={styles.scroll}>
+        <div className={styles.menu}>
+          <ServiceRow icon="wallet" title="Баланс Ведело" caption="История операций" value={formatRubles(balance)}
+            tone="gold" onClick={() => router.push('/cabinet/billing-history')} />
         </div>
-        <AppButton variant="secondary" onClick={() => router.push('/cabinet/billing-history')}>
-          История операций
-        </AppButton>
-      </ContentHeader>
-      <SectionCard className="min-h-0 flex-1 overflow-auto p-4">
         {paymentReturnId ? (
           <Notice
             tone={returnWarning ? 'warning' : returnedStatus === 'succeeded' ? 'success' : 'info'}
@@ -373,26 +394,24 @@ const TariffSelectContent = () => {
         />
         <PendingTariffNotice pending={preferences.data?.pendingTariffChange} busy={busy}
           onCancel={() => preferences.mutate({ action: 'cancel' })} />
-        {publicTariffs.length > 0 ? (
-          <TariffConditions tariffs={publicTariffs} className="mb-4" />
-        ) : null}
         {selectablePeriods.length > 1 && (
-          <div className="mb-5 space-y-2">
+          <div className="@container mb-5 space-y-2">
             <h2 className="font-semibold">{paid ? 'Продление текущего тарифа' : 'Срок подписки'}</h2>
-            <div className={selectablePeriods.length === 2 ? 'grid max-w-sm grid-cols-2 gap-2' : 'grid max-w-lg grid-cols-3 gap-2'}
+            <div className={selectablePeriods.length === 4 ? 'grid grid-cols-2 gap-2 @xl:grid-cols-4'
+              : selectablePeriods.length === 2 ? 'grid max-w-sm grid-cols-2 gap-2' : 'grid max-w-lg grid-cols-3 gap-2'}
               role="group" aria-label={paid ? 'Срок продления' : 'Срок подписки'}>
               {selectablePeriods.map((period) => {
                 const discount = preferences.data?.tariffDiscounts?.[period]
                 return (
                   <AppButton
                     key={period}
-                    className="min-h-11 flex-col gap-0.5 px-1 sm:flex-row sm:gap-2"
+                    className="min-h-11 flex-col gap-0.5 px-1! @2xl:flex-row @2xl:gap-2"
                     variant={selectedMonths === period ? 'primary' : 'secondary'}
                     aria-pressed={selectedMonths === period}
                     disabled={busy || !preferences.data}
                     onClick={() => setMonths(period)}
                   >
-                    {periodLabel(period)}
+                    {tariffMonthsLabel(period)}
                     {discount > 0 && <span className="text-xs">−{discount}%</span>}
                   </AppButton>
                 )
@@ -400,27 +419,37 @@ const TariffSelectContent = () => {
             </div>
             {selectedMonths > 1 && (
               <p className="text-sm text-gray-700">
-                Для выбранного срока оплата сразу за {periodLabel(selectedMonths)}.
+                Для выбранного срока оплата сразу за {tariffMonthsLabel(selectedMonths)}.
                 {paid && ' При повышении тарифа срок не меняется. Продлить новый тариф можно отдельно.'}
               </p>
             )}
           </div>
         )}
+        {plans.length > 0 && <>
+          <h2 className={styles.heading}>Доступные тарифы</h2>
+          <div ref={planList} className={styles.menu}>
+            {plans.map(({ tariff, current, price, period, quote }) => {
+              const pending = preferences.data?.pendingTariffChange?.tariffId === tariff._id
+              const hint = current ? 'Текущий тариф' : pending ? 'Переход запланирован' : formatEventsLimit(tariff.eventsPerMonth, terms)
+              const duration = quote?.upgrade ? 1 : period
+              return <ServiceRow key={tariff._id} title={tariff.title || 'Тариф'}
+                caption={[hint, tariff.price > 0 && duration && 'на ' + tariffMonthsLabel(duration)].filter(Boolean).join(' · ')}
+                value={tariff.price > 0 ? price == null ? '—' : formatRubles(price) : 'Бесплатно'}
+                tone={highlighted?.tariff._id === tariff._id ? 'gold' : 'normal'}
+                selected={highlighted?.tariff._id === tariff._id} onClick={() => reveal(tariff._id)} />
+            })}
+          </div>
+          <TariffConditions tariffs={publicTariffs} className="mb-4" />
+        </>}
+      </div>
+      <div className={styles.scroll} ref={planDetail}>
         {publicTariffs.length > 0 ? (
-          <div className="grid gap-4 lg:grid-cols-2">
-            {publicTariffs.map((tariff) => {
-              const current = tariffUser?.tariffId === tariff._id
-              const switching = paid && !current
-              const available = allowedTariffMonths(tariff)
-              const monthly = available.includes(1)
-              const restricted = tariff.price > 0 && available.length < TARIFF_MONTHS.length
-              const period = !switching && available.includes(selectedMonths) ? selectedMonths : available[0]
-              const quote = tariff.upgrade ?? tariff.quotes?.[period]
-              const canBuy = period && (switching ? Boolean(tariff.upgrade) : !current || period > 1 || restricted)
-              const price = quote?.upgrade ? tariff.price : quote?.chargeAmount ?? (period === 1 ? tariff.price : null)
+          <div className={styles.stack}>
+            {orderedPlans.map(({ tariff, current, switching, available, monthly, restricted, period, quote, canBuy, price }) => {
               return (
               <SectionCard
                 as="article"
+                tabIndex={-1}
                 key={tariff._id}
                 className="flex min-w-0 flex-col gap-4 p-4"
               >
@@ -443,7 +472,7 @@ const TariffSelectContent = () => {
                         {quote?.discountPercent > 0 && (
                           <s className="mr-2">{formatRubles(tariff.price * period)}</s>
                         )}
-                        за {periodLabel(quote?.months ?? period)}
+                        за {tariffMonthsLabel(quote?.months ?? period)}
                         {quote?.discountPercent > 0 && ` · скидка ${quote.discountPercent}%`}
                         {quote?.months > 1 && (
                           <p>
@@ -573,8 +602,8 @@ const TariffSelectContent = () => {
                       aria-busy={isSaving}
                       onClick={() => handleSelect(tariff, quote)}
                     >
-                      {quote?.upgrade ? 'Повысить тариф' : current ? `Продлить на ${periodLabel(period)}`
-                        : restricted ? `Подключить на ${periodLabel(period)}` : 'Выбрать тариф'}
+                      {quote?.upgrade ? 'Повысить тариф' : current ? `Продлить на ${tariffMonthsLabel(period)}`
+                        : restricted ? `Подключить на ${tariffMonthsLabel(period)}` : 'Выбрать тариф'}
                     </AppButton>
                   )}
                   {monthly && !current && hasRemainingTariffPeriod(tariffUser) ? (
@@ -601,7 +630,7 @@ const TariffSelectContent = () => {
             </div>
           </EmptyState>
         ) : null}
-      </SectionCard>
+      </div>
     </div>
   )
 }

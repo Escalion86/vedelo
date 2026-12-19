@@ -8,6 +8,7 @@ import TabList from '@mui/lab/TabList'
 import TabPanel from '@mui/lab/TabPanel'
 import Tab from '@mui/material/Tab'
 import ImportContent from './ImportContent'
+import styles from './CabinetServices.module.css'
 
 const ExportContent = dynamic(() => import('./ExportContent'))
 const TABS = [
@@ -28,13 +29,12 @@ const ImportExportContent = () => {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className={styles.transfer}>
       <TabContext value={activeTab}>
         <TabList
           onChange={handleTabChange}
           variant="fullWidth"
           aria-label="Импорт и экспорт данных"
-          className="shrink-0 border-b border-gray-600"
         >
           {TABS.map(({ value, label }) => (
             <Tab key={value} value={value} label={label} sx={{ cursor: 'pointer' }} />

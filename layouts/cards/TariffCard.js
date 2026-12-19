@@ -13,7 +13,7 @@ import { useAtomValue } from 'jotai'
 import CardWrapper from '@components/CardWrapper'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import { formatAiIncludedSentence } from '@helpers/aiIncludedEstimate.mjs'
-import { allowedTariffMonths } from '@helpers/tariffMonths.mjs'
+import { allowedTariffMonths, tariffMonthsLabel } from '@helpers/tariffMonths.mjs'
 
 const formatPrice = (price) => {
   if (!price || Number(price) === 0) return 'Бесплатно'
@@ -27,8 +27,8 @@ const formatPaymentTerms = (tariff) => {
   if (!months.length) return 'Нет доступных сроков оплаты'
   if (months.length === 1) return months[0] === 1
     ? 'Только помесячная оплата'
-    : `Оплата только за ${months[0]} месяцев`
-  return `Оплата за ${joinMonths.format(months.map(String))} месяцев`
+    : `Оплата только за ${tariffMonthsLabel(months[0])}`
+  return `Оплата за ${joinMonths.format(months.map(tariffMonthsLabel))}`
 }
 
 const formatEventsLimit = (limit, terms) => {

@@ -137,9 +137,8 @@ test('settings API: save/read for own tenant, reject invalid enum, unauthorized 
       getProtectedCustomAccessFailures: () => (allowed ? [] : ['Telegram']),
     },
     '@server/telegramBusiness': { sanitizeTelegramSiteSettings: (x) => x },
-    '@helpers/siteSettingsCustom.mjs': {
-      mergeSiteSettingsCustom: (a, b) => ({ ...a, ...b }),
-    },
+    '@helpers/siteSettingsCustom.mjs': await import('../../helpers/siteSettingsCustom.mjs'),
+    '@helpers/eventFormVariant.mjs': await import('../../helpers/eventFormVariant.mjs'),
     '@helpers/telegramPushAudience.mjs': policy,
     '@helpers/activityProfile.mjs': await import('../../helpers/activityProfile.mjs'),
     '@server/tenantTerminology': {

@@ -123,12 +123,13 @@ const DropDown = ({
       const menuElement = menuRef.current
       if (!element) return
 
-      const isInsideTrigger = element.contains(event.target)
-      const isInsideMenu =
-        renderInPortal && menuElement ? menuElement.contains(event.target) : false
-      const isInside = isInsideTrigger || isInsideMenu
+      const isInsideMenu = menuElement?.contains(event.target)
+      const isInsideTrigger = !isInsideMenu && element.contains(event.target)
+      // Клик по кнопке уже обработан handleToggle. В портале этот же клик
+      // может дойти до document после установки нового обработчика.
+      if (isInsideTrigger && !openOnHover) return
 
-      if (isInside) {
+      if (isInsideTrigger || isInsideMenu) {
         if (turnOffAutoClose !== 'inside') {
           setIsOpen(false)
         }
@@ -162,7 +163,7 @@ const DropDown = ({
         window.removeEventListener('resize', updateMenuPosition)
       }
     }
-  }, [isOpen, renderInPortal, turnOffAutoClose, updateMenuPosition])
+  }, [isOpen, openOnHover, renderInPortal, turnOffAutoClose, updateMenuPosition])
 
   useEffect(() => {
     return () => clearCloseTimeout()

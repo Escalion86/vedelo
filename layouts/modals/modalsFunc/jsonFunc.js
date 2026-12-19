@@ -1,3 +1,4 @@
+import AppButton from '@components/AppButton'
 import copyToClipboard from '@helpers/copyToClipboard'
 import useSnackbar from '@helpers/useSnackbar'
 
@@ -15,19 +16,18 @@ const jsonFunc = (data) => {
 
     return (
       <div>
-        <pre>
+        <pre className="mb-3 max-h-[60dvh] overflow-auto rounded-xl bg-(--cabinet-paper) p-3 text-sm">
           <code>{json}</code>
         </pre>
-        <div
+        <AppButton
+          variant="secondary"
           onClick={() => {
             info('Данные скопированы в буфер обмена')
             copyToClipboard(json)
           }}
         >
-          <div className="flex items-center justify-center p-1 bg-gray-100 border border-gray-400 rounded cursor-pointer group">
-            Копировать в буфер обмена
-          </div>
-        </div>
+          Копировать в буфер обмена
+        </AppButton>
       </div>
     )
   }

@@ -50,13 +50,6 @@ const containsImageSource = (node, source) =>
   (Array.isArray(node?.content) &&
     node.content.some((child) => containsImageSource(child, source)))
 
-const toolbarButtonClass = (active = false) =>
-  `h-8 min-w-8 cursor-pointer rounded border px-2 text-xs font-semibold transition ${
-    active
-      ? 'border-[var(--ui-primary)] bg-[var(--ui-primary)] text-[var(--ui-primary-text)]'
-      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
-  } disabled:cursor-not-allowed disabled:opacity-50`
-
 const NewsRichTextEditor = ({
   value = '',
   onChange,
@@ -192,37 +185,38 @@ const NewsRichTextEditor = ({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="news-rich-text-editor overflow-hidden rounded-lg border border-gray-300 bg-white">
-        <div className="flex flex-wrap items-center gap-1 border-b border-gray-200 bg-gray-50 p-2">
+      <div className="cabinet-rich-editor news-rich-text-editor overflow-hidden rounded-lg border border-gray-300 bg-white">
+        <div className="cabinet-rich-tools" role="group" aria-label="Форматирование новости">
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('bold'))}
+            aria-pressed={editor.isActive('bold')}
             onClick={() => editor.chain().focus().toggleBold().run()}
+            aria-label="Полужирный"
             title="Полужирный"
           >
             Ж
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('italic'))}
+            aria-pressed={editor.isActive('italic')}
             onClick={() => editor.chain().focus().toggleItalic().run()}
+            aria-label="Курсив"
             title="Курсив"
           >
             К
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('strike'))}
+            aria-pressed={editor.isActive('strike')}
             onClick={() => editor.chain().focus().toggleStrike().run()}
+            aria-label="Зачёркнутый"
             title="Зачёркнутый"
           >
             S
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(
-              editor.isActive('heading', { level: 2 })
-            )}
+            aria-pressed={editor.isActive('heading', { level: 2 })}
             onClick={() =>
               editor.chain().focus().toggleHeading({ level: 2 }).run()
             }
@@ -231,9 +225,7 @@ const NewsRichTextEditor = ({
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(
-              editor.isActive('heading', { level: 3 })
-            )}
+            aria-pressed={editor.isActive('heading', { level: 3 })}
             onClick={() =>
               editor.chain().focus().toggleHeading({ level: 3 }).run()
             }
@@ -242,37 +234,38 @@ const NewsRichTextEditor = ({
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('bulletList'))}
+            aria-pressed={editor.isActive('bulletList')}
             onClick={() => editor.chain().focus().toggleBulletList().run()}
+            aria-label="Маркированный список"
             title="Маркированный список"
           >
             • Список
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('orderedList'))}
+            aria-pressed={editor.isActive('orderedList')}
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
+            aria-label="Нумерованный список"
             title="Нумерованный список"
           >
             1. Список
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('blockquote'))}
+            aria-pressed={editor.isActive('blockquote')}
             onClick={() => editor.chain().focus().toggleBlockquote().run()}
           >
             Цитата
           </button>
           <button
             type="button"
-            className={toolbarButtonClass(editor.isActive('link'))}
+            aria-pressed={editor.isActive('link')}
             onClick={setLink}
           >
             Ссылка
           </button>
           <button
             type="button"
-            className={toolbarButtonClass()}
             onClick={() => fileInputRef.current?.click()}
             disabled={isUploading}
           >
@@ -280,18 +273,18 @@ const NewsRichTextEditor = ({
           </button>
           <button
             type="button"
-            className={toolbarButtonClass()}
             onClick={() => editor.chain().focus().undo().run()}
             disabled={!editor.can().chain().focus().undo().run()}
+            aria-label="Отменить"
             title="Отменить"
           >
             ↶
           </button>
           <button
             type="button"
-            className={toolbarButtonClass()}
             onClick={() => editor.chain().focus().redo().run()}
             disabled={!editor.can().chain().focus().redo().run()}
+            aria-label="Повторить"
             title="Повторить"
           >
             ↷

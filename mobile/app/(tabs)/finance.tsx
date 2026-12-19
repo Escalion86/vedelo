@@ -55,7 +55,9 @@ export default function FinanceScreen() {
       finally { deleting.current = false }
     } },
   ]), [queryClient])
-  const summary = useMemo(() => summarizeTransactions(allTransactions), [allTransactions])
+  // The ledger follows all visible filters. Balances still include payments
+  // from outside the period, otherwise earlier deposits become debts again.
+  const summary = useMemo(() => summarizeTransactions(transactions), [transactions])
   const paymentControl = useMemo(() => buildEventPaymentControl(events, allTransactions), [allTransactions, events])
   const deposits = paymentControl.filter((row) => row.depositPending)
   const balances = paymentControl.filter((row) => row.contractRemaining > 0)
@@ -72,8 +74,19 @@ export default function FinanceScreen() {
 
   const header = (
     <View style={styles.headerContent}>
+      {!summaryOpen && !loading && !failed && allTransactions.length ? <View style={styles.result}>
+        <Text style={styles.meta}>{filters.range.from || filters.range.to ? 'Итог за период' : 'Итог за всё время'} · по списку</Text>
+        <Text testID="transaction-filtered-net" style={styles.total}>{money(summary.income - summary.expense)}</Text>
+        <View style={styles.toolbar}>
+          <Text style={styles.income}>Доходы {money(summary.income)}</Text>
+          <Text style={styles.expense}>Расходы {money(summary.expense)}</Text>
+        </View>
+        {summary.obligation > 0 ? <Text style={styles.meta}>Обязательства {money(summary.obligation)} · вне итога</Text> : null}
+        {deposits.length ? <Text style={styles.obligation}>Жду задаток · за всё время · {depositSummary}</Text> : null}
+      </View> : null}
       <FilterControl title={summaryOpen ? 'Скрыть финансовую сводку' : 'Финансовая сводка'} expanded={summaryOpen} onPress={() => setSummaryOpen((value) => !value)} />
       {summaryOpen && !failed && !loading ? <>
+      <Text style={styles.meta}>По отфильтрованным операциям</Text>
       <View style={styles.summary}>
         <Summary label="Фактические доходы" value={summary.income} tone="success" />
         <Summary label="Фактические расходы" value={summary.expense} tone="danger" />
@@ -81,6 +94,7 @@ export default function FinanceScreen() {
         <Summary label="Обязательства" value={summary.obligation} tone="warning" />
       </View>
 
+      {deposits.length || balances.length ? <Text style={styles.meta}>Задатки и остатки по всем {terms.pluralDative} с учётом оплат за всё время</Text> : null}
       {deposits.length ? (
         <Surface>
           <View style={styles.sectionHeader}><View style={styles.sectionTitleRow}><MaterialCommunityIcons name="clock-alert-outline" size={22} color={palette.notice.warning.text} /><SectionTitle>Контроль задатков</SectionTitle></View><Text style={styles.sectionAmount}>{depositSummary}</Text></View>
@@ -125,7 +139,14 @@ export default function FinanceScreen() {
         ListHeaderComponent={header}
         contentContainerStyle={transactions.length ? styles.list : styles.emptyList}
         ListEmptyComponent={!failed && !loading ? <EmptyState title={allTransactions.length ? 'По выбранным фильтрам транзакций нет' : 'Пока нет ни одной транзакции'} description={allTransactions.length ? 'Попробуйте изменить период или сбросить фильтры.' : 'Фиксируйте задатки, оплаты и расходы.'} action={{ title: allTransactions.length ? 'Сбросить фильтры' : 'Добавить транзакцию', onPress: allTransactions.length ? reset : add }} /> : null}
-        renderItem={({ item }) => <MobileTransactionCard transaction={item} event={item.eventId ? eventMap.get(item.eventId) : undefined} client={item.clientId ? clientMap.get(item.clientId) : undefined} onDelete={remove} />}
+        renderItem={({ item, index }) => <View style={styles.group}>
+          {(!index || formatTransactionDateInput(item.date) !== formatTransactionDateInput(transactions[index - 1].date)) ?
+            <Text accessibilityRole="header" style={styles.day}>{formatTransactionDateInput(item.date) || 'Без даты'}</Text> : null}
+          <MobileTransactionCard transaction={item}
+          event={item.eventId ? eventMap.get(item.eventId) : undefined}
+          client={item.clientId ? clientMap.get(item.clientId) : undefined}
+          party={item.partyClientId ? clientMap.get(item.partyClientId) : undefined} onDelete={remove} />
+        </View>}
       />
     </Screen>
   )
@@ -149,6 +170,11 @@ const PaymentRow = ({ row, kind, fallbackTitle }: { row: ReturnType<typeof build
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
+  result: { backgroundColor: palette.surface, gap: 5, padding: 14, borderRadius: radius.card },
+  total: { color: palette.text, fontSize: 24, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  meta: { color: palette.cardMuted, fontSize: 13 },
+  group: { gap: 6 },
+  day: { color: palette.cardMuted, paddingTop: 6, fontSize: 14, fontWeight: '600' },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   screenContent: { paddingBottom: 0 },
   add: { width: 32, height: 40, borderRadius: 6, borderWidth: 1, borderColor: palette.secondaryBorder, backgroundColor: palette.secondaryBackground, alignItems: 'center', justifyContent: 'center' },

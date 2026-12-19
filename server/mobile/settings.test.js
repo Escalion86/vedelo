@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sanitizeMobileSettings } from './settings.js'
+import { normalizeWorkspaceSettings, sanitizeMobileSettings } from './settings.js'
 
 test('не отдаёт мобильному клиенту секреты и DOCX base64 из custom', () => {
   const result = sanitizeMobileSettings({
@@ -18,8 +18,17 @@ test('не отдаёт мобильному клиенту секреты и DO
   assert.equal(result.custom.firstRunWizardCompleted, true)
   assert.equal(result.custom.mobileTheme, 'dark')
   assert.deepEqual(result.custom.eventTypes, ['Свадьба', 'Корпоратив'])
-  assert.equal(result.custom.eventFormVariant, 'classic')
+  assert.equal('eventFormVariant' in result.custom, false)
   assert.deepEqual(result.custom.cancelReasons, ['Перенос'])
   assert.equal('avitoClientSecret' in result.custom, false)
   assert.equal('documentTemplates' in result.custom, false)
+})
+
+test('устаревший APK не меняет форму в вебе при сохранении настроек', () => {
+  for (const eventFormVariant of ['compact', 'classic']) {
+    assert.deepEqual(normalizeWorkspaceSettings({
+      syncVersion: 1, eventFormVariant, defaultEventDurationMinutes: 45,
+    }), { 'custom.defaultEventDurationMinutes': 45 })
+    assert.throws(() => normalizeWorkspaceSettings({ syncVersion: 1, eventFormVariant }), /INVALID_SETTINGS/)
+  }
 })

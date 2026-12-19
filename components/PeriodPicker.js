@@ -11,6 +11,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import InputWrapper from './InputWrapper'
 import AppButton from './AppButton'
+import CabinetIcon from './CabinetIcon'
 import Notice from './Notice'
 import {
   buildMonthDays,
@@ -45,6 +46,7 @@ export default function PeriodPicker({
   value = EMPTY_PERIOD,
   onChange,
   label = 'Период',
+  displayLabel,
   disabled = false,
   requiredRange = false,
   resetValue = EMPTY_PERIOD,
@@ -199,7 +201,7 @@ export default function PeriodPicker({
               aria-label="Назад к готовым периодам"
               onClick={() => changeStage('presets')}
             >
-              ←
+              <CabinetIcon name="back" size={18} />
             </AppButton>
           ) : null}
           <h2 ref={heading} tabIndex={-1} id={`${id}-title`}>
@@ -215,7 +217,7 @@ export default function PeriodPicker({
             aria-label="Закрыть выбор периода"
             onClick={close}
           >
-            ×
+            <CabinetIcon name="close" size={18} />
           </AppButton>
         </header>
         <div className={styles.body}>
@@ -235,6 +237,7 @@ export default function PeriodPicker({
                   onClick={() => apply(p.range)}
                 >
                   {p.label}
+                  {sameRange(value, p.range) && <CabinetIcon name="check" size={18} />}
                 </AppButton>
               ))}
               <AppButton
@@ -467,7 +470,7 @@ export default function PeriodPicker({
             aria-hidden="true"
           />
           <span className={styles.triggerText}>
-            {selectedPreset?.label || compactRangeSummary(value)}
+            {displayLabel || selectedPreset?.label || compactRangeSummary(value)}
           </span>
           <FontAwesomeIcon
             icon={faChevronDown}

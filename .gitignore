@@ -1,5 +1,6 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 *-firebase-adminsdk-*.json
+/tmp/vedelo-dev/
 
 
 /public/sw.js
@@ -57,3 +58,4 @@ yarn-error.log*
 next-env.d.ts
 _old
 .superpowers/
+/tmp/cabinet-match/

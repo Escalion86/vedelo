@@ -4,6 +4,9 @@ import { useAuth } from '../../shared/auth/AuthProvider'
 
 export const statusOf = (reason: unknown) => typeof reason === 'object' && reason !== null && 'status' in reason ? Number(reason.status) : 0
 export const sectionError = (reason: unknown, fallback: string) => {
+  if (reason instanceof Error && reason.message === 'STATISTICS_METHODS_UNAVAILABLE') {
+    return 'Не удалось проверить способы оплаты. Обновите статистику, чтобы отделить обязательства от проведённых операций.'
+  }
   const status = statusOf(reason)
   return status === 403 ? 'Нет доступа к разделу. Проверьте тариф и права.' : status === 401 ? 'Сессия завершена. Войдите снова.' : fallback
 }

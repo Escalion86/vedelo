@@ -81,4 +81,13 @@ const nextConfig = {
   turbopack: {},
 }
 
+// Стенд собирает каждый выпуск в новом каталоге и никогда не использует
+// файловый кэш webpack повторно. Локальная разработка и production его сохраняют.
+if (process.env.VEDELO_DEV_SINGLE_BUILD === '1' && process.env.NEXT_PUBLIC_VEDELO_DEV === '1') {
+  nextConfig.webpack = (config) => {
+    config.cache = false
+    return config
+  }
+}
+
 module.exports = nextConfig

@@ -194,6 +194,7 @@ test('Распознавание передаёт один WAV без имени
         ? 'voice_transcription'
         : 'call_transcription',
       timeoutMs: 12000,
+      live: true,
       allowEmpty: true,
     })
   }

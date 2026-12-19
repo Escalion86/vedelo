@@ -255,12 +255,16 @@ const pushOutbox = async (session: SyncCapture) => {
         await assertLocalEntityIdentity(capture.identity)
       }
       assertSyncCapture(session)
-      const allocationWrite = requestOperation.entityType === 'transactions' &&
-        Object.prototype.hasOwnProperty.call(requestOperation.payload, 'allocations')
+      const payment = requestOperation.entityType === 'transactions'
+      const hasField = (field: string) => Object.prototype.hasOwnProperty.call(requestOperation.payload, field)
+      // Не отправляем новые поля через старый push даже после потери связи или отката сервера.
+      const endpoint = payment && (hasField('partyClientId') || hasField('customPurpose'))
+        ? '/mobile/v1/sync/participants'
+        : payment && hasField('allocations') ? '/mobile/v1/sync/allocations' : '/mobile/v1/sync/push'
       const response = await api.post<{
         success: true
         data: { results: PushResult[] }
-      }>(allocationWrite ? '/mobile/v1/sync/allocations' : '/mobile/v1/sync/push', { operations: [requestOperation] }, {
+      }>(endpoint, { operations: [requestOperation] }, {
         assertCurrent: () => assertSyncCapture(session),
       })
       assertSyncCapture(session)

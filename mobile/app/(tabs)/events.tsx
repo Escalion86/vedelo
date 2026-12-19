@@ -12,7 +12,8 @@ import { EventCalendar } from '../../src/features/events/EventCalendar'
 import { PersonalCard } from '../../src/features/tasks/PersonalCard'
 import { usePersonalItems } from '../../src/features/tasks/usePersonalItems'
 import { personalCalendar } from '../../src/features/tasks/selectors'
-import { clientDisplayName } from '../../src/features/events/clientSearch'
+import { SearchField } from '../../src/shared/ui/SearchField'
+import { clientDisplayName, clientMatchesQuery } from '../../src/features/events/clientSearch'
 import { MobileEventCard } from '../../src/features/events/MobileEventCard'
 import { useProposalOverview } from '../../src/features/proposals/statusHooks'
 import { EventFilters } from '../../src/features/events/EventFilters'
@@ -40,6 +41,7 @@ export default function EventsScreen() {
   const { palette } = useTheme()
   const { filter, selection, selectScope, unclosedOnly } = useEventsScope()
   const scope: EventsListScope = filter === 'past' ? 'past' : 'upcoming'
+  const [search, setSearch] = useState('')
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const widgetCalendar = viewMode === 'widgetCalendar'
   const activePane = widgetCalendar ? 'calendar' : viewMode
@@ -48,6 +50,7 @@ export default function EventsScreen() {
   }))
   useEffect(() => {
     if (routeScope !== 'upcoming' || calendarDate !== undefined) return
+    setSearch('')
     selectScope('upcoming')
     setViewMode('list')
     setFilters((current) => ({ ...current, upcoming: defaultEventFilters('upcoming') }))
@@ -55,6 +58,7 @@ export default function EventsScreen() {
   }, [calendarDate, routeScope, selectScope])
   useEffect(() => {
     if (selection > 0) {
+      setSearch('')
       setViewMode('list')
       setFilters((current) => {
         // The Important shortcut must show the complete count, even after a city filter.
@@ -87,12 +91,25 @@ export default function EventsScreen() {
   const servicesQuery = useCachedEntities<Service>('services')
   const transactionsQuery = useCachedEntities<Transaction>('transactions')
   const currentFilters = filters[scope]
-  const events = useMemo(() => selectEvents(query.data || [], scope, currentFilters, now), [query.data, scope, currentFilters, now])
+  const matchingScope = useMemo(() => selectEvents(query.data || [], scope, currentFilters, now), [query.data, scope, currentFilters, now])
   const scopeEvents = useMemo(() => (query.data || []).filter((event) => eventInScope(event, scope, now)), [query.data, scope, now])
   const towns = useMemo(() => Array.from(new Set(scopeEvents.map((event) => event.address?.town?.trim()).filter((town): town is string => Boolean(town))))
     .sort((a, b) => a.localeCompare(b, 'ru')), [scopeEvents])
   const clientsById = useMemo(() => new Map((clientsQuery.data || []).map((client) => [client._id, client])), [clientsQuery.data])
   const servicesById = useMemo(() => new Map((servicesQuery.data || []).map((service) => [service._id, service])), [servicesQuery.data])
+  const events = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase('ru')
+    if (!term || widgetCalendar) return matchingScope
+    return matchingScope.filter(event => {
+      const match = (id?: string | null) => {
+        const client = id && clientsById.get(id)
+        return !!client && clientMatchesQuery(client, term)
+      }
+      return match(event.clientId) || event.otherContacts?.some(item => match(item.clientId)) ||
+        [event.eventType, event.address?.town, event.address?.street, ...(event.servicesIds || []).map(id => servicesById.get(id)?.title)]
+          .some(label => label?.toLocaleLowerCase('ru').includes(term))
+    })
+  }, [search, matchingScope, clientsById, servicesById, widgetCalendar])
   const transactionsByEvent = useMemo(() => groupTransactionsByEvent(transactionsQuery.data || []), [transactionsQuery.data])
   const occurrences = useMemo(() => widgetCalendar
     ? buildWidgetCalendarOccurrences(query.data || [])
@@ -114,7 +131,7 @@ export default function EventsScreen() {
     const [year, monthValue, day] = selectedDateKey.split('-').map(Number)
     return new Date(year, monthValue - 1, day)
   }, [selectedDateKey])
-  const reset = () => setFilters((current) => ({ ...current, [scope]: defaultEventFilters(scope) }))
+  const reset = () => { setSearch(''); setFilters((current) => ({ ...current, [scope]: defaultEventFilters(scope) })) }
   const relatedError = clientsQuery.isError || servicesQuery.isError || transactionsQuery.isError || personal.isError
   const retryRelated = () => void Promise.all([clientsQuery.refetch(), servicesQuery.refetch(), transactionsQuery.refetch(), personal.refetch()])
   const refresh = async () => {
@@ -154,6 +171,10 @@ export default function EventsScreen() {
     <Screen scroll={false} contentStyle={styles.screen}>
       <ListHeader title={widgetCalendar ? 'Календарь' : `${scope === 'past' ? 'Прошедшие' : 'Предстоящие'} ${terminology.plural}`}
       count={activePane === 'calendar' ? calendarRows.length : events.length} user={user} />
+      {!widgetCalendar ? <View style={styles.heading}>
+        <SearchField label={`Поиск ${terminology.pluralGenitive}`} placeholder="Клиент, телефон или услуга"
+          testID="events-search" value={search} onChangeText={setSearch} />
+      </View> : null}
       <View style={[styles.toolbar, widgetCalendar && styles.widgetToolbar]}>
         {!widgetCalendar ? <EventFilters scope={scope} value={currentFilters} towns={towns}
           onChange={(value) => setFilters((current) => ({ ...current, [scope]: value }))} /> : null}
@@ -177,7 +198,7 @@ export default function EventsScreen() {
             contentContainerStyle={styles.list}
             ListHeaderComponent={mode === 'calendar' ? <View style={styles.calendarHeader}>
               <EventCalendar month={month} selectedDateKey={selectedDateKey} counts={occurrenceCounts}
-                undatedCount={widgetCalendar ? 0 : events.filter((event) => !event.eventDate).length} onMonthChange={setMonth}
+                undatedCount={widgetCalendar ? 0 : events.filter((event) => !event.eventDate && !event.dateEnd).length} onMonthChange={setMonth}
                 onSelectDate={(date) => setSelectedDateKey(toDateKey(date) as string)} />
               <Text style={styles.selectedDate}>{selectedDate.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}</Text>
             </View> : null}
@@ -191,7 +212,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   screen: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, gap: 8 },
   heading: { paddingHorizontal: 16 }, toolbar: { paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   widgetToolbar: { justifyContent: 'flex-end' },
-  viewButton: { width: 40, height: 40, borderRadius: 10, borderWidth: 1, borderColor: palette.border, alignItems: 'center', justifyContent: 'center' },
+  viewButton: { width: 48, height: 48, borderRadius: 12, borderWidth: 1, borderColor: palette.border, alignItems: 'center', justifyContent: 'center' },
   pressed: { backgroundColor: palette.rowPressed }, lists: { flex: 1, minHeight: 0 }, hidden: { opacity: 0, zIndex: -1 },
   list: { flexGrow: 1, paddingBottom: 24 }, calendarHeader: { paddingHorizontal: 8, gap: 12, marginBottom: 8 },
   selectedDate: { color: palette.text, fontSize: 16, fontWeight: '700', textTransform: 'capitalize' },

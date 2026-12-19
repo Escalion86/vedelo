@@ -112,7 +112,7 @@ export function ClientDateRow({ item }: { item: ClientDate }) {
 }
 
 const createStyles = (p: Palette) => StyleSheet.create({
-  section: { borderWidth: 1, borderColor: p.border, borderRadius: 8, padding: 12, gap: 8, backgroundColor: p.attentionSurface.section },
+  section: { borderWidth: 1, borderColor: p.border, borderRadius: 14, padding: 12, gap: 8, backgroundColor: p.attentionSurface.section },
   groupStart: { marginTop: spacing.md },
   continuation: { borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: spacing.sm },
   continues: { borderBottomWidth: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: 0 },
@@ -144,7 +144,7 @@ const createStyles = (p: Palette) => StyleSheet.create({
   warningText: { color: p.notice.warning.text },
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.65 },
-  request: { borderWidth: 1, borderColor: p.border, borderRadius: 8, padding: 12, gap: 4, backgroundColor: p.attentionSurface.card },
+  request: { borderWidth: 1, borderColor: p.border, borderRadius: 14, padding: 12, gap: 4, backgroundColor: p.attentionSurface.card },
   requestType: { fontFamily: typography.fontFamily, color: p.cardMuted, fontSize: 14 },
   meta: { fontFamily: typography.fontFamily, color: p.cardMuted, fontSize: 12 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },

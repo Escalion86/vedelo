@@ -21,12 +21,13 @@ export function manualAiEventChanges(baseline, current) {
     key !== '_id' && !same(value, baseline[key])))
 }
 
-export async function saveAiEventReview({ plan, state, baseline, current, setEvent, request, refresh }) {
+export async function saveAiEventReview({ plan, state, baseline, current, setEvent, request, refresh, onProgress }) {
   state.manualChanges ??= manualAiEventChanges(baseline, current)
   try {
     const applied = await request('/api/events/ai-edit', {
       method: 'POST', body: JSON.stringify({ mode: 'apply', planId: plan.planId }),
     })
+    if (Array.isArray(applied.completed)) onProgress?.(applied.completed)
     if (applied.conflict || !applied.done)
       throw new Error(applied.error || 'Не все изменения сохранены. Проверьте данные и повторите сохранение.')
     if (Object.keys(state.manualChanges).length) {

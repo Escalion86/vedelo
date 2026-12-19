@@ -648,7 +648,15 @@ const EventProposalsSection = ({
         aria-label="Редактор КП"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="font-semibold">{editing.status === 'draft' ? 'Черновик' : 'Редактирование предложения'}</div>
+          <div className="flex items-center gap-1 font-semibold">
+            {editing.status === 'draft' ? 'Черновик' : 'Редактирование предложения'}
+            {editing.status === 'published' && (
+              <FieldHelp
+                text={fieldHelp['proposal.newVersion']}
+                label="Редактирование опубликованного предложения"
+              />
+            )}
+          </div>
         </div>
         {editing.selectedPackageId || isProposalSelectionLocked(editing) ? (
           <Notice tone="info">

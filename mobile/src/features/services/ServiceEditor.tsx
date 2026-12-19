@@ -1,3 +1,4 @@
+import { NumericField } from '../../shared/ui/NumericField'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { router, useLocalSearchParams, useNavigation } from 'expo-router'
@@ -13,7 +14,7 @@ import { getFieldHelp } from '../../shared/domain/fieldHelp'
 import { servicePatch, serviceValues, type ServiceValues } from './serviceUi'
 
 export const ServiceEditor = ({ group = false }: { group?: boolean }) => {
-  const { id, groupId } = useLocalSearchParams<{ id: string; groupId?: string }>()
+  const { id, groupId, confirmDelete } = useLocalSearchParams<{ id: string; groupId?: string; confirmDelete?: string }>()
   const isNew = id === 'new'
   const kind = group ? 'serviceGroups' : 'services'
   const name = group ? 'группы' : 'услуги'
@@ -115,6 +116,14 @@ export const ServiceEditor = ({ group = false }: { group?: boolean }) => {
       { text: 'Удалить', style: 'destructive', onPress: () => { void performDelete() } },
     ], { cancelable: true, onDismiss: () => { confirming.current = false } })
   }
+  // Swiping opens the same explicit confirmation as the editor, after the cached service is loaded.
+  const prompted = useRef<string | null>(null)
+  useEffect(() => {
+    if (confirmDelete === '1' && state === 'ready' && !group && !isNew && prompted.current !== id) {
+      prompted.current = id
+      remove()
+    }
+  }, [confirmDelete, state, group, isNew, id])
   const title = group ? isNew ? 'Новая группа' : 'Группа услуг' : isNew ? 'Новая услуга' : 'Редактирование услуги'
   return <Screen keyboardShouldPersistTaps="handled">
     <PageHeader title={title} />
@@ -128,8 +137,8 @@ export const ServiceEditor = ({ group = false }: { group?: boolean }) => {
           </View>
           {values.groupId && !groups.some((item) => item._id === values.groupId) ? <Notice tone="warning" message="Исходная группа недоступна. При правке других полей связь сохраняется; при необходимости выберите «Без группы»." /> : null}
           <CompactField label="Описание" help={getFieldHelp('service.description')} value={values.description} onChangeText={(description) => change({ description })} multiline editable={!loading} />
-          <CompactField label="Продолжительность, минут" help={getFieldHelp('service.duration')} value={values.duration} onChangeText={(duration) => change({ duration })} keyboardType="decimal-pad" editable={!loading} />
-          <CompactField label="Цена, ₽" help={getFieldHelp('service.price')} value={values.price} onChangeText={(price) => change({ price })} keyboardType="decimal-pad" editable={!loading} />
+          <NumericField kind="duration" label="Продолжительность, минут" help={getFieldHelp('service.duration')} value={values.duration} onChangeText={(duration) => change({ duration })} keyboardType="decimal-pad" editable={!loading} />
+          <NumericField kind="price" label="Цена, ₽" help={getFieldHelp('service.price')} value={values.price} onChangeText={(price) => change({ price })} keyboardType="decimal-pad" editable={!loading} />
         </>}
         {error ? <Notice tone="danger" message={error} /> : null}
         <Button title="Сохранить" onPress={() => void save()} loading={loading} disabled={saved || (!isNew && !dirty)} />

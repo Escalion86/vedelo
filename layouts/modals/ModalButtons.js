@@ -25,10 +25,11 @@ const ModalButtons = ({
   children,
   closeButtonShow,
   declineButtonShow,
+  focusDecline = false,
   closeModal,
   bottomLeftButton,
   bottomLeftComponent,
-  declineButtonBgClassName = 'bg-danger',
+  declineButtonBgClassName = 'secondary',
 }) => {
   if (
     !onConfirmClick &&
@@ -45,9 +46,11 @@ const ModalButtons = ({
   return (
     <>
       <Divider light thin />
-      <div className="tablet:px-3 tablet:pt-1 flex flex-wrap justify-between px-2 [&_button]:min-w-20">
+      <div className="cabinet-dialog-footer tablet:px-3 tablet:pt-1 flex flex-wrap justify-between px-2 [&_button]:min-w-20">
         {children}
-        <div className="tablet:gap-x-2 flex flex-1 flex-wrap justify-end gap-1">
+        <div className={focusDecline
+          ? 'flex min-w-0 flex-1 flex-col gap-2'
+          : 'tablet:gap-x-2 flex flex-1 flex-wrap justify-end gap-1'}>
           {isObject(bottomLeftButton) ? (
             <div className="flex-1">{<Button {...bottomLeftButton} />}</div>
           ) : null}
@@ -70,7 +73,7 @@ const ModalButtons = ({
             <AppButton
               variant={confirmVariant}
               size="md"
-              className={actionButtonClass}
+              className={focusDecline ? actionButtonClass + ' discard-changes' : actionButtonClass}
               onClick={onConfirmClick}
               disabled={disableConfirm || confirmPending}
               aria-busy={confirmPending}
@@ -94,8 +97,9 @@ const ModalButtons = ({
           {declineButtonShow &&
           (onConfirmClick || onConfirm2Click || onDeclineClick) ? (
             <AppButton
+              autoFocus={focusDecline}
               variant={
-                declineButtonBgClassName === 'bg-danger'
+                focusDecline ? 'primary' : declineButtonBgClassName === 'bg-danger'
                   ? 'danger'
                   : 'secondary'
               }
@@ -117,6 +121,7 @@ const ModalButtons = ({
                 size="md"
                 className="modal-action-button rounded"
                 onClick={closeModal}
+                disabled={confirmPending}
               >
                 {closeButtonName}
               </AppButton>

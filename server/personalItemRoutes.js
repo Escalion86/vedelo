@@ -60,8 +60,11 @@ export const getPersonalItem = withOwner(async (_request, scope) => {
   return item ? success(item) : notFound()
 })
 
-export const createPersonalItem = withOwner(async (request, scope) => {
-  const body = await readInput(request)
+export const personalItemId = (scope, requestId) =>
+  hash(['personal-item', scope.tenantId, scope.ownerUserId, requestId]).slice(0, 24)
+
+export async function insertPersonalItem(scope, body, receipt) {
+  if (!scope.tenantId || !scope.ownerUserId) return notFound()
   const { requestId } = body
   if (typeof requestId !== 'string' || !/^[a-z\d_.:-]{1,128}$/i.test(requestId))
     return fail('Нужен идентификатор создания записи.')
@@ -69,7 +72,7 @@ export const createPersonalItem = withOwner(async (request, scope) => {
   const fields = personalItemFields(body)
   // The built-in unique _id reserves this request even on a standalone MongoDB
   // and after deletion. Distinct owners can safely use the same requestId.
-  const _id = hash(['personal-item', scope.tenantId, scope.ownerUserId, requestId]).slice(0, 24)
+  const _id = personalItemId(scope, requestId)
   const creationFingerprint = hash(fields)
   const find = () => PersonalItems.findOne({ ...scope, _id }).select('+creationFingerprint').lean()
   const replay = (item) => item.creationFingerprint === creationFingerprint
@@ -85,6 +88,7 @@ export const createPersonalItem = withOwner(async (request, scope) => {
       _id,
       requestId,
       creationFingerprint,
+      ...(receipt && { aiEditReceipts: [receipt] }),
       ...fields,
       ...(calendarJob && { calendarJob }),
       completedAt: fields.status === 'completed' ? new Date() : null,
@@ -97,7 +101,10 @@ export const createPersonalItem = withOwner(async (request, scope) => {
     if (!winner) throw error
     return replay(winner)
   }
-})
+}
+
+export const createPersonalItem = withOwner(async (request, scope) =>
+  insertPersonalItem(scope, await readInput(request)))
 
 const buildUpdate = async (body, current, updateFingerprint) => {
   const fields = personalItemFields(body, current)
@@ -130,9 +137,9 @@ const tombstone = () => ({
   },
 })
 
-const mutate = (remove) => withOwner(async (request, scope) => {
-  if (!scope._id) return notFound()
-  const body = await readInput(request)
+// Only server-prepared changes may carry a receipt. The HTTP payload cannot set it.
+export async function savePersonalItemChanges(scope, body, { remove = false, receipt } = {}) {
+  if (!scope._id || !scope.tenantId || !scope.ownerUserId) return notFound()
   const { syncVersion } = body
   if (!Number.isSafeInteger(syncVersion) || syncVersion < 1)
     return fail('Нужна актуальная версия записи.')
@@ -147,6 +154,7 @@ const mutate = (remove) => withOwner(async (request, scope) => {
   if (!current || current.deletedAt || current.syncVersion !== syncVersion)
     return reconcile(current)
   const changes = remove ? tombstone() : await buildUpdate(body, current, fingerprint)
+  if (receipt) changes.$addToSet = { aiEditReceipts: receipt }
   const calendarJob = await personalCalendarJob(scope, changes.$set, current)
   if (calendarJob) changes.$set.calendarJob = calendarJob
   const item = await PersonalItems.findOneAndUpdate(
@@ -157,7 +165,10 @@ const mutate = (remove) => withOwner(async (request, scope) => {
   if (!item) return reconcile(await find())
   schedulePersonalCalendarSync(item, calendarJob, current)
   return success(item)
-})
+}
+
+const mutate = (remove) => withOwner(async (request, scope) =>
+  savePersonalItemChanges(scope, await readInput(request), { remove }))
 
 export const updatePersonalItem = mutate(false)
 export const deletePersonalItem = mutate(true)

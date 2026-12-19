@@ -2,7 +2,10 @@
 
 import fieldHelp from '@helpers/fieldHelp.json'
 
-import Button from '@components/Button'
+import Link from 'next/link'
+import Icon from '@components/CabinetIcon'
+import Notice from '@components/Notice'
+import s from './CabinetExtraWorkspace.module.css'
 import Input from '@components/Input'
 import LoadingSpinner from '@components/LoadingSpinner'
 import { getTariffFeatureLabels } from '@helpers/tariffFeatures'
@@ -22,6 +25,9 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
   const [form, setForm] = useState(EMPTY_FORM)
   const [initialForm, setInitialForm] = useState(EMPTY_FORM)
   const [isLoading, setIsLoading] = useState(true)
+  const [editing, setEditing] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [registeredAt] = useState(() => Date.now())
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -40,6 +46,7 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
         const next = { ...EMPTY_FORM, ...result.data }
         setForm(next)
         setInitialForm(next)
+        setLoaded(true)
       } catch (loadError) {
         if (!cancelled) {
           setError(loadError?.message || 'Не удалось загрузить настройки')
@@ -69,6 +76,7 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
   const updateForm = (patch) => setForm((current) => ({ ...current, ...patch }))
 
   const save = async () => {
+    if (isSaving || !loaded) return
     setIsSaving(true)
     setError('')
     try {
@@ -84,6 +92,7 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
       const next = { ...form, ...result.data }
       setForm(next)
       setInitialForm(next)
+      setEditing(false)
       snackbar.success('Настройки пробного тарифа сохранены')
     } catch (saveError) {
       const message = saveError?.message || 'Не удалось сохранить настройки'
@@ -102,36 +111,42 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
     )
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-4">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-        <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
-          <h2 className="text-lg font-semibold text-gray-900">
-            Тариф для новых пользователей
-          </h2>
-          <p className="mt-1 text-sm text-gray-600">
-            Тариф подключается бесплатно на заданный срок. Автоматического
-            списания после окончания не будет.
-          </p>
-
-          <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-lg bg-gray-50 p-3">
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={(event) => updateForm({ enabled: event.target.checked })}
-              className="mt-0.5 h-5 w-5 cursor-pointer accent-general"
-            />
-            <span>
-              <span className="block font-medium text-gray-900">
-                Автоматически подключать пробный тариф
-              </span>
-              <span className="block text-sm text-gray-600">
-                Настройка применяется только к новым регистрациям.
-              </span>
-            </span>
-          </label>
-
-          <div className="mt-4 grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
+  if (!loaded) return <div className={s.frame}><Notice tone="error" role="alert">{error}</Notice></div>
+  const days = Math.round(Number(form.durationDays))
+  const valid = days >= 1 && days <= 365
+  const endsAt = valid ? new Date(registeredAt + days * 86400000) : null
+  const date = value => new Date(value).toLocaleDateString('ru-RU', { timeZone: 'UTC' })
+  const title = selectedTariff?.title || 'Не выбран'
+  const welcome = selectedTariff && endsAt ? String(form.welcomeMessage || '')
+    .replaceAll('{tariff}', title)
+    .replaceAll('{date}', endsAt.toLocaleDateString('ru-RU', { day:'2-digit', month:'long', year:'numeric', timeZone:'UTC' }))
+    .replaceAll('{days}', String(days))
+    .replaceAll('{functions}', featureLabels.join(', ') || 'возможности тарифа') : ''
+  const preview = <>
+    <h3 className={s.label}>Предпросмотр</h3>
+    <dl className={s.info}>
+      <div><dt>При регистрации</dt><dd>{date(registeredAt)}</dd></div>
+      <div><dt>Тариф</dt><dd>{form.enabled ? title : 'Не подключится'}</dd></div>
+      <div><dt>Окончание доступа</dt><dd>{form.enabled && endsAt && selectedTariff ? date(endsAt) : '—'}</dd></div>
+    </dl>
+    {form.enabled && welcome && <p className={s.highlight}>{welcome}</p>}
+    {form.enabled && selectedTariff && <p className={s.muted}>{featureLabels.length
+      ? featureLabels.join(' • ') : 'В тарифе пока не включены дополнительные функции.'}</p>}
+    <div><Link className={s.action} href="/cabinet/tariffs"><Icon name="layers" size={18} />К тарифам</Link></div>
+  </>
+  return <div className={s.frame}>
+    <div className={s.grid + ' ' + s.admin + ' ' + s.trial}>
+      <section className={s.catalog}>
+        <div className={s.caption}><h2>Первые дни в Ведело</h2><p>Доступ для новых пользователей</p></div>
+        <dl className={s.info}>
+          <div><dt>Тариф</dt><dd>{title}</dd></div>
+          <div><dt>Длительность, дней</dt><dd>{valid ? days : '—'}</dd></div>
+        </dl>
+        {!editing && <div><button type="button" className={s.primary} onClick={() => setEditing(true)}>
+          <Icon name="edit" size={17} />Изменить
+        </button></div>}
+        {editing && <fieldset className={s.stack} disabled={isSaving}>
+          <div className={s.formGrid}>
             <label className="flex flex-col gap-1 text-sm font-medium text-gray-700">
               Тариф
               <select
@@ -159,7 +174,7 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
             />
           </div>
 
-          <label className="mt-4 flex flex-col gap-1 text-sm font-medium text-gray-700">
+          <label className="mt-4 flex flex-col gap-1 text-sm font-medium text-(--cabinet-ink)">
             Приветственное сообщение
             <textarea
               value={form.welcomeMessage}
@@ -168,41 +183,37 @@ const RegistrationTrialSettingsContent = ({ tariffs = [] }) => {
               onChange={(event) =>
                 updateForm({ welcomeMessage: event.target.value })
               }
-              className="resize-y rounded-lg border border-gray-300 bg-white p-3 font-normal text-gray-900 outline-none focus:border-general"
+              className="resize-y rounded-lg border border-(--cabinet-divider) bg-(--cabinet-surface) p-3 font-normal text-(--cabinet-ink) focus:border-(--cabinet-accent)"
               placeholder="Расскажите пользователю о пробном доступе"
             />
           </label>
-          <p className="mt-2 text-xs text-gray-500">
-            Подстановки: {'{tariff}'} — тариф, {'{date}'} — дата окончания,{' '}
+          <p className="mt-2 text-sm text-(--cabinet-muted)">
+            Текст виден в подробностях пробного периода в конце настройки и в разделе «Тариф и баланс».
+          </p>
+          <p className="mt-2 text-sm text-(--cabinet-muted)">
+            {'{tariff}'} — тариф, {'{date}'} — дата окончания по UTC,{' '}
             {'{days}'} — срок, {'{functions}'} — список функций.
           </p>
-
-          {selectedTariff ? (
-            <div className="registration-trial-preview mt-4 rounded-lg border border-green-200 bg-green-50 p-3">
-              <div className="font-medium text-green-900">
-                Пользователь получит «{selectedTariff.title}» бесплатно
-              </div>
-              <div className="mt-1 text-sm text-green-800">
-                {featureLabels.length > 0
-                  ? featureLabels.join(' • ')
-                  : 'В тарифе пока не включены дополнительные функции.'}
-              </div>
-            </div>
-          ) : null}
-
-          {error ? <div className="mt-4 text-sm text-red-600">{error}</div> : null}
-          <div className="mt-5 flex justify-end">
-            <Button
-              name="Сохранить"
-              onClick={save}
-              loading={isSaving}
-              disabled={!hasChanges || !form.tariffId}
-            />
-          </div>
-        </section>
-      </div>
+          {!valid && <Notice tone="error" role="alert">Укажите срок от 1 до 365 дней.</Notice>}
+        </fieldset>}
+        <h3 className={s.label}>Параметры</h3>
+        <div className={s.info}><label>
+          Включить пробный период
+          <input type="checkbox" role="switch" checked={form.enabled} disabled={isSaving}
+            onChange={event => updateForm({ enabled: event.target.checked })} />
+        </label></div>
+        <p className={s.muted}>Бесплатно при регистрации. Автоматического списания после окончания нет.</p>
+        {error && <Notice tone="error" role="alert">{error}</Notice>}
+        {(editing || hasChanges) && <div className={s.actions}>
+          <button type="button" className={s.primary} disabled={isSaving || !hasChanges || !selectedTariff || !valid}
+            onClick={save}>{isSaving ? 'Сохраняем…' : 'Сохранить'}</button>
+          <button type="button" className={s.action} disabled={isSaving}
+            onClick={() => {setForm(initialForm); setError(''); setEditing(false)}}>Отмена</button>
+        </div>}
+      </section>
+      <aside className={s.detail}>{preview}</aside>
     </div>
-  )
+  </div>
 }
 
 export default RegistrationTrialSettingsContent

@@ -11,10 +11,16 @@ import { recordActivityHistory } from '@server/activityHistory'
 import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { notifyTaskCreated } from '@server/taskPushNotifications'
+import { buildUpcomingCompletionQuery } from '@helpers/eventScopeQueries.mjs'
 import {
-  buildPastCompletionQuery,
-  buildUpcomingCompletionQuery,
-} from '@helpers/eventScopeQueries.mjs'
+  IMPORTANT_NOTE_ERROR,
+  normalizeImportantNote,
+  withEventImportantNote,
+} from '@helpers/eventImportantNote.mjs'
+import {
+  loadPastEventsPage,
+  PAST_EVENTS_PAGE_SIZE,
+} from '@server/pastEventsPage.mjs'
 import {
   hasDocuments,
   normalizeAdditionalEvents,
@@ -35,9 +41,8 @@ const getStatusValue = (payload) => {
 }
 
 const parsePositiveInt = (value, fallback) => {
-  const n = Number(value)
-  if (!Number.isFinite(n) || n <= 0) return fallback
-  return Math.floor(n)
+  const n = Math.floor(Number(value))
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback
 }
 
 const parseBooleanParam = (value) => {
@@ -106,7 +111,10 @@ export const GET = async (req) => {
     const { searchParams } = new URL(req.url)
     const scope = searchParams.get('scope') || 'all'
     const before = searchParams.get('before')
-    const limit = parsePositiveInt(searchParams.get('limit'), 120)
+    const limit = parsePositiveInt(
+      searchParams.get('limit'),
+      PAST_EVENTS_PAGE_SIZE
+    )
     const countOnly = searchParams.get('countOnly') === '1'
     const clientId = (searchParams.get('clientId') || '').trim()
     const dateFrom = searchParams.get('dateFrom')
@@ -120,7 +128,7 @@ export const GET = async (req) => {
       return NextResponse.json(
         {
           success: true,
-          data: events,
+          data: events.map(withEventImportantNote),
           meta: { scope: 'drafts', hasMore: false, totalCount: events.length },
         },
         { status: 200 }
@@ -134,7 +142,7 @@ export const GET = async (req) => {
       return NextResponse.json(
         {
           success: true,
-          data: events,
+          data: events.map(withEventImportantNote),
           meta: {
             hasMore: false,
             nextBefore: null,
@@ -148,19 +156,7 @@ export const GET = async (req) => {
     }
 
     if (scope === 'past') {
-      const now = new Date()
-      let beforeCutoff = now
-      if (before) {
-        const beforeDate = new Date(before)
-        if (
-          !Number.isNaN(beforeDate.getTime()) &&
-          beforeDate.getTime() < now.getTime()
-        ) {
-          beforeCutoff = beforeDate
-        }
-      }
-
-      const baseConditions = [{ tenantId }, buildPastCompletionQuery(now)]
+      const baseConditions = []
       const town = (searchParams.get('town') || '').trim()
       if (town) baseConditions.push({ 'address.town': town })
 
@@ -268,58 +264,14 @@ export const GET = async (req) => {
         baseConditions.push(dateRangeQuery)
       }
 
-      const baseQuery = { $and: baseConditions }
-
-      if (countOnly) {
-        const totalCount = await Events.countDocuments(baseQuery)
-        return NextResponse.json(
-          {
-            success: true,
-            data: [],
-            meta: {
-              hasMore: false,
-              nextBefore: null,
-              limit: 0,
-              scope: 'past',
-              totalCount,
-            },
-          },
-          { status: 200 }
-        )
-      }
-
-      const query = {
-        $and: [...baseConditions, buildPastCompletionQuery(beforeCutoff)],
-      }
-
-      const [totalCount, rows] = await Promise.all([
-        Events.countDocuments(baseQuery),
-        Events.find(query)
-          .sort({ dateEnd: -1, eventDate: -1, createdAt: -1 })
-          .limit(limit + 1)
-          .lean(),
-      ])
-      const hasMore = rows.length > limit
-      const items = hasMore ? rows.slice(0, limit) : rows
-      const lastItem = items[items.length - 1]
-
-      return NextResponse.json(
-        {
-          success: true,
-          data: items,
-          meta: {
-            hasMore,
-            nextBefore:
-              lastItem?.dateEnd || lastItem?.eventDate
-                ? new Date(lastItem.dateEnd ?? lastItem.eventDate).toISOString()
-                : null,
-            limit,
-            scope: 'past',
-            totalCount,
-          },
-        },
-        { status: 200 }
-      )
+      const page = await loadPastEventsPage(Events, {
+        tenantId,
+        filters: baseConditions,
+        before,
+        limit,
+        countOnly,
+      })
+      return NextResponse.json({ success: true, ...page, data: page.data.map(withEventImportantNote) }, { status: 200 })
     }
 
     if (scope === 'upcoming') {
@@ -338,7 +290,7 @@ export const GET = async (req) => {
       return NextResponse.json(
         {
           success: true,
-          data: events,
+          data: events.map(withEventImportantNote),
           meta: {
             hasMore: false,
             nextBefore: null,
@@ -358,7 +310,7 @@ export const GET = async (req) => {
     const events = await Events.find(query)
       .sort({ eventDate: -1, createdAt: -1 })
       .lean()
-    return NextResponse.json({ success: true, data: events }, { status: 200 })
+    return NextResponse.json({ success: true, data: events.map(withEventImportantNote) }, { status: 200 })
   } catch (error) {
     console.log('Events GET error', error)
     return NextResponse.json(
@@ -387,6 +339,9 @@ export const POST = async (req) => {
   }
   const statusValue = getStatusValue(body)
   const eventTypeValue = normalizeEventType(body?.eventType)
+  const importantNote = normalizeImportantNote(body?.importantNote)
+  if (importantNote === null)
+    return NextResponse.json({ success: false, error: IMPORTANT_NOTE_ERROR }, { status: 400 })
   if (!access?.allowDocuments && hasDocuments(body)) {
     return NextResponse.json(
       { success: false, error: 'Доступ к документам недоступен' },
@@ -445,6 +400,7 @@ export const POST = async (req) => {
     documentFiles: normalizeEventDocumentFiles(body.documentFiles),
     documents: normalizeEventDocuments(body.documents),
     eventType: eventTypeValue,
+    importantNote,
     waitDeposit: normalizeWaitDeposit(body.waitDeposit),
     depositDueAt: parseDateValue(body.depositDueAt),
     depositExpectedAmount: normalizeDepositExpectedAmount(

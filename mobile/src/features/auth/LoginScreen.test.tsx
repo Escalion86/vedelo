@@ -50,7 +50,7 @@ beforeEach(() => {
 describe.each(['light', 'dark'] as const)('%s: оформление авторизации', (theme) => {
   it('вход: тема, компактные защищённые поля, payload и переход', async () => {
     const screen = setup(theme), palette = theme === 'dark' ? darkPalette : lightPalette
-    expect(StyleSheet.flatten(screen.getByTestId('auth-phone').props.style)).toMatchObject({ minHeight: 40, color: palette.text, backgroundColor: palette.surface })
+    expect(StyleSheet.flatten(screen.getByTestId('auth-phone').props.style)).toMatchObject({ minHeight: 48, color: palette.text, backgroundColor: palette.surface })
     expect(screen.getByTestId('auth-password').props.secureTextEntry).toBe(true)
     expect(screen.getByRole('tab', { name: 'Вход' }).props.accessibilityState.selected).toBe(true)
     fill(screen); fireEvent.press(screen.getByTestId('submit-auth'))

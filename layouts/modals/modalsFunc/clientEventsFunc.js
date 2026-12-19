@@ -1,6 +1,8 @@
 import { useId, useMemo, useState } from 'react'
-import AddIcon from '@mui/icons-material/Add'
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import CabinetIcon from '@components/CabinetIcon'
+import formatRecordPhone from '../../cards/RecordPhone'
+import { formatPhoneWithPlus } from '@helpers/phoneUi'
+import styles from './RecordDetails.module.css'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 import ListSubheader from '@mui/material/ListSubheader'
@@ -33,44 +35,52 @@ const clientEventsFunc = (clientId, workItemTerms) => {
     const { items, draftModals, createDisabled } = useEventCreateMenu(client)
     const createMenuId = useId()
     const [createAnchor, setCreateAnchor] = useState(null)
-    const { data: relations, isError, isFetching, refetch } = useClientRelationsQuery(clientId)
+    const {
+      data: relations,
+      isError,
+      isFetching,
+      refetch,
+    } = useClientRelationsQuery(clientId)
     const events = useMemo(() => relations?.events ?? [], [relations?.events])
 
     const clientRequests = useMemo(
-      () =>
-        events.filter((event) => event.status === 'draft'),
+      () => events.filter((event) => event.status === 'draft'),
       [events]
     )
 
     const clientEvents = useMemo(
-      () =>
-        events.filter((event) => event.status !== 'draft'),
+      () => events.filter((event) => event.status !== 'draft'),
       [events]
     )
 
     if (!clientId || !client)
-      return (
-        <div className="flex w-full justify-center text-lg ">
-          ОШИБКА! Клиент не найден!
-        </div>
-      )
+      return <Notice tone="warning">Клиент не найден</Notice>
 
     return (
-      <div className="flex flex-col gap-4 text-sm text-gray-800">
+      <div className={styles.view}>
         {draftModals}
-        <div className="p-4 bg-white border border-gray-200 rounded-lg">
-          <div className="text-base font-semibold text-gray-900">
-            {getPersonFullName(client, { fallback: 'Без имени' })}
-          </div>
-          <div className="mt-1 text-gray-600">
-            {client.phone ? `+${client.phone}` : 'Телефон не указан'}
+        <div className={styles.section}>
+          <h2>{getPersonFullName(client, { fallback: 'Без имени' })}</h2>
+          <div className={styles.muted}>
+            {formatRecordPhone(formatPhoneWithPlus(client.phone)) ||
+              'Телефон не указан'}
           </div>
         </div>
 
         {isError ? (
-          <Notice tone="warning" role="status" className="flex flex-wrap items-center gap-2">
+          <Notice
+            tone="warning"
+            role="status"
+            className="flex flex-wrap items-center gap-2"
+          >
             Не удалось {relations ? 'обновить' : 'загрузить'} список работ
-            <AppButton variant="secondary" size="sm" disabled={isFetching} aria-busy={isFetching} onClick={() => refetch()}>
+            <AppButton
+              variant="secondary"
+              size="sm"
+              disabled={isFetching}
+              aria-busy={isFetching}
+              onClick={() => refetch()}
+            >
               Повторить
             </AppButton>
           </Notice>
@@ -78,12 +88,12 @@ const clientEventsFunc = (clientId, workItemTerms) => {
           <Notice role="status">Загружаем список…</Notice>
         ) : null}
 
-        <div className="p-4 bg-white border border-gray-200 rounded-lg">
+        <div className={styles.section}>
           <div className="flex items-center justify-between gap-2">
-            <div className="text-sm font-semibold text-gray-900">
-              Заявки клиента
-            </div>
-            {relations && <div className="text-xs text-gray-500">Всего: {clientRequests.length}</div>}
+            <h3>Заявки клиента</h3>
+            {relations && (
+              <div className={styles.muted}>Всего: {clientRequests.length}</div>
+            )}
           </div>
           {clientRequests.length > 0 ? (
             <div className="mt-3 grid gap-2">
@@ -99,33 +109,32 @@ const clientEventsFunc = (clientId, workItemTerms) => {
               ))}
             </div>
           ) : relations ? (
-            <div className="mt-2 text-sm text-gray-500">Заявок нет</div>
+            <div className={styles.muted}>Заявок нет</div>
           ) : null}
         </div>
 
-        <div className="p-4 bg-white border border-gray-200 rounded-lg">
+        <div className={styles.section}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-gray-900">
-                {terms.pluralCapitalized} клиента
-              </div>
-              {relations && <div className="text-xs text-gray-500">Всего: {clientEvents.length}</div>}
+              <h3>{terms.pluralCapitalized} клиента</h3>
+              {relations && (
+                <div className={styles.muted}>Всего: {clientEvents.length}</div>
+              )}
             </div>
             {!createDisabled && (
-              <AppButton
+              <button
                 id={`${createMenuId}-button`}
-                size="sm"
-                variant="secondary"
-                className="min-h-11 cursor-pointer gap-1.5"
+                type="button"
+                className={styles.action}
                 aria-haspopup="menu"
                 aria-expanded={Boolean(createAnchor)}
                 aria-controls={createAnchor ? createMenuId : undefined}
                 onClick={(event) => setCreateAnchor(event.currentTarget)}
               >
-                <AddIcon fontSize="small" />
+                <CabinetIcon name="add" size={17} />
                 {`Добавить ${terms.accusative}`}
-                <ExpandMoreIcon fontSize="small" />
-              </AppButton>
+                <CabinetIcon name="down" size={15} />
+              </button>
             )}
             <Menu
               anchorEl={createAnchor}
@@ -141,11 +150,14 @@ const clientEventsFunc = (clientId, workItemTerms) => {
                 },
                 paper: {
                   sx: {
-                    background: 'var(--surface-card-bg)',
-                    color: 'var(--ui-secondary-text)',
-                    '& .MuiMenuItem-root': { minHeight: 44, fontFamily: 'inherit' },
+                    background: 'var(--cabinet-surface)',
+                    color: 'var(--cabinet-ink)',
+                    '& .MuiMenuItem-root': {
+                      minHeight: 44,
+                      fontFamily: 'inherit',
+                    },
                     '& .MuiMenuItem-root:is(:hover, .Mui-focusVisible)': {
-                      background: 'color-mix(in srgb, var(--ui-primary) 14%, transparent)',
+                      background: 'var(--cabinet-selected)',
                     },
                   },
                 },
@@ -156,8 +168,8 @@ const clientEventsFunc = (clientId, workItemTerms) => {
                   key={group.key}
                   disableSticky
                   sx={{
-                    background: 'var(--cabinet-canvas-bg)',
-                    color: 'var(--ui-secondary-text)',
+                    background: 'var(--cabinet-paper)',
+                    color: 'var(--cabinet-ink)',
                     fontFamily: 'inherit',
                     fontWeight: 700,
                     lineHeight: '40px',
@@ -196,9 +208,7 @@ const clientEventsFunc = (clientId, workItemTerms) => {
               ))}
             </div>
           ) : relations ? (
-            <div className="mt-2 text-sm text-gray-500">
-              Нет {terms.pluralGenitive}
-            </div>
+            <div className={styles.muted}>Нет {terms.pluralGenitive}</div>
           ) : null}
         </div>
       </div>

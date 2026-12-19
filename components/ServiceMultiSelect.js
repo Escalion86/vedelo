@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import PropTypes from 'prop-types'
 import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
-import CheckBox from '@components/CheckBox'
+import IconCheckBox from '@components/IconCheckBox'
 import AddIconButton from '@components/AddIconButton'
 import IconActionButton from '@components/IconActionButton'
 import InputWrapper from '@components/InputWrapper'
@@ -126,7 +126,8 @@ const ServiceMultiSelect = ({
 
   const renderServiceRow = (service) => (
     <div key={service._id} className="flex items-center gap-x-1">
-      <CheckBox
+      <IconCheckBox
+        interactive
         checked={selectedIds.includes(service._id)}
         label={`${service.title}${service.price ? ` — ${service.price} ₽` : ''}`}
         noMargin

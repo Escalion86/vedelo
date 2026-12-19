@@ -73,6 +73,7 @@ const getCaretPositionFromDigitIndex = (value, digitIndex) => {
 const PhoneInput = ({
   value,
   label = 'Телефон',
+  autoComplete,
   onChange,
   required = false,
   disabled,
@@ -119,15 +120,18 @@ const PhoneInput = ({
     >
       <div
         className={cn(
-          'flex w-full items-center',
+          'flex w-full min-w-0 items-center',
           hasPhoneValue ? 'gap-2' : 'gap-0'
         )}
       >
-        {hasPhoneValue && <div className={'text-gray-500'}>+7</div>}
+        {hasPhoneValue && (
+          <span className="shrink-0 whitespace-nowrap text-gray-500">+7</span>
+        )}
         <input
           ref={inputRef}
           aria-label={label}
           type="tel"
+          autoComplete={autoComplete}
           inputMode="numeric"
           disabled={disabled}
           placeholder="+7 (999) 123-45-67"

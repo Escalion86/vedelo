@@ -13,7 +13,7 @@ it.each(['light', 'dark'] as const)('порядок как в PWA и метки 
   const work = within(screen.getByTestId('create-work-group'))
   const personal = within(screen.getByTestId('create-personal-group'))
   const palette = mode === 'dark' ? darkPalette : lightPalette
-  expect(screen.getAllByRole('header')).toHaveLength(2)
+  expect(screen.getAllByRole('header')).toHaveLength(3)
   expect(work.getByRole('header', { name: 'Заявка или заказ' })).toHaveStyle({ color: palette.cardTitle })
   expect(personal.getByRole('header', { name: 'Задачи и события' })).toHaveStyle({ color: palette.cardTitle })
   expect(screen.getByTestId('create-personal-group')).toHaveStyle({ borderTopColor: palette.border, borderTopWidth: 1 })
@@ -39,7 +39,7 @@ it.each(['заказ', 'мероприятие'])('фото доступно п�
   expect(within(screen.getByTestId('create-work-group')).getByText(/Для ИИ нужен интернет/)).toBeTruthy()
   mockAllow = false
   screen.rerender(<CreateWorkItemMenu onSelect={select} />)
-  expect(screen.getAllByRole('button').map(row => row.props.accessibilityLabel)).toEqual(['Форма', 'Задачи', 'События'])
+  expect(screen.getAllByRole('button').map(row => row.props.accessibilityLabel)).toEqual(['Форма', 'Задачи', 'События', 'Доход', 'Расход'])
   fireEvent.press(screen.getByText('Задачи')); expect(select).toHaveBeenCalledWith('task')
   fireEvent.press(screen.getByText('События')); expect(select).toHaveBeenCalledWith('event')
 })

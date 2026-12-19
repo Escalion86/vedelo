@@ -1,0 +1,114 @@
+.form, .stack, .history {
+  min-width: 0;
+  color: var(--cabinet-ink);
+  overflow-wrap: anywhere;
+}
+.form :global(.input-label) {
+  color: var(--cabinet-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.form :global(.border-input), .form :global(.border-danger) {
+  border-radius: 12px;
+  border-width: 1px;
+  min-height: 44px;
+}
+.form :global(.border-input) {
+  background: var(--cabinet-paper);
+  border-color: var(--cabinet-divider);
+  color: var(--cabinet-ink);
+}
+.form :global(.border-input):focus-within {
+  border-color: var(--cabinet-primary);
+  box-shadow: 0 0 0 2px var(--cabinet-selected);
+}
+.form :global(.border-input) input {min-width: 0; color: var(--cabinet-ink);}
+.form :global(.border-danger) input {min-width: 0;}
+.form :global(.border-input) input:focus {outline: none;}
+.form :global(.border-input) :global(.text-gray-500) {color: var(--cabinet-muted);}
+.form .amount input {
+  font-size: 21px;
+  letter-spacing: -.025em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.form [data-relation-field] :global(.text-gray-400) {color: var(--cabinet-accent);}
+.context, .heading, .filters, .tabs, .actions, .bank {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.context {
+  gap: 12px;
+  background: var(--cabinet-paper);
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  font-size: 15px;
+}
+.icon {
+  background: var(--cabinet-selected);
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  color: var(--cabinet-accent);
+}
+.context small, .caption {
+  font-size: 13px;
+  line-height: 1.45;
+  display: block;
+  color: var(--cabinet-muted);
+}
+.stack, .refund {display: flex; flex-direction: column; min-width: 0; gap: 10px;}
+.stack {padding-block: 12px 4px; font-size: 14px; container-type: inline-size;}
+.heading {font-size: 15px; font-weight: 620; line-height: 1.35; letter-spacing: -.02em;}
+.heading svg {color: var(--cabinet-accent); flex-shrink: 0;}
+.list {
+  list-style: none;
+  margin: 0;
+  padding-inline: 14px;
+  background: var(--cabinet-paper);
+  border-radius: 16px;
+}
+.list li {min-width: 0; padding-block: 12px;}
+.list li + li {border-top: 1px solid var(--cabinet-divider);}
+.bank {flex-direction: column; gap: 10px; align-items: stretch;}
+.actions, .filters {flex-wrap: wrap;}
+.actions:empty, .list:empty {display: none;}
+.actions > * {max-width: 100%;}
+.status {font-size: 13px; font-weight: 500; color: var(--cabinet-muted);}
+.status b {color: var(--cabinet-ink); font-size: 18px; font-weight: 620; letter-spacing: -.025em; font-variant-numeric: tabular-nums;}
+.status[data-status=paid] {color: var(--cabinet-success);}
+.status[data-status=pending], .status[data-status=review] {color: var(--cabinet-accent);}
+.status[data-status=creation_failed] {color: var(--cabinet-danger);}
+.badge {display: inline-block; font-size: 12px; font-weight: 550; padding: 3px 8px; border-radius: 14px; color: var(--cabinet-accent); background: var(--cabinet-selected); margin-left: 6px;}
+.stack :global(.ui-btn), .refund :global(.ui-btn), .form :global(.ui-btn) {
+  min-height: 40px;
+  border-radius: 12px;
+  gap: 6px;
+  font-weight: 570;
+  font-size: 14px;
+  white-space: normal;
+  box-shadow: none;
+}
+.refund .returnMoney:global(.ui-btn) {
+  color: var(--cabinet-danger);
+  background: var(--cabinet-danger-soft);
+  border-color: transparent;
+}
+.refund .returnMoney:enabled:hover {border-color: var(--cabinet-danger);}
+.filters {justify-content: space-between; font-size: 13px; color: var(--cabinet-muted);}
+.tabs {background: var(--cabinet-paper); border-radius: 14px; padding: 3px; gap: 3px; flex: 1; min-width: min(212px,100%); max-width: 360px;}
+.tabs button {cursor: pointer; min-width: 0; min-height: 40px; flex: 1; font-weight: 540; font-size: 14px; border-radius: 11px;}
+.tabs button[aria-pressed=true] {color: var(--cabinet-ink); background: var(--cabinet-surface); box-shadow: 0 1px 3px color-mix(in srgb,var(--cabinet-ink) 12%,transparent);}
+.tabs button:focus-visible {outline: 2px solid var(--cabinet-primary); outline-offset: -2px;}
+.history {min-height: 0; flex: 1; overflow: hidden; border-radius: 16px; background: var(--cabinet-paper);}
+.history :global(.transaction-card-shell) {background: var(--cabinet-surface); border: 1px solid var(--cabinet-divider); box-shadow: none;}
+@container (min-width: 560px) {
+  .bank {flex-direction: row; align-items: center; justify-content: space-between;}
+  .bank .actions {max-width: 54%; justify-content: flex-end;}
+}

@@ -6,7 +6,7 @@
       {
         "path": "components/OtherContactsPicker.js",
         "line": 22,
-        "anchor": "<InputWrapper label={label} help={fieldHelp['event.otherContacts']} fullWidth>"
+        "anchor": "help={fieldHelp['event.otherContacts']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -34,13 +34,8 @@
     "field": "Клиент",
     "host": [
       {
-        "path": "components/CompactEventForm.js",
-        "line": 124,
-        "anchor": "help={fieldHelp['event.client']}"
-      },
-      {
         "path": "layouts/modals/modalsFunc/eventFunc.js",
-        "line": 1909,
+        "line": 2097,
         "anchor": "help={fieldHelp['event.client']}"
       }
     ],
@@ -329,9 +324,9 @@
     "field": "Тип клиента",
     "host": [
       {
-        "path": "layouts/modals/modalsFunc/clientFunc.js",
-        "line": 620,
-        "anchor": "<InputWrapper label=\"Тип клиента\" help={fieldHelp['client.type']} paddingY fitWidth>"
+        "path": "components/ClientTypeField.js",
+        "line": 37,
+        "anchor": "<ComboBox label=\"Тип клиента\" help={fieldHelp['client.type']} value={value} onChange={onChange}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -345,8 +340,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/clientFunc.js",
-        "line": 638,
-        "anchor": "<InputWrapper label=\"Приоритетный канал связи\" help={fieldHelp['client.preferredChannel']} paddingY fitWidth>"
+        "line": 813,
+        "anchor": "help={fieldHelp['client.preferredChannel']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -375,8 +370,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/clientFunc.js",
-        "line": 713,
-        "anchor": "<LabeledContainer label=\"Значимые даты\" help={fieldHelp['client.significantDates']}>"
+        "line": 853,
+        "anchor": "help={fieldHelp['client.significantDates']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -390,8 +385,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/clientFunc.js",
-        "line": 773,
-        "anchor": "<div className=\"absolute top-2 right-9\"><FieldHelp text={fieldHelp['client.requisites']} label=\"Реквизиты для договора\" /></div>"
+        "line": 941,
+        "anchor": "text={fieldHelp['client.requisites']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -420,8 +415,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/clientContactMergeFunc.js",
-        "line": 421,
-        "anchor": "<FieldHelp text={fieldHelp['client.merge']} label=\"Объединить с другим контактом\" />          </div>"
+        "line": 425,
+        "anchor": "text={fieldHelp['client.merge']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -435,8 +430,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/clientContactMergeFunc.js",
-        "line": 410,
-        "anchor": "<FieldHelp text={fieldHelp['client.conversationLink']} label=\"Привязка переписки\" />"
+        "line": 583,
+        "anchor": "text={fieldHelp['client.conversationLink']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -480,13 +475,13 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/transactionFunc.js",
-        "line": 426,
-        "anchor": "<InputWrapper label=\"Тип\" help={fieldHelp['transaction.category']} paddingY fitWidth>"
+        "line": 724,
+        "anchor": "help={fieldHelp['transaction.category']}"
       },
       {
         "path": "layouts/modals/modalsFunc/transactionFunc.js",
-        "line": 445,
-        "anchor": "<InputWrapper label=\"Категория\" help={category === 'referral_in' || category === 'referral_out' ? fieldHelp['transaction.referral'] : fieldHelp['transaction.category']} paddingY fitWidth>"
+        "line": 906,
+        "anchor": ": fieldHelp['transaction.category']"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -500,8 +495,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/transactionFunc.js",
-        "line": 445,
-        "anchor": "<InputWrapper label=\"Категория\" help={category === 'referral_in' || category === 'referral_out' ? fieldHelp['transaction.referral'] : fieldHelp['transaction.category']} paddingY fitWidth>"
+        "line": 905,
+        "anchor": "? fieldHelp['transaction.referral']"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -515,8 +510,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/transactionFunc.js",
-        "line": 464,
-        "anchor": "<InputWrapper label=\"Метод оплаты\" help={fieldHelp['transaction.paymentMethod']} paddingY fitWidth>"
+        "line": 930,
+        "anchor": "help={fieldHelp['transaction.paymentMethod']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -700,8 +695,8 @@
     "host": [
       {
         "path": "layouts/content/DocumentsContent.js",
-        "line": 389,
-        "anchor": "<FieldHelp text={fieldHelp['documents.templates']} label=\"Шаблоны документов\" />"
+        "line": 516,
+        "anchor": "text={fieldHelp['documents.templates']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -789,9 +784,9 @@
     "field": "Рекомендуем — вариант КП",
     "host": [
       {
-        "path": "components/ProposalPackagesEditor.js",
-        "line": 247,
-        "anchor": "<FieldHelp text={fieldHelp['proposal.recommended']} label=\"Рекомендуем\" />"
+        "path": "components/ProposalPackageForm.js",
+        "line": 176,
+        "anchor": "text={fieldHelp['proposal.recommended']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -801,18 +796,18 @@
   },
   "proposal.blocks": {
     "status": "implemented",
-    "field": "Дополнительные тексты / Блоки КП",
+    "field": "Разделы страницы",
     "host": [
       {
-        "path": "components/EventProposalsSection.js",
-        "line": 658,
-        "anchor": "<Section title=\"Тексты страницы\" help={fieldHelp['proposal.blocks']}>"
+        "path": "components/ProposalContentEditor.js",
+        "line": 86,
+        "anchor": "<FieldHelp text={fieldHelp['proposal.blocks']} label=\"Разделы страницы\" />"
       }
     ],
-    "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
+    "result": "Уточнение из REVISIONS.json. Привязка проверяется в tests/fieldHelpWeb.test.mjs, текст и открытие в браузере — в tests/components/fieldHelp.browser.test.cjs.",
     "browserTextVerified": true,
-    "browserHostVerified": false,
-    "browserHostNote": "Полный авторизованный маршрут каждого экрана не открывался: стенд настоящих компонентов и модалок плюс отдельный перебор каталога. Не считать перебор каталога проверкой каждого экрана."
+    "browserHostVerified": true,
+    "browserHostNote": "Проверено в tests/components/fieldHelpProposal.browser.test.cjs на синтетических данных. Показ для опубликованного КП, черновика и шаблона зависит от поля. Сохранение формы не запускается."
   },
   "proposal.apply": {
     "status": "implemented",
@@ -820,8 +815,8 @@
     "host": [
       {
         "path": "components/EventProposalsSection.js",
-        "line": 984,
-        "anchor": "<FieldHelp text={fieldHelp['proposal.apply']} label=\"Применить\" />"
+        "line": 939,
+        "anchor": "text={fieldHelp['proposal.apply']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -831,18 +826,18 @@
   },
   "proposal.newVersion": {
     "status": "implemented",
-    "field": "Редактировать в новой версии",
+    "field": "Редактирование опубликованного предложения",
     "host": [
       {
         "path": "components/EventProposalsSection.js",
-        "line": 890,
-        "anchor": "{proposal.status !== 'draft' ? <FieldHelp text={fieldHelp['proposal.newVersion']} label=\"Редактировать в новой версии\" /> : null}"
+        "line": 655,
+        "anchor": "text={fieldHelp['proposal.newVersion']}"
       }
     ],
-    "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
+    "result": "Уточнение из REVISIONS.json. Привязка проверяется в tests/fieldHelpWeb.test.mjs, текст и открытие в браузере — в tests/components/fieldHelp.browser.test.cjs.",
     "browserTextVerified": true,
-    "browserHostVerified": false,
-    "browserHostNote": "Полный авторизованный маршрут каждого экрана не открывался: стенд настоящих компонентов и модалок плюс отдельный перебор каталога. Не считать перебор каталога проверкой каждого экрана."
+    "browserHostVerified": true,
+    "browserHostNote": "Проверено в tests/components/fieldHelpProposal.browser.test.cjs на синтетических данных. Показ для опубликованного КП, черновика и шаблона зависит от поля. Сохранение формы не запускается."
   },
   "attention.withoutNextStep": {
     "status": "implemented",
@@ -879,14 +874,14 @@
     "field": "Чистая прибыль / Маржа — статистика",
     "host": [
       {
-        "path": "layouts/content/StatisticsContent.js",
-        "line": 865,
-        "anchor": "<div className=\"text-xs text-gray-500\">Чистая прибыль <FieldHelp text={fieldHelp['statistics.profitMargin']} label=\"Чистая прибыль\" /></div>"
+        "path": "layouts/content/StatisticsContentPanels.js",
+        "line": 81,
+        "anchor": "<FieldHelp text={fieldHelp['statistics.profitMargin']} label=\"Чистая прибыль\" />"
       },
       {
-        "path": "layouts/content/StatisticsContent.js",
-        "line": 871,
-        "anchor": "<div className=\"text-xs text-gray-500\">Маржа <FieldHelp text={fieldHelp['statistics.profitMargin']} label=\"Маржа\" /></div>"
+        "path": "layouts/content/StatisticsContentPanels.js",
+        "line": 85,
+        "anchor": "<FieldHelp text={fieldHelp['statistics.profitMargin']} label=\"Маржа\" />"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -900,16 +895,16 @@
     "host": [
       {
         "path": "layouts/content/StatisticsContent.js",
-        "line": 685,
-        "anchor": "<div className=\"text-xs text-gray-500\">{profitCardTitle} {profitCardTitle === 'Ожидаемая прибыль' ? <FieldHelp text={fieldHelp['statistics.expectedProfit']} label={profitCardTitle} /> : null}</div>"
+        "line": 146,
+        "anchor": "{expected && <FieldHelp text={fieldHelp['statistics.expectedProfit']} label={title} />}"
       },
       {
         "path": "layouts/content/StatisticsContent.js",
-        "line": 921,
-        "anchor": "<div className=\"mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold\">Группировка по месяцам <FieldHelp text={fieldHelp['statistics.monthGrouping']} label=\"Группировка по месяцам\" /><span className=\"ml-3 inline-flex items-center gap-1\">Ожидаемая прибыль <FieldHelp text={fieldHelp['statistics.expectedProfit']} label=\"Ожидаемая прибыль\" /></span></div>"
+        "line": 842,
+        "anchor": "<FieldHelp text={fieldHelp['statistics.expectedProfit']} label=\"Ожидаемая прибыль\" />"
       }
     ],
-    "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
+    "result": "Уточнение из REVISIONS.json. Привязка проверяется в tests/fieldHelpWeb.test.mjs, текст и открытие в браузере — в tests/components/fieldHelp.browser.test.cjs.",
     "browserTextVerified": true,
     "browserHostVerified": false,
     "browserHostNote": "Полный авторизованный маршрут каждого экрана не открывался: стенд настоящих компонентов и модалок плюс отдельный перебор каталога. Не считать перебор каталога проверкой каждого экрана."
@@ -935,8 +930,8 @@
     "host": [
       {
         "path": "layouts/content/StatisticsContent.js",
-        "line": 921,
-        "anchor": "<div className=\"mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold\">Группировка по месяцам <FieldHelp text={fieldHelp['statistics.monthGrouping']} label=\"Группировка по месяцам\" /><span className=\"ml-3 inline-flex items-center gap-1\">Ожидаемая прибыль <FieldHelp text={fieldHelp['statistics.expectedProfit']} label=\"Ожидаемая прибыль\" /></span></div>"
+        "line": 822,
+        "anchor": "<FieldHelp text={fieldHelp['statistics.monthGrouping']} label=\"Прибыль по месяцам\" />"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -1040,8 +1035,13 @@
     "host": [
       {
         "path": "layouts/content/BillingHistoryContent.js",
-        "line": 282,
-        "anchor": "<h2 className=\"flex items-center gap-1 font-semibold\">Баланс и платежи <FieldHelp text={fieldHelp['billing.history']} label=\"Баланс и платежи\" /></h2>"
+        "line": 324,
+        "anchor": "<div className={styles.bar}>Текущий баланс<FieldHelp text={fieldHelp['billing.history']} label=\"Баланс и платежи\" /></div>"
+      },
+      {
+        "path": "layouts/content/BillingHistoryContent.js",
+        "line": 391,
+        "anchor": "text={fieldHelp['billing.history']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -1235,8 +1235,8 @@
     "host": [
       {
         "path": "components/GoogleCalendarImportSettings.js",
-        "line": 318,
-        "anchor": "Импорт из Google Calendar <FieldHelp text={fieldHelp['import.google']} label=\"Импорт из Google Calendar\" />"
+        "line": 322,
+        "anchor": "text={fieldHelp['import.google']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -1310,8 +1310,8 @@
     "host": [
       {
         "path": "components/PushNotificationsSettings.js",
-        "line": 552,
-        "anchor": "<div className=\"flex items-center gap-1 text-sm font-semibold\">Время ежедневных напоминаний <FieldHelp text={fieldHelp['notifications.reminderTime']} label=\"Время ежедневных напоминаний\" /></div>"
+        "line": 588,
+        "anchor": "<FieldHelp text={fieldHelp['notifications.reminderTime']} label=\"Время ежедневной сводки\" />"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",
@@ -1325,12 +1325,12 @@
     "host": [
       {
         "path": "components/CompactEventForm.js",
-        "line": 304,
-        "anchor": "{proposalsEnabled ? <Section title=\"Коммерческие предложения\" help={fieldHelp['proposal.section']} icon={faPaperclip} summary=\"По необходимости — без договора и счёта\">"
+        "line": 326,
+        "anchor": "help={fieldHelp['proposal.section']}"
       },
       {
         "path": "layouts/modals/modalsFunc/eventFunc.js",
-        "line": 2213,
+        "line": 2400,
         "anchor": "help={fieldHelp['proposal.section']}"
       }
     ],
@@ -1390,8 +1390,8 @@
     "host": [
       {
         "path": "layouts/modals/modalsFunc/tariffFunc.js",
-        "line": 226,
-        "anchor": "<FieldHelp text={fieldHelp['admin.tariffReviews']} label=\"Отзывы клиентов\" />"
+        "line": 304,
+        "anchor": "help={fieldHelp['admin.tariffReviews']}"
       }
     ],
     "result": "Привязка в настоящем UI-коде проверена tests/fieldHelpWeb.test.mjs; исходный текст, открытие, Escape и границы всплывашки проверены настоящим FieldHelp в четырёх браузерных режимах.",

@@ -11,6 +11,7 @@ import Input from '@components/Input'
 import PeriodPicker from '@components/PeriodPicker'
 import Notice from '@components/Notice'
 import SectionCard from '@components/SectionCard'
+import CabinetIcon from '@components/CabinetIcon'
 import styles from './ServiceAnalyticsContent.module.css'
 
 const BillingHistoryContent = dynamic(() => import('./BillingHistoryContent'))
@@ -32,7 +33,7 @@ const number = (v) =>
 const date = (v) =>
   v ? new Date(v).toLocaleDateString('ru-RU', { timeZone: 'UTC' }) : '—'
 const format = (v, kind) =>
-  v === null
+  !Number.isFinite(v)
     ? 'Нет данных'
     : kind === 'money'
       ? money(v)
@@ -42,7 +43,7 @@ const format = (v, kind) =>
 
 function Metric({ label, value, previous, kind, onClick }) {
   const difference =
-    value === null || previous === null
+    !Number.isFinite(value) || !Number.isFinite(previous)
       ? 'Недостаточно данных для сравнения'
       : previous === 0
         ? value === 0
@@ -54,13 +55,23 @@ function Metric({ label, value, previous, kind, onClick }) {
       <span>{label}</span>
       <strong>{format(value, kind)}</strong>
       <small>{difference}</small>
+      <CabinetIcon name="next" size={16} />
     </button>
   )
 }
 
 function Trend({ title, rows, field, monetary = false }) {
   // SVG is bounded to at most 366 points; React owns all rendering.
-  const max = Math.max(1, ...rows.map((r) => r[field]))
+  if (!rows?.length) return (
+    <SectionCard className="min-w-0 p-4">
+      <h2 className="mb-3 font-semibold">{title}</h2>
+      <p className={styles.note}>За этот период данных по дням нет.</p>
+    </SectionCard>
+  )
+  const peak = Math.max(0, ...rows.map(r => r[field]))
+  const max = Math.max(1, peak)
+  const step = 540 / Math.max(1, rows.length)
+  const barWidth = Math.min(42, step * .7)
   const points = rows
     .map(
       (r, i) =>
@@ -73,7 +84,7 @@ function Trend({ title, rows, field, monetary = false }) {
       <svg
         viewBox="0 0 620 175"
         role="img"
-        aria-label={`${title}. Максимум ${monetary ? money(max) : max}. Точные значения в таблице ниже.`}
+        aria-label={`${title}. Максимум ${monetary ? money(peak) : peak}. Точные значения в таблице ниже.`}
         className={styles.chart}
       >
         <text x="3" y="23">
@@ -88,20 +99,21 @@ function Trend({ title, rows, field, monetary = false }) {
           stroke="currentColor"
           opacity=".3"
         />
-        <polyline
-          points={points}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-        />
-        {rows.length === 1 ? (
-          <circle
-            cx="45"
-            cy={145 - (rows[0][field] / max) * 115}
-            r="4"
-            fill="currentColor"
+        {rows.length <= 31 ? rows.map((row, i) => {
+          const height = Math.max(0, (row[field] / max) * 115)
+          return <rect key={row.date} x={45 + (i + .5) * step - barWidth / 2}
+            y={145 - height} width={barWidth} height={height} rx={Math.min(5, height / 2)}
+            fill={monetary ? 'var(--cabinet-success)' : 'var(--cabinet-primary)'}>
+            <title>{date(row.date)} · {monetary ? money(row[field]) : number(row[field])}</title>
+          </rect>
+        }) : (
+          <polyline
+            points={points}
+            fill="none"
+            stroke={monetary ? 'var(--cabinet-success)' : 'var(--cabinet-accent)'}
+            strokeWidth="2.5"
           />
-        ) : null}
+        )}
         <text x="45" y="168">
           {date(rows[0]?.date)}
         </text>
@@ -265,7 +277,6 @@ export default function ServiceAnalyticsContent({ loggedUser }) {
     ) || []
   return (
     <div className={styles.root}>
-      <p>Рост аудитории и расчёты пользователей с Ведело</p>
       <div className={styles.tabs} aria-label="Разделы аналитики">
         {tabs.map(([key, label]) => (
           <AppButton
@@ -361,68 +372,73 @@ export default function ServiceAnalyticsContent({ loggedUser }) {
       ) : null}
       {data ? (
         <>
-          <p className="text-sm">
+          <p className={styles.note}>
             Обновлено: {new Date(meta.generatedAt).toLocaleString('ru-RU')}.
             Сравнение: {date(meta.previousStart)} —{' '}
             {date(new Date(+new Date(meta.previousEnd) - 1))}, такая же
             длительность. Сегодняшний день неполный.
           </p>
-          <div className={styles.metrics}>
-            {(tab === 'money'
-              ? [
-                  ['receipts', 'Поступления', 'money'],
-                  ['payments', 'Успешные платежи'],
-                  ['payers', 'Плательщики'],
-                  ['firstPayers', 'Впервые оплатили'],
-                  ['repeatPayments', 'Повторные платежи'],
-                  ['average', 'Средний платёж', 'money'],
-                ]
-              : [
-                  ['registrations', 'Регистрации'],
-                  ['receipts', 'Поступления', 'money'],
-                  ['payers', 'Плательщики'],
-                  ['firstPayers', 'Впервые оплатили'],
-                  ['conversion', 'Оплатили за 30 дней', 'percent'],
-                ]
-            ).map(([key, label, kind]) => (
-              <Metric
-                key={key}
-                label={label}
-                value={data.current[key]}
-                previous={data.previous[key]}
-                kind={kind}
-                onClick={() => openDetail(key)}
-              />
-            ))}
-          </div>
-          <p className="text-sm">
-            Конверсия: {data.current.converted} из {data.current.mature}{' '}
-            регистраций с полными 30 днями наблюдения. При нулевой базе процент
-            не рассчитывается.
-          </p>
-          <div className={styles.columns}>
-            {tab !== 'money' ? (
-              <Trend
-                title="Регистрации по дням"
-                rows={data.daily}
-                field="registrations"
-              />
-            ) : null}
-            {tab !== 'growth' ? (
-              <Trend
-                title="Поступления по дням, ₽"
-                rows={data.daily}
-                field="receipts"
-                monetary
-              />
-            ) : null}
+          <div className={styles.workspace}>
+            <div className={styles.trends}>
+              <h2 className="font-semibold">Показатели периода</h2>
+              <div className={styles.metrics}>
+                {(tab === 'money'
+                  ? [
+                      ['receipts', 'Поступления', 'money'],
+                      ['payments', 'Успешные платежи'],
+                      ['payers', 'Плательщики'],
+                      ['firstPayers', 'Впервые оплатили'],
+                      ['repeatPayments', 'Повторные платежи'],
+                      ['average', 'Средний платёж', 'money'],
+                    ]
+                  : [
+                      ['registrations', 'Регистрации'],
+                      ['receipts', 'Поступления', 'money'],
+                      ['payers', 'Плательщики'],
+                      ['firstPayers', 'Впервые оплатили'],
+                      ['conversion', 'Оплатили за 30 дней', 'percent'],
+                    ]
+                ).map(([key, label, kind]) => (
+                  <Metric
+                    key={key}
+                    label={label}
+                    value={data.current[key]}
+                    previous={data.previous[key]}
+                    kind={kind}
+                    onClick={() => openDetail(key)}
+                  />
+                ))}
+              </div>
+              <p className={styles.note}>
+                Конверсия: {data.current.converted} из {data.current.mature}{' '}
+                регистраций с полными 30 днями наблюдения. При нулевой базе процент
+                не рассчитывается.
+              </p>
+            </div>
+            <div className={styles.trends}>
+              {tab !== 'money' ? (
+                <Trend
+                  title="Регистрации по дням"
+                  rows={data.daily}
+                  field="registrations"
+                />
+              ) : null}
+              {tab !== 'growth' ? (
+                <Trend
+                  title="Поступления по дням, ₽"
+                  rows={data.daily}
+                  field="receipts"
+                  monetary
+                />
+              ) : null}
+            </div>
           </div>
           {tab === 'overview' ? (
             <SectionCard className="p-4">
               <h2 className="mb-3 font-semibold">Требует внимания</h2>
               <p>
-                Операции за период: ожидают — {data.current.pending}, с ошибкой
-                — {data.current.failed}, отменены — {data.current.canceled}.
+                Операции за период: ожидают — {data.current.pending ?? 'нет данных'}, с ошибкой
+                — {data.current.failed ?? 'нет данных'}, отменены — {data.current.canceled ?? 'нет данных'}.
               </p>
               <div className="mt-3 flex flex-wrap gap-3">
                 <Link

@@ -1,14 +1,6 @@
 import {
-  acceptsRemainingPeriods, allowedTariffMonths, tariffMonthsMessage, TARIFF_MONTHS,
+  acceptsRemainingPeriods, addMonths, allowedTariffMonths, tariffMonthsMessage, TARIFF_MONTHS,
 } from '../helpers/tariffMonths.mjs'
-
-const addMonths = (date, count) => {
-  const next = new Date(date)
-  const day = next.getDate()
-  next.setMonth(next.getMonth() + count)
-  if (next.getDate() < day) next.setDate(0)
-  return next
-}
 
 export { TARIFF_MONTHS }
 export const kopecks = (amount) => Math.round(Number(amount) * 100)
@@ -24,6 +16,10 @@ export const prorate = (amount, start, end, now) => {
 // Keep the original denominator even on a second or third upgrade.
 export const upgradePeriods = (periods, monthlyPrice, now) =>
   periods.map((period) => {
+    // Gift time follows a paid upgrade without creating a charge or a refund.
+    if (period.gift) return {
+      gift: true, startsAt: period.startsAt, endsAt: period.endsAt, amount: 0,
+    }
     const originalStartsAt = period.originalStartsAt ?? period.startsAt
     const discountPercent = period.discountPercent ?? 0
     const raw = kopecks(monthlyPrice) * (period.months ?? 1) * (100 - discountPercent)
@@ -93,10 +89,11 @@ const calculateTariffChangeQuote = ({
   const monthlyPrice = Number(targetTariff?.price ?? 0)
   const discountPercent = months === 1 ? 0 : tariffDiscounts[months] ?? 0
   const raw = kopecks(monthlyPrice) * months * (100 - discountPercent)
+  const giftOnly = periods.length > 0 && periods.every((period) => period.gift)
   const active = !trial && new Date(tariffActiveUntil) > now &&
     (periods.length > 0 || Number(currentTariff?.price) > 0)
   const allowed = allowedTariffMonths(targetTariff)
-  const higher = active && !current && !skipCompensation && periods.length > 0 &&
+  const higher = active && !current && !skipCompensation && !giftOnly && periods.length > 0 &&
     monthlyPrice > Number(currentTariff?.price ?? 0)
   const upgrade = higher && acceptsRemainingPeriods(targetTariff, periods)
   let charge = Math.round(raw / 100)
@@ -118,6 +115,8 @@ const calculateTariffChangeQuote = ({
     blockedReason = 'Некорректная стоимость тарифа'
   else if (current && months === 1 && (allowed.length === TARIFF_MONTHS.length || monthlyPrice === 0))
     blockedReason = 'Этот тариф уже подключён'
+  else if (active && giftOnly && !current && !admin)
+    blockedReason = 'Другой тариф можно подключить после окончания подаренного срока'
   else if (active && !current && monthlyPrice > 0 && !allowed.includes(1))
     blockedReason = 'Этот тариф доступен только на полный срок после окончания оплаченной подписки'
   else if (higher && !upgrade)

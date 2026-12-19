@@ -44,6 +44,11 @@ import {
 } from '@server/paymentCloseCandidates'
 import { getTenantWorkItemTerminology } from '@server/tenantTerminology'
 import { getDocumentStorageKeys } from '@helpers/entityDocuments'
+import {
+  IMPORTANT_NOTE_ERROR,
+  normalizeImportantNote,
+  withEventImportantNote,
+} from '@helpers/eventImportantNote.mjs'
 
 const EVENT_STATUSES = new Set(['draft', 'canceled', 'active', 'closed'])
 
@@ -133,7 +138,7 @@ export const GET = async (req, { params }) => {
     )
   }
 
-  return NextResponse.json({ success: true, data: event }, { status: 200 })
+  return NextResponse.json({ success: true, data: withEventImportantNote(event) }, { status: 200 })
 }
 
 export const PUT = async (req, { params }) => {
@@ -282,6 +287,12 @@ export const PUT = async (req, { params }) => {
     )
   if (body.description !== undefined)
     update.description = body.description ?? ''
+  if (Object.hasOwn(body, 'importantNote')) {
+    const importantNote = normalizeImportantNote(body.importantNote)
+    if (importantNote === null)
+      return NextResponse.json({ success: false, error: IMPORTANT_NOTE_ERROR }, { status: 400 })
+    update.importantNote = importantNote
+  }
   if (body.eventType !== undefined)
     update.eventType = normalizeEventType(body.eventType)
   if (body.financeComment !== undefined)

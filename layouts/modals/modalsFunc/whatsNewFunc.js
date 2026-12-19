@@ -102,7 +102,7 @@ const whatsNewFunc = () => {
                   type="button"
                   onClick={() => toggleItem(id)}
                   aria-expanded={!isCollapsed}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition hover:bg-gray-50"
+                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition hover:bg-(--cabinet-selected)"
                 >
                   <FontAwesomeIcon
                     icon={isCollapsed ? faChevronRight : faChevronDown}

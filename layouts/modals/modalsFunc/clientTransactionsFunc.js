@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 import { useMemo, useState, useCallback } from 'react'
 import { List } from 'react-window'
-import TransactionTypeToggleButtons from '@components/IconToggleButtons/TransactionTypeToggleButtons'
+import styles from '@components/PaymentPanels.module.css'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import TransactionCard from '@layouts/cards/TransactionCard'
@@ -80,7 +80,6 @@ const clientTransactionsFunc = (clientId) => {
             relatedByEvent={transaction.clientId !== clientId}
             type={type}
             onEdit={handleEdit}
-            onDelete={() => {}}
           />
         )
       },
@@ -97,14 +96,18 @@ const clientTransactionsFunc = (clientId) => {
             </AppButton>
           </Notice>
         )}
-        <div className="flex items-center justify-between gap-3 text-sm text-gray-600">
-          <TransactionTypeToggleButtons
-            value={typeFilter}
-            onChange={setTypeFilter}
-          />
-          {relations && <span>{filteredTransactions.length} из {transactions.length}</span>}
+        <div className={styles.filters}>
+          <div className={styles.tabs} role="group" aria-label="Вид операций">
+            {[['all', 'Все'], ['income', 'Доход'], ['expense', 'Расход']].map(([value, name]) =>
+              <button type="button" key={value}
+                aria-pressed={typeFilter.income && typeFilter.expense ? value === 'all' : Boolean(typeFilter[value])}
+                onClick={() => setTypeFilter({income: value !== 'expense', expense: value !== 'income'})}>
+                {name}
+              </button>)}
+          </div>
+          {relations && <span aria-live="polite">{filteredTransactions.length} из {transactions.length}</span>}
         </div>
-        <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+        <div className={styles.history}>
           {filteredTransactions.length > 0 ? (
             <List
               rowCount={filteredTransactions.length}

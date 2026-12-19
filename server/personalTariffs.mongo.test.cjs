@@ -90,7 +90,7 @@ test(
       ps.index({ tenantId: 1, userId: 1, idempotenceKey: 1 }, { unique: true })
       const Payments = connection.model('Payments', ps)
       await Promise.all([Users.init(), Tariffs.init(), Payments.init()])
-      const discounts = { 6: 10, 12: 20 }
+      const discounts = { 3: 5, 6: 10, 12: 20 }
       const service = createPersonalTariffService({
         Users, Tariffs, Payments, getBillingConfig: async () => ({ tariffDiscounts: discounts }),
       })
@@ -129,12 +129,16 @@ test(
           './ozonBillingConfig.js': { isOzonBillingConfigured: () => false },
         })
         const api = load('app/api/site/billing-provider/route.js')
-        assert.deepEqual((await (await api.GET()).json()).data.tariffDiscounts, { 6: 10, 12: 20 })
+        assert.deepEqual((await (await api.GET()).json()).data.tariffDiscounts, { 3: 0, 6: 10, 12: 20 })
         const saved = await api.PUT(new Request('https://example.test/api/site/billing-provider', {
           method: 'PUT', body: JSON.stringify({ tariffDiscounts: discounts, tenantId }),
         }))
         assert.equal(saved.status, 200)
         assert.deepEqual((await (await api.GET()).json()).data.tariffDiscounts, discounts)
+        const legacy = await api.PUT(new Request('https://example.test/api/site/billing-provider', {
+          method: 'PUT', body: JSON.stringify({ tariffDiscounts: { 6: 12, 12: 22 } }),
+        }))
+        assert.deepEqual((await legacy.json()).data.tariffDiscounts, { 3: 5, 6: 12, 12: 22 })
         assert.deepEqual((await Settings.findOne({ tenantId }).lean()).tariffDiscounts, { 6: 1, 12: 2 })
       })
       let context
@@ -280,6 +284,8 @@ test(
           )
           assert.equal((await call({ ozonBillingCredits: {} })).status, 400)
           assert.equal((await call({ tariffPeriods: [{ amount: 10000 }] })).status, 400)
+          assert.equal((await call({ tariffGifts: [{ count: 100 }] })).status, 400)
+          assert.equal((await call({ tariffActiveUntil: '2099-01-01' })).status, 403)
           const limited = await Tariffs.create({ title: 'Год без помесячной оплаты', price: 2500, allowedMonths: [12] })
           assert.equal((await call({ tariffId: String(limited._id) })).status, 409)
           assert.equal((await call({ tariffId: String(business._id), months: '6' })).status, 400)
@@ -656,6 +662,8 @@ test(
           })
           const endpoint = load('app/api/mobile/v1/billing/route.js')
           const before = (await (await endpoint.GET(request())).json()).data
+          const quarter = before.tariffs.find((t) => t.title === 'БИЗНЕС').quotes[3]
+          assert.equal(quarter.chargeAmount, 2850)
           const quote = before.tariffs.find((t) => t.title === 'БИЗНЕС').quotes[6]
           assert.equal(quote.chargeAmount, 5400)
           const payload = {
@@ -672,6 +680,14 @@ test(
           assert.equal(after.currentTariff._id, String(business._id))
           assert.equal((await endpoint.POST(request(null, payload))).status, 409)
           assert.equal((await read(id)).balance, 600)
+          await Users.updateOne({ _id: id, tenantId: id }, { $set: { balance: 3000 } })
+          const refreshed = (await (await endpoint.GET(request())).json()).data
+          const renewal = refreshed.tariffs.find((t) => t.title === 'БИЗНЕС').quotes[3]
+          const extended = await endpoint.POST(request(null, { ...payload, months: 3, quoteKey: renewal.quoteKey }))
+          assert.equal(extended.status, 200)
+          const paid = (await extended.json()).data
+          assert.equal(paid.account.balance, 150)
+          assert.ok(new Date(paid.account.tariffActiveUntil) > new Date(after.account.tariffActiveUntil))
         }
       )
       for (const provider of ['tochka', 'yookassa']) await t.test(
@@ -704,7 +720,7 @@ test(
           })
           const { POST } = load(`app/api/billing/${provider}/create/route.js`)
           const sixOnly = await Tariffs.create({ title: provider + ' 6', price: 500, allowedMonths: [6] })
-          for (const months of [undefined, 1, 12]) {
+          for (const months of [undefined, 1, 3, 12]) {
             const denied = await POST(request(null, {
               purpose: 'tariff', tariffId: String(sixOnly._id), months,
               allowedMonths: [1, 6, 12], idempotenceKey: require('node:crypto').randomUUID(),
@@ -1037,6 +1053,146 @@ test(
           assert.equal((await read(user._id)).balance, 1000)
         }
       )
+      await t.test('developer gifts use the target snapshot and cannot be replayed or forged', async () => {
+        const owner = await fresh()
+        const actor = await fresh()
+        const until = new Date(Date.now() + 10 * 86400000)
+        const target = await Users.findOneAndUpdate(access.billingIdentity(owner), {
+          $set: { tariffActiveUntil: until, nextChargeAt: until, tariffAutoRenew: false },
+        }, { returnDocument: 'after' }).lean()
+        const cmd = {
+          action: 'gift', tariffId: String(business._id), unit: 'days', count: 7,
+          expectedUntil: until.toISOString(),
+        }
+        const send = (patch = {}) => routes.POST(request(owner._id, { ...cmd, ...patch }))
+        context = { user: target, tenantId: String(target.tenantId) }
+        assert.equal((await send()).status, 403)
+        for (const extra of [
+          { role: 'user' }, { role: 'admin' }, { archive: true }, { impersonation: { active: true } },
+        ]) {
+          context = { user: { ...actor, role: 'dev', ...extra }, tenantId: String(actor.tenantId) }
+          assert.equal((await send()).status, 403)
+        }
+        context = { user: { ...actor, role: 'dev' }, tenantId: String(owner.tenantId) }
+        assert.equal((await send()).status, 403)
+        context.tenantId = String(actor.tenantId)
+        context.session = { user: { impersonation: { active: true } } }
+        assert.equal((await send()).status, 403)
+        context.session = null
+        assert.equal((await (await routes.GET(request(owner._id))).json()).data.canGiftTariff, true)
+        for (const patch of [
+          { count: 0 }, { count: -1 }, { count: '5' }, { count: 2.5 }, { count: 3651 },
+          { count: { $gt: 1 } }, { unit: 'months', count: 121 }, { unit: 'weeks' },
+          { tenantId: String(actor._id) }, { balance: 10000 }, { developerId: String(actor._id) },
+        ]) assert.equal((await send(patch)).status, 400)
+        assert.equal((await send({ tariffId: String(secret._id) })).status, 409)
+        assert.equal((await send({ expectedUntil: null })).status, 409)
+        assert.deepEqual(await read(owner._id), target)
+        const replies = await Promise.all([send(), send()])
+        assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409])
+        const { data } = await replies.find((r) => r.ok).json()
+        const expected = new Date(until)
+        expected.setDate(expected.getDate() + 7)
+        assert.equal(data.tariffActiveUntil, expected.toISOString())
+        assert.equal(data.nextChargeAt, expected.toISOString())
+        assert.equal(data.tariffGifts, undefined)
+        assert.equal((await send()).status, 409)
+        const after = await Users.findOne(access.billingIdentity(owner)).select('+tariffGifts').lean()
+        assert.equal(after.tariffAutoRenew, false)
+        assert.equal(after.balance, target.balance)
+        assert.equal(after.billingRevision, target.billingRevision + 1)
+        assert.equal(after.tariffGifts.length, 1)
+        assert.equal(String(after.tariffGifts[0].developerId), String(actor._id))
+        assert.equal((await read(owner._id)).tariffGifts, undefined)
+        assert.equal(await Payments.countDocuments({ userId: owner._id }), 0)
+        assert.equal(+(await read(actor._id)).tariffActiveUntil, +end)
+        await Users.updateOne(access.billingIdentity(owner), { $set: { archive: true } })
+        assert.equal((await send({ expectedUntil: data.tariffActiveUntil })).status, 403)
+      })
+      await t.test('three-month purchase, calendar month gift and renewal preserve prepaid value', async () => {
+        const developerId = new mongoose.Types.ObjectId()
+        const id = new mongoose.Types.ObjectId()
+        const account = (await Users.create({ _id: id, tenantId: id, balance: 10000 })).toObject()
+        const start = new Date(2027, 9, 31, 10)
+        const offer = async (user, at = start) => service.offers({ user, tariffs: [business], now: at })
+        const buy = async (user) => {
+          const quote = (await offer(user)).tariffs[0].quotes[3]
+          assert.equal(quote.chargeAmount, 2850)
+          return service.change({ user, tariff: business, months: 3, quoteKey: quote.quoteKey, now: start })
+        }
+        const paid = (await buy(account)).user
+        assert.equal(+paid.tariffActiveUntil, +new Date(2028, 0, 31, 10))
+        const before = (await offer(paid)).subscription
+        const queued = (await service.schedule({ user: paid, tariff: free, now: start })).user
+        const params = {
+          user: queued, developerId, tariffId: String(business._id), now: start,
+          expectedUntil: queued.tariffActiveUntil.toISOString(), unit: 'months', count: 1,
+        }
+        const foreign = { ...queued, tenantId: developerId }
+        assert.equal((await service.gift({ ...params, user: foreign })).status, 409)
+        const result = await service.gift(params)
+        assert.equal(result.ok, true)
+        const gifted = result.user
+        assert.equal(gifted.balance, 7150)
+        assert.equal(+gifted.tariffActiveUntil, +new Date(2028, 1, 29, 10))
+        assert.equal(+gifted.nextChargeAt, +gifted.tariffActiveUntil)
+        assert.equal(+gifted.pendingTariffChange.startsAt, +gifted.tariffActiveUntil)
+        assert.equal(String(gifted.pendingTariffChange.tariffId), String(free._id))
+        const after = (await offer(gifted)).subscription
+        assert.equal(after.prepaidAmount, 2850)
+        assert.equal(after.cancellation.manualAmount, before.cancellation.manualAmount)
+        assert.equal((await service.terminate({ user: gifted, quoteKey: before.cancellation.quoteKey, now: start })).status, 409)
+        const duringGift = await service.offers({ user: gifted, tariffs: [business, free], now: new Date(2028, 1, 5) })
+        assert.equal(duringGift.subscription.prepaidAmount, 0)
+        assert.equal(duringGift.subscription.cancellation, null)
+        assert.equal(duringGift.tariffs[0].quotes[3].blockedReason, '')
+        assert.match(duringGift.tariffs[1].quotes[1].blockedReason, /подаренного срока/)
+        const renewed = (await buy(gifted)).user
+        assert.equal(+renewed.tariffActiveUntil, +new Date(2028, 4, 29, 10))
+        assert.equal(renewed.balance, 4300)
+        const saved = await Users.findOne(access.billingIdentity(account)).select('+tariffPeriods').lean()
+        assert.deepEqual(saved.tariffPeriods.map((p) => p.amount), [2850, 0, 2850])
+        assert.deepEqual(saved.tariffPeriods.map((p) => p.months), [3, undefined, 3])
+        assert.equal(saved.tariffPeriods[1].gift, true)
+        assert.equal(await Payments.countDocuments({ userId: id }), 2)
+        const higher = await Tariffs.create({ title: 'Выше', price: 2000 })
+        const upgrade = (await service.offers({ user: renewed, tariffs: [higher], now: start })).tariffs[0].upgrade
+        assert.equal(upgrade.creditAmount, 5700)
+        assert.equal(upgrade.chargeAmount, 11400)
+        const middle = new Date(2028, 0, 1, 10)
+        const next = (await service.offers({ user: renewed, tariffs: [higher], now: middle })).tariffs[0].upgrade
+        const upgraded = await service.change({ user: renewed, tariff: higher, quoteKey: next.quoteKey, now: middle })
+        assert.equal(+upgraded.user.tariffActiveUntil, +renewed.tariffActiveUntil)
+      })
+      await t.test('expired assigned tariff and trial start from today without a new debit', async () => {
+        const developerId = new mongoose.Types.ObjectId()
+        const expired = await fresh()
+        const today = new Date(2027, 0, 31, 14)
+        const params = {
+          developerId, tariffId: String(business._id), now: today, unit: 'months', count: 1,
+          expectedUntil: end.toISOString(),
+        }
+        const restored = await service.gift({ ...params, user: expired })
+        assert.equal(+restored.user.tariffActiveUntil, +new Date(2027, 1, 28, 14))
+        const trial = await fresh()
+        const user = await Users.findOneAndUpdate(access.billingIdentity(trial), {
+          $set: { nextChargeAt: null, trialEndsAt: end, registrationOffer: { tariffId: business._id, endsAt: end } },
+        }, { returnDocument: 'after' }).lean()
+        const extended = (await service.gift({ ...params, user })).user
+        assert.equal(+extended.registrationOffer.endsAt, +restored.user.tariffActiveUntil)
+        assert.equal(+extended.trialEndsAt, +extended.tariffActiveUntil)
+        assert.equal(extended.nextChargeAt, null)
+        assert.equal(extended.balance, trial.balance)
+        const switched = await service.change({ user: extended, tariff: free, now: today })
+        assert.equal(switched.ok, true)
+        assert.equal(switched.user.trialEndsAt, null)
+        const unpaid = await Users.findOneAndUpdate(access.billingIdentity(trial), {
+          $set: { tariffId: free._id, tariffActiveUntil: null },
+        }, { returnDocument: 'after' }).lean()
+        assert.equal((await service.gift({
+          ...params, user: unpaid, tariffId: String(free._id), expectedUntil: null,
+        })).status, 409)
+      })
       await t.test(
         'legacy upgrade uses historical payment, keeps schedule and rejects injected tenant',
         async () => {

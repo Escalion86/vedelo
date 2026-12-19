@@ -182,12 +182,20 @@ it.each(['light', 'dark'] as const)('нижняя панель использу�
   mockPath = '/finance'
   const palette = mode === 'light' ? lightPalette : darkPalette
   const screen = render(shell(props('finance'), mode))
-  expect(screen.getByTestId('mobile-bottom-bar')).toHaveStyle({ backgroundColor: palette.navigationBackground, paddingBottom: 16 })
+  expect(screen.getByTestId('mobile-bottom-bar')).toHaveStyle({ paddingBottom: 16 })
+  expect(screen.getByTestId('bottom-bar-surface')).toHaveStyle({ backgroundColor: palette.navigationBackground, top: 14 })
   expect(screen.getByTestId('bottom-slot-menu').props.accessibilityState.selected).toBe(true)
-  expect(screen.getByText('Меню')).toHaveStyle({ color: palette.navigationActive, fontSize: 10, lineHeight: 12 })
+  expect(screen.getByText('Меню')).toHaveStyle({ color: palette.navigationActive, fontSize: 11, lineHeight: 14 })
   expect(screen.getByText('Клиенты')).toHaveStyle({ color: palette.navigationLabel })
   expect(within(screen.getByTestId('bottom-slot-attention')).getByText('1')).toHaveStyle({ color: palette.counterBadge.text })
-  expect(screen.getByTestId('bottom-slot-menu')).toHaveStyle({ minHeight: 60 })
+  expect(screen.getByTestId('bottom-slot-menu')).toHaveStyle({ minHeight: 64 })
+})
+
+it.each([['Доход', 'income'], ['Расход', 'expense']])('меню создания открывает транзакцию %s', (title, type) => {
+  const screen = render(shell(props('finance')))
+  fireEvent.press(screen.getByTestId('bottom-slot-create'))
+  fireEvent.press(screen.getByText(title))
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/finance/edit/new', params: { initialType: type } })
 })
 
 it('бейдж считает только незавершённые просроченные контакты, включая сегодняшний', () => {
@@ -200,10 +208,10 @@ it('бейдж считает только незавершённые проср
 
 it.each(['light', 'dark'] as const)('выбор %s имеет видимую форму, FAB сохранён и overlay отражает выбор', (mode) => {
   const screen = render(shell(props('events'), mode))
-  const backgroundColor = mode === 'light' ? 'rgba(255,255,255,0.16)' : 'rgba(201,168,106,0.16)'
+  const backgroundColor = (mode === 'light' ? lightPalette : darkPalette).navigationSelectedBackground
   expect(screen.getByTestId('bottom-icon-events')).toHaveStyle({ backgroundColor, borderRadius: 8 })
   expect(screen.getByTestId('bottom-icon-clients')).toHaveStyle({ backgroundColor: 'transparent' })
-  expect(screen.getByTestId('bottom-icon-create')).toHaveStyle({ width: 50, height: 50, borderRadius: 999 })
+  expect(screen.getByTestId('bottom-icon-create')).toHaveStyle({ width: 62, height: 62, borderRadius: 999, borderBottomWidth: 3 })
   fireEvent.press(screen.getByTestId('bottom-slot-menu'))
   expect(screen.getByTestId('bottom-icon-menu')).toHaveStyle({ backgroundColor })
   expect(screen.getByTestId('bottom-icon-events')).toHaveStyle({ backgroundColor: 'transparent' })

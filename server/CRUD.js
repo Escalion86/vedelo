@@ -305,15 +305,6 @@ export const deleteCalendarResourcesForWork = async (job, user, requestOptions, 
   collect(job.googleCalendarId)
   for (const task of job.tasks) collect(task.googleCalendarEventId, task._id)
 
-  if (job.tasksBeta) {
-    const { errors } = await syncGoogleAdditionalEvents(user, {
-      eventId,
-      previousEvent: { _id: eventId, tenantId, googleCalendarCalendarId: calendarId, additionalEvents: job.tasks },
-      requestOptions,
-      beforeWrite,
-    })
-    if (errors.length) throw Error('Calendar task deletion failed')
-  }
   for (const [id, ownedKey] of targets) {
     await deleteCalendarResource(calendar.events, calendarId, id, beforeWrite, requestOptions, ownedKey)
   }
@@ -333,6 +324,16 @@ export const deleteCalendarResourcesForWork = async (job, user, requestOptions, 
     if (!item.id || targets.has(item.id) || !item.description?.includes(link)) continue
     await deleteCalendarResource(calendar.events, calendarId, item.id, beforeWrite, requestOptions)
   }
+
+  if (job.tasksBeta) {
+    const { errors } = await syncGoogleAdditionalEvents(user, {
+      eventId,
+      previousEvent: { _id: eventId, tenantId, googleCalendarCalendarId: calendarId, additionalEvents: job.tasks },
+      requestOptions,
+      beforeWrite,
+    })
+    if (errors.length) throw Error('Calendar task deletion failed')
+  }
 }
 
 const updateEventInCalendar = async (
@@ -344,8 +345,10 @@ const updateEventInCalendar = async (
   { requestOptions, eventGuard } = {}
 ) => {
   if (event?.importedFromFile && event.fileImportChecked !== true) return undefined
+  if (!event?.tenantId || String(event.tenantId) !== String(user?.tenantId || user?._id)) return undefined
   const tasksBeta = isGoogleTasksBeta(user)
-  if (tasksBeta && String(event?.tenantId) === String(user.tenantId || user._id)) {
+  const syncBetaTasks = async () => {
+    if (!tasksBeta) return
     if (beforeWrite) await beforeWrite()
     const { errors } = await syncGoogleAdditionalEvents(user, {
       eventId: event._id, previousEvent, requestOptions, beforeWrite,
@@ -356,11 +359,6 @@ const updateEventInCalendar = async (
   if (!context) return undefined
   const { calendar, calendarId } = context
   const effectiveCalendarId = event?.googleCalendarCalendarId || calendarId
-  const timeZone = await getSiteTimeZone(event?.tenantId)
-  const tenantSiteSettings = event?.tenantId
-    ? await SiteSettings.findOne({ tenantId: event.tenantId }).select('custom').lean()
-    : null
-  const workItemTerms = resolveWorkItemTerminology(tenantSiteSettings)
   const previousAdditionalEvents = Array.isArray(
     previousEvent?.additionalEvents
   )
@@ -369,6 +367,97 @@ const updateEventInCalendar = async (
   const settings = normalizeCalendarSettings(user)
   const syncSettings = settings?.syncSettings ?? {}
 
+  const toAdditionalEventPayload = (item) => {
+    if (!item || typeof item !== 'object') return null
+    const title = typeof item.title === 'string' ? item.title.trim() : ''
+    const description =
+      typeof item.description === 'string' ? item.description.trim() : ''
+    const rawDate = item.date ? new Date(item.date) : null
+    const date = isValidDateValue(rawDate) ? rawDate : null
+    const googleCalendarEventId =
+      typeof item.googleCalendarEventId === 'string'
+        ? item.googleCalendarEventId.trim()
+        : ''
+    const done = Boolean(item.done)
+    return {
+      _id: item._id,
+      title,
+      description,
+      date,
+      done,
+      googleCalendarEventId,
+      googleSyncMode: item.googleSyncMode,
+    }
+  }
+
+  const eventFilter = { _id: event._id, tenantId: event.tenantId, ...eventGuard }
+  const resourceKey = (taskId) => googleCalendarResourceKey(event.tenantId, effectiveCalendarId, event._id, taskId)
+  const calendarInsert = (resource, taskId) =>
+    insertOrReadGoogleCalendarResource(calendar.events, effectiveCalendarId, resource, resourceKey(taskId), beforeWrite, requestOptions)
+
+  const calendarUpdate = async (eventId, resource, taskId) => {
+    await beforeWrite?.()
+    return calendar.events.update({
+      calendarId: effectiveCalendarId,
+      eventId,
+      resource: markGoogleCalendarResource(resource, resourceKey(taskId)),
+    }, requestOptions)
+  }
+
+  const calendarDelete = (eventId, ownedKey) =>
+    deleteCalendarResource(calendar.events, effectiveCalendarId, eventId, beforeWrite, requestOptions, ownedKey)
+
+  const normalizedAdditionalEvents = (
+    Array.isArray(event?.additionalEvents) ? event.additionalEvents : []
+  )
+    .map((item) => toAdditionalEventPayload(item))
+    .filter(Boolean)
+  const removeSupersededTasks = async () => {
+    const currentAdditionalGoogleIds = new Set(normalizedAdditionalEvents
+      .map((item) => item.googleCalendarEventId)
+      .filter(Boolean))
+    const activeTaskIds = new Set(normalizedAdditionalEvents
+      .filter((item) => item.date && !item.done && item.googleSyncMode !== 'task' && item.googleSyncMode !== 'none')
+      .map((item) => String(item._id)))
+    for (const item of previousAdditionalEvents) {
+      const googleId = item?.googleCalendarEventId
+      if (googleId && !currentAdditionalGoogleIds.has(googleId)) {
+        await calendarDelete(googleId)
+      } else if (!googleId && eventGuard && item?._id && !activeTaskIds.has(String(item._id))) {
+        const key = resourceKey(item._id)
+        await calendarDelete(key, key)
+      }
+    }
+  }
+
+  if (shouldSkipGoogleCalendarEventSync(event, settings)) {
+    if (event.googleCalendarId) {
+      await calendarDelete(event.googleCalendarId)
+    } else if (eventGuard) {
+      const key = resourceKey()
+      await calendarDelete(key, key)
+    }
+
+    // Tasks use the original calendar binding. Reconcile them only after the
+    // main copy has been removed, while the binding is still available.
+    await syncBetaTasks()
+    if (event.googleCalendarId) {
+      await Events.updateOne({ ...eventFilter, googleCalendarId: event.googleCalendarId }, {
+        googleCalendarId: '',
+        googleCalendarCalendarId: '',
+      })
+      event.googleCalendarId = ''
+      event.googleCalendarCalendarId = ''
+    }
+    if (eventGuard && !tasksBeta) await removeSupersededTasks()
+    return null
+  }
+
+  const timeZone = await getSiteTimeZone(event?.tenantId)
+  const tenantSiteSettings = event?.tenantId
+    ? await SiteSettings.findOne({ tenantId: event.tenantId }).select('custom').lean()
+    : null
+  const workItemTerms = resolveWorkItemTerminology(tenantSiteSettings)
   // calendar.events.list(
   //   {
   //     calendarId: GOOGLE_CALENDAR_ID,
@@ -485,12 +574,6 @@ const updateEventInCalendar = async (
 
   const reminders = settings?.reminders ?? {}
   const statusColors = settings?.statusColors ?? {}
-  const deleteCanceledFromCalendar = Boolean(
-    settings?.deleteCanceledFromCalendar
-  )
-  const skipTransferredFromCalendar = Boolean(
-    settings?.skipTransferredFromCalendar
-  )
   const calendarReminders = reminders.useDefault
     ? { useDefault: true }
     : { useDefault: false, overrides: reminders.overrides ?? [] }
@@ -588,91 +671,6 @@ const updateEventInCalendar = async (
     syncSettings.showEventLink ? `Ссылка на ${workItemTerms.accusative}:\n${eventLink}` : '',
   ].filter(Boolean)
 
-  const toAdditionalEventPayload = (item) => {
-    if (!item || typeof item !== 'object') return null
-    const title = typeof item.title === 'string' ? item.title.trim() : ''
-    const description =
-      typeof item.description === 'string' ? item.description.trim() : ''
-    const rawDate = item.date ? new Date(item.date) : null
-    const date = isValidDateValue(rawDate) ? rawDate : null
-    const googleCalendarEventId =
-      typeof item.googleCalendarEventId === 'string'
-        ? item.googleCalendarEventId.trim()
-        : ''
-    const done = Boolean(item.done)
-    return {
-      _id: item._id,
-      title,
-      description,
-      date,
-      done,
-      googleCalendarEventId,
-      googleSyncMode: item.googleSyncMode,
-    }
-  }
-
-  const eventFilter = { _id: event._id, tenantId: event.tenantId, ...eventGuard }
-  const resourceKey = (taskId) => googleCalendarResourceKey(event.tenantId, effectiveCalendarId, event._id, taskId)
-  const calendarInsert = (resource, taskId) =>
-    insertOrReadGoogleCalendarResource(calendar.events, effectiveCalendarId, resource, resourceKey(taskId), beforeWrite, requestOptions)
-
-  const calendarUpdate = async (eventId, resource, taskId) => {
-    await beforeWrite?.()
-    return calendar.events.update({
-      calendarId: effectiveCalendarId,
-      eventId,
-      resource: markGoogleCalendarResource(resource, resourceKey(taskId)),
-    }, requestOptions)
-  }
-
-  const calendarDelete = (eventId, ownedKey) =>
-    deleteCalendarResource(calendar.events, effectiveCalendarId, eventId, beforeWrite, requestOptions, ownedKey)
-
-  const normalizedAdditionalEvents = (
-    Array.isArray(event?.additionalEvents) ? event.additionalEvents : []
-  )
-    .map((item) => toAdditionalEventPayload(item))
-    .filter(Boolean)
-  const removeSupersededTasks = async () => {
-    const currentAdditionalGoogleIds = new Set(normalizedAdditionalEvents
-      .map((item) => item.googleCalendarEventId)
-      .filter(Boolean))
-    const activeTaskIds = new Set(normalizedAdditionalEvents
-      .filter((item) => item.date && !item.done && item.googleSyncMode !== 'task' && item.googleSyncMode !== 'none')
-      .map((item) => String(item._id)))
-    for (const item of previousAdditionalEvents) {
-      const googleId = item?.googleCalendarEventId
-      if (googleId && !currentAdditionalGoogleIds.has(googleId)) {
-        await calendarDelete(googleId)
-      } else if (!googleId && eventGuard && item?._id && !activeTaskIds.has(String(item._id))) {
-        const key = resourceKey(item._id)
-        await calendarDelete(key, key)
-      }
-    }
-  }
-
-  if (
-    shouldSkipGoogleCalendarEventSync(event, {
-      deleteCanceledFromCalendar,
-      skipTransferredFromCalendar,
-    })
-  ) {
-    if (event.googleCalendarId) {
-      await calendarDelete(event.googleCalendarId)
-      await Events.updateOne({ ...eventFilter, googleCalendarId: event.googleCalendarId }, {
-        googleCalendarId: '',
-        googleCalendarCalendarId: '',
-      })
-      event.googleCalendarId = ''
-      event.googleCalendarCalendarId = ''
-    } else if (eventGuard) {
-      const key = resourceKey()
-      await calendarDelete(key, key)
-    }
-    if (eventGuard && !tasksBeta) await removeSupersededTasks()
-    return null
-  }
-
   let updatedCalendarEvent
   if (!event.googleCalendarId) {
     console.log('Создаем новое событие в календаре')
@@ -697,7 +695,10 @@ const updateEventInCalendar = async (
     )
   }
 
-  if (tasksBeta) return updatedCalendarEvent
+  if (tasksBeta) {
+    await syncBetaTasks()
+    return updatedCalendarEvent
+  }
   await removeSupersededTasks()
 
   const setTaskGoogleId = async (item, previousId) => {

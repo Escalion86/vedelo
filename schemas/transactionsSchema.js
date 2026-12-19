@@ -33,6 +33,8 @@ const transactionsSchema = {
     ref: 'Clients',
     default: null,
   },
+  partyClientId: { type: Schema.Types.ObjectId, ref: 'Clients' },
+  customPurpose: { type: String, maxlength: 80 },
   amount: {
     type: Number,
     required: [true, 'Укажите сумму транзакции'],

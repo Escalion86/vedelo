@@ -22,14 +22,18 @@ const baseline = {
       "df9ccfa1053040a5962923b1f16bf242350780b5e9a45cedce97703873895c22"
     ]
   },
+  // 3468385a added activity validation, the activity profile payload and built-in contracts.
+  // Preserve those handlers (including the new preset loader) in subsequent visual changes.
   "app/onboarding/index.tsx": {
     "variables": {
       "timeZones": "7c3da0d0266ae926afe9612f51dfdb5708f2588e4cd2da7cfca95bf50a576507",
-      "next": "01983d410787288afd52c04df8c089d9f82c4686f4b6d4b7ccb4eed62590c3c6",
-      "finish": "17bd376ba58014e90b04c9ab6b2e4c9692c7414b0ec5defd2f799be4c237eb8a"
+      "loadPresets": "8cfaec337a5686c3b4a06cd0101eefe6f54daf9672732373ae88a84f86cd3e45",
+      "next": "ebb8550f634ac654dd5d478eb70bedc357fe407d459f6f6d97a3c0b74d30cc0f",
+      "finish": "5c14a30553a88e5ffe8f8bc8ca48c064617132254e38021e102262749ed01717"
     },
     "effects": [
-      "e6301a8c647eeab3746fd57a9dc50f7933141a111f7d824b7ce11fe0816ee239"
+      "992d9a2d2fb50a368495ccd8cb90b91241d69921d3f068761d14faf72ecfa91e",
+      "2378e1e9589485fa21386eb0a57888ba3eeab2aa0a0f486b04d242c65d99e34c"
     ]
   },
   "app/sync/index.tsx": {

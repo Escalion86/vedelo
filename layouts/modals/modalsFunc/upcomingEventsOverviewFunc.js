@@ -1,9 +1,10 @@
+import AttentionWorkspace from '@layouts/content/AttentionWorkspace'
 import DepositReminderCard from '@components/DepositReminderCard'
 import receiveDepositFunc from './receiveDepositFunc'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import PersonalItemCard from '@components/PersonalItemCard'
-import { usePersonalItems } from '@helpers/usePersonalItems'
+import { useAgendaEvents, useAgendaNow, useAgendaTransactions, usePersonalItems } from '@helpers/usePersonalItems'
 import { personalAttentionRows } from '@helpers/personalItems.mjs'
 import LoadingSpinner from '@components/LoadingSpinner'
 import ModalSection from '@components/ModalSection'
@@ -33,9 +34,7 @@ import { modalsFuncAtom } from '@state/atoms'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import { useAtomValue } from 'jotai'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { useEffect, useId, useMemo, useState } from 'react'
-import { useEventsQuery } from '@helpers/useEventsQuery'
-import { useTransactionsQuery } from '@helpers/useTransactionsQuery'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useClientsQuery } from '@helpers/useClientsQuery'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
@@ -45,7 +44,10 @@ import {
 } from '@helpers/clientSignificantDates'
 import { useRouter } from 'next/navigation'
 import { getData } from '@helpers/CRUD'
-import getNoun, { getNounEvents } from '@helpers/getNoun'
+import getNoun from '@helpers/getNoun'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import styles from '@layouts/content/WorkAgenda.module.css'
+import taskStyles from './AdditionalEvent.module.css'
 import { useMessengerSummaryQuery } from '@helpers/useMessengerSummary'
 import {
   getEventAddressLine,
@@ -58,6 +60,8 @@ import EventCard from '@layouts/cards/EventCard'
 import openEventAdditionalEventEditorModal from './eventAdditionalEventEditorModal'
 import openEventAdditionalEventViewModal from './eventAdditionalEventViewModal'
 import openAttentionTaskDateModal from './attentionTaskDateFunc'
+
+const renderAlert = children => <div className={taskStyles.alerts}>{children}</div>
 
 const SEGMENT_META = {
   overdue: {
@@ -150,37 +154,23 @@ const getInitials = (name) =>
     .join('')
     .toUpperCase()
 
-export const UpcomingEventsOverview = ({ closeModal }) => {
+export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, prompt, tip }) => {
+  const overviewRef = useRef(null)
+  const [pane, setPane] = useState('inbox')
+  const [pastAttempt, setPastAttempt] = useState(0)
+  const terms = useWorkItemTerminology()
   const personal = usePersonalItems()
-  const { data: eventsPayload, isPending: isEventsPending } = useEventsQuery({
-    scope: 'upcoming',
-  })
-  const {
-    data: draftsPayload,
-    isPending: isDraftsPending,
-    isError: isDraftsError,
-    refetch: refetchDrafts,
-  } = useEventsQuery({
-    scope: 'drafts',
-  })
-  // Keep follow-ups visible even when a draft's work date is already in the past.
-  const events = useMemo(
-    () => Array.from(new Map(
-      [
-        ...(eventsPayload?.data ?? []),
-        ...(draftsPayload?.data ?? []).filter((event) => event.status === 'draft'),
-      ]
-        .map((event) => [String(event._id), event])
-    ).values()),
-    [eventsPayload?.data, draftsPayload?.data]
-  )
-  const { data: transactions = [], isPending: isTransactionsPending } =
-    useTransactionsQuery()
-  const { data: clients = [], isPending: isClientsPending } = useClientsQuery()
+  const { data: eventsPayload, isPending: isEventsPending, isError: eventsError, refetch: retryEvents } = useAgendaEvents()
+  // Полная выборка включает прошедшие заявки и задачи без даты работы.
+  const events = useMemo(() => eventsPayload?.data ?? [], [eventsPayload?.data])
+  const { data: transactions = [], isPending: isTransactionsPending, isError: transactionsError, refetch: retryTransactions } =
+    useAgendaTransactions()
+  const { data: clients = [], isPending: isClientsPending, isError: clientsError, refetch: retryClients } = useClientsQuery()
   const {
     data: messengerSummary,
     isLoading: isMessengerSummaryLoading,
     isError: isMessengerSummaryError,
+    refetch: retryMessages,
   } = useMessengerSummaryQuery()
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const itemsFunc = useAtomValue(itemsFuncAtom)
@@ -192,27 +182,18 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
     typeof navigator === 'undefined' ? true : navigator.onLine
   )
 
-  const [now, setNow] = useState(() => new Date())
+  const now = useAgendaNow()
   const pastRequests = useMemo(
-    () => getPastRequests(draftsPayload?.data, now),
-    [draftsPayload?.data, now]
+    () => getPastRequests(events, now),
+    [events, now]
   )
-  useEffect(() => {
-    const refreshNow = () => setNow(new Date())
-    const timer = setInterval(refreshNow, 60_000)
-    window.addEventListener('focus', refreshNow)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener('focus', refreshNow)
-    }
-  }, [])
   const segmentedAdditional = useMemo(
     () => getAdditionalEventsListBySegments(events, now),
     [events, now]
   )
   const waitingDepositEvents = useMemo(
-    () => getWaitingDepositEvents(events, transactions),
-    [events, transactions]
+    () => page || transactionsError ? [] : getWaitingDepositEvents(events, transactions),
+    [events, transactions, transactionsError, page]
   )
   const upcomingEvents = useMemo(
     () => getUpcomingEventsByDays(events, 3, now),
@@ -540,17 +521,17 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
         )
         const totalCount = Number(response?.meta?.totalCount)
         if (!isActive) return
-        setPastClosableCount(Number.isFinite(totalCount) ? totalCount : 0)
+        setPastClosableCount(Number.isFinite(totalCount) ? totalCount : -1)
       } catch (error) {
         if (!isActive) return
-        setPastClosableCount(0)
+        setPastClosableCount(-1)
       }
     })()
 
     return () => {
       isActive = false
     }
-  }, [])
+  }, [pastAttempt])
 
   const openClosePastEvents = () => {
     closeModal?.()
@@ -565,61 +546,60 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
         {
           key: 'overdue',
           targetId: 'attention-seg-overdue',
-          color: '#dc2626',
-          label: 'просроч.',
+          label: 'просрочено',
           count: getPendingAttentionCount(segmentedItems.overdue),
         },
         {
           key: 'today',
           targetId: 'attention-seg-today',
-          color: '#d97706',
           label: 'сегодня',
           count: getPendingAttentionCount(segmentedItems.today),
         },
         {
           key: 'tomorrow',
           targetId: 'attention-seg-tomorrow',
-          color: '#2563eb',
           label: 'завтра',
           count: getPendingAttentionCount(segmentedItems.tomorrow),
         },
         {
           key: 'messages',
           targetId: 'attention-messages',
-          color: '#7c3aed',
-          label: 'сообщ.',
+          label: 'сообщений',
           count: totalUnreadMessages,
         },
         {
           key: 'closePast',
           targetId: 'attention-close-past',
-          color: '#dc2626',
-          label: 'не закрыто',
+          label: 'к закрытию',
           count: pastClosableCount,
         },
         {
           key: 'pastRequests',
           targetId: 'attention-past-requests',
-          color: 'var(--ui-primary)',
           label: `${getNoun(pastRequests.length, 'заявка', 'заявки', 'заявок', false)} с прошедшей датой`,
-          count: isDraftsError ? 0 : pastRequests.length,
+          count: eventsError ? 0 : pastRequests.length,
         },
         {
           key: 'clientEvents',
           targetId: 'attention-client-events',
-          color: '#0d9488',
           label: 'даты клиентов',
           count: clientEvents.length,
         },
       ].filter((chip) => chip.count > 0),
-    [segmentedItems, totalUnreadMessages, pastClosableCount, clientEvents, pastRequests.length, isDraftsError]
+    [segmentedItems, totalUnreadMessages, pastClosableCount, clientEvents, pastRequests.length, eventsError]
   )
 
-  const scrollToSection = (id) => {
-    if (typeof document === 'undefined') return
-    document
-      .getElementById(id)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const scrollToSection = (key, id) => {
+    const plan = ['today', 'tomorrow', 'clientEvents'].includes(key)
+    setPane(plan ? 'plan' : 'inbox')
+    requestAnimationFrame(() => {
+      // Одновременно могут быть открыты страница и модальный обзор.
+      const target = overviewRef.current?.querySelector('#' + id)
+      if (!target) return
+      target.tabIndex = -1
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'start' })
+    })
   }
 
   const syncTone =
@@ -633,7 +613,6 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
   const isOverviewPending =
     personal.isLoading ||
     isEventsPending ||
-    isDraftsPending ||
     isTransactionsPending ||
     isClientsPending ||
     isMessengerSummaryLoading ||
@@ -655,215 +634,208 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
     )
   }
 
-  return (
-    <div className="flex flex-col gap-3 pb-2">
-      {personal.isError ? (
-        <Notice tone="error" role="alert">
-          Не удалось загрузить задачи и события без привязки.{' '}
-          <AppButton size="sm" variant="secondary" onClick={() => personal.refetch()}>Повторить</AppButton>
-        </Notice>
-      ) : null}
-      {summaryChips.length > 0 ? (
-        <div className="attention-summary">
-          {summaryChips.map((chip) => (
-            <button
-              key={chip.key}
-              type="button"
-              className="attention-summary-chip"
-              onClick={() => scrollToSection(chip.targetId)}
-            >
-              <span
-                className="attention-summary-dot"
-                style={{ background: chip.color }}
-              />
-              {chip.count} {chip.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+  const renderSegment = (key) => {
+    const meta = SEGMENT_META[key]
+    const items = segmentedItems[key] ?? []
+    return (
+      <TaskGroupSection
+        key={key}
+        id={`attention-seg-${key}`}
+        group={key}
+        title={meta.title}
+        count={getPendingAttentionCount(items)}
+      >
+        {items.length === 0 ? (
+          <div className="card-muted mt-2 text-sm">{meta.emptyText}</div>
+        ) : (
+          <OverviewList
+            title={meta.title}
+            items={items}
+            className="mt-2 flex flex-col gap-2"
+            renderItem={(item, idx) => {
+              if (item.personal) {
+                return (
+                  <PersonalItemCard key={`personal:${item.personal._id}`} attention
+                    item={item.personal}
+                    client={clients.find((client) => client._id === item.personal.clientId)} />
+                )
+              }
+              const eventAddressLine = getEventAddressLine({
+                address: item.eventAddress,
+              })
+              const keyValue = `${item.eventId}-${item.index}-${idx}`
+
+              if (
+                item.reminderType === 'additional' ||
+                item.reminderType === 'additional_done'
+              ) {
+                const card = (
+                  <AdditionalEventCard
+                    key={keyValue}
+                    item={{
+                      ...item,
+                      displayDate:
+                        item.reminderType === 'additional_done'
+                          ? (item.doneAt ?? item.date)
+                          : item.date,
+                      displayDateLabel:
+                        item.reminderType === 'additional_done'
+                          ? 'Выполнено'
+                          : '',
+                      title: normalizeText(item.title, 'Задача'),
+                      description: normalizeText(item.description),
+                    }}
+                    index={item.index}
+                    onOpen={() =>
+                      openAdditionalEventView(item.eventId, item.index)
+                    }
+                    onOpenEvent={() => openEvent(item.eventId)}
+                    onToggleDone={(index) =>
+                      toggleAdditionalEventDone(item.eventId, index)
+                    }
+                    onEdit={(index) =>
+                      editAdditionalEvent(item.eventId, index)
+                    }
+                    onDelete={(index) =>
+                      confirmDeleteAdditionalEvent(item.eventId, index)
+                    }
+                  >
+                    <div className={taskStyles.muted}>
+                      {getEventTitle(item)}
+                      {item.eventDate
+                        ? ` • начало ${formatDateTime(
+                            item.eventDate,
+                            true,
+                            false,
+                            true,
+                            false
+                          )}`
+                        : ''}
+                    </div>
+                    {eventAddressLine ? (
+                      <div className={taskStyles.muted}>
+                        {eventAddressLine}
+                      </div>
+                    ) : null}
+                    {item.reminderType === 'additional' ? (
+                      <div
+                        className="mt-2"
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                      >
+                        <TaskPostponeActions
+                          disabled={
+                            savingKey === `${item.eventId}-${item.index}`
+                          }
+                          onPostpone={(offset) =>
+                            shiftAdditionalEventDate(
+                              item.eventId,
+                              item.index,
+                              offset
+                            )
+                          }
+                          onSelectDate={() =>
+                            openAttentionTaskDateModal({
+                              modalsFunc,
+                              date: item.date,
+                              onConfirm: (date) =>
+                                updateAdditionalEventDate(
+                                  item.eventId,
+                                  item.index,
+                                  date
+                                ),
+                            })
+                          }
+                        />
+                      </div>
+                    ) : null}
+                  </AdditionalEventCard>
+                )
+                return card
+              }
+
+              return (
+                <DepositReminderCard
+                  key={keyValue}
+                  event={item.event}
+                  segment={key}
+                  onOpen={() => openEvent(item.eventId)}
+                  onReceive={() => modalsFunc.add(receiveDepositFunc(item.event))}
+                  onPostpone={async (offset) => {
+                    const date = moveDateToDayOffset(item.date, offset, new Date())
+                    await itemsFunc.event.set(
+                      { _id: item.eventId, depositDueAt: date.toISOString() },
+                      false,
+                      true
+                    )
+                  }}
+                />
+              )
+            }}
+          />
+        )}
+      </TaskGroupSection>
+    )
+  }
+
+  const failures = [
+    personal.isError && ['задачи и события без привязки', personal.refetch],
+    eventsError && [terms.plural, retryEvents],
+    transactionsError && ['платежи', retryTransactions],
+    clientsError && ['клиентов', retryClients],
+    pastClosableCount < 0 && ['число незакрытых ' + terms.pluralGenitive, () => setPastAttempt((value) => value + 1)],
+  ].filter(Boolean)
+  const dayLabel = now.toLocaleDateString('ru-RU', {
+    weekday: 'long', day: 'numeric', month: 'long',
+  })
+  const upcomingTitle = terms.pluralCapitalized + ' на 3 дня'
+  const openTasks = () => {
+    closeModal?.()
+    router.push('/cabinet/tasks')
+  }
+
+  const notices = {
+    expired: renderAlert(
       <ExpiredProposals onOpenEvent={openEvent} />
+    ),
+    past: renderAlert(
       <PastRequests
         requests={pastRequests}
         now={now}
-        isError={isDraftsError}
-        onRetry={refetchDrafts}
+        isError={eventsError}
+        onRetry={retryEvents}
         onOpenEvent={openEvent}
       />
-      {pastClosableCount > 0 ? (
-        <ModalSection
-          id="attention-close-past"
-          className="attention-layer attention-layer--critical"
-          title="Закрытие мероприятий"
-          titleClassName="card-title"
-          titleRight={
-            <StatusChip tone="overdue">{pastClosableCount}</StatusChip>
-          }
-        >
-          <div className="attention-layer-card mt-2 rounded-lg border px-3 py-2">
-            <div className="card-title text-sm font-semibold">
-              Необходимо закрыть {getNounEvents(pastClosableCount)}
-            </div>
-            <div className="card-muted mt-1 text-xs">
-              Эти мероприятия уже завершились, но ещё не закрыты: проверьте
-              оплаты и завершите их, чтобы статистика была корректной.
-            </div>
-            <AppButton
-              variant="secondary"
-              size="sm"
-              className="tablet:w-auto mt-2 w-full"
-              onClick={openClosePastEvents}
-            >
-              Закрыть прошедшие мероприятия
-            </AppButton>
+    ),
+    close: renderAlert(
+      <ModalSection
+        id="attention-close-past"
+        className="attention-layer attention-layer--critical"
+        title={`Закрытие ${terms.pluralGenitive}`}
+        titleClassName="card-title"
+        titleRight={
+          <StatusChip tone="overdue">{pastClosableCount}</StatusChip>
+        }
+      >
+        <div className="attention-layer-card mt-2 rounded-lg border px-3 py-2">
+          <div className={taskStyles.strong}>
+            К закрытию · {pastClosableCount}
           </div>
-        </ModalSection>
-      ) : null}
-      {Object.keys(SEGMENT_META).map((key) => {
-        const meta = SEGMENT_META[key]
-        const items = segmentedItems[key] ?? []
-        return (
-          <TaskGroupSection
-            key={key}
-            id={`attention-seg-${key}`}
-            group={key}
-            title={meta.title}
-            count={getPendingAttentionCount(items)}
+          <div className={taskStyles.muted + ' mt-1'}>
+            Проверьте оплаты и закройте завершённые {terms.pluralAccusative}.
+          </div>
+          <AppButton
+            variant="secondary"
+            size="sm"
+            className="tablet:w-auto mt-2 w-full"
+            onClick={openClosePastEvents}
           >
-            {items.length === 0 ? (
-              <div className="card-muted mt-2 text-sm">{meta.emptyText}</div>
-            ) : (
-              <OverviewList
-                title={meta.title}
-                items={items}
-                className="mt-2 flex flex-col gap-2"
-                renderItem={(item, idx) => {
-                  if (item.personal) {
-                    return (
-                      <PersonalItemCard key={`personal:${item.personal._id}`} attention
-                        item={item.personal}
-                        client={clients.find((client) => client._id === item.personal.clientId)} />
-                    )
-                  }
-                  const eventAddressLine = getEventAddressLine({
-                    address: item.eventAddress,
-                  })
-                  const keyValue = `${item.eventId}-${item.index}-${idx}`
-
-                  if (
-                    item.reminderType === 'additional' ||
-                    item.reminderType === 'additional_done'
-                  ) {
-                    const card = (
-                      <AdditionalEventCard
-                        key={keyValue}
-                        item={{
-                          ...item,
-                          displayDate:
-                            item.reminderType === 'additional_done'
-                              ? (item.doneAt ?? item.date)
-                              : item.date,
-                          displayDateLabel:
-                            item.reminderType === 'additional_done'
-                              ? 'Выполнено'
-                              : '',
-                          title: normalizeText(item.title, 'Задача'),
-                          description: normalizeText(item.description),
-                        }}
-                        index={item.index}
-                        onOpen={() =>
-                          openAdditionalEventView(item.eventId, item.index)
-                        }
-                        onOpenEvent={() => openEvent(item.eventId)}
-                        onToggleDone={(index) =>
-                          toggleAdditionalEventDone(item.eventId, index)
-                        }
-                        onEdit={(index) =>
-                          editAdditionalEvent(item.eventId, index)
-                        }
-                        onDelete={(index) =>
-                          confirmDeleteAdditionalEvent(item.eventId, index)
-                        }
-                      >
-                        <div className="card-muted text-xs">
-                          {getEventTitle(item)}
-                          {item.eventDate
-                            ? ` • начало ${formatDateTime(
-                                item.eventDate,
-                                true,
-                                false,
-                                true,
-                                false
-                              )}`
-                            : ''}
-                        </div>
-                        {eventAddressLine ? (
-                          <div className="card-muted text-xs">
-                            {eventAddressLine}
-                          </div>
-                        ) : null}
-                        {item.reminderType === 'additional' ? (
-                          <div
-                            className="mt-2"
-                            onClick={(event) => event.stopPropagation()}
-                            onKeyDown={(event) => event.stopPropagation()}
-                          >
-                            <TaskPostponeActions
-                              disabled={
-                                savingKey === `${item.eventId}-${item.index}`
-                              }
-                              onPostpone={(offset) =>
-                                shiftAdditionalEventDate(
-                                  item.eventId,
-                                  item.index,
-                                  offset
-                                )
-                              }
-                              onSelectDate={() =>
-                                openAttentionTaskDateModal({
-                                  modalsFunc,
-                                  date: item.date,
-                                  onConfirm: (date) =>
-                                    updateAdditionalEventDate(
-                                      item.eventId,
-                                      item.index,
-                                      date
-                                    ),
-                                })
-                              }
-                            />
-                          </div>
-                        ) : null}
-                      </AdditionalEventCard>
-                    )
-                    return card
-                  }
-
-                  return (
-                    <DepositReminderCard
-                      key={keyValue}
-                      event={item.event}
-                      segment={key}
-                      onOpen={() => openEvent(item.eventId)}
-                      onReceive={() => modalsFunc.add(receiveDepositFunc(item.event))}
-                      onPostpone={async (offset) => {
-                        const date = moveDateToDayOffset(item.date, offset, new Date())
-                        await itemsFunc.event.set(
-                          { _id: item.eventId, depositDueAt: date.toISOString() },
-                          false,
-                          true
-                        )
-                      }}
-                    />
-                  )
-                }}
-              />
-            )}
-          </TaskGroupSection>
-        )
-      })}
-
-      <RequestsWithoutNextStep onOpenEvent={openEvent} now={now} />
-
+            Перейти в «Прошедшие»
+          </AppButton>
+        </div>
+      </ModalSection>
+    ),
+    messages: renderAlert(
       <ModalSection
         id="attention-messages"
         className="attention-section attention-section--messages"
@@ -876,15 +848,16 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
         }
       >
         {isMessengerSummaryLoading && unreadItems.length === 0 ? (
-          <div className="mt-2 text-sm text-gray-500">
+          <div className={taskStyles.muted + ' mt-2'}>
             Проверяем входящие сообщения...
           </div>
         ) : isMessengerSummaryError ? (
-          <div className="mt-2 text-sm text-red-600">
-            Не удалось загрузить непрочитанные сообщения
-          </div>
+          <Notice tone="error" role="alert">
+            Не удалось загрузить непрочитанные сообщения.{' '}
+            <AppButton size="sm" variant="secondary" onClick={() => retryMessages()}>Повторить</AppButton>
+          </Notice>
         ) : unreadItems.length === 0 ? (
-          <div className="card-muted mt-2 text-sm">
+          <div className={taskStyles.muted + ' mt-2'}>
             Неотвеченных сообщений нет
           </div>
         ) : (
@@ -940,13 +913,13 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
                       <div className="attention-msg-avatar" aria-hidden="true">
                         {getInitials(normalizeText(item.clientName, 'К'))}
                       </div>
-                      <div className="min-w-0 truncate text-sm font-semibold text-gray-900">
+                      <div className={taskStyles.strong + ' min-w-0 truncate'}>
                         {normalizeText(item.clientName, 'Клиент')}
                       </div>
                     </div>
                     <StatusChip tone="overdue">{item.unreadCount}</StatusChip>
                   </div>
-                  <div className="mt-1 text-xs text-gray-500">
+                  <div className={taskStyles.muted + ' mt-1'}>
                     {providerNames || 'Входящий канал'}
                     {item.lastMessageAt
                       ? ` • ${formatDateTime(
@@ -959,16 +932,14 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
                       : ''}
                   </div>
                   {item.lastMessageText ? (
-                    <div className="mt-1 line-clamp-2 text-xs text-gray-600">
+                    <div className={taskStyles.muted + ' mt-1 line-clamp-2'}>
                       {normalizeText(item.lastMessageText)}
                     </div>
                   ) : null}
                   {item.event ? (
-                    <div className="mt-2 rounded border border-gray-200 px-2 py-1.5 text-xs text-gray-600">
-                      <span className="font-semibold text-gray-800">
-                        Ближайшее мероприятие:
-                      </span>{' '}
-                      {normalizeText(item.event.eventType, 'Мероприятие')}
+                    <div className={taskStyles.preview}>
+                      <b>{terms.labelCapitalized} ·</b>{' '}
+                      {normalizeText(item.event.eventType, 'Без названия')}
                       {item.event.eventDate
                         ? ` • ${formatDateTime(
                             item.event.eventDate,
@@ -980,8 +951,8 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
                         : ''}
                     </div>
                   ) : (
-                    <div className="mt-2 text-xs text-gray-500">
-                      Связанного ближайшего мероприятия нет
+                    <div className={taskStyles.muted + ' mt-2'}>
+                      Нет ближайшего {terms.genitive}
                     </div>
                   )}
                   <QuickActionButtons
@@ -999,7 +970,7 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
                       item.event?._id
                         ? {
                             key: 'open-event',
-                            label: 'Открыть мероприятие',
+                            label: `Открыть ${terms.accusative}`,
                             variant: 'secondary',
                             className: 'w-full tablet:w-auto',
                             onClick: () => openEvent(item.event._id),
@@ -1013,130 +984,199 @@ export const UpcomingEventsOverview = ({ closeModal }) => {
           </div>
         )}
       </ModalSection>
-
-      {queueSummary.total > 0 ? (
-        <ModalSection
-          className="attention-section"
-          title="Синхронизация"
-          titleClassName="card-title"
-          titleRight={
-            <StatusChip tone={syncTone}>{queueSummary.total}</StatusChip>
-          }
-        >
-          <div className="attention-layer-card mt-2 rounded border px-3 py-2">
-            <div className="text-sm font-semibold text-gray-900">
-              {isOnline
-                ? queueSummary.syncing > 0
-                  ? 'Синхронизация выполняется'
-                  : 'Есть локальные изменения'
-                : 'Нет сети'}
-            </div>
-            <div className="mt-1 text-xs text-gray-600">
-              Ожидают отправки: {queueSummary.pending}. Готовы к повтору:{' '}
-              {queueSummary.ready}. Ошибки: {queueSummary.failed}. Конфликты:{' '}
-              {queueSummary.conflict}.
-            </div>
-            {queueSummary.waitingRetry > 0 ? (
-              <div className="mt-1 text-xs text-gray-500">
-                {queueSummary.waitingRetry} измен. будут повторены позже
-              </div>
-            ) : null}
-            {queueSummary.conflict > 0 ? (
-              <div className="mt-1 text-xs text-red-600">
-                Есть конфликт: изменение не будет отправлено автоматически.
-              </div>
-            ) : null}
-            <AppButton
-              variant="secondary"
-              size="sm"
-              className="tablet:w-auto mt-2 w-full"
-              disabled={syncButtonDisabled}
-              onClick={requestSync}
-            >
-              Синхронизировать
-            </AppButton>
-          </div>
-        </ModalSection>
-      ) : null}
-
+    ),
+    sync: renderAlert(
       <ModalSection
-        id="attention-events"
-        className="attention-section attention-section--events"
-        title="Мероприятия на 3 дня"
+        className="attention-section"
+        title="Синхронизация"
         titleClassName="card-title"
         titleRight={
-          <StatusChip tone="upcoming">{upcomingEvents.length}</StatusChip>
+          <StatusChip tone={syncTone}>{queueSummary.total}</StatusChip>
         }
       >
-        {upcomingEvents.length === 0 ? (
-          <div className="card-muted mt-2 text-sm">
-            В ближайшие 3 дня мероприятий нет
+        <div className="attention-layer-card mt-2 rounded border px-3 py-2">
+          <div className={taskStyles.strong}>
+            {isOnline
+              ? queueSummary.syncing > 0
+                ? 'Синхронизация выполняется'
+                : 'Есть локальные изменения'
+              : 'Нет сети'}
           </div>
-        ) : (
-          <OverviewList
-            title="Мероприятия на 3 дня"
-            items={upcomingEvents}
-            className="mt-2 grid min-w-0"
-            renderItem={(event) => (
-              <EventCard
-                key={event._id}
-                eventId={event._id}
-                event={event}
-                transactions={transactions}
-                noHorizontalPadding
+          <div className={taskStyles.muted + ' mt-1'}>
+            Ожидают отправки: {queueSummary.pending}. Готовы к повтору:{' '}
+            {queueSummary.ready}. Ошибки: {queueSummary.failed}. Конфликты:{' '}
+            {queueSummary.conflict}.
+          </div>
+          {queueSummary.waitingRetry > 0 ? (
+            <div className={taskStyles.muted + ' mt-1'}>
+              {queueSummary.waitingRetry} измен. будут повторены позже
+            </div>
+          ) : null}
+          {queueSummary.conflict > 0 ? (
+            <div className={taskStyles.error + ' mt-1'}>
+              Есть конфликт: изменение не будет отправлено автоматически.
+            </div>
+          ) : null}
+          <AppButton
+            variant="secondary"
+            size="sm"
+            className="tablet:w-auto mt-2 w-full"
+            disabled={syncButtonDisabled}
+            onClick={requestSync}
+          >
+            Синхронизировать
+          </AppButton>
+        </div>
+      </ModalSection>
+    ),
+    dates: renderAlert(
+      <ModalSection
+        id="attention-client-events"
+        className="attention-section"
+        title="События клиентов"
+        titleClassName="card-title"
+        titleRight={
+          <StatusChip tone="upcoming">{clientEvents.length}</StatusChip>
+        }
+      >
+        <OverviewList
+          title="События клиентов"
+          items={clientEvents}
+          className="mt-2 flex flex-col gap-2"
+          renderItem={(item) => (
+            <button
+              key={`${item.client?._id}-${item.title}-${item.nextDate.toISOString()}`}
+              type="button"
+              className="attention-layer-card hover:border-general flex cursor-pointer items-start justify-between gap-3 rounded border px-3 py-2 text-left transition-colors"
+              onClick={() => openClientCard(item.client?._id)}
+            >
+              <div className="min-w-0">
+                <div className={taskStyles.strong}>
+                  {item.title}
+                </div>
+                <div className={taskStyles.muted + ' truncate'}>
+                  {getPersonFullName(item.client, { fallback: 'Без имени' })}
+                </div>
+                {item.comment ? (
+                  <div className={taskStyles.muted + ' mt-1 line-clamp-2'}>
+                    {item.comment}
+                  </div>
+                ) : null}
+              </div>
+              <div className="shrink-0 text-right">
+                <div className={taskStyles.strong}>
+                  {formatClientEventDate(item.nextDate)}
+                </div>
+                <div className={taskStyles.muted}>
+                  {formatClientEventDaysLeft(item.daysLeft)}
+                </div>
+              </div>
+            </button>
+          )}
+        />
+      </ModalSection>
+    ),
+    reviews: inboxFooter,
+  }
+
+  if (page) return (
+    <AttentionWorkspace events={events} personal={personal.data ?? []} clients={clients}
+      transactions={transactionsError ? null : transactions} now={now}
+      prompt={prompt} tip={tip} notices={notices} openTasks={openTasks}
+      counts={{ messages: totalUnreadMessages || Number(isMessengerSummaryError),
+        past: pastRequests.length || Number(eventsError), close: pastClosableCount,
+        sync: queueSummary.total, dates: clientEvents.length }}
+      failures={failures} />
+  )
+
+  return (
+    <div ref={overviewRef} className={styles.overview + ' ' + taskStyles.attention}>
+      <div className={styles.toolbar}>
+        <div className={styles.date}>{dayLabel}</div>
+        <button type="button" className={styles.link} onClick={openTasks}>
+          Все задачи
+        </button>
+      </div>
+      {failures.map(([name, retry]) => (
+        <Notice key={name} tone="error" role="alert" className="mb-3">
+          Не удалось загрузить {name}.{' '}
+          <AppButton size="sm" variant="secondary" onClick={() => retry()}>Повторить</AppButton>
+        </Notice>
+      ))}
+      {summaryChips.length > 0 && (
+        <div className={styles.summary} role="group" aria-label="Перейти к разделу">
+          {summaryChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              data-tone={chip.key}
+              onClick={() => scrollToSection(chip.key, chip.targetId)}
+            >
+              <strong>{chip.count}</strong> {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={styles.switcher} role="group" aria-label="Разделы важного">
+        <button type="button" aria-pressed={pane === 'inbox'} onClick={() => setPane('inbox')}>
+          Мои дела
+        </button>
+        <button type="button" aria-pressed={pane === 'plan'} onClick={() => setPane('plan')}>
+          План
+        </button>
+      </div>
+      <div className={styles.panes}>
+        <section className={styles.column} data-active={pane === 'inbox'} aria-label="Мои дела">
+          <h2 className={styles.heading}>Мои дела</h2>
+          {renderSegment('overdue')}
+          <RequestsWithoutNextStep onOpenEvent={openEvent} now={now} />
+          {notices.expired}
+          {notices.past}
+          {pastClosableCount > 0 && notices.close}
+
+          {notices.messages}
+
+          {queueSummary.total > 0 && notices.sync}
+          {inboxFooter}
+        </section>
+        <section className={styles.column} data-active={pane === 'plan'} aria-label="План">
+          <h2 className={styles.heading}>План</h2>
+          {renderSegment('today')}
+          {renderSegment('tomorrow')}
+          <ModalSection
+            id="attention-events"
+            className="attention-section attention-section--events"
+            title={upcomingTitle}
+            titleClassName="card-title"
+            titleRight={
+              <StatusChip tone="upcoming">{upcomingEvents.length}</StatusChip>
+            }
+          >
+            {upcomingEvents.length === 0 ? (
+              <div className="card-muted mt-2 text-sm">
+                {eventsError ? 'Список пока недоступен' : `В ближайшие 3 дня ${terms.pluralGenitive} нет`}
+              </div>
+            ) : (
+              <OverviewList
+                title={upcomingTitle}
+                items={upcomingEvents}
+                className="mt-2 grid min-w-0"
+                renderItem={(event) => (
+                  <EventCard
+                    key={event._id}
+                    eventId={event._id}
+                    event={event}
+                    transactions={transactions}
+                    noHorizontalPadding
+                  />
+                )}
               />
             )}
-          />
-        )}
-      </ModalSection>
+          </ModalSection>
 
-      {clientEvents.length > 0 ? (
-        <ModalSection
-          id="attention-client-events"
-          className="attention-section"
-          title="События клиентов"
-          titleClassName="card-title"
-          titleRight={
-            <StatusChip tone="upcoming">{clientEvents.length}</StatusChip>
-          }
-        >
-          <OverviewList
-            title="События клиентов"
-            items={clientEvents}
-            className="mt-2 flex flex-col gap-2"
-            renderItem={(item) => (
-              <button
-                key={`${item.client?._id}-${item.title}-${item.nextDate.toISOString()}`}
-                type="button"
-                className="attention-layer-card hover:border-general flex cursor-pointer items-start justify-between gap-3 rounded border px-3 py-2 text-left transition-colors"
-                onClick={() => openClientCard(item.client?._id)}
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-gray-900">
-                    {item.title}
-                  </div>
-                  <div className="truncate text-xs text-gray-600">
-                    {getPersonFullName(item.client, { fallback: 'Без имени' })}
-                  </div>
-                  {item.comment ? (
-                    <div className="mt-1 line-clamp-2 text-xs text-gray-500">
-                      {item.comment}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="shrink-0 text-right">
-                  <div className="text-sm font-semibold text-gray-900">
-                    {formatClientEventDate(item.nextDate)}
-                  </div>
-                  <div className="text-xs font-medium text-gray-500">
-                    {formatClientEventDaysLeft(item.daysLeft)}
-                  </div>
-                </div>
-              </button>
-            )}
-          />
-        </ModalSection>
-      ) : null}
+          {clientEvents.length > 0 && notices.dates}
+        </section>
+      </div>
     </div>
   )
 }

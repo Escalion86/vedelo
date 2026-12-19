@@ -42,6 +42,7 @@ test.before(async () => {
       : require(id)
   ).getLearningAccess
   const resolve = (id) => {
+    if (id === './CabinetExtraWorkspace') return { useSplitView: () => false }
     if (id === '@helpers/learningCatalog.mjs') return catalog
     if (id === '@helpers/useWorkItemTerminology')
       return () => terms.resolveWorkItemTerminology()

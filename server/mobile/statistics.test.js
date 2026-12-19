@@ -24,6 +24,7 @@ test('мобильная статистика содержит только по
         _id: 'transaction-1',
         amount: 1000,
         type: 'income',
+        paymentMethod: 'obligation',
         raw: { secret: true },
       }],
       filters: { year: 2026, status: 'all' },
@@ -35,6 +36,7 @@ test('мобильная статистика содержит только по
   assert.equal('phone' in result.data.clients[0], false)
   assert.equal('legalDetails' in result.data.clients[0], false)
   assert.equal('services' in result.data, false)
+  assert.equal(result.data.transactions[0].paymentMethod, 'obligation')
   assert.equal('raw' in result.data.transactions[0], false)
   assert.deepEqual(result.data.filters, { year: 2026, status: 'all' })
 })

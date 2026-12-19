@@ -38,6 +38,7 @@ const AI_FORM_FIELDS = new Set([
   'address',
   'clientId',
   'servicesIds',
+  'additionalEvents',
 ])
 
 const toSafeClient = (client) => {
@@ -87,7 +88,7 @@ const getAmbiguousClientWarning = (candidates) => {
   return `Не удалось однозначно определить клиента: подходят ${names.join(', ')}${suffix}. Выберите клиента вручную.`
 }
 
-export async function processEventAiDraft({ text, tenantId, userId, clientPhone = '', strict = false, deferClientCreation = false, skipClientResolution = false, aiSettings: providedAiSettings }) {
+export async function processEventAiDraft({ text, tenantId, userId, clientPhone = '', strict = false, deferClientCreation = false, skipClientResolution = false, aiSettings: providedAiSettings, taskIndex = -1, purpose = 'command' }) {
   try {
     // --- получаем данные для матчинга клиентов и услуг ---
     await dbConnect()
@@ -119,7 +120,7 @@ export async function processEventAiDraft({ text, tenantId, userId, clientPhone 
     const todayStr = getAiDraftToday(today, timeZone)
 
     // --- собираем промпт ---
-    const systemPrompt = `Ты — ассистент CRM для иллюзиониста (артиста, ведущего мероприятий). Твоя задача — извлечь из свободного описания события структурированные данные для заполнения формы.
+    const systemPrompt = `Ты — ассистент CRM для малого бизнеса. Извлеки данные заявки, заказа или мероприятия для заполнения формы. Сохраняй деятельность и терминологию пользователя.
 
 Возвращай ТОЛЬКО валидный JSON-объект с полями, которые удалось извлечь. Если поле не удалось определить — не включай его в ответ.
 
@@ -133,6 +134,7 @@ export async function processEventAiDraft({ text, tenantId, userId, clientPhone 
 - depositExpectedAmount: число, сумма задатка если указана («задаток 10 тысяч»).
 - isByContract: булево, true если упоминается договор («по договору», «с договором», «оформим договор»).
 - financeComment: строка, финансовые заметки не попавшие в другие поля.
+${taskIndex >= 0 ? '- additionalEvents: массив запрошенных связанных задач. Для каждой только title (обязательно), description и date (ISO с часовым поясом или null без срока). Срок задачи не меняет eventDate. Для «за два дня» используй дату мероприятия, для «завтра» — местный день пользователя.' : ''}
 - servicesIds: массив ID услуг из списка ниже, которые явно выбрал клиент. Выбирай только существующие услуги и только если они подходят по смыслу заметки.
 
 - address: объект с полями адреса. Любые из:
@@ -186,6 +188,7 @@ ${skipClientResolution ? 'Клиент уже выбран. Не возвращ�
       completion = await requestAiChatCompletion({
         settings: { ...aiSettings, ...(userId ? { userId } : {}) },
         feature: 'event_draft',
+        purpose,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: text },
@@ -234,9 +237,10 @@ ${skipClientResolution ? 'Клиент уже выбран. Не возвращ�
     let fields = parsed
       ? normalizeLLMFields(parsed, clientNames, validServiceIds)
       : extractFieldsFallback(text, clientNames, todayStr, services)
-    fields = applyAiEventDraftHints(fields, text, { now: today, timeZone })
+    const workText = taskIndex >= 0 ? text.slice(0, taskIndex) : text
+    fields = applyAiEventDraftHints(fields, workText, { now: today, timeZone })
 
-    const deterministicServiceIds = matchAiServiceIds(text, services)
+    const deterministicServiceIds = matchAiServiceIds(workText, services)
     const selectedServiceIds = Array.from(
       new Set([...(fields.servicesIds ?? []), ...deterministicServiceIds])
     )
@@ -245,6 +249,19 @@ ${skipClientResolution ? 'Клиент уже выбран. Не возвращ�
     }
 
     const aiWarnings = normalizeAiWarnings(parsed?.warnings)
+    if (taskIndex >= 0) {
+      const tasks = parsed?.additionalEvents
+      if (!Array.isArray(tasks) || !tasks.length || tasks.length > 12 || tasks.some(task =>
+        typeof task?.title !== 'string' || !task.title.trim() || task.title.length > 200 ||
+        (task.date != null && (typeof task.date !== 'string' || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(task.date) || !Number.isFinite(Date.parse(task.date))))))
+        return NextResponse.json({ intent: 'clarify', question: 'Уточните названия и сроки задач для новой заявки.' })
+      fields.additionalEvents = tasks.map(task => ({
+        title: task.title.trim(),
+        description: typeof task.description === 'string' ? task.description.trim().slice(0, 1000) : '',
+        date: task.date ? new Date(task.date).toISOString() : null,
+        done: false,
+      }))
+    }
     let selectedClient = null
     let clientCreated = false
     let clientDraft = null

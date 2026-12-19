@@ -18,6 +18,9 @@ export async function POST(req) {
   headers.set('content-type', 'application/json')
   return sharedAssistant(new Request(req.url, { method: 'POST', headers, body: JSON.stringify({
     text: body.text, eventId: body.eventId, clipboardPhone: body.clipboardPhone,
+    supportsRecordDraft: body.supportsRecordDraft === true,
+    supportsActionPlan: body.supportsActionPlan === true,
+    revisePlanId: body.revisePlanId, actionPlan: body.actionPlan === true, recordTarget: body.recordTarget,
     ...(body.inputSource === 'voice' ? { inputSource: 'voice' } : {}),
     mode: 'auto', deferClientCreation: true,
   }) }))

@@ -10,6 +10,9 @@ import Notice from '@components/Notice'
 import { modalsFuncAtom } from '@state/atoms'
 import { useUsersQuery } from '@helpers/useEntityQueries'
 import styles from './HistoryContent.module.css'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import { ExtraDetail, ExtraRow, ExtraTabs, useSplitView } from './CabinetExtraWorkspace'
+import s from './CabinetExtraWorkspace.module.css'
 
 const ENTITY_OPTIONS = [
   ['', 'Все карточки'],
@@ -60,6 +63,9 @@ const FilterSelect = ({ label, value, onChange, options }) => {
 
 const HistoryContent = () => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
+  const terms = useWorkItemTerminology()
+  const wide = useSplitView()
+  const [choice, setChoice] = useState('')
   const [entityType, setEntityType] = useState('')
   const [operation, setOperation] = useState('')
   const [source, setSource] = useState('')
@@ -130,13 +136,48 @@ const HistoryContent = () => {
       modalsFunc.transaction?.edit(null, item.entityId)
   }
 
+  const split = ({items, query, describeHistory, formatDay, formatDateTime, formatValue, sources}) => {
+    const current = items.find(row => row.id === choice) || items[0]
+    const { isCreation, actionLabel, entityLabel } = describeHistory(current, terms)
+    const source = sources[current.source] || current.source || 'Web'
+    return <div className={s.grid}>
+      <section className={s.catalog} aria-label="Записи истории">
+        <div className={s.list}>
+          {items.map(item => {
+            const row = describeHistory(item, terms)
+            return <ExtraRow key={item.id} title={row.actionLabel || 'Изменение'}
+              sub={[row.entityLabel, formatDateTime(item.occurredAt)].filter(Boolean).join(' · ')}
+              badge={item.batchId ? 'Импорт' : null} onClick={() => setChoice(item.id)} selected={item === current} />
+          })}
+        </div>
+        {query.hasNextPage && <AppButton variant="secondary" onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+          {query.isFetchingNextPage ? 'Загрузка…' : 'Показать ещё'}
+        </AppButton>}
+        <p className={s.muted}>История до даты обновления могла сохраниться не полностью.</p>
+      </section>
+      <ExtraDetail key={current.id} title={actionLabel || 'Изменение'} sub={entityLabel}>
+        <p className={s.muted}>{formatDay(current.occurredAt)} · {new Date(current.occurredAt).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' })}</p>
+        <p>{current.actorLabel || 'Пользователь'} · {source}</p>
+        {current.changes?.length ? <dl>
+          {current.changes.map(change => <div key={change.field} className={s.diff}>
+            <dt>{change.label}</dt>
+            {!isCreation && <dd><span>Было</span><strong>{formatValue(change.field, change.oldValue)}</strong></dd>}
+            <dd><span>Стало</span><strong>{formatValue(change.field, change.newValue)}</strong></dd>
+          </div>)}
+        </dl> : <p className={s.muted}>Подробные изменения отсутствуют</p>}
+        {current.entityExists && <button className={s.primary} type="button" onClick={() => openItem(current)}>Открыть карточку</button>}
+      </ExtraDetail>
+    </div>
+  }
   return (
-    <div className="laptop:p-4 flex h-full min-h-0 flex-col gap-3 overflow-hidden p-3">
+    <div className={s.frame}>
       <div className={styles.toolbar}>
         <div className={styles.searchRow}>
+          <ExtraTabs label="Раздел истории" value={entityType} onChange={setEntityType}
+            options={[[ '', 'Все'],['transaction','Оплаты'],['event', terms.pluralCapitalized || 'Мероприятия'],['client','Клиенты']]} />
           <label className={`${styles.field} ${styles.search}`}>
-            Поиск
-            <input
+            <span className="sr-only">Поиск</span>
+            <input type="search"
               className={`ui-input ${styles.input}`}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -177,7 +218,7 @@ const HistoryContent = () => {
                 label="Карточки"
                 value={entityType}
                 onChange={setEntityType}
-                options={ENTITY_OPTIONS}
+                options={ENTITY_OPTIONS.map(([key,label]) => [key, key === 'event' ? 'Заявки и ' + (terms.plural || 'мероприятия') : label])}
               />
               <FilterSelect
                 label="Действия"
@@ -206,12 +247,17 @@ const HistoryContent = () => {
           ) : null}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+      {wide ? <HistoryFeed filters={filters} onOpenItem={openItem} renderItems={split} /> : <div
+        role="region"
+        aria-label="Записи истории"
+        tabIndex={0}
+        className={s.scroll + ' flex-1 rounded-lg pr-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--cabinet-accent)'}
+      >
         <Notice tone="info" className="mb-3 text-xs">
           История до даты обновления могла сохраниться не полностью.
         </Notice>
         <HistoryFeed filters={filters} onOpenItem={openItem} />
-      </div>
+      </div>}
     </div>
   )
 }

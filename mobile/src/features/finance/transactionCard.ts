@@ -7,7 +7,8 @@ export const transactionCategory = (value?: string) => aliases[value?.trim() || 
 export const transactionPresentation = (transaction: Transaction) => {
   const category = transaction.category ? TRANSACTION_CATEGORIES.find((item) => item.value === transactionCategory(transaction.category))?.label : ''
   const comment = plainComment(transaction.comment)
-  const title = hasAllocations(transaction) ? 'Общий платёж' : category || comment || 'Транзакция'
+  const purpose = transactionCategory(transaction.category) === 'other' ? transaction.customPurpose?.trim() : ''
+  const title = hasAllocations(transaction) ? 'Общий платёж' : purpose || category || comment || 'Транзакция'
   const kind = transaction.paymentMethod === 'obligation' ? 'obligation' : transaction.type
   const amount = `${kind === 'obligation' ? '' : kind === 'income' ? '+' : '−'}${new Intl.NumberFormat('ru-RU').format(Number(transaction.amount || 0))} ₽`
   const method = ({ transfer: 'Перевод', account: 'Расчётный счёт', cash: 'Наличные', barter: 'Бартер', obligation: 'Обязательство' } as Record<string, string>)[transaction.paymentMethod || ''] || 'Способ не указан'

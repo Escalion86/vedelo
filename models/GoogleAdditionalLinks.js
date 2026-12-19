@@ -10,6 +10,7 @@ const schema = new mongoose.Schema({
   remoteId: { type: String, default: '' },
   marker: { type: String, required: true },
   pendingCreate: { type: Boolean, default: false },
+  missingSince: { type: Date, default: null },
   suppressed: { type: Boolean, default: false },
   lastDone: { type: Boolean, default: false },
   fingerprint: { type: String, default: '' },

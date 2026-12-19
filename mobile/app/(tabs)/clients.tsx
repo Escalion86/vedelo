@@ -7,7 +7,8 @@ import type { Client, Event } from '../../src/shared/domain/types'
 import { useCachedEntities } from '../../src/shared/hooks/useCachedEntities'
 import { useWorkItemTerminology } from '../../src/shared/hooks/useWorkItemTerminology'
 import { deleteLocalEntity } from '../../src/shared/storage/mutations'
-import { Button, CompactField, EmptyState, ErrorNotice, FilterControl, FilterOverlay, PageHeader, Screen } from '../../src/shared/ui/components'
+import { SearchField } from '../../src/shared/ui/SearchField'
+import { Button, EmptyState, ErrorNotice, FilterControl, FilterOverlay, PageHeader, Screen } from '../../src/shared/ui/components'
 import { useTheme, useThemeStyles } from '../../src/shared/ui/ThemeProvider'
 import type { Palette } from '../../src/shared/ui/theme'
 import { MobileClientCard } from '../../src/features/clients/MobileClientCard'
@@ -46,7 +47,7 @@ export default function ClientsScreen() {
   return <Screen scroll={false} contentStyle={styles.screen}>
     <PageHeader title="Клиенты" count={failed || loading ? undefined : clients.length} />
     <View style={styles.searchRow}>
-      <View style={styles.search}><CompactField label="Поиск клиента" testID="clients-search" value={search} onChangeText={setSearch} placeholder="Введите имя или телефон" /></View>
+      <View style={styles.search}><SearchField label="Поиск клиента" testID="clients-search" value={search} onChangeText={setSearch} placeholder="Введите имя или телефон" /></View>
       <Pressable testID="add-client" accessibilityRole="button" accessibilityLabel="Добавить клиента" style={styles.add} onPress={add}>
         <MaterialCommunityIcons name="plus" size={22} color={palette.secondaryText} />
       </Pressable>

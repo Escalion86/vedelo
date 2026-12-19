@@ -1,17 +1,66 @@
 'use client'
 
 import modalsAtom from '@state/atoms/modalsAtom'
-import { useAtomValue, useSetAtom } from 'jotai'
-import { useEffect, useRef } from 'react'
+import { useAtomValue } from 'jotai'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import Modal from './Modal'
+
+// Один шаг истории на весь стек. Закрытие формы вместе с подтверждением,
+// замена окна и открытие вложенного диалога не должны тратить шаги страницы.
+function useModalHistory(hasModals, dismissRef) {
+  const active = useRef(false)
+  const marker = useRef(null)
+  const releasing = useRef(false)
+
+  const protect = () => {
+    const { history, location } = window
+    // Сохраняем состояние маршрутизатора и не меняем URL.
+    history.pushState({ ...history.state, vedeloDialog: marker.current }, '', location.href)
+  }
+
+  useLayoutEffect(() => {
+    active.current = hasModals
+    if (releasing.current) return
+    if (hasModals && !marker.current) {
+      marker.current = window.location.href
+      protect()
+    } else if (!hasModals && marker.current) {
+      if (window.history.state?.vedeloDialog === marker.current &&
+          window.location.href === marker.current) {
+        releasing.current = true
+        window.history.back()
+      }
+      marker.current = null
+    }
+  }, [hasModals])
+
+  useLayoutEffect(() => {
+    const onPopState = () => {
+      if (releasing.current) {
+        releasing.current = false
+        // Между history.back() и popstate могла открыться следующая форма.
+        if (active.current) {
+          marker.current = window.location.href
+          protect()
+        }
+        return
+      }
+      if (!active.current || marker.current !== window.location.href) return
+      // Пока форма не закрылась, «Назад» должна оставаться безопасной
+      // даже при повторном нажатии, сохранении или отказе от выхода.
+      protect()
+      dismissRef.current?.()
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [dismissRef])
+}
 
 function ModalsPortal() {
   const modals = useAtomValue(modalsAtom)
-  const setModals = useSetAtom(modalsAtom)
-  const modalsRef = useRef(modals)
-  const prevLengthRef = useRef(modals.length)
-  const ignoreNextPopstateRef = useRef(false)
+  const dismissRef = useRef(null)
   const hasModals = modals.length > 0
+  useModalHistory(hasModals, dismissRef)
 
   useEffect(() => {
     if (!hasModals) return
@@ -45,45 +94,17 @@ function ModalsPortal() {
     }
   }, [hasModals])
 
-  useEffect(() => {
-    modalsRef.current = modals
-  }, [modals])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    const onPopState = () => {
-      if (ignoreNextPopstateRef.current) {
-        ignoreNextPopstateRef.current = false
-        return
-      }
-      if (modalsRef.current.length === 0) return
-      setModals((current) => current.slice(0, -1))
-    }
-
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [setModals])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    const prevLength = prevLengthRef.current
-
-    if (modals.length > prevLength) {
-      window.history.pushState({ modal: true }, '', window.location.href)
-    } else if (modals.length < prevLength) {
-      ignoreNextPopstateRef.current = true
-      window.history.back()
-    }
-
-    prevLengthRef.current = modals.length
-  }, [modals.length])
-
   return (
     <div className="fixed top-0 z-50 w-full">
-      {modals.map(({ id, props }) => (
-        <Modal {...props} id={id} key={'modal' + id} />
+      {modals.map((entry, index) => (
+        <Modal
+          {...entry.props}
+          id={entry.id}
+          key={'modal' + entry.id}
+          entry={entry}
+          dismissRef={index === modals.length - 1 ? dismissRef : null}
+          active={index === modals.length - 1}
+        />
       ))}
     </div>
   )

@@ -260,9 +260,9 @@ const DocumentsEditor = ({
         {showHeading ? (
           <div className="text-sm font-semibold text-gray-800">
             Файлы и документы · {safeDocuments.length}
-            {help ? <FieldHelp text={help} label="Файлы и документы" /> : null}
           </div>
         ) : null}
+        {help ? <FieldHelp text={help} label="Файлы и документы" /> : null}
         <AddIconButton
           onClick={() => openAddDocumentModal()}
           title="Добавить документ"

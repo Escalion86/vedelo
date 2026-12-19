@@ -9,8 +9,8 @@ test('карточки новостей имеют адаптивный отст
     'utf8'
   )
 
-  assert.match(
-    source,
-    /SectionCard className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-4"/
-  )
+  const css = readFileSync(path.resolve('layouts/content/CabinetExtraWorkspace.module.css'), 'utf8')
+  assert.match(source, /className=\{s.frame\}/)
+  assert.match(css, /\.frame, \.settings \{[^}]*padding: 7px clamp\(16px,2.4vw,36px\) 18px/)
+  assert.match(css, /@media \(max-width:687px\)[\s\S]*?padding-inline: 17px/)
 })

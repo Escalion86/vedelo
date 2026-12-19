@@ -1,33 +1,23 @@
 import PropTypes from 'prop-types'
 import cn from 'classnames'
+import CabinetIcon from '@components/CabinetIcon'
+import list from '@layouts/content/CardList.module.css'
 
 const CabinetFilterChip = ({
   active,
   label,
-  selectedClassName,
-  idleClassName,
-  dotClassName,
   onClick,
   className,
   disabled = false,
 }) => (
   <button
     type="button"
-    className={cn(
-      'inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors',
-      active ? selectedClassName : idleClassName,
-      disabled ? 'cursor-not-allowed opacity-60' : '',
-      className
-    )}
+    className={cn(list.filterChip, className)}
+    aria-pressed={Boolean(active)}
     onClick={onClick}
     disabled={disabled}
   >
-    <span
-      className={cn(
-        'h-2 w-2 rounded-full',
-        active ? 'bg-white' : dotClassName
-      )}
-    />
+    <CabinetIcon name="check" size={14} />
     {label}
   </button>
 )
@@ -35,9 +25,6 @@ const CabinetFilterChip = ({
 CabinetFilterChip.propTypes = {
   active: PropTypes.bool,
   label: PropTypes.string.isRequired,
-  selectedClassName: PropTypes.string.isRequired,
-  idleClassName: PropTypes.string.isRequired,
-  dotClassName: PropTypes.string.isRequired,
   onClick: PropTypes.func,
   className: PropTypes.string,
   disabled: PropTypes.bool,

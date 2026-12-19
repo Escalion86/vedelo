@@ -71,7 +71,7 @@ export const serializeEventTasks = (tasks: EventTaskDraft[]) => tasks.map((task)
 }))
 
 export const EVENT_SECTIONS = [
-  ['general', 'Общие'], ['contacts', 'Клиент и контакты'], ['finance', 'Финансы и Документы'],
+  ['general', 'Общие'], ['contacts', 'Клиент и контакты'], ['finance', 'Финансы'],
 ] as const
 export type EventSection = typeof EVENT_SECTIONS[number][0]
 export const eventSection = (value: unknown): EventSection =>
@@ -92,7 +92,11 @@ export const eventPlainText = (value?: string) => (value || '')
     return number > 0 && number <= 0x10ffff ? String.fromCodePoint(number) : entity
   }).trim()
 
+export const IMPORTANT_NOTE_LIMIT = 500
+export const importantNoteText = (value?: string) => typeof value === 'string' ? value.trim() : ''
+
 export const emptyEventValues = {
+  importantNote: '',
   eventType: '', description: '', eventDate: '', dateEnd: '', status: 'draft' as Event['status'],
   clientId: '', town: '', street: '', house: '', entrance: '', floor: '', flat: '', addressComment: '',
   contractSum: '', waitDeposit: false, depositExpectedAmount: '', depositDueAt: '',
@@ -116,6 +120,7 @@ export const createEventDraft = (event?: Event, cloning = false): EventDraft => 
   cloning,
   values: {
     ...emptyEventValues,
+    importantNote: importantNoteText(event?.importantNote),
     cancelReason: event?.cancelReason || '',
     eventType: event?.eventType || '', description: eventPlainText(event?.description),
     eventDate: formatEventDateInput(event?.eventDate), dateEnd: formatEventDateInput(event?.dateEnd),
@@ -143,10 +148,14 @@ export const createEventDraft = (event?: Event, cloning = false): EventDraft => 
   })),
 })
 
+export const canOmitEventDate = (status: Event['status']) => status === 'draft' || status === 'canceled'
+
 export const validateEventDraft = (draft: EventDraft) => {
   const { values, tasks, otherContacts } = draft
   if (!values.clientId) return 'Выберите клиента'
-  if (values.status !== 'draft' && !values.eventDate.trim()) return 'Укажите дату начала'
+  if (importantNoteText(values.importantNote).length > IMPORTANT_NOTE_LIMIT)
+    return `Важное — не более ${IMPORTANT_NOTE_LIMIT} символов`
+  if (!canOmitEventDate(values.status) && !values.eventDate.trim()) return 'Укажите дату начала'
   if (values.status === 'canceled' && !values.cancelReason.trim()) return 'Укажите причину отмены'
   if (!['draft', 'active', 'closed', 'canceled'].includes(values.status)) return 'Выберите допустимый статус'
   const dates = validateEventDates({ ...values, depositDueAt: values.waitDeposit ? values.depositDueAt : '', tasks })
@@ -184,6 +193,7 @@ const serializeEventValues = (draft: EventDraft, allowed: EventAllowedValues) =>
   const suggested = draft.addressSuggestion && (['town', 'street', 'house'] as const).every(key => v[key].trim() === draft.addressSuggestion?.[key]) ? draft.addressSuggestion : undefined
   return {
     eventType: v.eventType.trim(),
+    importantNote: importantNoteText(v.importantNote),
     description: v.description === eventPlainText(source?.description) ? source?.description || '' : v.description.trim(),
     eventDate: serializeDate(v.eventDate, source?.eventDate), dateEnd: serializeDate(v.dateEnd, source?.dateEnd),
     status: v.status, clientId: v.clientId || null,

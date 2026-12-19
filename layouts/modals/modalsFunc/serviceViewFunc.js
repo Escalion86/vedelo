@@ -1,8 +1,13 @@
-/* eslint-disable react-hooks/exhaustive-deps */
+import CabinetIcon from '@components/CabinetIcon'
 import CardButtons from '@components/CardButtons'
-import Divider from '@components/Divider'
 import ImageGallery from '@components/ImageGallery'
-import TextLine from '@components/TextLine'
+import Notice from '@components/Notice'
+import formatMinutes from '@helpers/formatMinutes'
+import { formatMoney } from '@helpers/formatMoney'
+import serviceGroupsAtom from '@state/atoms/serviceGroupsAtom'
+import styles from './RecordDetails.module.css'
+import details from './ContactDetails.module.css'
+import catalog from '../../content/CatalogWorkspace.module.css'
 import serviceSelector from '@state/selectors/serviceSelector'
 import { useEffect } from 'react'
 import { useAtomValue } from 'jotai'
@@ -20,74 +25,73 @@ const CardButtonsComponent = ({ service, onEdit }) => (
 )
 
 const serviceViewFunc = (serviceId) => {
-  const ServiceViewModal = ({
-    closeModal,
-    setOnConfirmFunc,
-    setOnDeclineFunc,
-    setOnShowOnCloseConfirmDialog,
-    setDisableConfirm,
-    setDisableDecline,
-    setTopLeftComponent,
-  }) => {
+  const ServiceViewModal = ({ setTopLeftComponent }) => {
     const service = useAtomValue(serviceSelector(serviceId))
-    const modalsFunc = useAtomValue(modalsFuncAtom)
+    const group = useAtomValue(serviceGroupsAtom).find(
+      (item) => item._id === service?.groupId
+    )
+    const { service: actions } = useAtomValue(modalsFuncAtom)
 
     useEffect(() => {
       if (setTopLeftComponent)
         setTopLeftComponent(() => (
           <CardButtonsComponent
             service={service}
-            onEdit={() => modalsFunc.service?.edit(serviceId)}
+            onEdit={() => actions?.edit?.(serviceId)}
           />
         ))
-    }, [service, serviceId, modalsFunc.service, setTopLeftComponent])
+    }, [service, actions, setTopLeftComponent])
 
     if (!service || !serviceId)
-      return (
-        <div className="flex w-full justify-center text-lg ">
-          ОШИБКА! Услуга не найдена!
-        </div>
-    )
+      return <Notice tone="warning">Услуга не найдена</Notice>
 
     return (
-      <div className="flex flex-col gap-y-2">
-        <ImageGallery images={service?.images} />
-        <div className="flex flex-1 flex-col">
-          <div className="relative flex w-full max-w-full flex-1 flex-col px-2 py-2">
-            <div className="flex w-full justify-center text-3xl font-bold">
-              {service?.title}
-            </div>
-            {!setTopLeftComponent && (
-              <div className="absolute right-0">
-                <CardButtonsComponent
-                  service={service}
-                  onEdit={() => modalsFunc.service?.edit(serviceId)}
-                />
-              </div>
-            )}
-            <div className="whitespace-pre-line text-sm text-gray-700">
-              {service?.description || 'Описание отсутствует'}
-            </div>
-
-            <Divider thin light />
-            <TextLine label="ID">{service?._id}</TextLine>
-            {service?.duration !== undefined && (
-              <TextLine label="Продолжительность">
-                {service?.duration ? `${service.duration} мин.` : '-'}
-              </TextLine>
-            )}
-          </div>
+      <div className={styles.view}>
+        <div className={details.heading}>
+          <h2 className="min-w-0 flex-1">{service.title || 'Без названия'}</h2>
+          {!setTopLeftComponent && (
+            <CardButtonsComponent
+              service={service}
+              onEdit={() => actions?.edit?.(serviceId)}
+            />
+          )}
         </div>
+        <p className={catalog.muted}>{group?.title || 'Без группы'}</p>
+        <ImageGallery images={service.images} />
+        <div className={catalog.box}>
+          <p className={catalog.muted}>Стоимость</p>
+          <div className={catalog.amount}>
+            {service.price != null ? formatMoney(service.price) : 'Не указана'}
+          </div>
+          <p className={catalog.muted}>
+            {formatMinutes(Number(service.duration)) ||
+              'Длительность не указана'}
+          </p>
+        </div>
+        <p className={catalog.description}>
+          {service.description || 'Описание отсутствует'}
+        </p>
+        {actions?.edit && (
+          <button
+            type="button"
+            className={styles.action}
+            onClick={() => actions.edit(serviceId)}
+          >
+            <CabinetIcon name="edit" size={17} /> Изменить
+          </button>
+        )}
+        <p className={catalog.muted}>ID · {service._id}</p>
       </div>
     )
   }
 
   return {
-    title: `Услуга`,
+    title: 'Услуга',
     confirmButtonName: 'Закрыть',
+    showDecline: false,
+    onConfirm: true,
     Children: ServiceViewModal,
   }
 }
 
 export default serviceViewFunc
-

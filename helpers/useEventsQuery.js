@@ -17,11 +17,12 @@ const normalizeEventsPayload = (payload, fallbackMeta = {}) => ({
       : fallbackMeta,
 })
 
-const buildEventsUrl = ({ scope, limit, before, dateFrom, dateTo } = {}) => {
+const buildEventsUrl = ({ scope, limit, before, dateFrom, dateTo, onlyCanceled } = {}) => {
   const search = new URLSearchParams()
   if (scope) search.set('scope', scope)
   if (limit) search.set('limit', String(limit))
   if (before) search.set('before', before)
+  if (onlyCanceled) search.set('statusCanceled', 'true')
   if (dateFrom) search.set('dateFrom', dateFrom)
   if (dateTo) search.set('dateTo', dateTo)
   const query = search.toString()
@@ -163,9 +164,9 @@ export const useLoadMorePastEventsMutation = () => {
   const setTransactions = useSetAtom(transactionsAtom)
 
   return useMutation({
-    mutationFn: async ({ before, limit = 120 } = {}) => {
+    mutationFn: async ({ before, limit = 120, onlyCanceled } = {}) => {
       const eventsPayload = normalizeEventsPayload(
-        await apiJson(buildEventsUrl({ scope: 'past', limit, before }))
+        await apiJson(buildEventsUrl({ scope: 'past', limit, before, onlyCanceled }))
       )
       const eventIds = eventsPayload.data
         .map((event) => event?._id)
@@ -184,10 +185,13 @@ export const useLoadMorePastEventsMutation = () => {
           : [],
       }
     },
-    onSuccess: (payload) => {
+    onSuccess: (payload, { onlyCanceled }) => {
       queryClient.setQueryData(queryKeys.events({ scope: 'past' }), (prev) => ({
         data: appendUniqueById(prev?.data, payload.data),
-        meta: payload.meta ?? prev?.meta ?? {},
+        // Загрузка отмен не сдвигает границу общей истории при сбросе фильтра.
+        meta: onlyCanceled
+          ? { ...prev?.meta, canceledPage: payload.meta }
+          : payload.meta ?? prev?.meta ?? {},
       }))
       setEvents((prev) => appendUniqueById(prev, payload.data))
 

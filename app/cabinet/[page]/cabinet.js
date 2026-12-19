@@ -6,7 +6,7 @@
 import StateLoader from '@components/StateLoader'
 import { CONTENTS } from '@layouts/content/contentsMap'
 // import isUserQuestionnaireFilled from '@helpers/isUserQuestionnaireFilled'
-import BurgerLayout from '@layouts/BurgerLayout'
+import CalendarContent from '@layouts/content/CalendarContent'
 import CabinetHeader from '@layouts/CabinetHeader'
 import CabinetWrapper from '@layouts/wrappers/CabinetWrapper'
 import ContentWrapper from '@layouts/wrappers/ContentWrapper'
@@ -19,8 +19,7 @@ import ContentWrapper from '@layouts/wrappers/ContentWrapper'
 import { Provider } from 'jotai'
 import store from '@state/store'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { usePathname } from 'next/navigation'
-import RegistrationOfferBanner from '@components/RegistrationOfferBanner'
+import { usePathname, useSearchParams } from 'next/navigation'
 import DomainMigrationBanner from '@components/DomainMigrationBanner'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 // import { useAtomValue } from 'jotai'
@@ -30,6 +29,18 @@ import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 //     <LoadingSpinner text="идет загрузка...." />
 //   </div>
 // )
+
+const independentHeadings = new Set([
+  'attention',
+  'events',
+  'eventsUpcoming',
+  'eventsPast',
+  'tasks',
+  'clients',
+  'transactions',
+  'statistics',
+  'menu',
+])
 
 function CabinetPage(props) {
   const { page } = props
@@ -41,6 +52,10 @@ function CabinetPage(props) {
   }, [pathname])
 
   const currentPage = page || pageFromPath || 'eventsUpcoming'
+  const search = useSearchParams()
+  const calendar =
+    currentPage === 'eventsUpcoming' && search.get('view') === 'calendar'
+  const selectedDate = calendar ? search.get('date') : null
   const [headerCountState, setHeaderCountState] = useState({
     page: null,
     count: null,
@@ -91,7 +106,7 @@ function CabinetPage(props) {
         ? `Прошедшие ${workItemTerms.plural}`
         : currentPage === 'events'
           ? workItemTerms.pluralCapitalized
-          : CONTENTS[currentPage]?.name || ''
+          : CONTENTS[currentPage]?.name?.replace(/^Администрирование \/ /, '') || ''
   const headerCount =
     headerCountState.page === currentPage ? headerCountState.count : null
 
@@ -101,16 +116,28 @@ function CabinetPage(props) {
       <Provider store={store}>
         <StateLoader {...props}>
           {/* {loggedUser && ( */}
-          <CabinetWrapper>
-            <CabinetHeader title={title} count={headerCount} />
-            <BurgerLayout />
-            <ContentWrapper page={currentPage}>
+          <CabinetWrapper calendar={calendar} selectedDate={selectedDate}>
+            {!independentHeadings.has(currentPage) && (
+            <CabinetHeader
+              title={currentPage === 'settings' ? 'Общие настройки' : title}
+              count={headerCount}
+              Action={CONTENTS[currentPage]?.HeaderAction}
+            />
+            )}
+            <ContentWrapper
+              page={currentPage}
+              calendar={calendar}
+              selectedDate={selectedDate}
+            >
               <DomainMigrationBanner />
-              <RegistrationOfferBanner user={props.loggedUser} />
-              <Component
-                {...props}
-                onHeaderCountChange={handleHeaderCountChange}
-              />
+              {calendar ? (
+                <CalendarContent {...props} selectedDate={selectedDate} />
+              ) : (
+                <Component
+                  {...props}
+                  onHeaderCountChange={handleHeaderCountChange}
+                />
+              )}
               {/* {!redirect && (
                 <Suspense fallback={<SuspenseChild />}>
                   <Component {...props} />

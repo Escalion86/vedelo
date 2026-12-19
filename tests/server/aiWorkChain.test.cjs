@@ -1,0 +1,194 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createLoader } = require('./loadWithAliases.cjs')
+
+const request = 'Создай клиента Анну, телефон 79991112233, создай подтверждённое мероприятие на 25 декабря 2026 в 18:00, стоимость 30000. Внеси две транзакции 19 декабря 2026, доход 20 тысяч переводом и расход 4 тысячи наличными. Поставь задачу 23 декабря подтвердить адрес.'
+const client = { clientName: 'Анна', phone: '79991112233' }
+const task = { title: 'Подтвердить адрес', date: '2026-12-23T12:00:00+07:00' }
+const event = { eventType: 'Встреча', eventDate: '2026-12-25T18:00:00+07:00', status: 'active' }
+const income = { type: 'income', amount: 20000, category: 'final_payment', paymentMethod: 'transfer', date: '2026-12-19T13:00:00+07:00' }
+const expense = { type: 'expense', amount: 4000, category: 'travel', paymentMethod: 'cash', date: '2026-12-19T15:00:00+07:00' }
+const proposal = { question: '', client, event: { ...event, contractSum: 30000, additionalEvents: [task] }, transactions: [income, expense] }
+
+async function harness(clients = []) {
+  const calls = []
+  let answer
+  const { load } = await createLoader({
+    '@models/SiteSettings': { findOne(filter) {
+      assert.deepEqual(filter, { tenantId: 'own' })
+      return { select: () => ({ lean: async () => ({ timeZone: 'Asia/Krasnoyarsk' }) }) }
+    } },
+    '@models/Clients': { find(filter) {
+      assert.deepEqual(filter, { tenantId: 'own' })
+      return { select: () => ({ lean: async () => clients.filter(row => row.tenantId === filter.tenantId) }) }
+    } },
+    '@server/aiSettings': { getTenantAiSettings: async (id, context) => {
+      assert.equal(id, 'own')
+      assert.deepEqual(context, { userId: 'owner' })
+      return {}
+    } },
+    '@server/aiChatCompletion': { requestAiChatCompletion: async (args) => {
+      assert.equal(args.feature, 'event_draft')
+      assert.equal(args.purpose, 'command')
+      assert.deepEqual(args.settings, { tenantId: 'own', userId: 'owner' })
+      calls.push(args.messages)
+      return { content: JSON.stringify(answer) }
+    } },
+  })
+  const { isAiWorkChain, prepareAiWorkChain } = load('server/aiWorkChain.js')
+  const prepare = (model = proposal, text = request, options = {}) => {
+    answer = model
+    return prepareAiWorkChain({ text, userId: 'owner', tenantId: 'own', ...options })
+  }
+  return { calls, prepare, isAiWorkChain }
+}
+
+test('only explicit creation of a work and client or transactions enters chain preparation', async () => {
+  const { isAiWorkChain } = await harness()
+  for (const text of [
+    request, 'Заведи клиента Анну и заказ на пятницу',
+    'Заведи клиента, создай подтверждённое мероприятие, внеси оплату и напомни позвонить',
+    'Создай заказ и добавь две транзакции', 'Создай заявку на свадьбу, сегодня получил задаток 5000 наличными',
+  ]) assert.equal(isAiWorkChain(text), true, text)
+  for (const text of [
+    'Создай две транзакции для мероприятия, которое прошло 18 декабря в 19:20',
+    'Создай заявку на юбилей 25-го и поставь задачу завтра согласовать адрес',
+    'Создай клиента Анну', 'Свадьба Анны 25 декабря, цена 30000, задаток 5000',
+    'Перенеси заказ и добавь оплату', 'Как добавить клиента и создать заказ?',
+    'Добавь две транзакции к заказу\nВопрос помощника: Создать клиента и заказ?',
+  ]) assert.equal(isAiWorkChain(text), false, text)
+})
+
+test('a single billed extraction produces ordered, unlinked drafts and never sends the directory', async () => {
+  const h = await harness([
+    { tenantId: 'foreign', _id: 'foreign', firstName: 'Анна', phone: 79991112233 },
+    { tenantId: 'own', _id: 'local', firstName: 'Павел', email: 'directory-only@example.com' },
+  ])
+  const result = await h.prepare()
+  assert.deepEqual(result.steps?.map(step => step.entity), ['client', 'event', 'transaction', 'transaction'], result.question)
+  assert.equal(result.existingClientId, undefined)
+  assert.equal(result.steps[0].patch.firstName, 'Анна')
+  assert.equal(result.steps[0].patch.phone, 79991112233)
+  assert.equal(result.steps[1].patch.status, 'active')
+  assert.equal(result.steps[1].patch.eventDate, '2026-12-25T11:00:00.000Z')
+  assert.deepEqual(result.steps[1].patch.additionalEvents, [{ ...task, date: '2026-12-23T05:00:00.000Z', description: '', done: false }])
+  assert.equal(result.steps[2].patch.amount, 20000)
+  assert.equal(result.steps[3].patch.amount, 4000)
+  assert.ok(result.steps.every(step => step.operation === 'create'))
+  assert.doesNotMatch(JSON.stringify(result), /tenantId|eventId|clientId|_id|syncVersion/)
+  assert.equal(h.calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(h.calls), /directory-only|Павел/)
+})
+
+test('tenant-local contacts and grammatical name lookup can link existing clients without creating duplicates', async () => {
+  const first = { tenantId: 'own', _id: 'existing', firstName: 'Анна', whatsapp: 89991112233 }
+  const h = await harness([first])
+  const existing = await h.prepare()
+  assert.equal(existing.existingClientId, 'existing', existing.question)
+  assert.equal(existing.steps[0].entity, 'event')
+  const byName = await h.prepare({ client: { clientName: 'Анны' }, event, transactions: [income] },
+    'Создай подтверждённое мероприятие для клиента Анны на 25 декабря 2026, внеси доход 20000 переводом 19 декабря 2026')
+  assert.equal(byName.existingClientId, 'existing', byName.question)
+  const ambiguous = await harness([first, { ...first, _id: 'second' }])
+  assert.match((await ambiguous.prepare()).question, /несколько клиент/)
+  const clipboard = await h.prepare({ client: { clientName: 'Анна' }, event: { status: 'draft' } },
+    'Создай клиента Анну с телефоном из буфера и заявку', { clientPhone: '79991112233' })
+  assert.equal(clipboard.existingClientId, 'existing', clipboard.question)
+  const withName = { client: { clientName: 'Анна' }, event: { status: 'draft' } }
+  const create = 'Создай клиента Анну и заявку'
+  const sameName = await h.prepare(withName, create)
+  assert.match(sameName.question, /таким именем/)
+  const confirmed = await h.prepare(withName, create + '\nВопрос помощника: ' + sameName.question + '\nУточнение: да')
+  assert.equal(confirmed.existingClientId, 'existing', confirmed.question)
+})
+
+test('a correction can change the second payment while preserving the original request and tasks', async () => {
+  const h = await harness()
+  const { steps } = await h.prepare()
+  const original = structuredClone(steps)
+  const text = request + '\nВопрос помощника: Расход 4000?\nУточнение: вторая — 4 500'
+  const result = await h.prepare({ ...proposal, transactions: [income, { ...expense, amount: 4500 }] }, text, { previousSteps: steps })
+  assert.equal(result.steps?.[3]?.patch.amount, 4500, result.question)
+  assert.deepEqual(result.steps.slice(0, 3), original.slice(0, 3))
+  assert.deepEqual(steps, original)
+  assert.match((await h.prepare(proposal, text, { previousSteps: steps })).question, /расходятся/)
+})
+
+test('a new client can have one personal meeting or task without creating a work item', async () => {
+  const h = await harness()
+  const text = 'Создай клиента Анну, а встречу поставь на пятницу'
+  assert.equal(h.isAiWorkChain(text), true)
+  assert.equal(h.isAiWorkChain('Создай клиента Анну и поставь задачу к существующему заказу'), false)
+  assert.equal(h.isAiWorkChain('Создай клиента Анну и напомни перезвонить'), true)
+  const personalItem = { kind: 'event', title: 'Встреча', startAt: '2026-12-25T13:00:00+07:00' }
+  assert.match((await h.prepare({ client: { clientName: 'Анна' }, personalItem }, text)).question, /время/)
+  const result = await h.prepare({ client: { clientName: 'Анна' }, personalItem }, text + ' в 13:00')
+  assert.deepEqual(result.steps?.map(step => step.entity), ['client', 'personalItem'], result.question)
+  assert.deepEqual(result.steps[1].patch, {
+    kind: 'event', title: 'Встреча', description: '', status: 'open', timeZone: 'Asia/Krasnoyarsk',
+    startAt: '2026-12-25T06:00:00.000Z', endAt: null, remindAt: null,
+  })
+  const todo = await h.prepare({ client: { clientName: 'Анна' }, personalItem: { title: 'Перезвонить' } },
+    'Создай клиента Анну и поставь задачу перезвонить')
+  assert.equal(todo.steps?.[1].patch.kind, 'task', todo.question)
+  for (const invalid of [{ startAt: null }, { kind: 'task' }, { ownerUserId: 'foreign' }, { clientId: 'other' }])
+    assert.ok((await h.prepare({ client: { clientName: 'Анна' }, personalItem: { ...personalItem, ...invalid } }, text)).question)
+  assert.ok((await h.prepare(proposal, text)).question)
+})
+
+test('incomplete or inconsistent chains never return any steps, even on a model question', async () => {
+  const h = await harness()
+  for (const change of [
+    { question: 'Уточните способ оплаты.' }, { client: null, event: {} },
+    { client: { ...client, phone: '79990000001' } }, { client: { ...client, clientName: 'Юлия' } },
+    { client: { ...client, _id: 'foreign' } }, { event: { ...proposal.event, tenantId: 'other' } },
+    { event: { ...proposal.event, clientId: 'other' } }, { event: { ...proposal.event, status: 'closed' } },
+    { event: { ...proposal.event, eventDate: null } }, { event: { ...proposal.event, dateEnd: '2026-01-01T10:00:00Z' } },
+    { event: { ...proposal.event, additionalEvents: [{ ...task, done: true }] } },
+    { event }, { transactions: [income] }, { transactions: [income, expense, income] },
+    { transactions: [income, { ...expense, amount: 400 }] }, { transactions: [income, { ...expense, clientId: 'foreign' }] },
+    { transactions: [income, { ...expense, paymentMethod: 'account' }] },
+  ]) {
+    const result = await h.prepare({ ...proposal, ...change })
+    assert.ok(result.question, JSON.stringify(change))
+    assert.equal(result.steps, undefined)
+  }
+})
+
+test('draft and promised deposits cannot silently become receipts. Actual receipt permits visible active status', async () => {
+  const h = await harness()
+  const deposit = { ...income, category: 'deposit' }
+  const incomplete = await h.prepare({ event, transactions: [income] },
+    'Создай заявку на 25 декабря 2026, внеси доход 20000 переводом 19 декабря 2026')
+  assert.match(incomplete.question, /заявк/)
+  const promised = await h.prepare({ client, event, transactions: [deposit] },
+    'Создай клиента Анну и заказ на 25 декабря 2026. Обещала внести задаток 20 тысяч переводом 19 декабря 2026')
+  assert.ok(promised.question)
+  const paid = await h.prepare({ event: { ...event, waitDeposit: true }, transactions: [deposit] },
+    'Создай заявку на 25 декабря 2026, получил задаток 20 тысяч переводом 19 декабря 2026')
+  assert.deepEqual(paid.steps?.map(step => step.entity), ['event', 'transaction'], paid.question)
+  assert.equal(paid.steps[0].patch.status, 'active')
+  assert.equal(paid.steps[0].patch.waitDeposit, false)
+  const duplicate = await h.prepare({ event, transactions: [income, income] },
+    'Создай подтверждённый заказ на 25 декабря 2026 и внеси два платежа по 20000 переводом 19 декабря 2026')
+  assert.match(duplicate.question, /одинаковые транзакции/)
+})
+
+test('work dates and task deadlines are not evidence of payment dates', async () => {
+  const h = await harness()
+  const text = 'Создай подтверждённое мероприятие на 25 декабря 2026 в 18:00. Внеси доход 20000 переводом и поставь задачу 23 декабря подтвердить адрес.'
+  const model = { event: { ...event, additionalEvents: [task] }, transactions: [{ ...income, date: event.eventDate }] }
+  const first = await h.prepare(model, text)
+  assert.match(first.question, /дату каждой операции/)
+  const whenTask = await h.prepare({ ...model, transactions: [{ ...income, date: task.date }] }, text)
+  assert.match(whenTask.question, /дату каждой операции/)
+  const clarified = await h.prepare(model, text + '\nВопрос помощника: ' + first.question + '\nУточнение: в день мероприятия')
+  assert.equal(clarified.steps?.length, 2, clarified.question)
+})
+
+test('missing tenant and user fail before calling the model', async () => {
+  const h = await harness()
+  for (const options of [{ userId: null }, { tenantId: null }])
+    await assert.rejects(() => h.prepare(proposal, request, options), { status: 401 })
+  assert.equal(h.calls.length, 0)
+})

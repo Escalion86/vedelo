@@ -8,7 +8,13 @@ import getPersonFullName from '@helpers/getPersonFullName'
 import useSnackbar from '@helpers/useSnackbar'
 import { useClientQuery, useClientsQuery } from '@helpers/useClientsQuery'
 import clientsAtom from '@state/atoms/clientsAtom'
-import SurfaceCard from '@components/SurfaceCard'
+import AppButton from '@components/AppButton'
+import CabinetIcon from '@components/CabinetIcon'
+import CardListSearch from '@components/CardListSearch'
+import Input from '@components/Input'
+import formatRecordPhone from '../../cards/RecordPhone'
+import styles from './RecordDetails.module.css'
+import details from './ContactDetails.module.css'
 import Notice from '@components/Notice'
 
 const loadCandidates = async (clientId) => {
@@ -22,12 +28,20 @@ const loadCandidates = async (clientId) => {
     : []
 }
 
-const patchCandidate = async ({ clientId, provider, conversationId, linked }) => {
-  const response = await fetch(`/api/clients/${clientId}/messenger/candidates`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provider, conversationId, linked }),
-  })
+const patchCandidate = async ({
+  clientId,
+  provider,
+  conversationId,
+  linked,
+}) => {
+  const response = await fetch(
+    `/api/clients/${clientId}/messenger/candidates`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, conversationId, linked }),
+    }
+  )
   const result = await response.json().catch(() => ({}))
   if (!response.ok || result?.success === false) {
     throw new Error(result?.error?.message || 'Не удалось обновить связь')
@@ -100,6 +114,7 @@ const clientContactMergeFunc = (clientId) => {
       clientId,
       initialClient
     )
+    const [section, setSection] = useState('merge')
     const [conversations, setConversations] = useState([])
     const [loading, setLoading] = useState(false)
     const [updatingKey, setUpdatingKey] = useState('')
@@ -148,16 +163,10 @@ const clientContactMergeFunc = (clientId) => {
         if (providerFilter !== 'all' && item.provider !== providerFilter) {
           return false
         }
-        if (
-          statusFilter === 'linked' &&
-          !item.linkedToCurrentClient
-        ) {
+        if (statusFilter === 'linked' && !item.linkedToCurrentClient) {
           return false
         }
-        if (
-          statusFilter === 'available' &&
-          item.linkedToCurrentClient
-        ) {
+        if (statusFilter === 'available' && item.linkedToCurrentClient) {
           return false
         }
         if (!query) return true
@@ -188,8 +197,9 @@ const clientContactMergeFunc = (clientId) => {
     const availableCount = conversations.length - linkedCount
     const duplicateClient = useMemo(
       () =>
-        clients.find((item) => String(item._id) === String(duplicateClientId)) ??
-        null,
+        clients.find(
+          (item) => String(item._id) === String(duplicateClientId)
+        ) ?? null,
       [clients, duplicateClientId]
     )
     const duplicateCandidates = useMemo(() => {
@@ -322,48 +332,34 @@ const clientContactMergeFunc = (clientId) => {
     const renderConversation = (conversation, linked) => {
       const key = `${conversation.provider}:${conversation._id}`
       return (
-        <SurfaceCard
-          key={key}
-          className="flex flex-col gap-2 tablet:flex-row tablet:items-center tablet:justify-between"
-          paddingClassName="p-3"
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700">
-                {conversation.providerLabel}
-              </span>
-              <span className="truncate font-semibold text-gray-900">
-                {conversation.title}
-              </span>
-            </div>
+        <div key={key} className={`${details.heading} py-2`}>
+          <div className="min-w-0 flex-[1_1_160px]">
+            <strong>{conversation.title}</strong>
             {conversation.subtitle && (
-              <div className="mt-1 line-clamp-2 text-sm text-gray-600">
-                {conversation.subtitle}
-              </div>
+              <p className={styles.muted}>{conversation.subtitle}</p>
             )}
-            <div className="mt-1 text-xs text-gray-500">
-              {[conversation.externalId, formatDateTime(conversation.lastMessageAt)]
+            <p className={styles.muted}>
+              {[
+                conversation.providerLabel,
+                conversation.externalId,
+                formatDateTime(conversation.lastMessageAt),
+              ]
                 .filter(Boolean)
                 .join(' · ')}
-            </div>
+            </p>
           </div>
-          <button
-            type="button"
-            className={`h-10 shrink-0 cursor-pointer rounded px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${
-              linked
-                ? 'ui-btn ui-btn-secondary'
-                : 'action-icon-button action-icon-button--success'
-            }`}
+          <AppButton
+            variant={linked ? 'secondary' : 'primary'}
             onClick={() => toggleConversation(conversation, !linked)}
             disabled={updatingKey === key}
           >
             {updatingKey === key
-              ? 'Сохранение...'
+              ? 'Сохранение…'
               : linked
                 ? 'Отвязать'
                 : 'Привязать'}
-          </button>
-        </SurfaceCard>
+          </AppButton>
+        </div>
       )
     }
 
@@ -402,292 +398,291 @@ const clientContactMergeFunc = (clientId) => {
       : []
 
     return (
-      <div className="flex flex-col gap-3 text-sm text-gray-800">
-        <SurfaceCard paddingClassName="px-3 py-2">
-          <div className="font-semibold text-gray-900">{clientName}</div>
-          <div className="flex items-center gap-1 text-xs font-semibold text-gray-500">
-            Привязка переписки
-            <FieldHelp text={fieldHelp['client.conversationLink']} label="Привязка переписки" />
-          </div>
-          <div className="mt-1 text-xs text-gray-600">
-            Привяжите внешние диалоги к этому клиенту. После привязки они
-            попадут в общий чат клиента.
-          </div>
-        </SurfaceCard>
-
-        <SurfaceCard paddingClassName="p-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Объединить с другим контактом
-            <FieldHelp text={fieldHelp['client.merge']} label="Объединить с другим контактом" />          </div>
-          <div className="mt-1 text-xs text-gray-600">
-            Выберите второй контакт, проверьте связи и укажите направление
-            объединения. Карточка-получатель останется, вторая будет удалена.
-          </div>
-          <input
-            type="search"
-            className="mt-3 min-h-10 w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-general"
-            value={duplicateSearch}
-            onChange={(event) => {
-              setDuplicateSearch(event.target.value)
-              setMergePreview(null)
-            }}
-            placeholder="Найти контакт по имени, телефону, Telegram, VK"
-            disabled={merging}
-          />
-          <div className="mt-2 flex max-h-44 flex-col gap-2 overflow-y-auto">
-            {duplicateCandidates.map((item) => {
-              const name = getPersonFullName(item, { fallback: 'Без имени' })
-              const selected = String(item._id) === String(duplicateClientId)
-              return (
-                <button
-                  key={item._id}
-                  type="button"
-                  className={`cursor-pointer rounded border px-3 py-2 text-left text-sm transition ${
-                    selected
-                      ? 'border-general bg-gray-100 text-gray-900'
-                      : 'border-gray-200 bg-white text-gray-800 hover:bg-gray-50'
-                  }`}
-                  onClick={() => {
-                    setDuplicateClientId(item._id)
-                    setMergeTargetClientId(clientId)
-                    setMergePreview(null)
-                  }}
-                  disabled={merging}
-                >
-                  <div className="font-semibold">{name}</div>
-                  <div className="mt-0.5 truncate text-xs text-gray-500">
-                    {[item.phone, item.telegram, item.vk, item.email]
-                      .filter(Boolean)
-                      .join(' · ') || item._id}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-          {duplicateClient && (
-            <div className="mt-2 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700">
-              Второй контакт выбран:{' '}
-              <span className="font-semibold">
-                {getPersonFullName(duplicateClient, { fallback: 'Без имени' })}
-              </span>
-            </div>
-          )}
-          {mergePreview && mergeTargetClient && mergeSourceClient && (
-            <Notice tone="info" className="mt-2 rounded px-3 py-3 text-xs">
-              <div className="font-semibold">Направление объединения</div>
-              <div className="mt-2 grid grid-cols-1 gap-2 tablet:grid-cols-[1fr_auto_1fr] tablet:items-center">
-                <div className="rounded border border-gray-200 bg-white px-3 py-2">
-                  <div className="text-[10px] font-semibold tracking-wide text-gray-700 uppercase">
-                    Останется
-                  </div>
-                  <div className="mt-1 font-semibold text-gray-900">
-                    {getPersonFullName(mergeTargetClient, {
-                      fallback: 'Без имени',
-                    })}
-                  </div>
-                  <div className="text-gray-500">
-                    Мероприятий: {Number(targetEvents || 0)}
-                  </div>
-                </div>
-                <div className="text-center text-lg font-semibold text-[var(--ui-primary)]">
-                  <span className="tablet:hidden">↑</span>
-                  <span className="hidden tablet:inline">←</span>
-                </div>
-                <div className="rounded border border-gray-200 bg-white px-3 py-2">
-                  <div className="text-[10px] font-semibold tracking-wide text-gray-700 uppercase">
-                    Данные перенесутся, карточка удалится
-                  </div>
-                  <div className="mt-1 font-semibold text-gray-900">
-                    {getPersonFullName(mergeSourceClient, {
-                      fallback: 'Без имени',
-                    })}
-                  </div>
-                  <div className="text-gray-500">
-                    Мероприятий: {Number(sourceEvents || 0)}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="ui-btn ui-btn-secondary mt-2 min-h-10 w-full cursor-pointer px-3 text-xs tablet:w-auto"
-                onClick={() =>
-                  setMergeTargetClientId((current) =>
-                    String(current) === String(clientId)
-                      ? duplicateClientId
-                      : clientId
-                  )
-                }
-                disabled={merging}
+      <div className={styles.view}>
+        <h2>{clientName}</h2>
+        <div className={styles.tabs} role="group" aria-label="Контакты клиента">
+          <button
+            type="button"
+            aria-pressed={section === 'merge'}
+            onClick={() => setSection('merge')}
+          >
+            Объединение
+          </button>
+          <button
+            type="button"
+            aria-pressed={section === 'chats'}
+            onClick={() => setSection('chats')}
+          >
+            Переписки
+          </button>
+        </div>
+        {section === 'merge' ? (
+          <>
+            <section>
+              <h3>
+                Объединить с другим контактом
+                <FieldHelp
+                  text={fieldHelp['client.merge']}
+                  label="Объединить с другим контактом"
+                />
+              </h3>
+              <p className={styles.muted}>
+                Выберите второй контакт, проверьте связи и укажите направление
+                объединения. Карточка-получатель останется, вторая будет
+                удалена.
+              </p>
+            </section>
+            <fieldset disabled={merging || mergeLoading} className="min-w-0">
+              <CardListSearch
+                label="Найти второй контакт"
+                placeholder="Имя, телефон, Telegram, VK"
+                value={duplicateSearch}
+                onChange={(value) => {
+                  setDuplicateSearch(value)
+                  setMergePreview(null)
+                }}
+              />
+              <div
+                className={`${details.links} ${details.picker} mt-2 max-h-52`}
               >
-                Поменять направление ↔
-              </button>
-              {String(mergeTargetClientId) ===
-              String(mergePreview?.recommendedTargetClientId) ? (
-                <div className="mt-2 text-gray-700">
-                  {currentEventsCount === selectedEventsCount
-                    ? 'Количество мероприятий одинаковое — по умолчанию сохраняем текущую карточку.'
-                    : 'Рекомендуем сохранить карточку с большим числом связанных мероприятий.'}
-                </div>
-              ) : null}
-            </Notice>
-          )}
-          {preview && (
-            <div className="mt-2 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700">
-              <div className="font-semibold text-gray-900">
-                Будет перенесено записей: {preview.total}
-              </div>
-              {previewItems.length > 0 && (
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {previewItems.map(([label, count]) => (
-                    <span
-                      key={label}
-                      className="rounded bg-gray-100 px-2 py-1 text-gray-700"
+                {duplicateCandidates.map((item) => {
+                  const selected =
+                    String(item._id) === String(duplicateClientId)
+                  return (
+                    <button
+                      key={item._id}
+                      type="button"
+                      className={details.link}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setDuplicateClientId(item._id)
+                        setMergeTargetClientId(clientId)
+                        setMergePreview(null)
+                      }}
                     >
-                      {label}: {count}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          <div className="mt-3 flex flex-col gap-2 tablet:flex-row">
-            <button
-              type="button"
-              className="ui-btn ui-btn-secondary h-10 cursor-pointer px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+                      <CabinetIcon name="user" size={18} />
+                      <span>
+                        {getPersonFullName(item, { fallback: 'Без имени' })}
+                        <small>
+                          {[
+                            formatRecordPhone(item.phone),
+                            item.telegram,
+                            item.vk,
+                            item.email,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || item._id}
+                        </small>
+                      </span>
+                      {selected && <CabinetIcon name="check" size={17} />}
+                    </button>
+                  )
+                })}
+                {!duplicateCandidates.length && (
+                  <p className="py-2">Других контактов не найдено</p>
+                )}
+              </div>
+            </fieldset>
+            {duplicateClient && !mergePreview && (
+              <p className={styles.muted}>
+                Второй контакт ·{' '}
+                {getPersonFullName(duplicateClient, { fallback: 'Без имени' })}
+              </p>
+            )}
+            {mergePreview && mergeTargetClient && mergeSourceClient && (
+              <>
+                <h3>Направление объединения</h3>
+                <dl className={details.facts}>
+                  <div>
+                    <dt>Останется</dt>
+                    <dd>
+                      {getPersonFullName(mergeTargetClient, {
+                        fallback: 'Без имени',
+                      })}
+                      <small className={styles.muted}>
+                        Мероприятий · {Number(targetEvents || 0)}
+                      </small>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Данные перенесутся, карточка удалится</dt>
+                    <dd>
+                      {getPersonFullName(mergeSourceClient, {
+                        fallback: 'Без имени',
+                      })}
+                      <small className={styles.muted}>
+                        Мероприятий · {Number(sourceEvents || 0)}
+                      </small>
+                    </dd>
+                  </div>
+                </dl>
+                <button
+                  className={styles.action}
+                  type="button"
+                  disabled={merging}
+                  onClick={() =>
+                    setMergeTargetClientId((current) =>
+                      String(current) === String(clientId)
+                        ? duplicateClientId
+                        : clientId
+                    )
+                  }
+                >
+                  <CabinetIcon name="sync" size={17} /> Поменять направление
+                </button>
+                {String(mergeTargetClientId) ===
+                  String(mergePreview?.recommendedTargetClientId) && (
+                  <Notice tone="info">
+                    {currentEventsCount === selectedEventsCount
+                      ? 'Количество мероприятий одинаковое. По умолчанию сохраняется текущая карточка.'
+                      : 'Рекомендуем сохранить карточку с большим числом связанных мероприятий.'}
+                  </Notice>
+                )}
+              </>
+            )}
+            {preview && (
+              <div>
+                <h3>Будет перенесено записей · {preview.total}</h3>
+                {previewItems.length > 0 && (
+                  <dl className={details.facts}>
+                    {previewItems.map(([label, count]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{count}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </div>
+            )}
+            <AppButton
+              variant="secondary"
+              className="min-h-11"
               onClick={handlePreviewMerge}
               disabled={!duplicateClientId || mergeLoading || merging}
             >
-              {mergeLoading ? 'Проверка...' : 'Проверить связи'}
-            </button>
-            <button
-              type="button"
-              className="ui-btn ui-btn-primary h-10 cursor-pointer px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+              {mergeLoading ? 'Проверка…' : 'Проверить связи'}
+            </AppButton>
+            <AppButton
+              className="min-h-11 whitespace-normal"
               onClick={handleMergeClients}
-              disabled={!duplicateClientId || !mergePreview || merging}
+              disabled={
+                !duplicateClientId || !mergePreview || merging || mergeLoading
+              }
             >
-              {merging ? 'Объединение...' : 'Объединить в указанном направлении'}
-            </button>
-          </div>
-        </SurfaceCard>
-
-        <div className="flex justify-end">
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary cursor-pointer px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
-            onClick={() => load({ showSuccess: true })}
-            disabled={loading}
-          >
-            {loading ? 'Обновление...' : 'Обновить'}
-          </button>
-        </div>
-
-        <SurfaceCard paddingClassName="p-3">
-          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Привязать VK по ID
-          </label>
-          <div className="mt-2 flex flex-col gap-2 tablet:flex-row">
-            <input
-              type="text"
-              className="min-h-10 w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-general"
-              value={vkInput}
-              onChange={(event) => setVkInput(event.target.value)}
-              placeholder="id123456, 123456, vk.com/id123456 или screen_name"
-              disabled={vkLinking}
-            />
-            <button
-              type="button"
-              className="ui-btn ui-btn-primary h-10 shrink-0 cursor-pointer px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={handleVkLink}
-              disabled={vkLinking}
-            >
-              {vkLinking ? 'Привязка...' : 'Привязать VK'}
-            </button>
-          </div>
-          <div className="mt-2 text-xs text-gray-500">
-            Для отправки ответа VK должен разрешать сообщения от группы.
-          </div>
-        </SurfaceCard>
-
-        <SurfaceCard paddingClassName="p-3">
-          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Поиск диалога
-          </label>
-          <input
-            type="search"
-            className="mt-2 min-h-10 w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-general"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Имя, текст сообщения, ID чата"
-          />
-          <div className="mt-3 flex flex-col gap-2 tablet:flex-row tablet:items-center tablet:justify-between">
-            <div className="flex flex-wrap gap-2">
-              {FILTER_PROVIDERS.map((item) => (
+              {merging ? 'Объединение…' : 'Объединить в указанном направлении'}
+            </AppButton>
+          </>
+        ) : (
+          <>
+            <section>
+              <div className={details.heading}>
+                <h3>
+                  Привязка переписки
+                  <FieldHelp
+                    text={fieldHelp['client.conversationLink']}
+                    label="Привязка переписки"
+                  />
+                </h3>
                 <button
-                  key={item.value}
+                  className={styles.edit}
                   type="button"
-                  className={`cursor-pointer rounded border px-3 py-2 text-xs font-semibold transition ${
-                    providerFilter === item.value
-                      ? 'border-general bg-gray-100 text-gray-900'
-                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                  }`}
-                  onClick={() => setProviderFilter(item.value)}
+                  onClick={() => load({ showSuccess: true })}
+                  disabled={loading}
                 >
-                  {item.label}
+                  <CabinetIcon name="sync" size={17} />
+                  {loading ? 'Обновление…' : 'Обновить'}
                 </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {FILTER_STATUSES.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  className={`cursor-pointer rounded border px-3 py-2 text-xs font-semibold transition ${
-                    statusFilter === item.value
-                      ? 'border-general bg-gray-100 text-gray-900'
-                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                  }`}
-                  onClick={() => setStatusFilter(item.value)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mt-3 text-xs text-gray-500">
-            Найдено: {filteredConversations.length} · Связаны: {linkedCount} ·
-            Непривязаны: {availableCount}
-          </div>
-        </SurfaceCard>
-
-        <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Уже связаны
-          </div>
-          <div className="flex flex-col gap-2">
-            {linkedConversations.length > 0 ? (
-              linkedConversations.map((item) => renderConversation(item, true))
-            ) : (
-              <div className="rounded border border-dashed border-gray-300 bg-white px-3 py-2 text-sm text-gray-500">
-                Связанных диалогов пока нет.
               </div>
-            )}
-          </div>
-        </div>
-
-        <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Можно привязать
-          </div>
-          <div className="flex flex-col gap-2">
-            {availableConversations.length > 0 ? (
-              availableConversations.map((item) => renderConversation(item, false))
-            ) : (
-              <div className="rounded border border-dashed border-gray-300 bg-white px-3 py-2 text-sm text-gray-500">
-                Непривязанных диалогов Avito/VK не найдено.
+              <p className={styles.muted}>
+                После привязки сообщения попадут в общий чат клиента.
+              </p>
+            </section>
+            <details className={styles.detailsRow}>
+              <summary>
+                <CabinetIcon name="link" size={18} />
+                <strong>Привязать VK по ID</strong>
+                <CabinetIcon name="down" size={16} />
+              </summary>
+              <Input
+                value={vkInput}
+                onChange={setVkInput}
+                ariaLabel="ID пользователя VK"
+                placeholder="id123456, 123456, vk.com/id123456 или screen_name"
+                disabled={vkLinking}
+                noMargin
+              />
+              <p className={styles.muted}>
+                Для отправки ответа VK должен разрешать сообщения от группы.
+              </p>
+              <AppButton
+                className="mt-2 min-h-11"
+                onClick={handleVkLink}
+                disabled={vkLinking}
+              >
+                {vkLinking ? 'Привязка…' : 'Привязать VK'}
+              </AppButton>
+            </details>
+            <div>
+              <CardListSearch
+                label="Поиск диалога"
+                value={search}
+                onChange={setSearch}
+                placeholder="Имя, текст сообщения, ID чата"
+              />
+            </div>
+            {[
+              ['Канал', FILTER_PROVIDERS, providerFilter, setProviderFilter],
+              [
+                'Связь с клиентом',
+                FILTER_STATUSES,
+                statusFilter,
+                setStatusFilter,
+              ],
+            ].map(([label, options, value, setValue]) => (
+              <div
+                key={label}
+                role="group"
+                aria-label={label}
+                className={styles.groups}
+              >
+                {options.map((item) => (
+                  <button
+                    type="button"
+                    key={item.value}
+                    aria-pressed={value === item.value}
+                    onClick={() => setValue(item.value)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
-            )}
-          </div>
-        </div>
+            ))}
+            <p role="status" className={styles.muted}>
+              Найдено {filteredConversations.length} · Связаны {linkedCount} ·
+              Непривязаны {availableCount}
+            </p>
+            {[
+              ['Уже связаны', linkedConversations, true],
+              ['Можно привязать', availableConversations, false],
+            ].map(([title, items, linked]) => (
+              <section key={title}>
+                <h3 className="mb-2">{title}</h3>
+                {items.length > 0 ? (
+                  <div className={details.links}>
+                    {items.map((item) => renderConversation(item, linked))}
+                  </div>
+                ) : (
+                  <p className={styles.muted}>
+                    {linked
+                      ? 'Связанных диалогов пока нет.'
+                      : 'Непривязанных диалогов не найдено.'}
+                  </p>
+                )}
+              </section>
+            ))}
+          </>
+        )}
       </div>
     )
   }

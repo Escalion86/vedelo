@@ -1,39 +1,15 @@
-const withoutDateQuery = {
-  $and: [
-    { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-    { $or: [{ eventDate: null }, { eventDate: { $exists: false } }] },
-  ],
-}
-
-export const buildPastCompletionQuery = (cutoffDate) => ({
+// В MongoDB равенство null охватывает и записи без поля.
+// Статус определяет раздел только при отсутствии обеих дат работы.
+const completionQuery = (dateFilter, withoutDateStatus) => ({
   $or: [
-    { dateEnd: { $lt: cutoffDate } },
-    {
-      $and: [
-        { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-        { eventDate: { $lt: cutoffDate } },
-      ],
-    },
-    {
-      $and: [{ status: 'canceled' }, ...withoutDateQuery.$and],
-    },
+    { dateEnd: dateFilter },
+    { dateEnd: null, eventDate: dateFilter },
+    { dateEnd: null, eventDate: null, status: withoutDateStatus },
   ],
 })
 
-export const buildUpcomingCompletionQuery = (nowDate) => ({
-  $and: [
-    { status: { $ne: 'canceled' } },
-    {
-      $or: [
-        { dateEnd: { $gte: nowDate } },
-        {
-          $and: [
-            { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-            { eventDate: { $gte: nowDate } },
-          ],
-        },
-        withoutDateQuery,
-      ],
-    },
-  ],
-})
+export const buildPastCompletionQuery = (now) =>
+  completionQuery({ $lt: now }, 'canceled')
+
+export const buildUpcomingCompletionQuery = (now) =>
+  completionQuery({ $gte: now }, { $ne: 'canceled' })

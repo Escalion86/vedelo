@@ -12,6 +12,13 @@ test.before(async () => {
   const esbuild = require(process.env.ESBUILD_MODULE)
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
   const mocks = {
+    '@state/atoms':
+      'import {atom} from "jotai";export const modalsFuncAtom=atom({})',
+    '@state/atoms/tariffsAtom':
+      'import {atom} from "jotai";export default atom([])',
+    '@state/selectors/unreadNewsSelector':
+      'import {atom} from "jotai";export default atom([])',
+    '@layouts/UserMenu': 'export default ()=>null',
     '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0;',
     'next/navigation': `export const usePathname=()=>window.qaPath||'/cabinet/client-reviews';export const useRouter=()=>({prefetch(){},push:url=>window.qa.routes.push(url)});`,
     'next/link': `import React from 'react';export default function Link({children,href,onClick,...props}){return <a href={href} {...props} onClick={event=>{event.preventDefault();onClick?.(event);window.qa.routes.push(href)}}>{children}</a>}`,
@@ -33,13 +40,14 @@ test.before(async () => {
       loader: 'jsx',
       contents: `
       import React from 'react';import {createRoot} from 'react-dom/client';import {Provider} from 'jotai';
-      import View from './components/ReviewPageView';import Content from './layouts/wrappers/ContentWrapper';import Nav from './components/MobileBottomNav';
+      import View from './components/ReviewPageView';import Content from './layouts/wrappers/ContentWrapper';import Nav from './components/MobileBottomNav';import Sections from './layouts/content/SectionsContent';
       const params=new URLSearchParams(location.search);window.qa={routes:[],submits:[]};
       window.qaPath='/cabinet/'+(params.get('page')||'client-reviews');
       function App(){const [rating,setRating]=React.useState(0),[comment,setComment]=React.useState(''),[state,setState]=React.useState('form');
       window.qa.setState=setState;const kind=params.get('kind')||'review';const dark=params.get('scheme')==='dark';
       document.body.classList.toggle('theme-dark',dark);
-      if(kind==='sidebar')return <Provider><div style={{height:'100dvh'}}><Content page={params.get('page')||'client-reviews'}/></div></Provider>;
+      if(kind==='directory')return <Provider><div style={{display:'flex',width:'100vw',height:'100dvh',flexDirection:'column','--workspace-pad':'18px'}}><Sections/></div></Provider>;
+    if(kind==='sidebar')return <Provider><div style={{height:'100dvh',display:'flex'}}><Content page={params.get('page')||'client-reviews'}/></div></Provider>;
       if(kind==='mobile')return <Provider><div style={{height:'100dvh'}}><div style={{position:'fixed',bottom:0,width:'100%'}}><Nav/></div></div></Provider>;
       const view=<View appearance={{publicName:'Алексей Белинский',specialization:'Иллюзионист',cover:params.get('cover')||'deep',accent:'sand'}} scheme={params.get('scheme')||'light'}
         preview={kind==='preview'} performerName='Белинский Алексей Алексеевич' eventDate='2026-09-28T00:00:00Z' rating={rating} comment={comment} state={state} onRatingChange={setRating} onCommentChange={setComment}
@@ -226,161 +234,6 @@ test(
 )
 
 test(
-  'Мобильное Меню сохраняет заданный порядок разделов и ограничения ролей',
-  { timeout: 120000 },
-  async () => {
-    const order = [
-      'Статистика',
-      'Транзакции',
-      'Звонки',
-      'Отзывы (beta)',
-      'История действий',
-      'Поддержка',
-      'Настройки',
-      'Администрирование',
-    ]
-    for (const role of ['user', 'admin', 'dev'])
-      for (const scheme of ['light', 'dark']) {
-        const page = await browser.newPage({
-          viewport: { width: 390, height: 900 },
-        })
-        try {
-          await page.goto(
-            `${origin}/?kind=mobile&role=${role}&scheme=${scheme}`
-          )
-          await page
-            .getByRole('button', { name: 'Все разделы', exact: true })
-            .click()
-          const actual = await page
-            .getByRole('menu', { name: 'Все разделы', exact: true })
-            .evaluate((menu) =>
-              Array.from(menu.children).map(
-                (group) => group.querySelector('button > span')?.textContent
-              )
-            )
-          const expected = order.filter(
-            (name) => name !== 'Администрирование' || role !== 'user'
-          )
-          if (role === 'dev') expected.push('Разработчик')
-          assert.deepEqual(actual, expected, `${role}/${scheme}`)
-          await capture(page, `menu-order-${role}-${scheme}`)
-          await page
-            .getByRole('button', { name: 'Отзывы (beta)', exact: true })
-            .click()
-          assert.ok(
-            await page
-              .getByRole('menuitem', { name: 'Отзывы клиентов', exact: true })
-              .isVisible()
-          )
-          await page.keyboard.press('Escape')
-          await page
-            .getByRole('menu', { name: 'Все разделы', exact: true })
-            .waitFor({ state: 'detached' })
-          assert.equal(
-            await page
-              .getByRole('menu', { name: 'Все разделы', exact: true })
-              .count(),
-            0
-          )
-        } finally {
-          await page.close()
-        }
-      }
-  }
-)
-
-test(
-  'Администрирование содержит Пользователей в сайдбаре и мобильном Меню; доступы сохранены',
-  { timeout: 180000 },
-  async () => {
-    for (const kind of ['sidebar', 'mobile'])
-      for (const role of ['user', 'admin', 'dev'])
-        for (const scheme of ['light', 'dark']) {
-          const page = await browser.newPage({
-            viewport: { width: kind === 'mobile' ? 390 : 1365, height: 900 },
-          })
-          const errors = []
-          page.on('pageerror', (error) => errors.push(error.message))
-          try {
-            await page.goto(
-              `${origin}/?kind=${kind}&role=${role}&scheme=${scheme}`
-            )
-            if (kind === 'mobile')
-              await page
-                .getByRole('button', { name: 'Все разделы', exact: true })
-                .click()
-            const group = page.getByRole('button', {
-              name: 'Администрирование',
-              exact: true,
-            })
-            const users = page.getByRole(
-              kind === 'mobile' ? 'menuitem' : 'link',
-              { name: 'Пользователи', exact: true }
-            )
-            assert.equal(
-              await page
-                .getByRole('button', { name: 'Пользователи', exact: true })
-                .count(),
-              0,
-              'Нет отдельной группы Пользователи'
-            )
-            assert.equal(
-              await page
-                .getByRole('button', { name: 'Настройки сайта', exact: true })
-                .count(),
-              0
-            )
-            if (role === 'user') {
-              assert.equal(await group.count(), 0)
-              assert.equal(await users.count(), 0)
-            } else {
-              await group.waitFor()
-              await group.click()
-              await users.waitFor()
-              assert.ok(await users.isVisible())
-              assert.ok(
-                await page
-                  .getByRole(kind === 'mobile' ? 'menuitem' : 'link', {
-                    name: 'Пробный тариф',
-                    exact: true,
-                  })
-                  .isVisible()
-              )
-              const routes = await (
-                kind === 'mobile'
-                  ? page.getByRole('menu', { name: 'Все разделы', exact: true })
-                  : page.locator('nav')
-              ).evaluate((root) => {
-                const label = Array.from(root.querySelectorAll('button')).find(
-                  (node) => node.textContent.trim() === 'Администрирование'
-                )
-                return Array.from(
-                  label.parentElement.querySelectorAll('[role="menuitem"],a')
-                ).map((node) => node.textContent.trim())
-              })
-              assert.ok(
-                routes.includes('Пользователи'),
-                'Пользователи действительно вложены в Администрирование'
-              )
-              if (kind === 'sidebar')
-                assert.equal(await users.getAttribute('href'), '/cabinet/users')
-              await capture(page, `administration-${kind}-${role}-${scheme}`)
-              await users.click()
-              assert.ok(
-                (await page.evaluate(() => window.qa.routes)).includes(
-                  '/cabinet/users'
-                )
-              )
-            }
-            assert.deepEqual(errors, [])
-          } finally {
-            await page.close()
-          }
-        }
-  }
-)
-
-test(
   'Публичная форма сохраняет выбор звёзд, ввод, отправку и благодарность',
   { timeout: 60000 },
   async () => {
@@ -408,31 +261,26 @@ test(
   }
 )
 
-test('На телефоне задачи открываются третьим пунктом подменю работ', async () => {
-  for (const [terms, label] of [['events', 'Мероприятия'], ['orders', 'Заказы']]) {
+test('Основная панель открывает все разделы на телефоне и компьютере', async () => {
+  for (const [kind, width, title] of [
+    ['mobile', 390, 'Меню'],
+    ['sidebar', 1365, 'Ещё'],
+  ]) {
     for (const scheme of ['light', 'dark']) {
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      const page = await browser.newPage({ viewport: { width, height: 844 } })
       const errors = []
-      page.on('pageerror', error => errors.push(error.message))
-      page.on('console', message => {
-        if (['error', 'warning'].includes(message.type())) errors.push(message.text())
-      })
+      page.on('pageerror', (e) => errors.push(e.message))
       try {
-        await page.goto(`${origin}/?kind=mobile&page=tasks&terms=${terms}&scheme=${scheme}`)
-        const work = page.getByRole('button', { name: label + ': предстоящие, прошедшие и задачи' })
-        await work.click()
-        assert.equal(await work.getAttribute('aria-current'), 'page')
-        const menu = page.getByRole('menu')
-        assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), [
-          'Предстоящие', 'Прошедшие', 'Задачи',
+        await page.goto(origin + '/?kind=' + kind + '&scheme=' + scheme)
+        const link = page.getByRole('link', { name: title, exact: true })
+        assert.equal(
+          await link.getAttribute('href', { timeout: 5000 }),
+          '/cabinet/menu'
+        )
+        await link.click()
+        assert.deepEqual(await page.evaluate(() => window.qa.routes), [
+          '/cabinet/menu',
         ])
-        const tasks = menu.getByRole('menuitem', { name: 'Задачи', exact: true })
-        assert.equal(await tasks.getAttribute('aria-current'), 'page')
-        await page.waitForFunction(() => document.querySelector('[role=menu]')?.style.opacity === '1')
-        await capture(page, `tasks-submenu-${terms}-${scheme}`)
-        await tasks.click()
-        await menu.waitFor({ state: 'detached' })
-        assert.deepEqual(await page.evaluate(() => window.qa.routes), ['/cabinet/tasks'])
         assert.deepEqual(errors, [])
       } finally {
         await page.close()
@@ -441,66 +289,121 @@ test('На телефоне задачи открываются третьим �
   }
 })
 
-test(
-  'Сайдбар и мобильное Меню: Отзывы раскрываются, оба пункта ведут на прежние страницы',
-  { timeout: 120000 },
-  async () => {
-    for (const kind of ['sidebar', 'mobile'])
+test('Каталог разделов сохраняет порядок, роли и маршруты отзывов в обеих темах', async () => {
+  for (const width of [390, 1365])
+    for (const role of ['user', 'admin', 'dev'])
       for (const scheme of ['light', 'dark']) {
-        const page = await browser.newPage({
-          viewport: { width: kind === 'mobile' ? 390 : 1365, height: 900 },
-        })
+        const page = await browser.newPage({ viewport: { width, height: 900 } })
+        const errors = []
+        page.on('pageerror', (e) => errors.push(e.message))
         try {
-          await page.goto(`${origin}/?kind=${kind}&scheme=${scheme}`)
-          if (kind === 'mobile') {
-            await page.getByRole('button', { name: 'Все разделы', exact: true }).click()
-          } else {
-            await page.getByRole('link', { name: 'Задачи', exact: true }).click()
-            assert.ok((await page.evaluate(() => window.qa.routes)).includes('/cabinet/tasks'))
-          }
-          const group = page.getByRole('button', {
-            name: 'Отзывы (beta)',
-            exact: true,
-          })
-          await group.waitFor()
-          await group.click()
+          await page.goto(
+            origin + '/?kind=directory&role=' + role + '&scheme=' + scheme
+          )
           await page
-            .getByRole(kind === 'mobile' ? 'menuitem' : 'link', {
-              name: 'Настройка страницы отзывов',
-              exact: true,
-            })
-            .waitFor()
-          await capture(page, `${kind}-${scheme}`)
-          for (const [label, route] of [
-            ['Отзывы клиентов', '/cabinet/client-reviews'],
-            ['Настройка страницы отзывов', '/cabinet/review-page'],
-          ]) {
-            const link = page.getByRole(
-              kind === 'mobile' ? 'menuitem' : 'link',
-              { name: label, exact: true }
+            .getByRole('heading', { name: 'Меню', exact: true, level: 1 })
+            .waitFor({ timeout: 5000 })
+          const chapters = await page.locator('section h2').allTextContents()
+          assert.deepEqual(chapters.slice(0, 5), [
+            'Работа с клиентами',
+            'Услуги и документы',
+            'Помощь',
+            'Настройки',
+            'Мой кабинет',
+          ])
+          const admin = page
+            .locator('section')
+            .filter({ hasText: 'Администрирование' })
+          assert.equal(await admin.count(), role === 'user' ? 0 : 1)
+          for (const path of ['users', 'registration-trial', 'promo-codes']) {
+            assert.equal(
+              await admin.locator('a[href="/cabinet/' + path + '"]').count(),
+              role === 'user' ? 0 : 1
             )
-            await link.waitFor()
-            assert.ok(await link.isVisible())
-            if (kind === 'sidebar')
-              assert.equal(await link.getAttribute('href'), route)
-            await link.click()
-            assert.ok(
-              (await page.evaluate(() => window.qa.routes)).includes(route)
-            )
-            if (kind === 'mobile') {
-              await page
-                .getByRole('button', { name: 'Все разделы', exact: true })
-                .click()
-            } else {
-              await group.click({ position: { x: 24, y: 24 } })
-            }
           }
-        } catch (error) {
-          await capture(page, `failure-${kind}-${scheme}`)
-          throw error
+          assert.equal(
+            await page.locator('a[href="/cabinet/dev"]').count(),
+            role === 'dev' ? 1 : 0
+          )
+          for (const path of ['review-page', 'client-reviews']) {
+            const link = page.locator('a[href="/cabinet/' + path + '"]')
+            assert.equal(await link.isVisible(), true)
+            await link.scrollIntoViewIfNeeded()
+            await link.click({ timeout: 3000 })
+          }
+          assert.deepEqual(await page.evaluate(() => window.qa.routes), [
+            '/cabinet/review-page',
+            '/cabinet/client-reviews',
+          ])
+          const header = page.locator('header')
+          const toggle = header.getByRole('button', {
+            name: 'Поиск раздела',
+            expanded: false,
+          })
+          assert.equal(await page.getByRole('searchbox').count(), 0)
+          await toggle.click({ timeout: 5000 })
+          await header
+            .getByRole('searchbox', { name: 'Поиск раздела' })
+            .fill('отзыв')
+          assert.equal(
+            await page.locator('a[href="/cabinet/users"]').count(),
+            0
+          )
+          assert.equal(
+            await page.locator('a[href="/cabinet/review-page"]').count(),
+            1
+          )
+          assert.equal(
+            await page.locator('a[href="/cabinet/client-reviews"]').count(),
+            1
+          )
+          assert.deepEqual(errors, [])
+          await capture(page, 'menu-' + width + '-' + role + '-' + scheme)
+          await header
+            .getByRole('button', {
+              name: 'Закрыть поиск',
+              expanded: true,
+            })
+            .click({ timeout: 5000 })
+          await toggle.waitFor({ timeout: 5000 })
+          assert.deepEqual(
+            await page.locator('section h2').allTextContents(),
+            chapters
+          )
+          assert.equal(await admin.count(), role === 'user' ? 0 : 1)
+          assert.deepEqual(errors, [])
         } finally {
           await page.close()
         }
       }
+})
+
+test('В задачах выделен раздел работ, обе формы терминологии ведут к списку', async () => {
+  for (const [terms, label] of [
+    ['orders', 'Заказы'],
+    ['events', 'Мероприятия'],
+  ]) {
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    })
+    try {
+      await page.goto(origin + '/?kind=mobile&page=tasks&terms=' + terms)
+      const work = page.getByRole('link', { name: label, exact: true })
+      assert.equal(
+        await work.getAttribute('aria-current', { timeout: 5000 }),
+        'page'
+      )
+      await work.click()
+      assert.deepEqual(await page.evaluate(() => window.qa.routes), [
+        '/cabinet/eventsUpcoming',
+      ])
+      await page.goto(origin + '/?kind=directory&terms=' + terms)
+      await page.locator('a[href="/cabinet/tasks"]').click({ timeout: 5000 })
+      assert.deepEqual(await page.evaluate(() => window.qa.routes), [
+        '/cabinet/tasks',
+      ])
+    } finally {
+      await page.close()
+    }
   }
-)
+})

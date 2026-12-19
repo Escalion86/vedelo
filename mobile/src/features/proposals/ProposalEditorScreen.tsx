@@ -696,7 +696,7 @@ function IdentityEditor({
           ) : null}
           {message ? <Notice tone="success" message={message} /> : null}
           {draft.status === 'published' ? (
-            <Notice message="Изменения сохранят прежнюю ссылку КП. Если изменить ещё не применённые условия, клиенту потребуется выбрать вариант заново." />
+            <Notice message={getFieldHelp('proposal.newVersion')} />
           ) : null}
           {conditionsLocked ? (
             <Notice message="Варианты программ зафиксированы. Все остальные поля, включая условия и контакты, можно редактировать. Принятый выбор и данные заказа сохранятся." />

@@ -1,6 +1,6 @@
 'use client'
 
-import Button from '@components/Button'
+import AppButton from '@components/AppButton'
 import Input from '@components/Input'
 import LoadingSpinner from '@components/LoadingSpinner'
 import MutedText from '@components/MutedText'
@@ -123,14 +123,19 @@ const SiteReferralSettingsContent = () => {
     }
   }
 
-  const hasChanges = initialPercent != null && Number(percent) !== initialPercent
+  const hasChanges =
+    initialPercent != null && Number(percent) !== initialPercent
 
   const updatePercent = (id, { percentOverride }) => {
     setReportData((previous) => ({
       ...previous,
       groups: previous.groups
-        .map((group) => group.referrer._id === id ? { ...group, percentOverride } : group)
-        .filter((group) => group.referralsCount > 0 || group.percentOverride != null),
+        .map((group) =>
+          group.referrer._id === id ? { ...group, percentOverride } : group
+        )
+        .filter(
+          (group) => group.referralsCount > 0 || group.percentOverride != null
+        ),
     }))
   }
 
@@ -143,9 +148,9 @@ const SiteReferralSettingsContent = () => {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <div className="flex max-w-xl flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+    <div className="cabinet-settings">
+      <div className="cabinet-settings-pair">
+        <div className="cabinet-preferences">
           <div>
             <div className="text-lg font-semibold text-gray-900">
               Общий реферальный процент
@@ -173,23 +178,24 @@ const SiteReferralSettingsContent = () => {
             <div className="text-danger text-sm">{errorText}</div>
           ) : null}
           <div className="flex justify-end">
-            <Button
-              name="Сохранить"
+            <AppButton
               onClick={saveSettings}
               disabled={!hasChanges || isSaving}
-              loading={isSaving}
-            />
+              aria-busy={isSaving}
+            >
+              {isSaving ? 'Сохранение…' : 'Сохранить'}
+            </AppButton>
           </div>
         </div>
 
-        <div className="flex max-w-5xl flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+        <div className="cabinet-preferences">
           <div>
             <div className="text-lg font-semibold text-gray-900">
               Рефереры и рефералы
             </div>
             <MutedText as="p" className="mt-1 text-gray-500">
-              Здесь можно изменить процент приглашающего. Чтобы назначить его
-              до первого приглашения, откройте профиль в разделе «Пользователи».
+              Здесь можно изменить процент приглашающего. Чтобы назначить его до
+              первого приглашения, откройте профиль в разделе «Пользователи».
             </MutedText>
           </div>
 
@@ -202,10 +208,7 @@ const SiteReferralSettingsContent = () => {
           ) : reportData?.groups?.length > 0 ? (
             <div className="flex flex-col gap-4">
               {reportData.groups.map((group) => (
-                <div
-                  key={group.referrer._id}
-                  className="rounded-lg border border-gray-200 bg-gray-50 p-3"
-                >
+                <div key={group.referrer._id} className="cabinet-settings-row">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <div className="font-semibold text-gray-900">
@@ -227,42 +230,48 @@ const SiteReferralSettingsContent = () => {
                         user={group.referrer}
                         globalPercent={initialPercent}
                         percentOverride={group.percentOverride}
-                        onSaved={(data) => updatePercent(group.referrer._id, data)}
+                        onSaved={(data) =>
+                          updatePercent(group.referrer._id, data)
+                        }
                       />
                     </div>
                   )}
-                  {group.referralsCount > 0 && <div className="mt-3 overflow-x-auto">
-                    <table className="min-w-full text-left text-sm">
-                      <thead className="border-b border-gray-200 text-xs text-gray-500 uppercase">
-                        <tr>
-                          <th className="py-2 pr-4 font-medium">Реферал</th>
-                          <th className="py-2 pr-4 font-medium">
-                            Регистрация
-                          </th>
-                          <th className="py-2 pr-4 font-medium">Начислений</th>
-                          <th className="py-2 font-medium">Сумма</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-200">
-                        {group.referrals.map((row) => (
-                          <tr key={row.user._id}>
-                            <td className="py-2 pr-4 text-gray-900">
-                              {getUserName(row.user)}
-                            </td>
-                            <td className="py-2 pr-4 text-gray-600">
-                              {formatDate(row.user.createdAt) || '—'}
-                            </td>
-                            <td className="py-2 pr-4 text-gray-600">
-                              {row.rewardsCount ?? 0}
-                            </td>
-                            <td className="py-2 text-gray-900">
-                              {formatMoney(row.rewardsTotal ?? 0)}
-                            </td>
+                  {group.referralsCount > 0 && (
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="min-w-full text-left text-sm">
+                        <thead className="border-b border-gray-200 text-xs text-gray-500 uppercase">
+                          <tr>
+                            <th className="py-2 pr-4 font-medium">Реферал</th>
+                            <th className="py-2 pr-4 font-medium">
+                              Регистрация
+                            </th>
+                            <th className="py-2 pr-4 font-medium">
+                              Начислений
+                            </th>
+                            <th className="py-2 font-medium">Сумма</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>}
+                        </thead>
+                        <tbody className="divide-y divide-gray-200">
+                          {group.referrals.map((row) => (
+                            <tr key={row.user._id}>
+                              <td className="py-2 pr-4 text-gray-900">
+                                {getUserName(row.user)}
+                              </td>
+                              <td className="py-2 pr-4 text-gray-600">
+                                {formatDate(row.user.createdAt) || '—'}
+                              </td>
+                              <td className="py-2 pr-4 text-gray-600">
+                                {row.rewardsCount ?? 0}
+                              </td>
+                              <td className="py-2 text-gray-900">
+                                {formatMoney(row.rewardsTotal ?? 0)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

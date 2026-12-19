@@ -168,7 +168,7 @@ const ProposalPackageForm = ({
             checked={Boolean(item.recommended)}
             label="Рекомендуем"
             checkedIcon={faCircleCheck}
-            checkedIconColor="#F97316"
+            checkedIconColor="var(--cabinet-accent)"
             noMargin
           />
         </button>
@@ -262,7 +262,7 @@ const ProposalPackageForm = ({
           onChange={(total) => updatePackage({ total })}
         />
       </div>
-      <label className="mt-2 flex cursor-pointer items-center gap-2 text-sm">
+      <label className="cabinet-choice mt-2">
         <input
           type="checkbox"
           checked={Boolean(item.manualTotal)}

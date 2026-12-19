@@ -26,10 +26,15 @@ const data = {
     },
   ],
   transactions: [
+    { _id: 'qa-tip', eventId: 'qa-past', type: 'income', amount: 700, category: 'tips', paymentMethod: 'cash' },
+    { _id: 'qa-promise', eventId: 'qa-past', type: 'income', amount: 15000, category: 'final_payment', paymentMethod: 'obligation' },
+    { _id: 'qa-planned-expense', eventId: 'qa-past', type: 'expense', amount: 900, category: 'travel', paymentMethod: 'obligation' },
     {
       _id: 'qa-income',
       eventId: 'qa-past',
       type: 'income',
+      category: 'deposit',
+      paymentMethod: 'cash',
       amount: 15000,
       date: '2026-09-09T15:00:00+07:00',
     },
@@ -61,7 +66,8 @@ const mocks = {
   '@layouts/cards/TransactionCard': 'export default ()=>null',
 }
 test.before(async () => {
-  harness = await startHarness(entry, mocks)
+  harness = await startHarness(entry, mocks,
+    '@media(max-width:603px){#root{margin-top:0}main.cabinet-canvas{padding:0!important}}')
 })
 test.after(async () => {
   await harness?.close()
@@ -70,7 +76,7 @@ test(
   'Заголовок графика и пояснение прогноза не выглядят как пустые показатели',
   { timeout: 180000 },
   async () => {
-    for (const width of [390, 1365])
+    for (const width of [320, 390, 1365])
       for (const dark of [false, true]) {
         const page = await harness.browser.newPage({
           viewport: { width, height: 1100 },
@@ -94,21 +100,38 @@ test(
             (dark) => document.body.classList.toggle('theme-dark', dark),
             dark
           )
-          await page.getByText('Год', { exact: true }).waitFor()
-          // Проверяем реальный график и прежние значения, а не заглушку с подписью.
+          await page.getByRole('heading', { name: 'Статистика', exact: true }).waitFor()
+          await page.locator('svg:has(text)').waitFor()
+          if (width < 604) {
+            const tab = await page.getByRole('button', { name: 'Оплаты', exact: true }).boundingBox()
+            const arrows = await page.getByRole('group', { name: 'Полугодие' }).boundingBox()
+            assert.ok(arrows.x > tab.x + tab.width && Math.abs(arrows.y - tab.y) <= 5)
+            const metrics = page.locator('[aria-label="Показатели графика"]')
+            assert.match(await metrics.innerText(), /Получено авансом/)
+            const box = await metrics.boundingBox()
+            assert.ok(box.y + box.height <= 720, JSON.stringify(box))
+            const dates = page.locator('[aria-label="Штриховка месяцев"]')
+            assert.match(await dates.innerText(), /Прошедшие\s+Текущий\s+Будущие/)
+            assert.ok((await dates.boundingBox()).y < box.y)
+          }
+          await page.getByRole('button', { name: 'Прибыль', exact: true }).click()
+          await page.getByRole('button', { name: 'Весь год', exact: true }).click()
+          const period = page.getByRole('combobox', { name: 'Изменить период' })
+          assert.equal(await period.inputValue(), '2026:-1')
+          const summary = page.getByRole('region', { name: 'Итоги за выбранный период' })
+          // Чаевые входят в прибыль. Оба обязательства остаются вне факта.
           await page.locator('svg:has(text)').waitFor()
           assert.equal(
             await page
               .getByText('Чистая прибыль', { exact: true })
               .locator('..')
-              .getByText('10 000 ₽', { exact: true })
+              .getByText('10 700 ₽', { exact: true })
               .count(),
             1
           )
           assert.equal(
             await page
               .getByText('Остаток по оплате', { exact: true })
-              .locator('..')
               .locator('..')
               .getByText('55 000 ₽', { exact: true })
               .count(),
@@ -127,7 +150,7 @@ test(
             0
           )
           const explanation = page.getByText(
-            'Ожидаемая прибыль — текущая прибыль + недооплачено.',
+            'Прогноз = текущая прибыль + остаток договоров − запланированные расходы.',
             { exact: true }
           )
           assert.equal(await explanation.count(), 1)
@@ -144,8 +167,8 @@ test(
             )
           }
           assert.equal(
-            await page.getByText('Ожидаемая прибыль', { exact: true }).count(),
-            0
+            await summary.getByText('Ожидаемая прибыль', { exact: true }).locator('..').getByText('64 800 ₽', { exact: true }).count(),
+            1
           )
           const groupingHelp = page.getByRole('button', {
             name: 'Подсказка: Прибыль по месяцам',
@@ -167,7 +190,7 @@ test(
           await page.getByRole('tooltip').waitFor()
           assert.match(
             await page.getByRole('tooltip').innerText(),
-            /а не уже заработанные деньги/
+            /вычитаем запланированные расходы/
           )
           await expectedHelp.press('Escape')
           await page.getByRole('tooltip').waitFor({ state: 'hidden' })
@@ -180,7 +203,40 @@ test(
           assert.equal(geometry.overflow, false)
           assert.ok(geometry.content <= geometry.width)
           assert.ok(geometry.right <= width)
+          const months = page.getByRole('group', { name: 'Выбрать месяц' }).getByRole('button')
+          assert.equal(await months.count(), width < 604 ? 6 : 12)
+          if (width < 604) {
+            await page.getByRole('button', { name: 'Январь – июнь' }).click()
+            assert.match(await months.first().getAttribute('aria-label'), /январь 2026/)
+            assert.match(await months.last().getAttribute('aria-label'), /июнь 2026/)
+            await page.getByRole('button', { name: 'Июль – декабрь' }).click()
+            assert.match(await months.first().getAttribute('aria-label'), /июль 2026/)
+          }
+          assert.match(await months.last().getAttribute('aria-label'), /декабрь 2026/)
+          await page.getByRole('button', { name: /^ноябрь 2026/ }).click()
+          assert.equal(await period.inputValue(), '2026:10')
+          assert.match(await summary.innerText(), /40\s000 ₽/)
+          assert.doesNotMatch(await summary.innerText(), /10\s700 ₽/)
+          const readout = page.locator('[aria-live="polite"][aria-label="Показатели графика"]')
+          const totals = width < 604 ? page.locator('[aria-label="Сумма за выбранный период"]') : readout
+          assert.equal(await totals.getByRole('button', {name:'Подробнее'}).count(), 1)
+          assert.match(await totals.innerText(), /Ожидаемая прибыль · ноябрь 2026\s+40\s000 ₽/)
+          await page.getByRole('button', { name: 'Оплаты', exact: true }).click()
+          await page.getByRole('button', { name: /^сентябрь 2026/ }).click()
           assert.deepEqual(errors, [])
+          assert.equal(await period.inputValue(), '2026:8')
+          assert.match(await summary.innerText(), /24\s800 ₽/)
+          assert.equal(await readout.count(), 1, await page.locator('main').innerText())
+          assert.match(await readout.innerText(), /Получено\s+15\s000 ₽/)
+          assert.match(await readout.innerText(), /Осталось получить\s+15\s000 ₽/)
+          await page.getByRole('button', { name: 'Прибыль', exact: true }).click()
+          assert.match(await totals.innerText(), /Ожидаемая прибыль · сентябрь 2026\s+24\s800 ₽/)
+          assert.match(await readout.innerText(), /Текущая прибыль\s+10\s700 ₽/)
+          assert.equal(await period.inputValue(), '2026:8')
+          assert.match(await summary.innerText(), /24\s800 ₽/)
+          assert.match(await summary.innerText(), /10\s700 ₽/)
+          assert.deepEqual(errors, [])
+          if (process.env.PERIOD_QA_NO_CAPTURE) continue
           await capture(
             page,
             `statistics-captions-${width}-${dark ? 'dark' : 'light'}`

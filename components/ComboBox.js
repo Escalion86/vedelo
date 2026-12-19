@@ -73,7 +73,7 @@ const ComboBox = ({
               ? defaultValue === null || defaultValue === ''
               : value === null || value === undefined || value === ''
           )
-            ? 'text-disabled'
+            ? 'text-[var(--cabinet-muted)]'
             : 'text-black',
           selectClassName
         )}
@@ -93,7 +93,7 @@ const ComboBox = ({
       >
         {placeholder && (
           <option
-            className="text-disabled truncate"
+            className="text-[var(--cabinet-muted)] truncate"
             disabled={!activePlaceholder}
             value=""
           >

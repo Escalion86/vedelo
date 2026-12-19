@@ -13,7 +13,10 @@ createRoot(document.getElementById('root')).render(<EventsContent
 />);
 `
 const mocks = {
+  '@layouts/modals/modalsFunc/eventViewFunc': 'export default id => ({Children: () => <div data-selection={id}/>})',
+  '@helpers/useClientsQuery': 'export const useClientsQuery=()=>({data:[]});',
   '@helpers/usePersonalItems': `
+    export { useEventsQuery as useAgendaEvents } from '@helpers/useEventsQuery';
     const data = [{ _id:'personal', title:'Встреча в студии', kind:'event',
       startAt:'2026-10-24T18:00:00', endAt:'2026-10-25T01:00:00' }]
     export const usePersonalItems=()=>({data}), usePersonalMutation=()=>({}), personalError=()=>'';`,
@@ -56,7 +59,7 @@ test('Переданы: выключение исключает переданн
         const transferred = page.getByRole('button', { name: 'Переданы', exact: true })
         await page.getByTestId('active-true').waitFor()
         await openFilters()
-        assert.match(await transferred.getAttribute('class'), /bg-amber-500/)
+        assert.equal(await transferred.getAttribute('aria-pressed'), 'true')
         await transferred.click()
         await page.getByTestId('active-true').waitFor({ state: 'detached' })
         await page.getByTestId('active-false').waitFor()
@@ -71,7 +74,7 @@ test('Переданы: выключение исключает переданн
         await page.getByTestId('active-false').waitFor()
         assert.equal(await page.getByTestId('active-true').count(), 0)
         await openFilters()
-        assert.doesNotMatch(await transferred.getAttribute('class'), /bg-amber-500/)
+        assert.equal(await transferred.getAttribute('aria-pressed'), 'false')
         await transferred.click()
         await page.getByTestId('active-true').waitFor()
         await page.getByTestId('active-false').waitFor()
@@ -82,7 +85,7 @@ test('Переданы: выключение исключает переданн
         await page.getByRole('button', { name: 'Сбросить', exact: true }).click()
         await page.getByTestId('active-true').waitFor()
         if (!(await transferred.isVisible())) await openFilters()
-        assert.match(await transferred.getAttribute('class'), /bg-amber-500/)
+        assert.equal(await transferred.getAttribute('aria-pressed'), 'true')
         await transferred.click()
         await openFilters()
         await page.getByRole('button', { name: 'Показать календарь', exact: true }).click()

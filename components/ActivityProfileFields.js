@@ -10,7 +10,7 @@ const activityOptions = ONBOARDING_ACTIVITY_PRESETS.map(({ key, title }) => ({
   name: title,
 }))
 
-export default function ActivityProfileFields({ value, onChange, attempted }) {
+export default function ActivityProfileFields({ value, onChange, attempted, compact = false }) {
   const { preset, otherDescription, terminology } = value
   const invalidPreset = attempted && !preset
   const invalidDescription = attempted && preset === 'other' && !otherDescription.trim()
@@ -18,6 +18,8 @@ export default function ActivityProfileFields({ value, onChange, attempted }) {
     custom: { onboardingActivityPreset: preset },
   })
   const templates = getRecommendedBuiltInContractTemplates(preset)
+  const TemplateGroup = compact ? 'details' : 'div'
+  const TemplateTitle = compact ? 'summary' : 'p'
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -53,7 +55,9 @@ export default function ActivityProfileFields({ value, onChange, attempted }) {
           label="Как называть основную работу"
           value={terminology}
           items={[
-            { value: 'auto', name: `По сфере деятельности — ${recommendation.pluralCapitalized}` },
+            { value: 'auto', name: compact
+              ? `Авто · ${recommendation.pluralCapitalized}`
+              : `По сфере деятельности — ${recommendation.pluralCapitalized}` },
             { value: 'orders', name: 'Заказы' },
             { value: 'events', name: 'Мероприятия' },
           ]}
@@ -63,13 +67,17 @@ export default function ActivityProfileFields({ value, onChange, attempted }) {
         />
       )}
       {templates.length > 0 && (
-        <div className="rounded border border-gray-200 bg-gray-50 p-3 text-sm">
-          <p className="font-semibold">Подходящие шаблоны договоров</p>
+        <TemplateGroup className={compact
+          ? 'rounded-xl bg-(--cabinet-paper) px-3 text-sm open:pb-3'
+          : 'rounded border border-gray-200 bg-gray-50 p-3 text-sm'}>
+          <TemplateTitle className={compact
+            ? 'min-h-11 cursor-pointer py-3 font-medium text-(--cabinet-accent)'
+            : 'font-semibold'}>Подходящие шаблоны договоров</TemplateTitle>
           <ul className="mt-1 list-disc space-y-1 pl-5">
             {templates.map(({ id, name }) => <li key={id}>{name}</li>)}
           </ul>
-          <p className="mt-2 text-gray-500">Весь каталог доступен в разделе «Документы».</p>
-        </div>
+          <p className={compact ? 'mt-2 text-(--cabinet-muted)' : 'mt-2 text-gray-500'}>Весь каталог доступен в разделе «Документы».</p>
+        </TemplateGroup>
       )}
     </div>
   )

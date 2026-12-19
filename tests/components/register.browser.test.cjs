@@ -34,21 +34,33 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
   await loadBindings()
   const bundle = await esbuild.build({
-    stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `import React from 'react';import {createRoot} from 'react-dom/client';import LoginInputs from './app/login/loginInputs';createRoot(document.getElementById('root')).render(<LoginInputs {...window.initialProps}/>);` },
+    outdir: 'out',
+    stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
+      import React from 'react'
+      import {createRoot} from 'react-dom/client'
+      import LoginInputs from './app/login/loginInputs'
+      import AppSnackbarProvider from './components/AppSnackbarProvider'
+      createRoot(document.getElementById('root')).render(
+        <AppSnackbarProvider><LoginInputs {...window.initialProps}/></AppSnackbarProvider>
+      )
+    ` },
     bundle: true, write: false, platform: 'browser', jsx: 'automatic', loader: { '.js': 'jsx' },
     define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
     plugins: [{ name: 'framework', setup(build) {
       const mocks = {
         'next/link': 'import React from "react";export default function Link({children,...props}){return <a {...props}>{children}</a>}',
         'next/image': 'import React from "react";export default function Image({unoptimized,...props}){return <img {...props}/>}',
-        'next-auth/react': 'export const signIn=()=>{throw new Error("Авторизация запрещена на стенде")};',
+        'next-auth/react': 'export const signIn=async()=>({error:"CredentialsSignin"});',
       }
       build.onResolve({ filter: /^(next\/link|next\/image|next-auth\/react)$/ }, (args) => ({ path: args.path, namespace: 'mock' }))
       build.onLoad({ filter: /.*/, namespace: 'mock' }, (args) => ({ contents: mocks[args.path], resolveDir: process.cwd(), loader: 'jsx' }))
       build.onResolve({ filter: /^@(state|layouts|components|helpers)\// }, (args) => ({ path: path.resolve(args.path.slice(1) + (path.extname(args.path) ? '' : '.js')) }))
     } }],
   })
-  const css = (await require('postcss')([require('@tailwindcss/postcss')()]).process(await fs.readFile('app/globals.css', 'utf8'), { from: path.resolve('app/globals.css') })).css
+  const globalCss = process.env.PERIOD_GLOBAL_CSS
+    ? await fs.readFile(process.env.PERIOD_GLOBAL_CSS, 'utf8')
+    : (await require('postcss')([require('@tailwindcss/postcss')()]).process(await fs.readFile('app/globals.css', 'utf8'), { from: path.resolve('app/globals.css') })).css
+  const css = globalCss + '\n' + bundle.outputFiles.find((file) => file.path.endsWith('.css')).text
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost')
@@ -58,8 +70,11 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
       }
       const route = loadRoute(url.pathname === '/register' ? 'app/register/page.js' : 'app/login/page.js')
       const element = await route.default({ searchParams: Promise.resolve(Object.fromEntries(url.searchParams)) })
+      const initialProps = url.pathname === '/dev-preview'
+        ? { ...element.props, previewOnly: true }
+        : element.props
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-      res.end(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${route.metadata.title}</title><style>${css}</style></head><body><div id="root"></div><script>window.initialProps=${JSON.stringify(element.props).replaceAll('<', '\\u003c')}</script><script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`)
+      res.end(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${route.metadata.title}</title><style>${css}</style></head><body><div id="root"></div><script>window.initialProps=${JSON.stringify(initialProps).replaceAll('<', '\\u003c')}</script><script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`)
     } catch (error) { res.writeHead(500); res.end(error.message) }
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -68,7 +83,7 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
     browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined, args: ['--no-sandbox'] })
     const origin = `http://127.0.0.1:${server.address().port}`
     const ref = '6976304ca24ad0fe7d7b2b15'
-    for (const width of [390, 1365]) {
+    for (const width of [320, 390, 1365]) {
       const page = await browser.newPage({ viewport: { width, height: 850 } })
       const errors = []
       page.on('pageerror', (error) => errors.push(error.message))
@@ -87,6 +102,43 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
       await page.getByRole('heading', { name: 'Вход в кабинет', exact: true }).waitFor()
       await page.goto(origin + '/login')
       await page.getByRole('heading', { name: 'Вход в кабинет', exact: true }).waitFor()
+      const password = page.getByLabel('Пароль', { exact: true })
+      await password.fill('demo')
+      await page.getByRole('button', { name: 'Показать пароль' }).press('Enter')
+      assert.equal(await password.getAttribute('type'), 'text')
+      assert.equal(await password.inputValue(), 'demo')
+      await page.getByRole('button', { name: 'Скрыть пароль' }).click()
+      assert.equal(await password.getAttribute('type'), 'password')
+      await page.getByLabel('Телефон', { exact: true }).fill('70000000001')
+      await page.locator('button[type="submit"]').click()
+      await page.getByRole('alert').filter({ hasText: 'Неверный телефон или пароль' }).waitFor()
+      assert.equal(await password.inputValue(), 'demo')
+      await page.getByRole('button', { name: 'Закрыть уведомление' }).click()
+      await page.getByRole('button', { name: 'Забыли пароль?' }).click()
+      await page.getByRole('heading', { name: 'Восстановление пароля' }).waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Подтвердить номер' }).isDisabled(), true)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await page.getByRole('button', { name: 'Вернуться ко входу' }).click()
+      assert.equal(await password.getAttribute('type'), 'password')
+      await page.goto(origin + '/dev-preview?mode=register')
+      for (const flow of ['Регистрация', 'Восстановление пароля']) {
+        await page.getByRole('heading', { name: flow, exact: true }).waitFor()
+        const phone = page.getByLabel('Телефон', { exact: true })
+        await phone.focus()
+        await page.setViewportSize({ width, height: 320 })
+        await page.waitForFunction(() => {
+          const input = document.activeElement
+          const box = input.getBoundingClientRect()
+          return input.tagName === 'INPUT' && box.top >= 0 && box.bottom <= innerHeight
+        })
+        await phone.fill('70000000001')
+        await page.setViewportSize({ width, height: 850 })
+        assert.match(await page.locator('body').innerText(), /Подтверждение телефона отключено/)
+        assert.doesNotMatch(await page.locator('body').innerText(), /отправим код|бесплатно позвонить/)
+        assert.ok(await page.getByRole('button', { name: 'Подтвердить номер' }).isDisabled())
+        await page.getByRole('button', { name: 'Вернуться ко входу' }).click()
+        if (flow === 'Регистрация') await page.getByRole('button', { name: 'Забыли пароль?' }).click()
+      }
       assert.deepEqual(errors, [])
       await page.close()
     }

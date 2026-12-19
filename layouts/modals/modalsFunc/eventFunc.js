@@ -1,7 +1,11 @@
 import fieldHelp from '@helpers/fieldHelp.json'
+import { formatMoney } from '@helpers/formatMoney'
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
 import { transactionDeletePrompt, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import useSnackbar from '@helpers/useSnackbar'
+import { paymentSummary } from '@helpers/paymentSummary.mjs'
+import { IMPORTANT_NOTE_MAX_LENGTH } from '@helpers/eventImportantNote.mjs'
+import CabinetIcon from '@components/CabinetIcon'
 import CompactEventForm from '@components/CompactEventForm'
 import { EVENT_STATUSES } from '@helpers/constants'
 import DateTimePicker from '@components/DateTimePicker'
@@ -17,6 +21,7 @@ import IconCheckBox from '@components/IconCheckBox'
 import AddIconButton from '@components/AddIconButton'
 import IconActionButton from '@components/IconActionButton'
 import Notice from '@components/Notice'
+import MutedText from '@components/MutedText'
 import LoadingSpinner from '@components/LoadingSpinner'
 import AppButton from '@components/AppButton'
 import Textarea from '@components/Textarea'
@@ -54,10 +59,12 @@ import EventProposalsSummary from '@components/EventProposalsSummary'
 import EventProposalsSection from '@components/EventProposalsSection'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import { resolveEventFormVariant } from '@helpers/eventFormVariant.mjs'
 import ServiceMultiSelect from '@components/ServiceMultiSelect'
 import ActionIconButton from '@components/ActionIconButton'
 import selectEventServicesFunc from './selectEventServicesFunc'
 import serviceFunc from './serviceFunc'
+import listItemNameFunc from './listItemNameFunc'
 import openEventAdditionalEventEditorModal from './eventAdditionalEventEditorModal'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
@@ -157,6 +164,8 @@ const normalizeAdditionalEvents = (items) => {
     .filter(Boolean)
 }
 
+const requiresStartDate = (status) => status !== 'draft' && status !== 'canceled'
+
 const getSuggestedDecisionAdditionalEventDate = (eventDateValue) => {
   const now = new Date()
   const suggested = new Date(now)
@@ -174,6 +183,73 @@ const getSuggestedDecisionAdditionalEventDate = (eventDateValue) => {
   return (
     suggested.getTime() > latestAllowed.getTime() ? latestAllowed : suggested
   ).toISOString()
+}
+
+function ImportantNoteEditor({ value, onChange, locked }) {
+  const [opened, setOpened] = useState(false)
+  const editor = useRef(null)
+  const moveFocus = useRef(false)
+  const expanded = opened || Boolean(value)
+  useEffect(() => {
+    if (!moveFocus.current) return
+    moveFocus.current = false
+    editor.current?.querySelector(expanded ? 'textarea' : 'button')?.focus()
+  }, [expanded])
+
+  if (locked && !value) return null
+  const pin = <CabinetIcon name="pushpin" size={16} />
+  const action = 'inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-(--cabinet-accent) hover:bg-(--cabinet-selected) focus-visible:outline-2 focus-visible:outline-(--cabinet-accent)'
+  return (
+    <div ref={editor} className="min-w-0 py-1">
+      {expanded ? (
+        <>
+          <Textarea
+            label={<span className="flex items-center gap-1.5 text-(--cabinet-accent)">{pin}Важно</span>}
+            ariaLabel="Важно"
+            inputClassName="min-w-0 resize-y"
+            value={value}
+            onChange={(text) => {
+              setOpened(true)
+              onChange(text)
+            }}
+            maxLength={IMPORTANT_NOTE_MAX_LENGTH}
+            fullWidth
+            smallMargin
+          />
+          {!locked && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="px-1 text-xs tabular-nums text-(--cabinet-muted)">
+                {value.length} / {IMPORTANT_NOTE_MAX_LENGTH}
+              </span>
+              <button
+                type="button"
+                className={action}
+                aria-label="Убрать важное"
+                onClick={() => {
+                  moveFocus.current = true
+                  setOpened(false)
+                  onChange('')
+                }}
+              >
+                Убрать
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <button
+          type="button"
+          className={action}
+          onClick={() => {
+            moveFocus.current = true
+            setOpened(true)
+          }}
+        >
+          {pin}Добавить важное
+        </button>
+      )}
+    </div>
+  )
 }
 
 const eventFunc = (
@@ -203,6 +279,7 @@ const eventFunc = (
     const queryClient = useQueryClient()
     const [aiSaveStarted, setAiSaveStarted] = useState(false)
     const [aiSaveError, setAiSaveError] = useState('')
+  const [aiCompleted, setAiCompleted] = useState(options.aiPlan?.completed)
     const aiSaveState = useRef({})
     const aiPreviewBaseline = useRef(null)
     const hasInitialEvent = Boolean(options?.initialEvent)
@@ -212,7 +289,7 @@ const eventFunc = (
     const loggedUser = useAtomValue(loggedUserAtom)
     const [validationAttempt, setValidationAttempt] = useState(0)
     const [siteSettings, setSiteSettings] = useAtom(siteSettingsAtom)
-    const useCompactForm = siteSettings?.custom?.eventFormVariant !== 'classic'
+    const useCompactForm = resolveEventFormVariant(loggedUser, siteSettings) === 'compact'
     const workItemTerms = resolveWorkItemTerminology(siteSettings)
     const colleagues = useMemo(
       () => clients.filter((client) => client.clientType === 'colleague'),
@@ -328,12 +405,17 @@ const eventFunc = (
     const presetClientId = eventId ? null : options.initialClient?._id
     const initialClientId = event?.clientId ?? presetClientId ?? DEFAULT_EVENT.clientId
     const [clientId, setClientId] = useState(initialClientId)
-    const [eventDate, setEventDate] = useState(
-      event?.eventDate ?? DEFAULT_EVENT.eventDate
-    )
-    const [dateEnd, setDateEnd] = useState(
-      event?.dateEnd ?? DEFAULT_EVENT.dateEnd ?? null
-    )
+    const calendarPreset = !eventId && !clone && !hasInitialEvent &&
+      typeof options.initialEventDate === 'string' && Number.isFinite(Date.parse(options.initialEventDate))
+    const initialEventDate = calendarPreset
+      ? options.initialEventDate
+      : event?.eventDate ?? DEFAULT_EVENT.eventDate
+    const initialDateEnd = calendarPreset && typeof options.initialDateEnd === 'string' &&
+      Date.parse(options.initialDateEnd) > Date.parse(initialEventDate)
+      ? options.initialDateEnd
+      : event?.dateEnd ?? DEFAULT_EVENT.dateEnd ?? null
+    const [eventDate, setEventDate] = useState(initialEventDate)
+    const [dateEnd, setDateEnd] = useState(initialDateEnd)
     const [dateEndTouched, setDateEndTouched] = useState(false)
     const [documents, setDocuments] = useState(() =>
       mergeLegacyEventDocuments(
@@ -375,6 +457,12 @@ const eventFunc = (
     const [description, setDescription] = useState(
       event?.description ?? event?.comment ?? DEFAULT_EVENT.description ?? ''
     )
+    // Уточнённые данные заказа могут прийти после открытия формы из списка.
+    // Пустая строка — явное удаление, undefined — поле ещё не редактировали.
+    const [noteDraft, setNoteDraft] = useState()
+    const storedNote = event?.importantNote ?? (eventId ? eventFromQuery?.importantNote : undefined)
+    const initialNote = typeof storedNote === 'string' ? storedNote.trim() : ''
+    const importantNote = noteDraft ?? initialNote
     const [eventType, setEventType] = useState(
       event?.eventType ?? DEFAULT_EVENT.eventType ?? ''
     )
@@ -409,12 +497,19 @@ const eventFunc = (
     const [fileImportChecked, setFileImportChecked] = useState(
       event?.fileImportChecked ?? false
     )
-    const [servicesIds, setServicesIds] = useState(
-      event?.servicesIds ?? DEFAULT_EVENT.servicesIds ?? []
+    const [servicesIds, setServicesIds] = useState(() => {
+      const current = event?.servicesIds ?? DEFAULT_EVENT.servicesIds ?? []
+      const serviceId = options.addServiceId
+      return typeof serviceId === 'string' && serviceId && !current.includes(serviceId) &&
+        status !== 'closed' && status !== 'canceled' ? [...current, serviceId] : current
+    })
+    const storedContacts = event?.otherContacts ?? (eventId ? eventFromQuery?.otherContacts : undefined)
+    const initialContacts = useMemo(
+      () => normalizeOtherContacts(storedContacts ?? DEFAULT_EVENT.otherContacts),
+      [storedContacts]
     )
-    const [otherContacts, setOtherContacts] = useState(
-      event?.otherContacts ?? DEFAULT_EVENT.otherContacts ?? []
-    )
+    const [contactsDraft, setContactsDraft] = useState()
+    const otherContacts = contactsDraft ?? initialContacts
     const googleCalendarResponse = event?.googleCalendarResponse ?? null
     const googleCalendarResponseText = useMemo(() => {
       if (!googleCalendarResponse) return ''
@@ -443,7 +538,7 @@ const eventFunc = (
     const initialEventValues = useMemo(() => {
       return {
         clientId: initialClientId,
-        eventDate: event?.eventDate ?? DEFAULT_EVENT.eventDate,
+        eventDate: initialEventDate,
         address: (() => {
           const normalized = normalizeAddressValue(event?.address)
           if (
@@ -466,7 +561,7 @@ const eventFunc = (
           event?.description ?? event?.comment ?? DEFAULT_EVENT.description,
         eventType: event?.eventType ?? DEFAULT_EVENT.eventType,
         financeComment: event?.financeComment ?? DEFAULT_EVENT.financeComment,
-        dateEnd: event?.dateEnd ?? DEFAULT_EVENT.dateEnd,
+        dateEnd: initialDateEnd,
         documents: mergeLegacyEventDocuments(
           clone ? DEFAULT_EVENT : (event ?? DEFAULT_EVENT)
         ),
@@ -475,9 +570,7 @@ const eventFunc = (
           (eventId ? DEFAULT_EVENT.calendarImportChecked : true),
         fileImportChecked: event?.fileImportChecked ?? false,
         servicesIds: event?.servicesIds ?? DEFAULT_EVENT.servicesIds ?? [],
-        otherContacts: normalizeOtherContacts(
-          event?.otherContacts ?? DEFAULT_EVENT.otherContacts ?? []
-        ),
+        otherContacts: initialContacts,
         colleagueId: event?.colleagueId ?? DEFAULT_EVENT.colleagueId,
         isTransferred: initialIsTransferred,
         status: initialStatusValue,
@@ -493,6 +586,9 @@ const eventFunc = (
     }, [
       event,
       initialClientId,
+      initialContacts,
+      initialEventDate,
+      initialDateEnd,
       initialIsTransferred,
       initialStatusValue,
       requestCreatedAt,
@@ -525,6 +621,7 @@ const eventFunc = (
         initialEventValues.isTransferred !== isTransferred ||
         initialEventValues.colleagueId !== colleagueId ||
         initialEventValues.description !== description ||
+        importantNote.trim() !== initialNote ||
         initialEventValues.eventType !== eventType ||
         initialEventValues.financeComment !== financeComment ||
         initialEventValues.status !== status ||
@@ -554,6 +651,8 @@ const eventFunc = (
         isTransferred,
         colleagueId,
         description,
+        importantNote,
+        initialNote,
         eventType,
         financeComment,
         documents,
@@ -588,19 +687,17 @@ const eventFunc = (
     useEffect(() => {
       const editing = !clone && Boolean(sourceEventId)
       setTitle?.(
-        editing
-          ? `Редактирование ${workItemTerms.genitive}`
-          : useCompactForm
-            ? isDraft
-              ? workItemTerms.newLabel
-              : `Создание ${workItemTerms.genitive}`
-            : 'Создание рабочей карточки'
+        useCompactForm
+          ? editing
+            ? isDraft ? 'Изменить заявку' : `Изменить ${workItemTerms.accusative}`
+            : isDraft ? 'Новая заявка' : workItemTerms.newLabel
+          : editing ? `Редактирование ${workItemTerms.genitive}` : 'Создание рабочей карточки'
       )
       setConfirmButtonName?.(
         aiSaveStarted ? 'Повторить / сверить' : editing
-          ? 'Применить'
-          : useCompactForm && isDraft
-            ? 'Создать заявку'
+          ? 'Сохранить'
+          : useCompactForm
+            ? isDraft ? 'Создать заявку' : `Создать ${workItemTerms.accusative}`
             : 'Создать'
       )
       setDeclineButtonShow?.(!useCompactForm)
@@ -613,6 +710,7 @@ const eventFunc = (
       setCloseButtonShow,
       sourceEventId,
       workItemTerms.genitive,
+      workItemTerms.accusative,
       workItemTerms.newLabel,
       useCompactForm,
       isDraft,
@@ -628,6 +726,7 @@ const eventFunc = (
       [sourceEventId, transactions]
     )
 
+    const paymentTotals = useMemo(() => paymentSummary(eventTransactions), [eventTransactions])
     const incomeTransactions = useMemo(
       () => eventTransactions.filter((item) => item.type === 'income'),
       [eventTransactions]
@@ -666,7 +765,7 @@ const eventFunc = (
     const isClosed = status === 'closed'
     const formLockedClassName = isClosed ? 'pointer-events-none opacity-65' : ''
     const closeStatusDisabledReason = !isEventFinished
-      ? 'Закрыть можно только после завершения мероприятия'
+      ? `Закрыть можно только после завершения ${workItemTerms.genitive}`
       : closeState.hasObligations
         ? getCloseBlockedByObligationsMessage()
         : !canClose
@@ -677,13 +776,12 @@ const eventFunc = (
       const fields = []
       if (!clientId) fields.push('Клиент')
       if (status === 'canceled' && !normalizedCancelReason) fields.push('Причина отмены')
-      if (!isDraft && !eventDate) fields.push('Дата начала')
+      if (requiresStartDate(status) && !eventDate) fields.push('Дата начала')
       if (showColleagueTransferControls && isTransferred && !colleagueId) {
         fields.push('Коллега')
       }
       return fields
     }, [
-      isDraft,
       clientId,
       eventDate,
       isTransferred,
@@ -708,7 +806,7 @@ const eventFunc = (
     // UX-13: счётчики незаполненных/ошибочных полей по вкладкам формы
     const tabErrorCounts = useMemo(() => {
       const generalCount =
-        (isDraft || eventDate ? 0 : 1) +
+        (requiresStartDate(status) && !eventDate ? 1 : 0) +
         (showColleagueTransferControls && isTransferred && !colleagueId
           ? 1
           : 0) +
@@ -720,7 +818,7 @@ const eventFunc = (
       colleagueId,
       dateRangeError,
       eventDate,
-      isDraft,
+      status,
       isTransferred,
       showColleagueTransferControls,
     ])
@@ -862,11 +960,16 @@ const eventFunc = (
             : (depositExpectedAmount ?? null),
         isByContract,
         description: description?.trim() ?? '',
+        ...(!sourceEventId || storedNote !== undefined || noteDraft !== undefined
+          ? { importantNote: importantNote.trim() }
+          : {}),
         eventType: eventType?.trim() ?? '',
         financeComment: financeComment?.trim() ?? '',
         calendarImportChecked,
         servicesIds,
-        otherContacts: normalizedOtherContacts,
+        ...(!sourceEventId || storedContacts !== undefined || contactsDraft !== undefined
+          ? { otherContacts: normalizedOtherContacts }
+          : {}),
         ...(event?.importedFromFile && !clone ? { fileImportChecked } : {}),
       }
 
@@ -894,6 +997,9 @@ const eventFunc = (
       depositDueAt,
       depositExpectedAmount,
       description,
+      importantNote,
+      noteDraft,
+      storedNote,
       documents,
       eventDate,
       eventType,
@@ -903,6 +1009,8 @@ const eventFunc = (
       isByContract,
       isTransferred,
       otherContacts,
+      contactsDraft,
+      storedContacts,
       requestCreatedAt,
       servicesIds,
       showColleagueTransferControls,
@@ -944,6 +1052,7 @@ const eventFunc = (
           setAiSaveError('')
           savedEvent = await saveAiEventReview({
             plan: options.aiPlan, state: aiSaveState.current,
+          onProgress: setAiCompleted,
             baseline: aiPreviewBaseline.current, current: savePayload, setEvent,
             request: apiJson,
             refresh: () => Promise.all(['event', 'events', 'client', 'clients', 'clientRelations', 'transactions', 'statistics', 'histories'].map(
@@ -1047,7 +1156,7 @@ const eventFunc = (
 
         modalsFunc.add({
           title: `Закрыть ${workItemTerms.accusative}?`,
-          text: `${workItemTerms.labelCapitalized} полностью оплачено и завершено. Возможно, стоит закрыть ${workItemTerms.accusative}?`,
+          text: `Работа завершена, оплата получена полностью. Закрыть ${workItemTerms.accusative}?`,
           confirmButtonName: `Закрыть ${workItemTerms.accusative}`,
           confirmButtonPendingName: `Закрываем ${workItemTerms.accusative}...`,
           declineButtonName: 'Оставить открытым',
@@ -1068,7 +1177,6 @@ const eventFunc = (
         modalsFunc,
         setEvent,
         workItemTerms.accusative,
-        workItemTerms.labelCapitalized,
       ]
     )
 
@@ -1171,7 +1279,7 @@ const eventFunc = (
           addErrorRef.current({ clientId: 'Выберите клиента' })
           hasError = true
         }
-        if (targetStatus !== 'draft' && !eventDate) {
+        if (requiresStartDate(targetStatus) && !eventDate) {
           addErrorRef.current({
             eventDate: `Укажите дату ${workItemTerms.genitive}`,
           })
@@ -1396,7 +1504,7 @@ const eventFunc = (
         return
       }
       setComponentInFooter(
-        <div className="flex flex-col gap-1 text-sm text-red-600">
+        <div className="flex flex-col gap-1 text-sm text-(--cabinet-danger)">
           {requiredMissing && (
             <div>Заполните поля: {missingFields.join(', ')}</div>
           )}
@@ -1483,13 +1591,7 @@ const eventFunc = (
       )
     }
 
-    const handleCreateEventType = async () => {
-      const rawEventType = window.prompt('Новый тип события')
-      const normalizedEventType =
-        typeof rawEventType === 'string' ? rawEventType.trim() : ''
-      if (!normalizedEventType) return
-      clearAiFields('eventType')
-      setEventType(normalizedEventType)
+    const saveEventType = async (normalizedEventType) => {
       const currentEventTypes = Array.isArray(siteSettings?.custom?.eventTypes)
         ? siteSettings.custom.eventTypes
         : []
@@ -1505,11 +1607,20 @@ const eventFunc = (
           },
         },
         (data) => setSiteSettings(data),
-        null,
+        () => { throw new Error('Не удалось сохранить тип. Попробуйте ещё раз.') },
         false,
         loggedUser?._id
       )
+      clearAiFields('eventType')
+      removeError('eventType')
+      setEventType(normalizedEventType)
     }
+    const handleCreateEventType = () =>
+      modalsFunc.add(listItemNameFunc({
+        title: `Новый тип ${workItemTerms.genitive}`,
+        maxLength: 200,
+        onSave: saveEventType,
+      }))
 
     const [financeError, setFinanceError] = useState('')
     const [financeLoading, setFinanceLoading] = useState(false)
@@ -1570,25 +1681,21 @@ const eventFunc = (
     )
 
     const handleOtherContactChange = (index, patch) => {
-      setOtherContacts((prev) =>
-        prev.map((item, idx) =>
+      setContactsDraft((prev) =>
+        (prev ?? initialContacts).map((item, idx) =>
           idx === index ? { ...item, ...patch } : item
         )
       )
     }
 
     const handleOtherContactRemove = (index) => {
-      setOtherContacts((prev) => prev.filter((_, idx) => idx !== index))
+      setContactsDraft((prev) =>
+        (prev ?? initialContacts).filter((_, idx) => idx !== index)
+      )
     }
 
-    const handleOtherContactAdd = () => {
-      modalsFunc.client?.select((newClientId) => {
-        if (!newClientId) return
-        setOtherContacts((prev) => [
-          ...prev,
-          { clientId: newClientId, comment: '' },
-        ])
-      })
+    const handleOtherContactAdd = (contact) => {
+      setContactsDraft((prev) => [...(prev ?? initialContacts), contact])
     }
 
     const handleAdditionalEventRemove = (index) => {
@@ -1755,6 +1862,14 @@ const eventFunc = (
         })
       )
 
+    const clearDates = () => {
+      clearAiFields('eventDate', 'dateEnd')
+      setEventDate(null)
+      setDateEnd(null)
+      removeError('eventDate')
+      removeError('dateEnd')
+    }
+
     const fields = {
       hints: (
         <>
@@ -1795,7 +1910,8 @@ const eventFunc = (
             <EventStatusPicker
               status={status}
               onChange={setStatus}
-              label={useCompactForm ? '' : 'Статус мероприятия'}
+              label={useCompactForm ? '' : `Статус ${workItemTerms.genitive}`}
+              activeDescription={workItemTerms.mode === 'events' ? 'Мероприятие подтверждено' : 'Заказ подтверждён'}
               help={fieldHelp['event.status']}
               disabledValues={canSetClosedStatus || isClosed ? [] : ['closed']}
               disabledReasons={{ closed: closeStatusDisabledReason }}
@@ -1812,6 +1928,11 @@ const eventFunc = (
                 error={errors.cancelReason}
               />
             ) : null}
+            {status === 'canceled' && !eventDate && !dateEnd ? (
+              <MutedText className="mt-1 text-sm">
+                После сохранения ищите заявку в разделе «Прошедшие» по фильтру «Отменённые».
+              </MutedText>
+            ) : null}
             {status !== 'closed' &&
             !canSetClosedStatus &&
             (!useCompactForm || sourceEventId) ? (
@@ -1821,7 +1942,7 @@ const eventFunc = (
             ) : null}
             {isClosed ? (
               <Notice tone="error" className="mt-2 text-xs">
-                Статус «Закрыто»: редактирование полей мероприятия недоступно.
+                Чтобы изменить поля {workItemTerms.genitive}, сначала смените статус «Закрыто».
               </Notice>
             ) : null}
           </div>
@@ -1870,7 +1991,7 @@ const eventFunc = (
           <AiFieldHighlight active={isAiFieldHighlighted('eventType')}>
             <div className="mt-4">
               <ComboBox
-                label="Тип события"
+                label={`Тип ${workItemTerms.genitive}`}
                 help={fieldHelp['event.type']}
                 items={eventTypeOptions}
                 value={eventType}
@@ -1879,23 +2000,23 @@ const eventFunc = (
                   removeError('eventType')
                   setEventType(value ?? '')
                 }}
-                placeholder="Выберите тип события"
+                placeholder={`Выберите тип ${workItemTerms.genitive}`}
                 fullWidth
                 noMargin
                 className="min-w-38 flex-1"
                 error={errors.eventType}
                 postfix={
-                  <SelectActions label="Тип события">
+                  <SelectActions label={`Тип ${workItemTerms.genitive}`}>
                     <IconActionButton
                       icon={faPencilAlt}
                       variant="warning"
                       size="sm"
-                      title="Редактировать типы событий"
+                      title={`Редактировать типы ${workItemTerms.pluralGenitive}`}
                       onClick={() => modalsFunc.settings.eventTypes()}
                     />
                     <AddIconButton
                       onClick={handleCreateEventType}
-                      title="Добавить тип события"
+                      title={`Добавить тип ${workItemTerms.genitive}`}
                       size="sm"
                     />
                   </SelectActions>
@@ -1907,7 +2028,7 @@ const eventFunc = (
       ),
       dates: (
         <>
-          <div className="flex flex-wrap items-center gap-x-1">
+          <div className={useCompactForm ? 'compact-order-dates' : 'flex flex-wrap items-center gap-x-1'}>
             <AiFieldHighlight active={isAiFieldHighlighted('eventDate')}>
               <DateTimePicker
                 value={eventDate}
@@ -1922,7 +2043,10 @@ const eventFunc = (
                   )
                   setEventDate(nextStart)
                 }}
-                label="Дата начала"
+                label={useCompactForm ? 'Начало' : 'Дата начала'}
+                required={useCompactForm && requiresStartDate(status)}
+                fullWidth={useCompactForm}
+                noMargin={useCompactForm}
                 help={useCompactForm ? undefined : fieldHelp['event.dates']}
                 error={errors.eventDate}
               />
@@ -1936,7 +2060,9 @@ const eventFunc = (
                   setDateEndTouched(true)
                   setDateEnd(value ?? null)
                 }}
-                label="Дата окончания"
+                label={useCompactForm ? 'Окончание' : 'Дата окончания'}
+                fullWidth={useCompactForm}
+                noMargin={useCompactForm}
                 help={useCompactForm ? undefined : fieldHelp['event.dates']}
               />
             </AiFieldHighlight>
@@ -1960,6 +2086,13 @@ const eventFunc = (
             />
           </AiFieldHighlight>
         </>
+      ),
+      importantNote: (
+        <ImportantNoteEditor
+          value={importantNote}
+          onChange={setNoteDraft}
+          locked={isClosed}
+        />
       ),
       description: (
         <>
@@ -1990,8 +2123,7 @@ const eventFunc = (
                 }}
                 label="Передано коллеге"
                 help={fieldHelp['event.transfer']}
-                checkedIcon={faCircleCheck}
-                checkedIconColor="#F97316"
+                interactive
               />
               {isTransferred && (
                 <ColleaguePicker
@@ -2015,8 +2147,7 @@ const eventFunc = (
                 onClick={() => setFileImportChecked((value) => !value)}
                 label="Импорт из файла проверен"
                 help={fieldHelp['event.importChecked']}
-                checkedIcon={faCircleCheck}
-                checkedIconColor="#10B981"
+                interactive
               />
               <details className="text-sm">
                 <summary className="cursor-pointer">
@@ -2036,10 +2167,9 @@ const eventFunc = (
                 label={
                   importedFromCalendar
                     ? 'Импорт из календаря проверен'
-                    : 'Проверка мероприятия завершена'
+                    : `Проверка ${workItemTerms.genitive} завершена`
                 }
-                checkedIcon={faCircleCheck}
-                checkedIconColor="#10B981"
+                interactive
               />
             )
           )}
@@ -2054,6 +2184,7 @@ const eventFunc = (
       client: (
         <AiFieldHighlight active={isAiFieldHighlighted('clientId')}>
           <ClientPicker
+            compactOrder={useCompactForm}
             selectedClient={selectedClient}
             selectedClientId={clientId}
             onChange={changeClient}
@@ -2072,10 +2203,12 @@ const eventFunc = (
       contacts: (
         <>
           <OtherContactsPicker
+            compactOrder={useCompactForm}
+            clientId={clientId}
             contacts={otherContacts}
             clients={clients}
             onChangeContact={handleOtherContactChange}
-            disabled={isClosed}
+            disabled={isClosed || Boolean(eventId && !event && !eventFromQuery)}
             onRemoveContact={handleOtherContactRemove}
             onAddContact={handleOtherContactAdd}
           />
@@ -2084,7 +2217,7 @@ const eventFunc = (
       reminders: (
         <>
           <LabeledContainer
-            label={useCompactForm ? undefined : 'Задачи/События'}
+            label={useCompactForm ? undefined : 'Задачи и события'}
             help={fieldHelp['event.tasks']}
           >
             <div className="flex w-full flex-col gap-2">
@@ -2102,8 +2235,7 @@ const eventFunc = (
                   checked={showDoneAdditionalEvents}
                   onClick={() => setShowDoneAdditionalEvents((prev) => !prev)}
                   label="Показывать выполненные"
-                  checkedIcon={faCircleCheck}
-                  checkedIconColor="#16A34A"
+                  interactive
                   noMargin
                 />
               ) : null}
@@ -2118,10 +2250,10 @@ const eventFunc = (
                   {filteredAdditionalEvents.map(({ item, index }) => (
                     <div
                       key={`additional-event-${index}`}
-                      className={`w-full rounded border p-2 ${
+                      className={`w-full rounded-xl border p-2 ${
                         item?.done
-                          ? 'border-emerald-200 bg-emerald-50/70'
-                          : 'border-gray-200'
+                          ? 'border-[var(--cabinet-divider)] bg-[var(--cabinet-success-soft)]'
+                          : 'border-[var(--cabinet-divider)] bg-[var(--cabinet-paper)]'
                       }`}
                     >
                       <div className="flex items-start gap-2">
@@ -2138,10 +2270,11 @@ const eventFunc = (
                               ? 'Отметить как не выполнено'
                               : 'Отметить как выполнено'
                           }
-                          className={`mt-0.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border transition ${
+                          aria-pressed={Boolean(item?.done)}
+                          className={`inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition ${
                             item?.done
-                              ? 'border-emerald-500 bg-emerald-500 text-white'
-                              : 'border-gray-300 bg-white text-gray-400 hover:border-emerald-400 hover:text-emerald-500'
+                              ? 'border-[var(--cabinet-success)] text-[var(--cabinet-success)]'
+                              : 'border-[var(--cabinet-divider)] text-[var(--cabinet-muted)] hover:text-[var(--cabinet-success)]'
                           }`}
                         >
                           <FontAwesomeIcon icon={faCircleCheck} />
@@ -2149,10 +2282,10 @@ const eventFunc = (
                         <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div
-                              className={`truncate text-sm font-semibold ${
+                              className={`text-sm font-semibold [overflow-wrap:anywhere] ${
                                 item?.done
-                                  ? 'text-emerald-700'
-                                  : 'text-gray-900'
+                                  ? 'text-[var(--cabinet-success)]'
+                                  : 'text-[var(--cabinet-ink)]'
                               }`}
                             >
                               {item?.done ? '✓ ' : ''}
@@ -2217,6 +2350,9 @@ const eventFunc = (
               }}
               min={0}
               step={1000}
+              postfix="₽"
+              fullWidth
+              className="min-w-0 max-w-80"
               noMargin
             />
           </AiFieldHighlight>
@@ -2244,8 +2380,7 @@ const eventFunc = (
                   }}
                   label="Ждем задаток"
                   help={fieldHelp['event.waitDeposit']}
-                  checkedIcon={faCircleCheck}
-                  checkedIconColor="#F97316"
+                  interactive
                   noMargin
                 />
               </AiFieldHighlight>
@@ -2253,6 +2388,7 @@ const eventFunc = (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
                   <AiFieldHighlight
                     active={isAiFieldHighlighted('depositExpectedAmount')}
+                    className="w-full min-w-0 max-w-80"
                   >
                     <Input
                       label="Сумма задатка"
@@ -2265,9 +2401,9 @@ const eventFunc = (
                       }}
                       min={0}
                       step={1000}
+                      postfix="₽"
                       noMargin
-                      className="w-[140px]"
-                      inputClassName="w-[60px]"
+                      fullWidth
                     />
                   </AiFieldHighlight>
                   <AiFieldHighlight
@@ -2314,8 +2450,7 @@ const eventFunc = (
               }}
               label="По договору"
               help={fieldHelp['event.byContract']}
-              checkedIcon={faCircleCheck}
-              checkedIconColor="#2563EB"
+              interactive
               noMargin
             />
           </AiFieldHighlight>
@@ -2323,7 +2458,7 @@ const eventFunc = (
       ),
       documents: (
         <>
-          {canUseDocuments && (
+          {canUseDocuments ? (
             <div className="mt-3">
               <LabeledContainer
                 label={useCompactForm ? undefined : 'Файлы и документы'}
@@ -2346,6 +2481,10 @@ const eventFunc = (
                 />
               </LabeledContainer>
             </div>
+          ) : (
+            <Notice tone="warning" className="mt-2 text-sm">
+              Файлы и документы недоступны на текущем тарифе.
+            </Notice>
           )}
         </>
       ),
@@ -2365,9 +2504,8 @@ const eventFunc = (
                   />
                 ) : (
                   <Notice tone="info" className="rounded-md">
-                    Сначала сохраните мероприятие. После сохранения откройте его
-                    редактирование снова — здесь появится создание коммерческого
-                    предложения.
+                    Сохраните {workItemTerms.accusative} и снова откройте форму,
+                    чтобы создать коммерческое предложение.
                   </Notice>
                 )}
               </LabeledContainer>
@@ -2395,8 +2533,8 @@ const eventFunc = (
             ) : null}
 
             {eventTransactions.length === 0 ? null : (
-              <div className="divide-y divide-gray-100">
-                  <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase">
+              <div className="divide-y divide-(--cabinet-divider) rounded-xl bg-(--cabinet-paper)">
+                  <div className="px-3 py-2 text-sm font-semibold text-(--cabinet-ink)">
                     Поступления
                   </div>
                   {incomeTransactions.length === 0 ? (
@@ -2409,20 +2547,20 @@ const eventFunc = (
                         key={transaction._id}
                         className="laptop:flex-row laptop:items-center laptop:justify-between flex flex-col gap-2 px-3 py-3"
                       >
-                        <div className="flex flex-1 flex-wrap gap-3 text-sm">
-                          <span className="font-semibold text-gray-900">
-                            {transaction.amount.toLocaleString()} руб.
+                        <div className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1 text-sm break-words">
+                          <span className="font-semibold text-(--cabinet-ink)">
+                            {formatMoney(transaction.amount)}
                             {transaction.allocatedFromAmount != null && (
-                              <> из платежа на {transaction.allocatedFromAmount.toLocaleString('ru-RU')} ₽</>
+                              <> из платежа на {formatMoney(transaction.allocatedFromAmount)}</>
                             )}
                           </span>
-                          <span className="text-emerald-700">
+                          <span className="text-(--cabinet-success)">
                             {TRANSACTION_TYPES.find(
                               (item) => item.value === transaction.type
                             )?.name ?? transaction.type}
                           </span>
                           {transaction.category && (
-                            <span className="text-gray-600">
+                            <span className="text-(--cabinet-muted)">
                               {
                                 TRANSACTION_CATEGORIES.find(
                                   (item) => item.value === normalizeTransactionCategory(transaction.category)
@@ -2432,11 +2570,11 @@ const eventFunc = (
                           )}
                           {transaction.paymentMethod ===
                           OBLIGATION_PAYMENT_METHOD ? (
-                            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                            <span className="rounded-full bg-(--cabinet-selected) px-2 py-0.5 text-xs font-medium text-(--cabinet-accent)">
                               Обязательство
                             </span>
                           ) : null}
-                          <span className="text-gray-600">
+                          <span className="text-(--cabinet-muted)">
                             {getTransactionDateLabel(transaction.paymentMethod)}
                             {': '}
                             {transaction.date
@@ -2483,7 +2621,7 @@ const eventFunc = (
                       </div>
                     ))
                   )}
-                  <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase">
+                  <div className="px-3 py-2 text-sm font-semibold text-(--cabinet-ink)">
                     Расходы
                   </div>
                   {expenseTransactions.length === 0 ? (
@@ -2496,17 +2634,17 @@ const eventFunc = (
                         key={transaction._id}
                         className="laptop:flex-row laptop:items-center laptop:justify-between flex flex-col gap-2 px-3 py-3"
                       >
-                        <div className="flex flex-1 flex-wrap gap-3 text-sm">
-                          <span className="font-semibold text-gray-900">
-                            {transaction.amount.toLocaleString()} руб.
+                        <div className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1 text-sm break-words">
+                          <span className="font-semibold text-(--cabinet-ink)">
+                            {formatMoney(transaction.amount)}
                           </span>
-                          <span className="text-red-700">
+                          <span className="text-(--cabinet-danger)">
                             {TRANSACTION_TYPES.find(
                               (item) => item.value === transaction.type
                             )?.name ?? transaction.type}
                           </span>
                           {transaction.category && (
-                            <span className="text-gray-600">
+                            <span className="text-(--cabinet-muted)">
                               {
                                 TRANSACTION_CATEGORIES.find(
                                   (item) => item.value === normalizeTransactionCategory(transaction.category)
@@ -2516,11 +2654,11 @@ const eventFunc = (
                           )}
                           {transaction.paymentMethod ===
                           OBLIGATION_PAYMENT_METHOD ? (
-                            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                            <span className="rounded-full bg-(--cabinet-selected) px-2 py-0.5 text-xs font-medium text-(--cabinet-accent)">
                               Обязательство
                             </span>
                           ) : null}
-                          <span className="text-gray-600">
+                          <span className="text-(--cabinet-muted)">
                             {getTransactionDateLabel(transaction.paymentMethod)}
                             {': '}
                             {transaction.date
@@ -2600,7 +2738,7 @@ const eventFunc = (
     if (useCompactForm)
       return (
         <fieldset disabled={aiSaveStarted} className="m-0 min-w-0 border-0 p-0">
-          <AiEventPlanSummary plan={options.aiPlan} error={aiSaveError} started={aiSaveStarted} />
+          <AiEventPlanSummary plan={options.aiPlan} error={aiSaveError} started={aiSaveStarted} completed={aiCompleted} />
           <CompactEventForm
             fields={fields}
             errors={errors}
@@ -2622,22 +2760,8 @@ const eventFunc = (
             dateEnd={dateEnd}
             address={address}
             contractSum={contractSum}
-            paidAmount={
-              sourceEventId
-                ? incomeTransactions.reduce(
-                    (sum, item) => sum + Number(item.amount || 0),
-                    0
-                  )
-                : 0
-            }
-            expenseAmount={
-              sourceEventId
-                ? expenseTransactions.reduce(
-                    (sum, item) => sum + Number(item.amount || 0),
-                    0
-                  )
-                : 0
-            }
+            paidAmount={sourceEventId ? paymentTotals.paid : 0}
+            expenseAmount={sourceEventId ? paymentTotals.expense : 0}
             waitDeposit={waitDeposit}
             depositExpectedAmount={depositExpectedAmount}
             additionalEvents={additionalEvents}
@@ -2645,6 +2769,7 @@ const eventFunc = (
             showColleagueTransferControls={showColleagueTransferControls}
             isTransferred={isTransferred}
             colleague={selectedColleague}
+            documentsEnabled={canUseDocuments}
             proposalsEnabled={canUseProposals}
             proposalsSummary={<EventProposalsSummary eventId={persistedEventId} />}
             documents={documents}
@@ -2654,19 +2779,13 @@ const eventFunc = (
               status
             }
             status={status}
-            onClearDates={() => {
-              clearAiFields('eventDate', 'dateEnd')
-              setEventDate(null)
-              setDateEnd(null)
-              removeError('eventDate')
-              removeError('dateEnd')
-            }}
+            onClearDates={clearDates}
           />
         </fieldset>
       )
     return (
       <fieldset disabled={aiSaveStarted} className="m-0 min-w-0 border-0 p-0">
-        <AiEventPlanSummary plan={options.aiPlan} error={aiSaveError} started={aiSaveStarted} />
+        <AiEventPlanSummary plan={options.aiPlan} error={aiSaveError} started={aiSaveStarted} completed={aiCompleted} />
         <TabContext
           value={initialTab}
           variant="fullWidth"
@@ -2677,15 +2796,19 @@ const eventFunc = (
             <FormWrapper>
               {fields.hints}
               {fields.status}
-              <div className={formLockedClassName}>
+              <fieldset disabled={isClosed} className={`min-w-0 ${formLockedClassName}`}>
                 {fields.services}
                 {fields.eventType}
                 {fields.dates}
+                {status === 'canceled' && (eventDate || dateEnd) ? (
+                  <AppButton variant="secondary" size="sm" onClick={clearDates}>Убрать даты</AppButton>
+                ) : null}
                 {fields.address}
+                {fields.importantNote}
                 {fields.description}
                 {fields.other}
                 <ErrorsList errors={errors} />
-              </div>
+              </fieldset>
             </FormWrapper>
           </TabPanel>
 
@@ -2694,21 +2817,21 @@ const eventFunc = (
             tabBadge={tabErrorCounts.client}
           >
             <FormWrapper>
-              <div className={formLockedClassName}>
+              <fieldset disabled={isClosed} className={`min-w-0 ${formLockedClassName}`}>
                 {fields.client}
                 {fields.contacts}
                 {fields.reminders}
-              </div>
+              </fieldset>
             </FormWrapper>
           </TabPanel>
 
           <TabPanel tabName="Финансы и Документы">
-            <div className={`flex flex-col gap-2 ${formLockedClassName}`}>
+            <fieldset disabled={isClosed} className={`flex min-w-0 flex-col gap-2 ${formLockedClassName}`}>
               {fields.finance}
               {fields.documents}
               {fields.proposals}
               {fields.transactions}
-            </div>
+            </fieldset>
           </TabPanel>
           {googleCalendarResponseText ? (
             <TabPanel tabName="Ответ Google Calendar">
@@ -2718,7 +2841,7 @@ const eventFunc = (
                 </div>
                 <button
                   type="button"
-                  className="h-8 rounded border border-gray-300 px-3 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                  className="h-9 cursor-pointer rounded-lg border border-gray-300 px-3 text-xs font-semibold text-gray-700 hover:bg-(--cabinet-selected)"
                   onClick={() => {
                     if (!navigator?.clipboard) return
                     navigator.clipboard.writeText(googleCalendarResponseText)

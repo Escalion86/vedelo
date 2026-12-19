@@ -50,7 +50,7 @@ it('CompactField сохраняет ввод и фокус при загрузк
   const input = screen.getByLabelText('Поиск клиента')
   fireEvent.changeText(input, 'Анна')
   fireEvent(input, 'focus', {})
-  expect(input).toHaveStyle({ minHeight: 40, borderWidth: 2, borderRadius: 4, paddingHorizontal: 8, borderColor: lightPalette.primary })
+  expect(input).toHaveStyle({ minHeight: 48, borderWidth: 2, borderRadius: 12, paddingHorizontal: 12, borderColor: lightPalette.primary })
   screen.rerender(<ThemeProvider storage={null} forcedMode="dark"><Input loading /></ThemeProvider>)
   expect(screen.getByDisplayValue('Анна').props.accessibilityState).toMatchObject({ busy: true, disabled: false })
   expect(screen.getByLabelText('Поиск клиента')).toHaveStyle({ color: darkPalette.text, borderColor: darkPalette.primary })
@@ -72,9 +72,9 @@ it('PageHeader показывает нулевой счётчик; Surface им�
   expect(screen.getByText('0')).toHaveStyle({ fontSize: 12, fontWeight: '600' })
   expect(screen.getByRole('header')).toHaveStyle({ fontSize: 16, fontFamily: 'InterTight' })
   expect(screen.getByTestId('page-header')).toHaveStyle({ minHeight: 64 })
-  expect(screen.getByTestId('card')).toHaveStyle({ borderWidth: 1, borderRadius: 8 })
+  expect(screen.getByTestId('card')).toHaveStyle({ borderWidth: 1, borderRadius: 14 })
   expect(screen.getByTestId('toolbar')).toHaveStyle({ backgroundColor: lightPalette.toolbarBackground, borderRadius: 0 })
-  expect(screen.getByTestId('kpi')).toHaveStyle({ backgroundColor: lightPalette.kpiBackground, borderRadius: 8 })
+  expect(screen.getByTestId('kpi')).toHaveStyle({ backgroundColor: lightPalette.kpiBackground, borderRadius: 14 })
 })
 
 it('chip имеет текстовый смысл; Завтра и Закрыто используют разные роли', () => {

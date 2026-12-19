@@ -44,11 +44,18 @@ export const PUT = async (request) => {
   const discounts = body?.tariffDiscounts
   if (discounts !== undefined) {
     if (!discounts || typeof discounts !== 'object' || Array.isArray(discounts) ||
-      Object.keys(discounts).length !== 2 ||
+      Object.keys(discounts).some((term) => !['3', '6', '12'].includes(term)) ||
+      (Object.hasOwn(discounts, 3) && !isTariffDiscount(discounts[3])) ||
       !isTariffDiscount(discounts[6]) || !isTariffDiscount(discounts[12])) {
-      return fail('Укажите для обоих сроков целую скидку от 0 до 99 %', 400)
+      return fail('Укажите для каждого срока целую скидку от 0 до 99 %', 400)
     }
-    update.tariffDiscounts = { 6: discounts[6], 12: discounts[12] }
+    // Older clients only edit the two original discounts.
+    if (Object.hasOwn(discounts, 3)) {
+      update.tariffDiscounts = { 3: discounts[3], 6: discounts[6], 12: discounts[12] }
+    } else {
+      update['tariffDiscounts.6'] = discounts[6]
+      update['tariffDiscounts.12'] = discounts[12]
+    }
   }
   if (!Object.keys(update).length) return fail('Укажите настройки оплаты', 400)
 

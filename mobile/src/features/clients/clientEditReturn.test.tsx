@@ -2,6 +2,7 @@ import React from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
 import { Alert } from 'react-native'
 import ClientEditScreen from '../../../app/clients/edit/[id]'
+import { prepareAiRecordRoute } from '../events/aiRecordDraft'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 import { consumePendingEventClient, resetPendingEventClient } from '../../shared/domain/eventClientHandoff'
 
@@ -18,6 +19,7 @@ const mockAiRead = jest.fn(), mockAiSave = jest.fn()
 jest.mock('../events/aiCreateReview', () => ({ readAiCreateReview: (...args: unknown[]) => mockAiRead(...args), saveAiSuggestedClient: (...args: unknown[]) => mockAiSave(...args) }))
 
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon' }))
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'client-reference' }))
 jest.mock('../../shared/hooks/useClientTypes', () => ({ useClientTypes: () => ({ items: [
   { value: 'none', name: 'Без типа', hidden: false },
   { value: 'client', name: 'Клиент', hidden: false },
@@ -47,6 +49,24 @@ beforeEach(() => {
   mockParams = { id: 'new', returnTo: 'event' }
   mockSave.mockResolvedValue({ _id: 'local-new-client' })
   mockAiRead.mockReset(); mockAiSave.mockReset()
+})
+
+it('помощник открывает самостоятельную карточку клиента без записи и не переносит скрытые поля', async () => {
+  mockParams = prepareAiRecordRoute({ entity: 'client', fields: {
+    firstName: 'Анна', secondName: 'Тестова', phone: 79992222222, tenantId: 'foreign',
+  } }).params
+  const screen = renderScreen()
+  expect(screen.getByTestId('client-first-name').props.value).toBe('Тестова Анна')
+  expect(screen.getByTestId('client-phone').props.value).toBe('79992222222')
+  expect(mockSave).not.toHaveBeenCalled()
+  fireEvent.changeText(screen.getByTestId('client-first-name'), 'Проверенное имя')
+  fireEvent.press(screen.getByTestId('save-client'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({ firstName: 'Проверенное имя', phone: 79992222222 })
+  expect(mockSave.mock.calls[0][0].values).not.toHaveProperty('tenantId')
+  expect(mockAiSave).not.toHaveBeenCalled()
+  screen.unmount()
+  expect(renderScreen().queryByTestId('save-client')).toBeNull()
 })
 
 it('AI suggested client is editable and created only by confirmation, then handed back to its work', async () => {

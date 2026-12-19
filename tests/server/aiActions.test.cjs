@@ -1,0 +1,240 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const mongoose = require('mongoose')
+const { createLoader } = require('./loadWithAliases.cjs')
+const { startTestMongo } = require('./startTestMongo.cjs')
+
+test('assistant action plans on isolated standalone MongoDB', {
+  skip: !process.env.AI_EDIT_TEST_MONGOD, timeout: 120000,
+}, async t => {
+  await startTestMongo(t, process.env.AI_EDIT_TEST_MONGOD)
+  const id = () => new mongoose.Types.ObjectId().toString()
+  const tenantId = id(), owner = id(), other = id(), foreign = id()
+  let context = { tenantId, user: { _id: owner } }, answer
+  const access = { allowAi: true, hasTariff: true, eventsPerMonth: 10 }
+  const calls = [], history = [], notifications = []
+  const { load } = await createLoader({
+    'next/server': { NextResponse: Response },
+    '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {} },
+    '@server/dbConnect': async () => {},
+    '@server/getRequestContext': async () => context,
+    '@server/getUserTariffAccess': async () => access,
+    '@server/aiBilling': { isAiBalanceError: () => false },
+    '@server/aiSettings': { getTenantAiSettings: async () => ({}) },
+    '@server/aiChatCompletion': { requestAiChatCompletion: async input => {
+      assert.equal(input.purpose, 'command')
+      calls.push(input.messages)
+      return { content: JSON.stringify(answer) }
+    } },
+    '@server/aiRecordDraft': {}, '@server/eventAiDraft': {},
+    '@server/activityHistory': { recordActivityHistory: async input => history.push(input.entityType) },
+    '@server/googleCalendarSyncRequest': {},
+    '@server/googleCalendarSyncQueue': { getGoogleCalendarSyncCreateFields: () => ({}) },
+    '@server/acquisitionFunnel': { recordCrmItemCreated: async () => {} },
+    '@server/personalCalendarSync': { personalCalendarJob: async () => null, schedulePersonalCalendarSync() {} },
+    '@server/taskPushNotifications': { notifyTaskCreated: async input => notifications.push(input.task.title) },
+    '@models/Services': { find: () => ({ select() { return this }, limit() { return this }, lean: async () => [] }) },
+    '@models/SiteSettings': { findOne: () => ({ select: () => ({ lean: async () => ({ timeZone: 'Asia/Krasnoyarsk' }) }) }) },
+  })
+  const route = load('app/api/events/ai-edit/route.js')
+  const native = load('app/api/mobile/v1/events/ai-assistant/route.js')
+  const Clients = load('models/Clients.js').default
+  const Events = load('models/Events.js').default
+  const Transactions = load('models/Transactions.js').default
+  const Personal = load('models/PersonalItems.js').default
+  const Plans = load('models/AiActionPlans.js').default
+  const post = async (input, expected = 200, handler = route) => {
+    const response = await handler.POST(new Request('http://test/api/events/ai-edit', {
+      method: 'POST', body: JSON.stringify({ mode: 'auto', supportsActionPlan: true, ...input }),
+    }))
+    const body = await response.json()
+    assert.equal(response.status, expected, JSON.stringify(body))
+    return body
+  }
+  const pending = async () => (await (await route.GET(new Request('http://test?pendingActions=1'))).json()).plans
+  const apply = (plan, expected) => post({ mode: 'apply', planId: plan.planId, actionPlan: Boolean(plan.actionPlan), steps: [], tenantId: foreign }, expected)
+  const revise = (plan, text, expected) => post({ revisePlanId: plan.planId, actionPlan: Boolean(plan.actionPlan), text }, expected, native)
+  const income = { type: 'income', amount: 20000, category: 'final_payment', paymentMethod: 'transfer', date: '2026-12-19T13:00:00+07:00' }
+  const expense = { type: 'expense', amount: 4000, category: 'travel', paymentMethod: 'cash', date: '2026-12-19T15:00:00+07:00' }
+  const request = 'Создай клиента Анну, телефон 79991112233, создай подтверждённое мероприятие на 25 декабря 2026 в 18:00. Внеси две транзакции 19 декабря 2026, доход 20 тысяч переводом и расход 4 тысячи наличными. Поставь задачу 23 декабря подтвердить адрес.'
+  const chain = {
+    client: { clientName: 'Анна', phone: '79991112233' },
+    event: { eventType: 'Встреча', eventDate: '2026-12-25T18:00:00+07:00', status: 'active',
+      additionalEvents: [{ title: 'Подтвердить адрес', date: '2026-12-23T12:00:00+07:00' }] },
+    transactions: [income, expense],
+  }
+
+  await t.test('voice chain, no writes before confirmation, ownership, failure at step four, lost progress and retry', async () => {
+    answer = chain
+    const plan = await post({ text: request, inputSource: 'voice' }, 200, native)
+    assert.equal(plan.actionPlan, true, JSON.stringify(plan))
+    assert.deepEqual(plan.steps.map(step => step.entity), ['client', 'event', 'transaction', 'transaction'])
+    assert.equal(plan.transactionSummary.net, 16000)
+    assert.equal(await Clients.countDocuments({ tenantId }), 0)
+    assert.equal(await Events.countDocuments({ tenantId }), 0)
+    assert.equal(await Transactions.countDocuments({ tenantId }), 0)
+    assert.deepEqual(await pending(), [])
+    context.user._id = other
+    await apply(plan, 404)
+    await revise(plan, 'второй расход 5000', 409)
+    context.user._id = owner
+    context.tenantId = foreign
+    await apply(plan, 404)
+    context.tenantId = tenantId
+    assert.equal(calls.length, 1)
+    const create = Transactions.create
+    Transactions.create = async function (fields) {
+      if (fields.type === 'expense') throw new Error('injected loss')
+      return create.call(this, fields)
+    }
+    const partial = await apply(plan)
+    Transactions.create = create
+    assert.equal(partial.done, false)
+    assert.deepEqual(partial.completed, [0, 1, 2])
+    await Plans.updateOne({ _id: plan.planId, tenantId }, { $pull: { completed: 2 } })
+    assert.deepEqual((await pending())[0].completed, [0, 1, 2])
+    context.user._id = other
+    assert.deepEqual(await pending(), [])
+    context.user._id = owner
+    await revise(plan, 'отмени', 409)
+    const finished = await apply(plan)
+    assert.equal(finished.done, true, JSON.stringify(finished))
+    assert.equal((await apply(plan)).done, true)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(await pending(), [])
+    assert.deepEqual(history, ['client', 'event', 'transaction', 'transaction'])
+    assert.deepEqual(notifications, ['Подтвердить адрес'])
+    const event = await Events.findOne({ tenantId })
+    assert.equal(event.additionalEvents.length, 1)
+    assert.equal(await Clients.countDocuments({ tenantId }), 1)
+    assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, clientId: event.clientId }), 2)
+  })
+
+  await t.test('existing work revision keeps selected event, new amount, invalidates the first plan', async () => {
+    const work = await Events.create({ tenantId, eventType: 'Концерт', status: 'active', eventDate: '2026-12-18T19:20:00+07:00' })
+    const action = patch => ({ operation: 'create', entity: 'transaction', patch })
+    answer = { actions: [action(income), action(expense)] }
+    const original = 'Создай две транзакции для мероприятия которое прошло 18 декабря 2026 в 19:20. Одна транзакция доход на 20 тысяч рублей, а вторая расход на 4 тысячи рублей'
+    const spoken = { text: original, inputSource: 'voice', supportsRecordDraft: true }
+    const matches = await post(spoken, 200, native)
+    assert.deepEqual(matches.candidates.map(item => item.id), [String(work._id)])
+    const selected = { ...spoken, eventId: matches.candidates[0].id }
+    const clarification = await post(selected, 200, native)
+    assert.match(clarification.question, /способ оплаты/)
+    const plan = await post({ ...selected, text: original + '\nВопрос помощника: ' + clarification.question +
+      '\nУточнение: 19 декабря, оплата клиента переводом и дорога наличными.' }, 200, native)
+    assert.equal(plan.canRevise, true, JSON.stringify(plan))
+    const callsBefore = calls.length
+    answer = { question: 'Provider must not be used' }
+    assert.ok((await revise(plan, 'третья 1000')).question)
+    const corrected = await revise(plan, 'Вторая 4500')
+    assert.equal(calls.length, callsBefore)
+    assert.deepEqual(corrected.steps[0], plan.steps[0])
+    assert.equal(corrected.eventId, plan.eventId, JSON.stringify(corrected))
+    assert.equal(corrected.transactionSummary.net, 15500)
+    await apply(plan, 404)
+    assert.equal((await apply(corrected)).done, true)
+    assert.equal(await Transactions.countDocuments({ tenantId, eventId: work._id }), 2)
+    assert.equal(await Events.countDocuments({ tenantId, eventDate: work.eventDate }), 1)
+  })
+
+  await t.test('plan revisions and quota recheck occur before creating even the client', async () => {
+    const text = request.replace('Анну', 'Веру').replace('79991112233', '79992223344')
+    answer = { ...chain, client: { clientName: 'Вера', phone: '79992223344' } }
+    const preview = await post({ text })
+    assert.ok(preview.actionPlan, JSON.stringify(preview))
+    const callsBefore = calls.length
+    answer = { ...answer, transactions: [income, { ...expense, amount: 4500 }] }
+    const corrected = await revise(preview, 'Вторая — 4 500')
+    assert.equal(calls.length, callsBefore)
+    assert.equal(corrected.transactionSummary.net, 15500)
+    await apply(preview, 404)
+    access.eventsPerMonth = 1
+    await apply(corrected, 403)
+    access.eventsPerMonth = 10
+    assert.equal(await Clients.countDocuments({ tenantId, phone: 79992223344 }), 0)
+    await Plans.updateOne({ _id: corrected.planId, tenantId }, { $set: { expiresAt: new Date(0) } })
+    await apply(corrected, 409)
+    assert.deepEqual(await pending(), [])
+  })
+
+  await t.test('standalone transactions, a new preview after clarification and stale version rejection', async () => {
+    const text = 'Исправь расход на такси с 900 на 1200'
+    const row = await Transactions.create({ tenantId, ...expense, comment: 'Такси', amount: 900 })
+    const hidden = await Transactions.create({ tenantId: foreign, ...expense, amount: 900 })
+    await Transactions.create({ tenantId, ...expense, eventId: id(), amount: 900 })
+    const options = await post({ text })
+    assert.deepEqual(options.recordCandidates.map(r => r.id), [String(row._id)])
+    const recordTarget = { entity: 'transaction', id: String(row._id) }
+    await post({ text, recordTarget: { ...recordTarget, id: String(hidden._id) } }, 409)
+    answer = { patch: { amount: 9999 } }
+    assert.ok((await post({ text, recordTarget })).question)
+    answer = { patch: { amount: 1200 } }
+    const plan = await post({ text, recordTarget }, 200, native)
+    assert.deepEqual(plan.steps[0].changes[0], { field: 'amount', label: 'Сумма', before: 900, after: 1200 })
+    answer = { question: 'Уточните новую сумму.' }
+    assert.ok((await revise(plan, 'Исправь сумму')).question)
+    answer = { patch: { amount: 1300 } }
+    const next = await revise(plan, 'Всё же 1300')
+    await apply(plan, 404)
+    await Transactions.updateOne({ tenantId, _id: row._id }, { $inc: { syncVersion: 1 } })
+    assert.equal((await apply(next)).conflict, true)
+    assert.equal((await Transactions.findOne({ tenantId, _id: row._id })).amount, 900)
+  })
+
+  await t.test('client contact edit is grounded and service fields are forbidden', async () => {
+    const text = 'У Анны поменялся телефон на 79993334455'
+    const recordTarget = (await post({ text })).recordCandidates[0]
+    answer = { patch: { tenantId: foreign } }
+    await post({ text, recordTarget }, 400)
+    answer = { patch: { phone: 79998888888 } }
+    assert.ok((await post({ text, recordTarget })).question)
+    answer = { patch: { phone: 79993334455 } }
+    const plan = await post({ text, recordTarget })
+    assert.equal((await apply(plan)).done, true)
+    assert.equal((await Clients.findOne({ tenantId, _id: recordTarget.id })).phone, 79993334455)
+  })
+
+  await t.test('a selected task can be completed only by the owner and only once', async () => {
+    const task = await Personal.create({ tenantId, ownerUserId: owner, requestId: id(),
+      creationFingerprint: id(), kind: 'task', title: 'Купить батарейки' })
+    const text = 'Отметь задачу купить батарейки выполненной'
+    const recordTarget = (await post({ text })).recordCandidates[0]
+    answer = { patch: { status: 'completed' } }
+    const plan = await post({ text, recordTarget })
+    assert.equal(plan.steps[0].kind, 'task')
+    context.user._id = other
+    await apply(plan, 404)
+    context.user._id = owner
+    assert.equal((await apply(plan)).done, true)
+    assert.equal((await apply(plan)).done, true)
+    const updated = await Personal.findOne({ tenantId, ownerUserId: owner, _id: task._id })
+    assert.ok(updated.completedAt)
+    assert.equal(updated.status, 'completed')
+    assert.equal(updated.syncVersion, 2)
+  })
+
+  await t.test('personal creation and move respect owner, duration and reminder offset', async () => {
+    const start = '2026-12-25T18:00:00+07:00'
+    answer = { client: { clientName: 'Ольга', phone: '79995555555' },
+      personalItem: { kind: 'event', title: 'Встреча с Ольгой', startAt: start, endAt: '2026-12-25T19:00:00+07:00', remindAt: '2026-12-25T17:45:00+07:00' } }
+    const plan = await post({ text: 'Создай клиента Ольгу 79995555555, а встречу поставь на 25 декабря 2026 в 18:00 на час и напомни за 15 минут' })
+    assert.ok(plan.actionPlan, JSON.stringify(plan))
+    assert.equal((await apply(plan)).done, true)
+    assert.equal((await apply(plan)).done, true)
+    const text = 'Перенеси встречу с Ольгой на 20:00'
+    const recordTarget = (await post({ text })).recordCandidates[0]
+    context.user._id = other
+    assert.deepEqual((await post({ text })).recordCandidates, [])
+    await post({ text, recordTarget }, 409)
+    context.user._id = owner
+    answer = { patch: { startAt: '2026-12-25T20:00:00+07:00' } }
+    const move = await post({ text, recordTarget })
+    assert.equal((await apply(move)).done, true)
+    const updated = await Personal.findOne({ tenantId, ownerUserId: owner, kind: 'event' })
+    assert.ok(updated.clientId)
+    assert.equal(updated.endAt - updated.startAt, 3600000)
+    assert.equal(updated.startAt - updated.remindAt, 900000)
+    assert.equal(updated.syncVersion, 2)
+  })
+})

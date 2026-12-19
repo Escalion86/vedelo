@@ -61,9 +61,9 @@ const EventRow = ({
         aria-pressed={checked}
         onClick={() => onToggle(id)}
         className={cn(
-          'flex min-h-[60px] w-full cursor-pointer items-center gap-2 border-gray-200 px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ui-primary)]',
+          'flex min-h-[60px] w-full cursor-pointer items-center gap-3 border-[var(--cabinet-divider)] px-3 py-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--cabinet-accent)]',
           index > 0 && 'border-t',
-          checked ? 'bg-general/10' : 'hover:bg-gray-50'
+          checked ? 'bg-[var(--cabinet-selected)]' : 'hover:bg-[var(--cabinet-paper)]'
         )}
       >
         <span
@@ -71,8 +71,8 @@ const EventRow = ({
           className={cn(
             'flex size-5 shrink-0 items-center justify-center rounded-full border text-xs font-bold',
             checked
-              ? 'border-[var(--ui-primary)] bg-[var(--ui-primary)] text-[var(--ui-primary-text)]'
-              : 'border-gray-300'
+              ? 'border-[var(--cabinet-primary)] bg-[var(--cabinet-primary)] text-[var(--cabinet-on-primary)]'
+              : 'border-[var(--cabinet-muted)]'
           )}
         >
           {checked &&
@@ -82,16 +82,16 @@ const EventRow = ({
               <FontAwesomeIcon icon={faCheck} />
             ))}
         </span>
-        <div className="tablet:grid-cols-2 tablet:items-center grid min-w-0 flex-1 gap-x-4 gap-y-0.5 text-sm [overflow-wrap:anywhere] text-gray-600">
+        <div className="tablet:grid-cols-2 tablet:items-center grid min-w-0 flex-1 gap-x-4 gap-y-1 text-sm [overflow-wrap:anywhere] text-[var(--cabinet-muted)]">
           <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-base leading-5 font-semibold text-gray-900">
+            <span className="text-base leading-5 font-semibold text-[var(--cabinet-ink)]">
               {title}
             </span>
             {subtitle && <span>{subtitle}</span>}
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-medium text-gray-800">{period}</span>
+              <span className="font-medium text-[var(--cabinet-ink)] tabular-nums">{period}</span>
               <StatusChip tone={tone}>{label}</StatusChip>
               {transferred && <StatusChip>Передано</StatusChip>}
             </div>
@@ -143,12 +143,13 @@ const EventSelectList = ({ events, initialIds, terms, ...selection }) => {
           `${terms.labelCapitalized} № ${String(event._id).slice(-6)}`
         const period = getPeriod(event)
         const time = event.eventDate ? new Date(event.eventDate).getTime() : 0
+        const end = event.dateEnd ? new Date(event.dateEnd).getTime() : time
         // Текущий выбор остаётся наверху при открытии. Затем ближайшие и недавние записи.
         const group = initialIds.includes(event._id)
           ? 0
           : !time
             ? 3
-            : time >= now
+            : end >= now
               ? 1
               : 2
         return {
@@ -267,7 +268,7 @@ const EventSelectList = ({ events, initialIds, terms, ...selection }) => {
           )}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden rounded border border-gray-200">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--cabinet-divider)] bg-[var(--cabinet-surface)]">
         {rows.length ? (
           <List
             key={listKey}
@@ -279,8 +280,20 @@ const EventSelectList = ({ events, initialIds, terms, ...selection }) => {
             style={{ height: '100%' }}
           />
         ) : (
-          <div className="p-3 text-sm text-gray-600">
-            {terms.pluralCapitalized} не найдены
+          <div className="p-3 text-sm text-[var(--cabinet-muted)]" role="status">
+            <p>{terms.pluralCapitalized} не найдены</p>
+            {(search || hidden.length > 0) && (
+              <button
+                type="button"
+                className="min-h-11 cursor-pointer font-medium text-[var(--cabinet-accent)] underline underline-offset-4"
+                onClick={() => {
+                  setSearch('')
+                  setHidden([])
+                }}
+              >
+                Сбросить поиск и фильтры
+              </button>
+            )}
           </div>
         )}
       </div>

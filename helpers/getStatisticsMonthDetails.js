@@ -1,3 +1,5 @@
+import { addMoney, eventBalance, paymentSummary } from './paymentSummary.mjs'
+
 const isValidDate = (value) => {
   if (!value) return false
   const date = new Date(value)
@@ -43,12 +45,6 @@ const getEventStatusCounts = (events, now) =>
     return counts
   }, createEmptyEventStatusCounts())
 
-const getEventPaymentLeft = (event, eventFinanceMap) => {
-  const finance = eventFinanceMap.get(event?._id) || { income: 0, expense: 0 }
-  const paid = Math.max(Number(finance.income ?? 0), 0)
-  return Math.max(Number(event?.contractSum ?? 0) - paid, 0)
-}
-
 export const getStatisticsMonthDetails = ({
   monthKey,
   filteredEvents = [],
@@ -71,26 +67,15 @@ export const getStatisticsMonthDetails = ({
     (transaction) => transaction?.date
   )
 
-  const totalIncome = transactions
-    .filter((transaction) => transaction?.type === 'income')
-    .reduce((sum, transaction) => sum + Number(transaction.amount ?? 0), 0)
-  const totalExpense = transactions
-    .filter((transaction) => transaction?.type === 'expense')
-    .reduce((sum, transaction) => sum + Number(transaction.amount ?? 0), 0)
-
+  const { income: totalIncome, expense: totalExpense, profit, promisedIncome, plannedExpense } =
+    paymentSummary(transactions)
   const paymentLeft = events.reduce(
-    (sum, event) => sum + getEventPaymentLeft(event, eventFinanceMap),
-    0
+    (sum, event) => addMoney(sum, eventBalance(event, eventFinanceMap.get(event._id))), 0
   )
-  const hasUnderpaidEvents = events.some(
-    (event) => getEventPaymentLeft(event, eventFinanceMap) > 0
-  )
-
   const depositPaid = events.reduce((sum, event) => {
-    const finance = eventFinanceMap.get(event?._id) || { income: 0, expense: 0 }
-    return sum + Math.max(Number(finance.income ?? 0), 0)
+    const finance = eventFinanceMap.get(event._id)
+    return addMoney(sum, Math.max(finance?.paid ?? finance?.income ?? 0, 0))
   }, 0)
-
   const transferredEvents = events.filter((event) => event?.isTransferred)
   const eventStatusCounts = getEventStatusCounts(
     events.filter((event) => !event?.isTransferred),
@@ -107,10 +92,13 @@ export const getStatisticsMonthDetails = ({
     summary: {
       totalIncome,
       totalExpense,
-      profit: totalIncome - totalExpense,
+      profit,
+      promisedIncome,
+      plannedExpense,
+      forecast: addMoney(profit, paymentLeft, -plannedExpense),
       paymentLeft,
       depositPaid,
-      hasUnderpaidEvents,
+      hasUnderpaidEvents: paymentLeft > 0,
       eventStatusCounts,
       transferredEventStatusCounts,
     },

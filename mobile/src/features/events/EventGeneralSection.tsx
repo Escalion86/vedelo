@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import type { Client, Service } from '../../shared/domain/types'
-import { type EventDraft, type EventFormValues } from '../../shared/domain/eventForm'
+import { canOmitEventDate, type EventDraft, type EventFormValues } from '../../shared/domain/eventForm'
 import { Button, CompactField as Field, SectionTitle, Surface } from '../../shared/ui/components'
 import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { typography, type Palette } from '../../shared/ui/theme'
@@ -47,7 +47,10 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
       {highlight('eventDate', <EventDateInput kind="start" value={v.eventDate} onChange={(text) => set('eventDate', text)} />)}
       {highlight('dateEnd', <EventDateInput kind="end" value={v.dateEnd} referenceDate={v.eventDate} onChange={(text) => set('dateEnd', text)} />)}
       <Text style={styles.muted}>Без времени используется 00:00 по времени устройства.</Text>
-      {v.status === 'draft' && v.eventDate ? <Button title="Дата пока неизвестна" variant="secondary" onPress={() => { onManualEdit?.(['eventDate', 'dateEnd']); onChange({ ...draft, values: { ...v, eventDate: '', dateEnd: '' } }) }} /> : null}
+      {canOmitEventDate(v.status) && (v.eventDate || v.dateEnd) ? (
+        <Button title={v.status === 'draft' ? 'Дата пока неизвестна' : 'Убрать даты'} variant="secondary"
+          onPress={() => { onManualEdit?.(['eventDate', 'dateEnd']); onChange({ ...draft, values: { ...v, eventDate: '', dateEnd: '' } }) }} />
+      ) : null}
     </Panel> : null}
     {has('location') ? <Panel style={panelStyle}>
       {!group ? <SectionTitle>Локация</SectionTitle> : null}
@@ -85,6 +88,9 @@ export const EventGeneralSection = ({ draft, onChange, services, clients, eventT
     </Panel> : null}
     {has('status') ? <Panel style={panelStyle}>
       {v.status === 'canceled' ? field('cancelReason', 'Причина отмены') : null}
+      {v.status === 'canceled' && !v.eventDate && !v.dateEnd ? (
+        <Text style={styles.muted}>После сохранения ищите заявку в разделе «Прошедшие» по фильтру «Только отменённые».</Text>
+      ) : null}
       {!group ? <SectionTitle help={getFieldHelp('event.status')}>Статус</SectionTitle> : null}
       <View style={styles.options}>{([['draft', 'Заявка'], ['active', 'Подтверждено'], ['closed', 'Закрыто'], ['canceled', 'Отменено']] as const)
         .map(([value, label]) => <GeneralChoice key={value} label={label} selected={v.status === value} onPress={() => set('status', value)} />)}</View>

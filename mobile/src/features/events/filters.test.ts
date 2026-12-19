@@ -16,10 +16,38 @@ describe('scope navigation and PWA filters', () => {
     expect(events[0]._id).toBe('no-date')
     expect(eventInScope(event('end', { eventDate: future, dateEnd: past }), 'past', now)).toBe(true)
   })
-  it.each(['draft', 'active', 'canceled', 'closed'] as const)('scope of %s is based on time, independently of status', (status) => {
+  it.each(['draft', 'active', 'canceled', 'closed'] as const)('для %s учитывает срок, без дат в прошедшие попадают только отменённые', (status) => {
     expect(eventInScope(event('x', { status, eventDate: future }), 'upcoming', now)).toBe(true)
     expect(eventInScope(event('x', { status, eventDate: past }), 'past', now)).toBe(true)
-    expect(eventInScope(event('x', { status }), 'past', now)).toBe(false)
+    expect(eventInScope(event('x', { status, dateEnd: future }), 'upcoming', now)).toBe(true)
+    expect(eventInScope(event('x', { status, dateEnd: past }), 'past', now)).toBe(true)
+    const undated = event('x', { status, eventDate: null, dateEnd: null, requestCreatedAt: past })
+    expect(eventInScope(undated, 'past', now)).toBe(status === 'canceled')
+    expect(eventInScope(undated, 'upcoming', now)).toBe(status !== 'canceled')
+  })
+  it('фильтр отменённых включает записи без дат только в прошедших', () => {
+    const events = [
+      event('no-date', { status: 'canceled', requestCreatedAt: future }),
+      event('earlier', { status: 'canceled', eventDate: past }),
+      event('later', { status: 'canceled', eventDate: past, dateEnd: future }),
+      event('draft', { status: 'draft', requestCreatedAt: past }),
+    ]
+    expect(selectEvents(events, 'past', defaultEventFilters('past'), now)).toEqual([])
+    expect(ids(selectEvents(events, 'past', applyPastPreset(defaultEventFilters('past'), 'canceled'), now))).toEqual(['no-date', 'earlier'])
+    expect(ids(selectEvents(events, 'upcoming', { ...defaultEventFilters('upcoming'), statuses: ['canceled'] }, now))).toEqual(['later'])
+    expect(ids(selectEvents(events, 'upcoming', defaultEventFilters('upcoming'), now))).toEqual(['draft'])
+  })
+  it('сортирует прошедшие по началу, иначе по окончанию, заявке или созданию, при равенстве по убыванию id', () => {
+    const events = [
+      event('a', { status: 'canceled', createdAt: '2026-03-08' }),
+      event('z', { status: 'canceled', requestCreatedAt: '2026-03-08', createdAt: '2026-09-10' }),
+      event('unknown', { status: 'canceled' }),
+      event('end', { dateEnd: '2026-06-08', requestCreatedAt: '2026-01-08' }),
+      event('start', { eventDate: '2026-04-08', dateEnd: '2026-09-08' }),
+      event('created', { status: 'canceled', requestCreatedAt: 'bad-date', createdAt: '2026-05-08' }),
+    ]
+    const filters = { ...defaultEventFilters('past'), statuses: statusFilterKeys('past') }
+    expect(ids(selectEvents(events, 'past', filters, now))).toEqual(['end', 'created', 'start', 'z', 'a', 'unknown'])
   })
   it('keeps today-before-now in past; tomorrow and midnight boundary in upcoming', () => {
     const noon = new Date('2026-10-01T12:00:00+07:00')
@@ -37,8 +65,8 @@ describe('scope navigation and PWA filters', () => {
   })
   it('selects status defaults and all-status bypass exactly as PWA', () => {
     const events = ['draft', 'active', 'canceled', 'closed'].map((status) => event(status, { status: status as ListEvent['status'], eventDate: past }))
-    expect(ids(selectEvents(events, 'past', defaultEventFilters('past'), now))).toEqual(['draft', 'active', 'closed'])
-    expect(ids(selectEvents(events, 'past', { ...defaultEventFilters('past'), statuses: statusFilterKeys('past') }, now))).toEqual(['draft', 'active', 'canceled', 'closed'])
+    expect(ids(selectEvents(events, 'past', defaultEventFilters('past'), now))).toEqual(['draft', 'closed', 'active'])
+    expect(ids(selectEvents(events, 'past', { ...defaultEventFilters('past'), statuses: statusFilterKeys('past') }, now))).toEqual(['draft', 'closed', 'canceled', 'active'])
   })
   it('combines town, import check, status and transfer instead of replacing scope', () => {
     const events = [event('match', { address: { town: 'Красноярск' }, calendarImportChecked: true, isTransferred: true }),
@@ -81,5 +109,5 @@ describe('scope navigation and PWA filters', () => {
 it('ALIGN: Требуют решения включает прошедшие draft и active, включая переданные', () => {
   const events = [event('draft', { status: 'draft', eventDate: past }), event('active', { eventDate: past }),
     event('transferred', { status: 'draft', eventDate: past, isTransferred: true }), event('closed', { status: 'closed', eventDate: past })]
-  expect(ids(selectEvents(events, 'past', applyPastPreset(defaultEventFilters('past'), 'needsDecision'), now))).toEqual(['draft', 'active', 'transferred'])
+  expect(ids(selectEvents(events, 'past', applyPastPreset(defaultEventFilters('past'), 'needsDecision'), now))).toEqual(['transferred', 'draft', 'active'])
 })

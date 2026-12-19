@@ -79,7 +79,7 @@ it.each([['light', lightPalette], ['dark', darkPalette]] as const)('R: карт�
   const events: Event[] = [{ _id: 'e', clientId: client._id, status: 'draft', eventDate: '2026-10-01' }]
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><MobileClientCard client={client} summary={clientSummary(client._id, events)} onDelete={jest.fn()} /></ThemeProvider>)
   expect(screen.getByText(client.firstName!).props.numberOfLines).toBe(1)
-  expect(screen.getByText('Предпочитает MAX')).toBeTruthy()
+  expect(screen.queryByText('Предпочитает MAX')).toBeNull()
   expect(screen.getByLabelText('Push-уведомления отключены')).toBeTruthy()
   expect(screen.getByText('Ждём ответа')).toBeTruthy()
   expect(screen.getByText('Заявки 1')).toBeTruthy()

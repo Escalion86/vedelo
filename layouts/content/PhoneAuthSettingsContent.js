@@ -69,7 +69,11 @@ export default function PhoneAuthSettingsContent() {
       const response = await fetch('/api/site/phone-auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ primaryMethod: method, vkEnabled, yandexEnabled }),
+        body: JSON.stringify({
+          primaryMethod: method,
+          vkEnabled,
+          yandexEnabled,
+        }),
       })
       const result = await response.json()
       if (!response.ok)
@@ -85,8 +89,8 @@ export default function PhoneAuthSettingsContent() {
     }
   }
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+    <div className="cabinet-settings">
+      <div className="cabinet-settings-pair">
         {error && (
           <Notice tone="error" role="alert">
             {error}
@@ -95,98 +99,133 @@ export default function PhoneAuthSettingsContent() {
         {!settings && !error && <LoadingSpinner text="Загрузка настроек..." />}
         {settings && (
           <>
-            <p>
-              Основной способ подтверждения телефона при регистрации и
-              восстановлении пароля в Web/PWA. Вход с паролем остаётся доступен.
-            </p>
-            <ComboBox
-              label="Подтверждение телефона"
-              items={methods}
-              value={method}
-              onChange={setMethod}
-              disabled={saving}
-              fullWidth
-              noMargin
-            />
-            <Notice tone="info">
-              {method === 'sms'
-                ? 'Код приходит по СМС сразу после запроса. Предварительный звонок не требуется.'
-                : 'Сначала предлагается бесплатный звонок. Через 60 секунд можно запросить код по СМС.'}
-            </Notice>
-            <p className="text-sm">
-              СМС:{' '}
-              {settings.smsConfigured
-                ? `настроено (${settings.smsProvider === 'telefonip' ? 'Telefon-IP' : 'внешний сервис'})`
-                : 'провайдер не настроен'}
-              . Звонки: {settings.callConfigured ? 'настроены' : 'не настроены'}
-              .
-            </p>
-            <p className="text-sm">
-              Наличие ключа не подтверждает доставку: для отправки СМС услуга
-              должна быть доступна в аккаунте провайдера и на балансе должно
-              быть достаточно средств.
-            </p>
-            <Notice
-              tone={
-                ['low', 'error'].includes(settings.telefonipBalance?.status)
-                  ? 'warning'
-                  : 'info'
-              }
-            >
-              <p className="font-semibold">Баланс Telefon-IP</p>
+            <section className="cabinet-preferences">
+              <h2>Подтверждение телефона</h2>
               <p>
-                {['ok', 'low'].includes(settings.telefonipBalance?.status)
-                  ? `${settings.telefonipBalance.balance.toLocaleString('ru-RU')} ₽`
-                  : settings.telefonipBalance?.status === 'unconfigured'
-                    ? 'Ключ Telefon-IP не настроен'
-                    : 'Не удалось получить баланс. Повторите проверку.'}
+                Основной способ подтверждения телефона при регистрации и
+                восстановлении пароля в Web/PWA. Вход с паролем остаётся
+                доступен.
               </p>
-              {settings.telefonipBalance?.checkedAt && (
-                <p className="text-sm">
-                  Проверка:{' '}
-                  {new Date(settings.telefonipBalance.checkedAt).toLocaleString(
-                    'ru-RU'
-                  )}
-                </p>
-              )}
+              <ComboBox
+                label="Подтверждение телефона"
+                items={methods}
+                value={method}
+                onChange={setMethod}
+                disabled={saving}
+                fullWidth
+                noMargin
+              />
+              <Notice tone="info">
+                {method === 'sms'
+                  ? 'Код приходит по СМС сразу после запроса. Предварительный звонок не требуется.'
+                  : 'Сначала предлагается бесплатный звонок. Через 60 секунд можно запросить код по СМС.'}
+              </Notice>
               <p className="text-sm">
-                При остатке 100 ₽ или меньше разработчикам отправляется push
-                вместе с проверкой подписок, не чаще раза в сутки. Для получения
-                уведомлений включите push на своём устройстве.
+                СМС:{' '}
+                {settings.smsConfigured
+                  ? `настроено (${settings.smsProvider === 'telefonip' ? 'Telefon-IP' : 'внешний сервис'})`
+                  : 'провайдер не настроен'}
+                . Звонки:{' '}
+                {settings.callConfigured ? 'настроены' : 'не настроены'}.
               </p>
-            </Notice>
+              <p>
+                Для доставки СМС нужен активный сервис у провайдера и
+                достаточный баланс.
+              </p>
+              <Notice
+                tone={
+                  ['low', 'error'].includes(settings.telefonipBalance?.status)
+                    ? 'warning'
+                    : 'info'
+                }
+              >
+                <p className="font-semibold">Баланс Telefon-IP</p>
+                <p>
+                  {['ok', 'low'].includes(settings.telefonipBalance?.status)
+                    ? `${settings.telefonipBalance.balance.toLocaleString('ru-RU')} ₽`
+                    : settings.telefonipBalance?.status === 'unconfigured'
+                      ? 'Ключ Telefon-IP не настроен'
+                      : 'Не удалось получить баланс. Повторите проверку.'}
+                </p>
+                {settings.telefonipBalance?.checkedAt && (
+                  <p className="text-sm">
+                    Проверка:{' '}
+                    {new Date(
+                      settings.telefonipBalance.checkedAt
+                    ).toLocaleString('ru-RU')}
+                  </p>
+                )}
+                <p className="text-sm">
+                  При остатке 100 ₽ или меньше разработчикам отправляется push
+                  вместе с проверкой подписок, не чаще раза в сутки. Для
+                  получения уведомлений включите push на своём устройстве.
+                </p>
+              </Notice>
+              <AppButton
+                variant="secondary"
+                className="self-start"
+                onClick={refreshBalance}
+                disabled={refreshing}
+                aria-busy={refreshing}
+              >
+                {refreshing ? 'Проверка…' : 'Обновить баланс'}
+              </AppButton>
+            </section>
+            <section className="cabinet-preferences">
+              <h2>Вход через внешние сервисы</h2>
+              <AppButton
+                variant="secondary"
+                role="switch"
+                aria-label="Разрешить вход через VK ID"
+                aria-checked={vkEnabled}
+                onClick={() => setVkEnabled((value) => !value)}
+                disabled={saving || (!settings.vkConfigured && !vkEnabled)}
+              >
+                VK ID: {vkEnabled ? 'включён' : 'отключён'}
+              </AppButton>
+              <p className="text-sm">
+                VK ID:{' '}
+                {settings.vkConfigured
+                  ? 'ключи на сервере настроены'
+                  : 'сначала задайте VK_ID_APP_ID, VK_ID_CLIENT_SECRET и VK_ID_REDIRECT_URI на сервере'}
+                .
+              </p>
+              <AppButton
+                variant="secondary"
+                role="switch"
+                aria-label="Разрешить вход через Яндекс ID"
+                aria-checked={yandexEnabled}
+                onClick={() => setYandexEnabled((value) => !value)}
+                disabled={
+                  saving || (!settings.yandexConfigured && !yandexEnabled)
+                }
+              >
+                Яндекс ID: {yandexEnabled ? 'включён' : 'отключён'}
+              </AppButton>
+              <p className="text-sm">
+                Яндекс ID:{' '}
+                {settings.yandexConfigured
+                  ? 'ключи на сервере настроены'
+                  : 'сначала задайте YANDEX_ID_CLIENT_ID, YANDEX_ID_CLIENT_SECRET и YANDEX_ID_REDIRECT_URI на сервере'}
+                .
+              </p>
+              <Notice tone="info">
+                Переключатели скрывают способы входа и запрещают новые входы
+                через их API. Уже открытые сессии сохраняются. Яндекс
+                автоматически открывает существующий аккаунт по номеру из Яндекс
+                ID. Для нового номера нужна регистрация. Секреты хранятся только
+                в окружении сервера.
+              </Notice>
+            </section>
             <AppButton
-              variant="secondary"
-              className="self-start"
-              onClick={refreshBalance}
-              disabled={refreshing}
-              aria-busy={refreshing}
-            >
-              {refreshing ? 'Проверка…' : 'Обновить баланс'}
-            </AppButton>
-            <h2 className="text-lg font-semibold">Вход через внешние сервисы</h2>
-            <AppButton variant="secondary" role="switch" aria-label="Разрешить вход через VK ID"
-              aria-checked={vkEnabled} onClick={() => setVkEnabled((value) => !value)}
-              disabled={saving || (!settings.vkConfigured && !vkEnabled)}>
-              VK ID: {vkEnabled ? 'включён' : 'отключён'}
-            </AppButton>
-            <p className="text-sm">VK ID: {settings.vkConfigured ? 'ключи на сервере настроены' : 'сначала задайте VK_ID_APP_ID, VK_ID_CLIENT_SECRET и VK_ID_REDIRECT_URI на сервере'}.</p>
-            <AppButton variant="secondary" role="switch" aria-label="Разрешить вход через Яндекс ID"
-              aria-checked={yandexEnabled} onClick={() => setYandexEnabled((value) => !value)}
-              disabled={saving || (!settings.yandexConfigured && !yandexEnabled)}>
-              Яндекс ID: {yandexEnabled ? 'включён' : 'отключён'}
-            </AppButton>
-            <p className="text-sm">Яндекс ID: {settings.yandexConfigured ? 'ключи на сервере настроены' : 'сначала задайте YANDEX_ID_CLIENT_ID, YANDEX_ID_CLIENT_SECRET и YANDEX_ID_REDIRECT_URI на сервере'}.</p>
-            <Notice tone="info">
-              Переключатели скрывают способы входа и запрещают новые входы через их API.
-              Уже открытые сессии сохраняются. Яндекс автоматически открывает
-              существующий аккаунт по номеру из Яндекс ID. Для нового номера нужна регистрация.
-              Секреты хранятся только в окружении сервера.
-            </Notice>
-            <AppButton
-              className="self-start"
+              className="cabinet-settings-save"
               onClick={save}
-              disabled={saving || (method === settings.primaryMethod && vkEnabled === settings.vkEnabled && yandexEnabled === settings.yandexEnabled)}
+              disabled={
+                saving ||
+                (method === settings.primaryMethod &&
+                  vkEnabled === settings.vkEnabled &&
+                  yandexEnabled === settings.yandexEnabled)
+              }
               aria-busy={saving}
             >
               {saving ? 'Сохранение…' : 'Сохранить'}

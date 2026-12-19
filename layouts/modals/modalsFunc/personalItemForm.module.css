@@ -1,0 +1,8 @@
+.form,.summary {display:flex;flex-direction:column;gap:12px;min-width:0;color:var(--cabinet-ink)}
+.summary {background:var(--cabinet-paper);border-radius:14px;gap:4px;padding:12px;overflow-wrap:anywhere}
+.summary span,.help {color:var(--cabinet-muted);font-size:13px;line-height:1.45}
+.shortcuts {display:flex;gap:5px;flex-wrap:wrap}
+.shortcuts button {flex:1 1 auto;min-height:40px;padding:5px 7px;border-radius:10px;background:var(--cabinet-paper);font-size:13px;cursor:pointer}
+.shortcuts button[aria-pressed=true] {background:var(--cabinet-selected);color:var(--cabinet-accent);font-weight:650}
+.shortcuts button:focus-visible {outline:2px solid var(--cabinet-primary);outline-offset:1px}
+@media (max-width:400px) {.shortcuts button{font-size:12px;padding-inline:5px}}

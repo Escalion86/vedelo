@@ -9,11 +9,12 @@ import IconActionButton from './IconActionButton'
 import InputWrapper from './InputWrapper'
 import ComboBox from './ComboBox'
 import SelectActions from './SelectActions'
+import CabinetIcon from './CabinetIcon'
 
 export default function RelationSelect({
   value, disabled = false, items, onChange, onSelect, selectTitle, children,
   onView, viewTitle, onEdit, editTitle, onClear, clearTitle, onCreate, createTitle,
-  ...field
+  compactOrder, ...field
 }) {
   const descriptionId = useId()
   const actions = (onCreate || (value && (onView || onEdit || onClear))) ? (
@@ -44,7 +45,7 @@ export default function RelationSelect({
   }
   if (items) return <ComboBox {...props} items={items} onChange={onChange} />
   return (
-    <InputWrapper {...props} data-relation-field insetPostfix showDisabledIcon={false}>
+    <InputWrapper {...props} data-relation-field data-primary-client={compactOrder ? value ? 'chosen' : 'empty' : undefined} insetPostfix showDisabledIcon={false}>
       <button
         type="button"
         aria-label={selectTitle}
@@ -53,8 +54,10 @@ export default function RelationSelect({
         onClick={onSelect}
         className="flex min-h-9 flex-1 cursor-pointer items-center gap-2 self-stretch rounded text-left disabled:cursor-not-allowed"
       >
+        {compactOrder && !value ? <CabinetIcon name="search" size={18} /> : null}
         <span id={descriptionId} className="min-w-0 flex-1">{children}</span>
-        <FontAwesomeIcon icon={faChevronRight} className="mr-1 shrink-0 text-xs text-gray-400" />
+        {compactOrder ? <CabinetIcon name="next" size={16}/> :
+          <FontAwesomeIcon icon={faChevronRight} className="mr-1 shrink-0 text-xs text-gray-400" />}
       </button>
     </InputWrapper>
   )

@@ -51,7 +51,7 @@ const getDefaultProviderName = (settings = {}) => {
   if (process.env.AITUNNEL_KEY) return 'aitunnel'
   return 'openai'
 }
-export const getAiAnalysisProviderConfig = (settings = {}, { allowLocal = true } = {}) => {
+export const getAiAnalysisProviderConfig = (settings = {}, { allowLocal = true, purpose } = {}) => {
   let requestedName = normalizeProviderName(settings.aiAnalysisProvider)
   if (requestedName === 'local') {
     const local = allowLocal && isLocalAiEnabled(settings) && getLocalAiProvider('analysis', process.env, settings)
@@ -64,6 +64,9 @@ export const getAiAnalysisProviderConfig = (settings = {}, { allowLocal = true }
   requestedName ||= getDefaultProviderName(settings)
   const name = Object.hasOwn(AI_ANALYSIS_PROVIDERS, requestedName) ? requestedName : 'openai'
   const provider = AI_ANALYSIS_PROVIDERS[name]
+  // Billing groups are shared with live advice, photos and questionnaires.
+  // Only explicit CRM commands and completed calls use the new platform model.
+  const crmAnalysis = name === 'artistcrm' && (purpose === 'command' || purpose === 'recorded_call')
   const explicitlyDisabled = settings.aiIntegrationEnabled === false
   const openAiBaseUrl = String(process.env.OPENAI_BASE_URL || '').replace(
     /\/+$/,
@@ -86,11 +89,12 @@ export const getAiAnalysisProviderConfig = (settings = {}, { allowLocal = true }
             ? settings[provider.settingsKey] || ''
             : process.env[provider.apiKeyEnv] || ''
         ).trim(),
-    model:
-      String(settings.aiAnalysisModel || '').trim() ||
-      process.env[provider.modelEnv] ||
-      (name === 'openai' ? process.env.OPENAI_MODEL : '') ||
-      provider.defaultModel,
+    model: crmAnalysis
+      ? process.env.AITUNNEL_CRM_ANALYSIS_MODEL?.trim() || 'gpt-5.4-mini'
+      : String(settings.aiAnalysisModel || '').trim() ||
+        process.env[provider.modelEnv] ||
+        (name === 'openai' ? process.env.OPENAI_MODEL : '') ||
+        provider.defaultModel,
   }
 }
 
@@ -108,15 +112,16 @@ export const requestAiChatCompletion = async ({
   maxTokens = 2000,
   jsonResponse = true,
   feature = 'call_analysis',
+  purpose,
   operationId,
   groupId = '',
   prepaidImport = false,
   timeoutMs,
   requireVision = false,
 }) => {
-  const selected = getAiAnalysisProviderConfig(settings, { allowLocal: !requireVision && !prepaidImport })
+  const selected = getAiAnalysisProviderConfig(settings, { allowLocal: !requireVision && !prepaidImport, purpose })
   const local = selected.name === 'local' ? selected : null
-  const provider = local ? getAiAnalysisProviderConfig(settings, { allowLocal: false }) : selected
+  const provider = local ? getAiAnalysisProviderConfig(settings, { allowLocal: false, purpose }) : selected
   const localResult = await tryLocalAiProvider(local, async ({ apiUrl, apiKey, model, timeoutMs: localTimeout }) => {
     const response = await fetch(apiUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.min(localTimeout, timeoutMs || localTimeout)),
@@ -159,11 +164,13 @@ export const requestAiChatCompletion = async ({
     })
   }
 
+  const isGpt54Mini = /^(?:openai\/)?gpt-5\.4-mini(?:-2026-03-17)?$/.test(provider.model)
   const body = {
     model: provider.model,
     messages,
-    temperature,
-    max_tokens: maxTokens,
+    ...(isGpt54Mini
+      ? { max_completion_tokens: maxTokens, reasoning_effort: 'none' }
+      : { temperature, max_tokens: maxTokens }),
     ...(jsonResponse ? { response_format: { type: 'json_object' } } : {}),
   }
 

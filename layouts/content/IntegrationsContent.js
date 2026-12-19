@@ -5,18 +5,18 @@ import TelegramPushAudience from '@components/TelegramPushAudience'
 import TelegramQuestionnaireSettings from '@components/TelegramQuestionnaireSettings'
 import { normalizeTelegramPushAudience } from '@helpers/telegramPushAudience.mjs'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ServiceRow, ServiceTabs, ServiceWorkspace } from './CabinetServices'
+import styles from './CabinetServices.module.css'
+import { Children, useCallback, useEffect, useMemo, useState } from 'react'
+import CabinetIcon from '@components/CabinetIcon'
+import Link from 'next/link'
 import Image from 'next/image'
 import { useAtom, useAtomValue } from 'jotai'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  faChevronDown,
-  faCheckCircle,
   faBookOpen,
   faCopy,
   faPencilAlt,
-  faTriangleExclamation,
-  faSpinner,
   faTrash,
 } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
@@ -168,7 +168,7 @@ const IntegrationsApiGuide = () => {
   }, [])
 
   if (loading) return <div className="text-sm text-gray-600">Загрузка...</div>
-  if (error) return <div className="text-sm text-red-600">{error}</div>
+  if (error) return <div className="text-sm text-(--cabinet-danger)">{error}</div>
 
   return (
     <div className="h-full overflow-y-auto text-sm leading-6 text-gray-800">
@@ -203,14 +203,14 @@ const IntegrationsApiGuide = () => {
           code: ({ className, children, ...props }) =>
             className ? (
               <code
-                className={`block overflow-auto rounded bg-gray-900 p-3 text-xs text-gray-100 ${className}`}
+                className={`block overflow-auto rounded-xl bg-(--cabinet-paper) p-3 text-xs text-(--cabinet-ink) ${className}`}
                 {...props}
               >
                 {children}
               </code>
             ) : (
               <code
-                className="rounded bg-gray-100 px-1 py-0.5 text-xs text-gray-900"
+                className="rounded bg-(--cabinet-paper) px-1 py-0.5 text-xs text-(--cabinet-ink)"
                 {...props}
               >
                 {children}
@@ -419,7 +419,7 @@ const NovofonGuide = () => (
         href="https://novofon.com/instructions/integration/own-crm/"
         target="_blank"
         rel="noreferrer"
-        className="text-blue-700 underline"
+        className="text-(--cabinet-accent) underline"
       >
         Интеграция собственной CRM и телефонии Novofon
       </a>
@@ -533,7 +533,7 @@ const TelegramBusinessGuide = () => (
           href="https://t.me/BotFather"
           target="_blank"
           rel="noreferrer"
-          className="text-blue-700 underline"
+          className="text-(--cabinet-accent) underline"
         >
           официальный @BotFather
         </a>{' '}
@@ -610,66 +610,64 @@ const TelegramBusinessGuide = () => (
   </div>
 )
 
-const IntegrationAccordion = ({
-  title,
-  description,
-  children,
-  connected = false,
-  warning = false,
-  loading = false,
-  defaultOpen = false,
-}) => {
-  const [open, setOpen] = useState(defaultOpen)
+const integrationIcons = {
+  'Google Calendar': 'date', 'Ozon Банк': 'credit', 'Входящие заявки API': 'link',
+  Avito: 'chat', VK: 'chat', 'Telegram Business': 'send', 'Novofon IP-телефония': 'phone',
+  'Помощник разговора': 'voice', 'ИИ-провайдер': 'sparks',
+}
+const connectionTabs = [{ value: false, name: 'Все' }, { value: true, name: 'Подключённые' }]
 
-  return (
-    <section className="shrink-0 overflow-hidden rounded border border-gray-200 bg-white">
-      <button
-        type="button"
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left hover:bg-gray-50"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <div className="min-w-0">
-          <div className="text-sm font-semibold text-gray-900">{title}</div>
-          {description ? (
-            <div className="mt-1 text-xs leading-5 text-gray-500">
-              {description}
-            </div>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-3">
-          {loading ? (
-            <FontAwesomeIcon
-              icon={faSpinner}
-              className="h-4 w-4 animate-spin text-gray-500"
-              title="Проверяем подключение"
-            />
-          ) : warning ? (
-            <FontAwesomeIcon
-              icon={faTriangleExclamation}
-              className="h-4 w-4 text-amber-500"
-              title="Нужно заполнить ключ"
-            />
-          ) : connected ? (
-            <FontAwesomeIcon
-              icon={faCheckCircle}
-              className="h-4 w-4 text-emerald-600"
-              title="Подключено"
-            />
-          ) : null}
-          <FontAwesomeIcon
-            icon={faChevronDown}
-            className={`h-4 w-4 text-gray-500 transition-transform ${
-              open ? 'rotate-180' : ''
-            }`}
-          />
-        </div>
-      </button>
-      {open ? (
-        <div className="border-t border-gray-100 px-4 py-4">{children}</div>
-      ) : null}
-    </section>
-  )
+function IntegrationSection({ title, description, children }) {
+  return <section className={styles.stack}>
+    <div><h2 className={styles.title}>{title}</h2><p className={styles.note}>{description}</p></div>
+    <div className={styles.integration}>{children}</div>
+  </section>
+}
+
+function IntegrationDirectory({ children }) {
+  const [connectedOnly, setConnectedOnly] = useState(false)
+  const [selected, setSelected] = useState(null)
+  const blocks = Children.toArray(children)
+  const all = blocks.filter(item => item.type === IntegrationSection)
+  const ready = ({ connected, loading, warning }) => connected && !loading && !warning
+  const services = all.filter(item => !connectedOnly || ready(item.props))
+  const current = services.find(item => item.props.title === selected)
+  const first = services[0]?.props
+  return <ServiceWorkspace opened={Boolean(current)} paneKey={current?.props.title}
+    onClose={() => setSelected(null)} backLabel="К интеграциям"
+    list={<>
+      <ServiceTabs value={connectedOnly} options={connectionTabs} label="Показать интеграции"
+        onChange={value => {
+          setConnectedOnly(value)
+          if (value && current && !ready(current.props)) setSelected(null)
+        }} />
+      {services.length ? <div className={styles.menu}>
+        {services.map(({ props }) => <ServiceRow key={props.title}
+          icon={integrationIcons[props.title]} title={props.title} caption={props.description}
+          value={props.loading ? 'Проверка…' : props.warning ? 'Настроить' : ready(props) ? 'Подключено' : null}
+          tone={props.warning ? 'gold' : props.loading ? 'quiet' : 'ok'}
+          selected={current?.props.title === props.title}
+          onClick={() => setSelected(props.title)} />)}
+      </div> : connectedOnly ? <div className={styles.box}>
+        <h2 className={styles.heading}>Нет подключений</h2>
+        <p className={styles.note}>Выберите сервис в общем списке.</p>
+        <AppButton className="mt-3" variant="secondary" onClick={() => setConnectedOnly(false)}>Все сервисы</AppButton>
+      </div> : null}
+      {blocks.filter(item => item.type !== IntegrationSection)}
+      <div className={styles.menu}>
+        <Link className={styles.row} href="/cabinet/notifications">
+          <span className={styles.icon}><CabinetIcon name="bell" size={19} /></span>
+          <span className={styles.copy}><b>Уведомления</b><small>Подписки устройств и ежедневная сводка</small></span>
+          <CabinetIcon name="next" size={16} />
+        </Link>
+      </div>
+    </>}>
+    {current || (first && <div className={styles.stack}>
+      <h2 className={styles.title}>{first.title}</h2>
+      <p className={styles.note}>{first.description}</p>
+      <AppButton variant="secondary" onClick={() => setSelected(first.title)}>Открыть настройки</AppButton>
+    </div>)}
+  </ServiceWorkspace>
 }
 
 const InstructionButton = ({ children, onClick }) => (
@@ -1018,7 +1016,6 @@ const IntegrationsContent = () => {
 
   useEffect(() => {
     // Проверка внешнего подключения включает индикатор HTTP-запроса.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (canUseTelegram) loadTelegramStatus()
   }, [canUseTelegram, loadTelegramStatus])
 
@@ -1417,32 +1414,31 @@ const IntegrationsContent = () => {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+    <IntegrationDirectory key={loggedUser?._id || 'guest'}>
         {canUseCalendar ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="Google Calendar"
             description="Синхронизация мероприятий, уведомления, цвета и состав данных."
             connected={googleCalendarConnected}
             loading={googleCalendarLoading}
           >
             <GoogleCalendarSettings redirectPath="/cabinet/integrations" />
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canManageOzonPay ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="Ozon Банк"
             description="Ссылки на оплату оказанных услуг и отправка чеков клиентам."
             connected={Boolean(ozonPaySettings.data?.enabled)}
             loading={ozonPaySettings.isFetching && !ozonPaySettings.data}
           >
             <OzonPaySettings key={ozonTenantId} tenantId={ozonTenantId} settingsQuery={ozonPaySettings} />
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canUsePublicLeadApi ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="Входящие заявки API"
             description="Ключи для сайта, Tilda и других источников заявок."
             connected={isEnabled && apiKeys.some((item) => item.enabled)}
@@ -1471,7 +1467,7 @@ const IntegrationsContent = () => {
 
               <div className="tablet:grid-cols-2 grid grid-cols-1 gap-2">
                 {apiKeys.length === 0 ? (
-                  <div className="tablet:col-span-2 rounded border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-sm text-gray-600">
+                  <div className="tablet:col-span-2 rounded-xl bg-(--cabinet-paper) px-3 py-3 text-sm text-gray-600">
                     Ключей пока нет. Создайте первый ключ для сайта, Tilda или
                     другого источника заявок.
                   </div>
@@ -1479,7 +1475,7 @@ const IntegrationsContent = () => {
                   apiKeys.map((item) => (
                     <div
                       key={item.id}
-                      className="flex w-full justify-between gap-2 rounded border border-gray-200 bg-white p-3"
+                      className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl bg-(--cabinet-paper) p-3"
                     >
                       <div className="min-w-0">
                         <div className="truncate text-sm font-semibold text-gray-900">
@@ -1495,8 +1491,8 @@ const IntegrationsContent = () => {
                         <span
                           className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                             item.enabled
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                              : 'border-gray-300 bg-gray-100 text-gray-600'
+                              ? 'border-transparent bg-(--cabinet-success-soft) text-(--cabinet-success)'
+                              : 'border-transparent bg-(--cabinet-surface) text-(--cabinet-muted)'
                           }`}
                         >
                           {item.enabled ? 'Активен' : 'Отключен'}
@@ -1547,11 +1543,11 @@ const IntegrationsContent = () => {
                 </InstructionButton>
               </div>
             </div>
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canUseAvito ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="Avito"
             description="Персональная интеграция сообщений Avito в заявки CRM."
             connected={avitoEnabled && avitoStatus !== 'auth_error'}
@@ -1683,11 +1679,11 @@ const IntegrationsContent = () => {
                 </InstructionButton>
               </div>
             </div>
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canUseVk ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="VK"
             description="Персональная интеграция сообщений группы VK в заявки CRM."
             connected={vkEnabled && vkStatus !== 'auth_error'}
@@ -1854,11 +1850,11 @@ const IntegrationsContent = () => {
                 </InstructionButton>
               </div>
             </div>
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canUseTelegram ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="Telegram Business"
             description="Переписка с клиентами и ответы от имени вашего Telegram-аккаунта."
             connected={telegramStatus === 'connected'}
@@ -1938,7 +1934,7 @@ const IntegrationsContent = () => {
                 ответы. Старые сообщения до подключения в CRM не загрузятся.
               </Notice>
 
-              <div className="rounded border border-gray-200 bg-white px-3 py-3">
+              <div className="rounded-xl bg-(--cabinet-paper) px-3 py-3">
                 <IconCheckBox
                   label="Создавать карточку клиента, если контакта Telegram нет в базе клиентов"
                   help={fieldHelp['integrations.telegramAutoClients']}
@@ -2012,11 +2008,11 @@ const IntegrationsContent = () => {
                 />
               ) : null}
             </div>
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canUseTelephony ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="Novofon IP-телефония"
             description="Прием звонков в CRM и подготовка заявки после разговора."
             connected={novofonEnabled && Boolean(novofonApiKey)}
@@ -2123,11 +2119,11 @@ const IntegrationsContent = () => {
                 </InstructionButton>
               </div>
             </div>
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canManageCoachLine ? (
-          <IntegrationAccordion
+          <IntegrationSection
             key={loggedUser._id}
             title="Помощник разговора"
             description="Переадресация звонков Novofon на ваш мобильный и подсказки в приложении."
@@ -2141,11 +2137,11 @@ const IntegrationsContent = () => {
               </Notice>
             )}
             <CallCoachLineSettings ownerId={String(loggedUser._id)} />
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
 
         {canUseAi ? (
-          <IntegrationAccordion
+          <IntegrationSection
             title="ИИ-провайдер"
             description="ИИ Ведело с оплатой из баланса или ваш собственный AITunnel."
             connected={!developerAiProvider && isAiProviderConnected}
@@ -2235,53 +2231,53 @@ const IntegrationsContent = () => {
                   </p>
                 )
               ) : aiAnalysisProvider === 'artistcrm' ? (
-                <div className="ai-billing-card flex flex-col gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                <div className="ai-billing-card flex flex-col gap-3 rounded-xl bg-(--cabinet-paper) p-3">
                   {aiUsageLoading ? (
-                    <div className="ai-billing-card__description text-sm text-blue-800">
+                    <div className="ai-billing-card__description text-sm text-(--cabinet-muted)">
                       Загружаем баланс и расходы...
                     </div>
                   ) : (
                     <>
                       <div className="tablet:grid-cols-3 grid grid-cols-1 gap-2">
                         <div>
-                          <div className="ai-billing-card__label text-xs text-blue-700">
+                          <div className="ai-billing-card__label text-xs text-(--cabinet-muted)">
                             Баланс
                           </div>
-                          <div className="ai-billing-card__value font-semibold text-blue-950">
+                          <div className="ai-billing-card__value font-semibold text-(--cabinet-ink)">
                             {formatMoney(aiUsage?.balance || 0)}
                           </div>
                         </div>
                         <div>
-                          <div className="ai-billing-card__label text-xs text-blue-700">
+                          <div className="ai-billing-card__label text-xs text-(--cabinet-muted)">
                             Макс. текущий порог
                           </div>
-                          <div className="ai-billing-card__value font-semibold text-blue-950">
+                          <div className="ai-billing-card__value font-semibold text-(--cabinet-ink)">
                             больше {formatMoney(aiUsage?.requiredBalance || 0)}
                           </div>
                         </div>
                         <div>
-                          <div className="ai-billing-card__label text-xs text-blue-700">
+                          <div className="ai-billing-card__label text-xs text-(--cabinet-muted)">
                             Всего списано
                           </div>
-                          <div className="ai-billing-card__value font-semibold text-blue-950">
+                          <div className="ai-billing-card__value font-semibold text-(--cabinet-ink)">
                             {formatMoney(aiUsage?.summary?.charged || 0)} ·{' '}
                             {aiUsage?.summary?.operations || 0} операций
                           </div>
                         </div>
                       </div>
                       {aiUsage?.tariffIncluded?.enabled ? (
-                        <div className="ai-billing-tariff rounded-md border border-blue-100 bg-white/60 px-3 py-2">
-                          <div className="ai-billing-card__label text-xs text-blue-700">
+                        <div className="ai-billing-tariff rounded-xl bg-(--cabinet-surface) px-3 py-2">
+                          <div className="ai-billing-card__label text-xs text-(--cabinet-muted)">
                             ИИ включён в тариф
                           </div>
-                          <div className="ai-billing-card__value font-semibold text-blue-950">
+                          <div className="ai-billing-card__value font-semibold text-(--cabinet-ink)">
                             Израсходовано{' '}
                             {formatMoney(aiUsage.tariffIncluded.usedRub || 0)} из{' '}
                             {formatMoney(aiUsage.tariffIncluded.includedRub || 0)}
                             {' · '}осталось{' '}
                             {formatMoney(aiUsage.tariffIncluded.remainingRub || 0)}
                           </div>
-                          <div className="ai-billing-card__description text-xs text-blue-800">
+                          <div className="ai-billing-card__description text-xs text-(--cabinet-muted)">
                             {aiUsage.tariffIncluded.coveredByTariff
                               ? 'Запросы ИИ пока идут за счёт тарифа, баланс не расходуется. Сверх включённой суммы списания идут с баланса.'
                               : 'Включённая в тариф сумма на этот месяц исчерпана: запросы ИИ списываются с баланса.'}
@@ -2289,30 +2285,30 @@ const IntegrationsContent = () => {
                         </div>
                       ) : null}
                       <div className="tablet:grid-cols-2 grid grid-cols-1 gap-2">
-                        <div className="ai-billing-estimate rounded-md border border-blue-100 bg-white/60 px-3 py-2">
-                          <div className="ai-billing-card__label text-xs text-blue-700">
+                        <div className="ai-billing-estimate rounded-xl bg-(--cabinet-surface) px-3 py-2">
+                          <div className="ai-billing-card__label text-xs text-(--cabinet-muted)">
                             Голосовое сообщение
                           </div>
-                          <div className="ai-billing-card__value font-semibold text-blue-950">
+                          <div className="ai-billing-card__value font-semibold text-(--cabinet-ink)">
                             ≈ {formatMoney(aiAverageCosts.voiceMessage)}
                           </div>
-                          <div className="ai-billing-card__description text-xs text-blue-800">
+                          <div className="ai-billing-card__description text-xs text-(--cabinet-muted)">
                             Распознавание речи
                           </div>
                         </div>
-                        <div className="ai-billing-estimate rounded-md border border-blue-100 bg-white/60 px-3 py-2">
-                          <div className="ai-billing-card__label text-xs text-blue-700">
+                        <div className="ai-billing-estimate rounded-xl bg-(--cabinet-surface) px-3 py-2">
+                          <div className="ai-billing-card__label text-xs text-(--cabinet-muted)">
                             Звонок из телефонии
                           </div>
-                          <div className="ai-billing-card__value font-semibold text-blue-950">
+                          <div className="ai-billing-card__value font-semibold text-(--cabinet-ink)">
                             ≈ {formatMoney(aiAverageCosts.phoneCall)}
                           </div>
-                          <div className="ai-billing-card__description text-xs text-blue-800">
+                          <div className="ai-billing-card__description text-xs text-(--cabinet-muted)">
                             Расшифровка и анализ звонка
                           </div>
                         </div>
                       </div>
-                      <div className="ai-billing-card__description text-xs text-blue-800">
+                      <div className="ai-billing-card__description text-xs text-(--cabinet-muted)">
                         Ориентир рассчитан по последним операциям. Длинные
                         записи могут стоить дороже.
                       </div>
@@ -2431,11 +2427,11 @@ const IntegrationsContent = () => {
                 </Notice>
               ) : null}
               {aiUsage?.recent?.length > 0 ? (
-                <div className="rounded-lg border border-gray-200 bg-white p-3">
+                <div className="rounded-xl bg-(--cabinet-paper) p-3">
                   <div className="mb-2 font-semibold text-gray-900">
                     Последние расходы ИИ Ведело
                   </div>
-                  <div className="flex flex-col divide-y divide-gray-100 text-sm">
+                  <div className="flex flex-col divide-y divide-(--cabinet-divider) text-sm">
                     {aiUsage.recent.slice(0, 5).map((item) => (
                       <div
                         key={item.id}
@@ -2482,7 +2478,7 @@ const IntegrationsContent = () => {
                 </InstructionButton>
               ) : null}
             </div>
-          </IntegrationAccordion>
+          </IntegrationSection>
         ) : null}
         {!canUseCalendar &&
         !canManageCoachLine &&
@@ -2497,8 +2493,7 @@ const IntegrationsContent = () => {
             опциями.
           </Notice>
         ) : null}
-      </div>
-    </div>
+    </IntegrationDirectory>
   )
 }
 

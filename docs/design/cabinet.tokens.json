@@ -1,0 +1,93 @@
+{
+  "name": "Ведело · кабинет",
+  "unit": "px / dp",
+  "color": {
+    "light": {
+      "surface": "#ffffff",
+      "ink": "#1c1d1f",
+      "muted": "#625f58",
+      "divider": "#e4dfd6",
+      "paper": "#f4f1eb",
+      "primary": "#9a6b27",
+      "onPrimary": "#ffffff",
+      "accent": "#79501f",
+      "selected": "#f7eddc",
+      "danger": "#ab3426",
+      "dangerSoft": "#fcebe7",
+      "success": "#28634c",
+      "successSoft": "#e8f3ec",
+      "info": "#295778",
+      "infoSoft": "#e4eef6"
+    },
+    "dark": {
+      "surface": "#1d1c1a",
+      "ink": "#faf7f1",
+      "muted": "#bdb8ae",
+      "divider": "#433f39",
+      "paper": "#2b2926",
+      "primary": "#c9a86a",
+      "onPrimary": "#211d16",
+      "accent": "#e8c68a",
+      "selected": "#433625",
+      "danger": "#ff9e8d",
+      "dangerSoft": "#4b2d26",
+      "success": "#94d3b1",
+      "successSoft": "#203c30",
+      "info": "#a0c8ed",
+      "infoSoft": "#2b3642"
+    }
+  },
+  "space": [4, 8, 12, 16, 20, 24, 32],
+  "radius": {
+    "input": 12,
+    "card": 14,
+    "detail": 16,
+    "sheet": 20,
+    "pill": 999
+  },
+  "text": {
+    "family": "Inter Tight",
+    "caption": [13, 17, 500],
+    "body": [15, 21, 400],
+    "field": [16, 22, 400],
+    "title": [17, 21, 600],
+    "page": [24, 29, 650],
+    "desktopPage": [29, 34, 650]
+  },
+  "control": {
+    "icon": 18,
+    "contactVisible": 32,
+    "touchWeb": 44,
+    "touchAndroid": 48,
+    "focusWidth": 2,
+    "focusGap": 2,
+    "plus": 62,
+    "plusRise": 14,
+    "plusDepth": 3
+  },
+  "layout": {
+    "min": 320,
+    "rail": 604,
+    "split": 688,
+    "wide": 938
+  },
+  "motionMs": {
+    "press": 120,
+    "feedback": 130,
+    "switch": 140,
+    "sheet": 145,
+    "reduced": 0
+  },
+  "gesture": {
+    "start": 10,
+    "axisRatio": 1.65,
+    "release": 64,
+    "maxReveal": 104,
+    "actions": {
+      "work": ["edit", "statusPicker"],
+      "client": ["edit", "confirmDelete"],
+      "transaction": ["edit", "confirmDelete"],
+      "service": ["edit", "confirmDelete"]
+    }
+  }
+}

@@ -20,7 +20,9 @@ import PeriodPicker from '@components/PeriodPicker'
 import LoadingSpinner from '@components/LoadingSpinner'
 import NativeSelect from '@components/NativeSelect'
 import Notice from '@components/Notice'
-import SectionCard from '@components/SectionCard'
+import { ServiceRow, ServiceTabs, ServiceWorkspace } from './CabinetServices'
+import service from './CabinetServices.module.css'
+import styles from './CabinetAdministration.module.css'
 import PaymentReceiptControl from '@components/PaymentReceiptControl'
 import { formatMoney } from '@helpers/formatMoney'
 import { apiJson } from '@helpers/apiClient'
@@ -55,6 +57,11 @@ const SORT_OPTIONS = [
   ['oldest', 'Сначала старые'],
   ['amount_desc', 'Сумма: больше'],
   ['amount_asc', 'Сумма: меньше'],
+]
+const QUICK_FILTERS = [
+  { value: 'all', name: 'Все' },
+  { value: 'receipt_missing', name: 'Без чека' },
+  { value: 'refund', name: 'Возвраты' },
 ]
 const PAGE_SIZE = 50
 const formatter = new Intl.DateTimeFormat('ru-RU', {
@@ -94,17 +101,17 @@ const PaymentOperationRow = ({ item, onRefund }) => {
   const sign = muted ? '' : item.direction === 'out' ? '−' : '+'
   const { canRefund, bankRefundAmount, bankRefundStatus, bankRefundAdjustmentRequired } = item.management || {}
   return (
-    <li className="ui-surface-card grid gap-3 rounded-xl p-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(180px,.8fr)_auto] lg:items-center">
+    <li className={styles.card}>
       <div className="flex w-full min-w-0 flex-col">
         <div className="flex min-w-0 items-start gap-3">
           <div
             className={cn(
               'flex h-10 w-10 shrink-0 items-center justify-center rounded-full border',
               muted
-                ? 'border-gray-300 bg-gray-100 text-gray-500'
+                ? 'border-transparent bg-(--cabinet-paper) text-(--cabinet-muted)'
                 : item.direction === 'out'
-                  ? 'border-red-200 bg-red-50 text-[var(--tx-expense)]'
-                  : 'border-emerald-200 bg-emerald-50 text-[var(--tx-income)]'
+                  ? 'border-transparent bg-(--cabinet-danger-soft) text-(--cabinet-danger)'
+                  : 'border-transparent bg-(--cabinet-success-soft) text-(--cabinet-success)'
             )}
           >
             <FontAwesomeIcon icon={getIcon(item)} className="h-4 w-4" />
@@ -143,7 +150,7 @@ const PaymentOperationRow = ({ item, onRefund }) => {
           </div>
         ) : null}
       </div>
-      <div className="min-w-0 border-t border-gray-100 pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-4">
+      <div className="min-w-0 border-t border-gray-100 pt-3">
         <div className="truncate text-sm font-semibold text-gray-900">
           {item.user?.name || 'Пользователь удалён'}
         </div>
@@ -153,7 +160,7 @@ const PaymentOperationRow = ({ item, onRefund }) => {
           </div>
         ) : null}
       </div>
-      <div className="flex items-end justify-between gap-4 lg:flex-col lg:text-right">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div
           className={cn(
             'font-semibold tabular-nums',
@@ -178,6 +185,23 @@ const PaymentOperationRow = ({ item, onRefund }) => {
   )
 }
 
+const OperationSummary = ({ item, onClick, selected }) => {
+  const [status, tone] = getStatus(item.status)
+  const outgoing = item.direction === 'out'
+  const sign = tone !== 'succeeded' ? '' : outgoing ? '−' : '+'
+  return (
+    <ServiceRow
+      title={item.title}
+      icon={item.kind === 'bonus' || item.kind === 'referral_bonus' ? 'gift' : outgoing ? 'cashout' : 'cashin'}
+      caption={[item.user?.name || 'Пользователь удалён', formatDate(item.occurredAt), status].join(' · ')}
+      value={sign + formatMoney(item.amount)}
+      tone={tone === 'pending' ? 'gold' : tone !== 'succeeded' ? 'quiet' : outgoing ? 'alert' : 'ok'}
+      onClick={onClick}
+      selected={selected}
+    />
+  )
+}
+
 const FilterSelect = ({ label, value, onChange, options }) => (
   <label className="input-label flex flex-col gap-1 text-xs font-semibold">
     {label}
@@ -198,6 +222,7 @@ const FilterSelect = ({ label, value, onChange, options }) => (
 
 const BillingOperationsContent = () => {
   const queryClient = useQueryClient()
+  const [selected, setSelected] = useState(null)
   const [filters, setFilters] = useState({
     category: 'all',
     status: 'all',
@@ -213,6 +238,9 @@ const BillingOperationsContent = () => {
   const query = usePaymentOperationsQuery(filters)
   const items = query.data?.data || []
   const meta = query.data?.meta
+  const active = query.isError || query.isLoading
+    ? null
+    : items.find(item => item.id === selected) || items[0]
   const handleRefund = async (item, action) => {
     try {
       const { data } = await apiJson(`/api/billing/refunds/${encodeURIComponent(item.id)}`, {
@@ -257,26 +285,17 @@ const BillingOperationsContent = () => {
       limit: PAGE_SIZE,
     })
   return (
-    <div className="laptop:p-4 flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+    <ServiceWorkspace
+      opened={Boolean(active && active.id === selected)}
+      paneKey={active?.id}
+      backLabel="К операциям"
+      onClose={() => setSelected(null)}
+      list={<>
         <SubscriptionRefundQueue />
-        <SectionCard className="p-4">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">
-                Все операции
-              </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                Пополнения, списания за тарифы, реферальные начисления, возвраты
-                и служебные операции всех пользователей.
-              </p>
-            </div>
-            <AppButton variant="secondary" size="sm" onClick={clearFilters}>
-              Сбросить фильтры
-            </AppButton>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="sm:col-span-2 lg:col-span-2">
+        <ServiceTabs label="Быстрый выбор" value={filters.category} options={QUICK_FILTERS}
+          onChange={value => setFilter('category', value)} />
+        <div className={styles.filters}>
+            <div className={styles.span}>
               <Input
                 label="Пользователь или контакт"
                 value={filters.search}
@@ -285,53 +304,57 @@ const BillingOperationsContent = () => {
                 noMargin
               />
             </div>
-            <FilterSelect
-              label="Категория"
-              value={filters.category}
-              onChange={(value) => setFilter('category', value)}
-              options={CATEGORY_OPTIONS}
-            />
-            <FilterSelect
-              label="Статус"
-              value={filters.status}
-              onChange={(value) => setFilter('status', value)}
-              options={STATUS_OPTIONS}
-            />
-            <FilterSelect
-              label="Источник"
-              value={filters.source}
-              onChange={(value) => setFilter('source', value)}
-              options={SOURCE_OPTIONS}
-            />
-            <FilterSelect
-              label="Направление"
-              value={filters.direction}
-              onChange={(value) => setFilter('direction', value)}
-              options={[
-                ['all', 'Все направления'],
-                ['in', 'Поступления'],
-                ['out', 'Списания'],
-              ]}
-            />
-            <FilterSelect
-              label="Сортировка"
-              value={filters.sort}
-              onChange={(value) => setFilter('sort', value)}
-              options={SORT_OPTIONS}
-            />
-            <PeriodPicker
-              value={{ from: filters.dateFrom, to: filters.dateTo }}
-              onChange={({ from, to }) =>
-                setFilters((current) => ({
-                  ...current,
-                  dateFrom: from,
-                  dateTo: to,
-                  page: 1,
-                }))
-              }
-            />
-          </div>
-        </SectionCard>
+            <div className={styles.span}>
+              <PeriodPicker
+                value={{ from: filters.dateFrom, to: filters.dateTo }}
+                onChange={({ from, to }) =>
+                  setFilters((current) => ({ ...current, dateFrom: from, dateTo: to, page: 1 }))
+                }
+              />
+            </div>
+            <details className={styles.span}>
+              <summary>Фильтры и сортировка</summary>
+              <div className={styles.group}>
+                <FilterSelect
+                  label="Категория"
+                  value={filters.category}
+                  onChange={(value) => setFilter('category', value)}
+                  options={CATEGORY_OPTIONS}
+                />
+                <FilterSelect
+                  label="Статус"
+                  value={filters.status}
+                  onChange={(value) => setFilter('status', value)}
+                  options={STATUS_OPTIONS}
+                />
+                <FilterSelect
+                  label="Источник"
+                  value={filters.source}
+                  onChange={(value) => setFilter('source', value)}
+                  options={SOURCE_OPTIONS}
+                />
+                <FilterSelect
+                  label="Направление"
+                  value={filters.direction}
+                  onChange={(value) => setFilter('direction', value)}
+                  options={[
+                    ['all', 'Все направления'],
+                    ['in', 'Поступления'],
+                    ['out', 'Списания'],
+                  ]}
+                />
+                <FilterSelect
+                  label="Сортировка"
+                  value={filters.sort}
+                  onChange={(value) => setFilter('sort', value)}
+                  options={SORT_OPTIONS}
+                />
+              </div>
+            </details>
+            <AppButton variant="secondary" size="sm" onClick={clearFilters}>
+              Сбросить фильтры
+            </AppButton>
+        </div>
         {query.isLoading ? (
           <div className="flex min-h-48 items-center justify-center">
             <LoadingSpinner size="sm" text="Загружаем операции..." />
@@ -371,11 +394,12 @@ const BillingOperationsContent = () => {
                 hint="Измените условия фильтрации или сбросьте их."
               />
             ) : (
-              <ul className="grid gap-2">
-                {items.map((item) => (
-                  <PaymentOperationRow key={item.id} item={item} onRefund={handleRefund} />
+              <div className={service.menu}>
+                {items.map(item => (
+                  <OperationSummary key={item.id} item={item} selected={active?.id === item.id}
+                    onClick={() => setSelected(item.id)} />
                 ))}
-              </ul>
+              </div>
             )}
             {meta?.pageCount > 1 ? (
               <div className="flex justify-center gap-2 pb-2">
@@ -399,8 +423,13 @@ const BillingOperationsContent = () => {
             ) : null}
           </>
         )}
-      </div>
-    </div>
+      </>}
+    >
+      {active ? <section className={styles.stack}>
+        <h2 className={service.heading}>Детали операции</h2>
+        <ul><PaymentOperationRow key={active.id} item={active} onRefund={handleRefund} /></ul>
+      </section> : <p className={service.note}>Выберите операцию, чтобы увидеть детали.</p>}
+    </ServiceWorkspace>
   )
 }
 

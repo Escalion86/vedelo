@@ -1,34 +1,13 @@
-import { faArrowDown } from '@fortawesome/free-solid-svg-icons/faArrowDown'
-import { faArrowUp } from '@fortawesome/free-solid-svg-icons/faArrowUp'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import cn from 'classnames'
-import InputAffixDivider from './InputAffixDivider'
 import InputWrapper from './InputWrapper'
+import NumberStepButton from './NumberStepButton'
+import styles from './NumberStepper.module.css'
 
 const MINUTE_STEP = 5
 
 const parseNonNegativeInt = (raw) => {
   const value = Number(String(raw ?? '').replace(/[^\d]/g, ''))
   return Number.isFinite(value) ? value : 0
-}
-
-const ArrowButton = ({ icon, label, onClick, disabled }) => {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      disabled={disabled}
-      className={cn(
-        'flex items-center px-1 duration-300',
-        disabled
-          ? 'text-disabled cursor-not-allowed'
-          : 'text-general hover:text-success cursor-pointer'
-      )}
-      onClick={onClick}
-    >
-      <FontAwesomeIcon icon={icon} className="h-4 min-h-4 w-4" />
-    </button>
-  )
 }
 
 const InputDuration = ({
@@ -58,29 +37,61 @@ const InputDuration = ({
     onChange(nextTotal)
   }
 
-  const inputBaseClass = cn(
-    'hide-number-spin h-7 w-12 self-center bg-transparent px-1 text-center text-black focus:outline-none',
-    disabled ? 'text-disabled cursor-not-allowed' : '',
-    inputClassName
-  )
-
-  const suffixClass = 'text-disabled flex select-none items-center px-1 text-sm'
-
   const effectiveMin = typeof min === 'number' ? min : 0
+  const renderPart = (isHours) => {
+    const name = isHours ? 'Часы' : 'Минуты'
+    const step = isHours ? 60 : MINUTE_STEP
+    const down = !disabled && (isHours ? total - step >= effectiveMin : total > effectiveMin)
+    const up = !disabled && (typeof max !== 'number' || (isHours ? total + step <= max : total < max))
 
-  const canIncreaseHours =
-    !disabled && (typeof max !== 'number' || total + 60 <= max)
-  const canDecreaseHours =
-    !disabled && hours > 0 && total - 60 >= effectiveMin
-
-  const canIncreaseMinutes =
-    !disabled && (typeof max !== 'number' || total < max)
-  const canDecreaseMinutes = !disabled && total > effectiveMin
-
-  const changeMinutesByStep = (direction) => {
-    if (direction > 0 ? canIncreaseMinutes : canDecreaseMinutes) {
-      emit(total + direction * MINUTE_STEP)
+    const change = (direction) => {
+      if (direction > 0 ? up : down) emit(total + direction * step)
     }
+
+    return (
+      <div className={styles.part}>
+        <NumberStepButton
+          direction="down"
+          label={isHours ? 'Уменьшить часы' : 'Уменьшить минуты'}
+          disabled={!down}
+          repeat
+          onStep={() => change(-1)}
+        />
+        <input
+          aria-label={name}
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={isHours ? undefined : 59}
+          className={cn(
+            'hide-number-spin h-7 focus:outline-none',
+            disabled && 'cursor-not-allowed',
+            inputClassName
+          )}
+          value={isHours ? hours : minutes}
+          disabled={disabled}
+          onWheel={(e) => e.target.blur()}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault()
+              change(event.key === 'ArrowUp' ? 1 : -1)
+            }
+          }}
+          onChange={(e) => {
+            const part = parseNonNegativeInt(e.target.value)
+            emit(isHours ? part * 60 + minutes : hours * 60 + part)
+          }}
+        />
+        <span>{isHours ? 'ч' : 'мин'}</span>
+        <NumberStepButton
+          direction="up"
+          label={isHours ? 'Увеличить часы' : 'Увеличить минуты'}
+          disabled={!up}
+          repeat
+          onStep={() => change(1)}
+        />
+      </div>
+    )
   }
 
   return (
@@ -88,75 +99,18 @@ const InputDuration = ({
       label={label}
       help={help}
       value={total}
-      className={cn('w-fit max-w-full', className)}
+      className={cn(styles.duration, className)}
+      wrapperClassName={styles.clock}
       required={required}
       error={error}
       disabled={disabled}
-      fitWidth
+      fullWidth
       noMargin={noMargin}
+      paddingX={false}
       paddingY={false}
     >
-      <div className="flex items-stretch self-stretch">
-        <ArrowButton
-          icon={faArrowDown}
-          label="Уменьшить часы"
-          disabled={!canDecreaseHours}
-          onClick={() => emit(total - 60)}
-        />
-        <input
-          aria-label="Часы"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          className={inputBaseClass}
-          value={hours}
-          disabled={disabled}
-          placeholder=" "
-          onWheel={(e) => e.target.blur()}
-          onChange={(e) => emit(parseNonNegativeInt(e.target.value) * 60 + minutes)}
-        />
-        <ArrowButton
-          icon={faArrowUp}
-          label="Увеличить часы"
-          disabled={!canIncreaseHours}
-          onClick={() => emit(total + 60)}
-        />
-        <InputAffixDivider />
-        <span className={suffixClass}>ч</span>
-        <InputAffixDivider thick />
-        <ArrowButton
-          icon={faArrowDown}
-          label="Уменьшить минуты"
-          disabled={!canDecreaseMinutes}
-          onClick={() => changeMinutesByStep(-1)}
-        />
-        <input
-          aria-label="Минуты"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={59}
-          className={inputBaseClass}
-          value={minutes}
-          disabled={disabled}
-          onWheel={(e) => e.target.blur()}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-              event.preventDefault()
-              changeMinutesByStep(event.key === 'ArrowUp' ? 1 : -1)
-            }
-          }}
-          onChange={(e) => emit(hours * 60 + parseNonNegativeInt(e.target.value))}
-        />
-        <ArrowButton
-          icon={faArrowUp}
-          label="Увеличить минуты"
-          disabled={!canIncreaseMinutes}
-          onClick={() => changeMinutesByStep(1)}
-        />
-        <InputAffixDivider />
-        <span className={suffixClass}>мин</span>
-      </div>
+      {renderPart(true)}
+      {renderPart(false)}
     </InputWrapper>
   )
 }

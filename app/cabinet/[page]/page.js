@@ -1,7 +1,9 @@
 import { getServerSession } from 'next-auth'
 import { redirect } from 'next/navigation'
 import CabinetPage from './cabinet'
+import { pages } from '@helpers/constants'
 import fetchProps from '@server/fetchProps'
+import getTenantContext from '@server/getTenantContext'
 import authOptions from '../../api/auth/[...nextauth]/_options'
 
 export const dynamic = 'force-dynamic'
@@ -79,9 +81,21 @@ export default async function Cabinet({ params, searchParams }) {
     return redirect('/cabinet/proposals')
   if (page === 'export') return redirect('/cabinet/import?tab=export')
 
+  const allowedRoles = pages.find((item) => item.href === page)?.accessRoles
+  let cabinetUser = session.user
+  if (allowedRoles) {
+    // У прямой ссылки те же ограничения, что у пункта меню. Роль могла
+    // измениться после входа, поэтому проверяем её до запроса данных страницы.
+    const { user, tenantId } = await getTenantContext()
+    if (!tenantId || !allowedRoles.includes(user?.role)) {
+      return redirect('/cabinet/attention')
+    }
+    cabinetUser = { ...session.user, role: user.role, tenantId }
+  }
+
   let fetchedProps = null
   try {
-    fetchedProps = await fetchProps(session?.user, page)
+    fetchedProps = await fetchProps(cabinetUser, page)
   } catch (error) {
     console.error('Ошибка загрузки данных в /cabinet/[page]', {
       page,
@@ -105,7 +119,7 @@ export default async function Cabinet({ params, searchParams }) {
     })
   }
 
-  const safeProps = normalizeCabinetProps(fetchedProps, session?.user, page)
+  const safeProps = normalizeCabinetProps(fetchedProps, cabinetUser, page)
 
   return <CabinetPage {...safeProps} page={page} />
 }

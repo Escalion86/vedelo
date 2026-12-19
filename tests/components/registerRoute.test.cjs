@@ -11,6 +11,8 @@ let settingsReads = 0
 const LoginInputs = () => null
 const mocks = {
   'next-auth': { getServerSession: async () => session },
+  'next/headers': { cookies: async () => ({ get: () => undefined }) },
+  '@server/yandexAuth': { enabled: async () => false },
   'next/navigation': { redirect: (url) => { throw Object.assign(new Error('redirect'), { url }) } },
   '@server/phoneAuthSettings': {
     getPhoneAuthSettings: async () => { settingsReads++; return { primaryMethod: 'sms' } },
@@ -44,7 +46,11 @@ test('/register сразу открывает регистрацию без па
   const result = await render('app/register/page.js', { ref, callbackUrl: '/cabinet/tariff-select' })
   assert.ok(React.isValidElement(result))
   assert.equal(result.type, LoginInputs)
-  assert.deepEqual(result.props, { initialMode: 'register', initialReferrerId: ref, callbackUrl: '/cabinet/tariff-select', primaryMethod: 'sms' })
+  assert.deepEqual(result.props, {
+    initialMode: 'register', initialReferrerId: ref, initialPhone: '',
+    previewOnly: false,
+    callbackUrl: '/cabinet/tariff-select', primaryMethod: 'sms',
+  })
 })
 test('/register без ref открывает обычную регистрацию', async () => {
   const result = await render('app/register/page.js')

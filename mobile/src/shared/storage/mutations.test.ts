@@ -26,6 +26,15 @@ it('keeps newer untouched cache fields but compares changed fields against the o
   expect(result).toMatchObject({ eventType: 'Введено в APK', description: 'Из PWA', agreedProposal: { title: 'Согласовано' } })
   expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({ baseVersion: '2', baseValues: { eventType: 'Исходное' }, payload: { eventType: 'Введено в APK' } }))
 })
+it.each(['Прибыть заранее', ''])('сохраняет правку важного «%s» офлайн, оставляя новые данные PWA', async importantNote => {
+  const original = { _id: 'event', importantNote: 'Старая заметка', syncVersion: 2 }
+  mockGet.mockResolvedValue({ ...original, description: 'Комментарий из PWA', syncVersion: 3 })
+  const result = await saveLocalEntity({ entityType: 'events', entityId: 'event', values: { importantNote }, baseSnapshot: original })
+  expect(result).toMatchObject({ importantNote, syncStatus: 'pending', description: 'Комментарий из PWA' })
+  expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({
+    entityType: 'events', baseVersion: '2', baseValues: { importantNote: original.importantNote }, payload: { importantNote },
+  }))
+})
 it('does not enqueue an unchanged edit', async () => {
   mockGet.mockResolvedValue({ _id: 'event', syncStatus: 'synced' })
   expect(await saveLocalEntity({ entityType: 'events', entityId: 'event', values: {} })).toEqual({ _id: 'event', syncStatus: 'synced' })

@@ -3,7 +3,7 @@ const FIELD_CONFIG = Object.freeze({
     clientId: 'Клиент', eventDate: 'Дата и время начала', dateEnd: 'Дата и время завершения', address: 'Адрес',
     status: 'Статус', cancelReason: 'Причина отмены', servicesIds: 'Услуги', contractSum: 'Договорная сумма',
     waitDeposit: 'Ожидание задатка', depositDueAt: 'Срок задатка', depositExpectedAmount: 'Сумма задатка',
-    description: 'Комментарий', eventType: 'Тип события', additionalEvents: 'Задачи',
+    description: 'Комментарий', importantNote: 'Важная заметка', eventType: 'Тип события', additionalEvents: 'Задачи',
     financeComment: 'Комментарий по финансам', isTransferred: 'Передано коллеге', colleagueId: 'Коллега',
     otherContacts: 'Дополнительные контакты', isByContract: 'Работа по договору',
   },
@@ -72,6 +72,17 @@ export const buildHistoryChanges = ({ entityType, before, after, operation }) =>
   for (const [field, label] of Object.entries(FIELD_CONFIG[entityType] || {})) {
     const oldValue = before?.[field]
     const newValue = after?.[field]
+    // Заметка остаётся текстом, даже когда совпадает с форматом даты.
+    if (field === 'importantNote') {
+      const previous = typeof oldValue === 'string' ? oldValue : ''
+      const next = typeof newValue === 'string' ? newValue : ''
+      if (previous !== next) result.push({
+        field, label,
+        oldValue: operation === 'create' ? null : previous,
+        newValue: operation === 'delete' ? null : next,
+      })
+      continue
+    }
     if (operation === 'update' && JSON.stringify(safeValue(oldValue)) === JSON.stringify(safeValue(newValue))) continue
     if (operation === 'create' && (newValue === undefined || newValue === null || newValue === '')) continue
     if (operation === 'delete' && oldValue === undefined) continue

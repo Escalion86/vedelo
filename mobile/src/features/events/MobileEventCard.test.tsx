@@ -8,6 +8,7 @@ import { darkPalette, lightPalette } from '../../shared/ui/theme'
 import { getQuickContactActions } from '../../shared/ui/QuickContacts'
 import type { Client } from '../../shared/domain/types'
 import { MobileEventCard } from './MobileEventCard'
+import { visibleServiceCount } from './EventServiceLine'
 import type { ListEvent } from './filters'
 
 jest.mock('../reviews/hooks', () => ({ useReviewStatuses: () => ({ data: {}, isPending: false }) }))
@@ -31,13 +32,75 @@ const setup = (values: Partial<ListEvent> = {}, props = {}, dark = false) => {
 }
 beforeEach(() => { jest.clearAllMocks(); jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined) })
 afterEach(() => jest.restoreAllMocks())
+it('резервирует место для счётчика целых услуг, скрывает ровно остаток', () => {
+  const widths = [50, 42, 75]
+  expect(visibleServiceCount(13, widths, 10, 20)).toBe(0)
+  expect(visibleServiceCount(121, widths, 10, 20)).toBe(1)
+  expect(visibleServiceCount(122, widths, 10, 20)).toBe(2)
+  expect(visibleServiceCount(187, widths, 10, 20)).toBe(3)
+})
+
+it.each([false, true])('важное и комментарий открываются независимо, без перехода в заказ, dark=%s', dark => {
+  const importantNote = 'Обязательно согласовать звук. '.repeat(11).trim()
+  const screen = setup({ importantNote, description: '<p>Комментарий к заказу</p>' }, {}, dark)
+  const preview = screen.getByTestId('event-important-preview')
+  expect(within(preview).getByText(importantNote).props.numberOfLines).toBe(2)
+  expect(preview).toHaveStyle({ backgroundColor: (dark ? darkPalette : lightPalette).rowSelected })
+  press(preview)
+  expect(screen.getByText('Важно')).toBeTruthy()
+  expect(screen.getAllByText(importantNote).some(node => node.props.selectable && !node.props.numberOfLines)).toBe(true)
+  fireEvent.press(screen.getByLabelText('Закрыть'))
+  press(screen.getByLabelText('Открыть комментарий'))
+  expect(screen.getByText('Комментарий к заказу')).toBeTruthy()
+  expect(screen.queryByText('Важно')).toBeNull()
+  expect(screen.onPress).not.toHaveBeenCalled()
+})
+it('не создаёт место для пустого важного и пустого HTML-комментария', () => {
+  const screen = setup({ importantNote: '   ', description: '<p><br></p>' })
+  expect(screen.queryByTestId('event-important-preview')).toBeNull()
+  expect(screen.queryByLabelText('Открыть комментарий')).toBeNull()
+  expect(screen.getByTestId('card-shell')).toHaveStyle({ minHeight: 184 })
+})
+it('счётчик открывает все услуги внутри карточки и закрывается без перехода к заказу', () => {
+  const screen = setup({}, { services: [{ _id: 's1', title: 'Ведущий' }, { _id: 's2', title: 'Музыка' }] })
+  const row = screen.getByTestId('event-service-row')
+  fireEvent(row, 'layout', { nativeEvent: { layout: { width: 110 } } })
+  const probes = screen.getAllByTestId('event-service-width', { includeHiddenElements: true })
+  expect(probes).toHaveLength(4)
+  probes.forEach((probe, i) => {
+    fireEvent(probe, 'layout', { nativeEvent: { layout: { width: [58, 60, 12, 16][i] } } })
+  })
+  press(screen.getByLabelText('Все услуги, скрыто 1 из 2'))
+  expect(screen.getByText('Услуги')).toBeTruthy()
+  expect(screen.getByText('Музыка')).toBeTruthy()
+  fireEvent.press(screen.getByLabelText('Закрыть'))
+  expect(screen.queryByText('Услуги')).toBeNull()
+  expect(screen.onPress).not.toHaveBeenCalled()
+})
+it('влево открывает редактор, вправо только выбор статуса, без нажатия самой карточки', () => {
+  const screen = setup()
+  const target = screen.getByTestId('swipe-card')
+  const swipe = (pageX: number) => {
+    const point = { identifier: 'finger', pageY: 100, touches: [{}] }
+    fireEvent(target, 'touchStart', { nativeEvent: { ...point, pageX: 150 } })
+    fireEvent(target, 'responderGrant', { nativeEvent: { ...point, pageX } })
+    fireEvent(target, 'responderRelease', { nativeEvent: { ...point, pageX, touches: [] } })
+  }
+  swipe(70)
+  expect(router.push).toHaveBeenCalledWith('/events/edit/local-event')
+  swipe(230)
+  expect(screen.getByText('Изменить статус')).toBeTruthy()
+  expect(router.push).toHaveBeenCalledTimes(1)
+  expect(screen.onPress).not.toHaveBeenCalled()
+})
 it.each([false, true])('three rows, 58dp date and continuous dividers in dark=%s', (dark) => {
   const screen = setup({}, {}, dark)
   const palette = dark ? darkPalette : lightPalette
-  expect(screen.getByTestId('card-shell')).toHaveStyle({ minHeight: 184, borderRadius: 8, backgroundColor: palette.surface })
+  expect(screen.getByTestId('card-shell')).toHaveStyle({ minHeight: 184, borderRadius: 14, backgroundColor: palette.surface })
   expect(screen.getByTestId('card-date')).toHaveStyle({ width: 58, borderRightWidth: 1, borderColor: palette.border })
   expect(screen.getByTestId('card-footer')).toHaveStyle({ borderTopWidth: 1, minHeight: 44 })
-  expect(screen.getByText(/Очень длинное название.*Услуга не указана/).props.numberOfLines).toBe(1)
+  expect(screen.getByText(/Очень длинное название/).props.numberOfLines).toBe(1)
+  expect(screen.getByText('Услуга не указана')).toBeTruthy()
   expect(screen.getAllByLabelText('По договору')).toHaveLength(1)
   expect(screen.queryByText('По договору')).toBeNull()
 })
@@ -62,7 +125,7 @@ it('overflow and contacts do not open the card; local ID routes to existing edit
   expect(Linking.openURL).toHaveBeenCalledWith('tel:79990000000')
   expect(screen.onPress).not.toHaveBeenCalled()
   press(screen.getByTestId('card-overflow'))
-  expect(screen.getByTestId('card-overflow')).toHaveStyle({ width: 40, height: 40 })
+  expect(screen.getByTestId('card-overflow')).toHaveStyle({ width: 48, height: 48 })
   fireEvent.press(screen.getByText('Редактировать'))
   expect(router.push).toHaveBeenCalledWith('/events/edit/local-event')
   expect(screen.onPress).not.toHaveBeenCalled()
@@ -99,13 +162,14 @@ it.each(['draft', 'active', 'canceled', 'closed'] as const)('renders %s money se
   const screen = setup({ status }, { client: undefined })
   expect(screen.queryByText('Оплачено / договор')).toBeNull()
   if (status === 'closed') expect(screen.getByLabelText('Итог: 0 ₽')).toBeTruthy()
-  else expect(screen.getAllByText('—')).toHaveLength(2)
+  else expect(screen.getByText('—')).toBeTruthy()
+  expect(screen.getByText('Без даты')).toBeTruthy()
   expect(screen.getByText('-')).toBeTruthy()
   expect(screen.queryByLabelText('Позвонить')).toBeNull()
 })
 it('renders import/API/obligation indicators and map action', () => {
   const screen = setup({ importedFromFile: true, clientData: { createdViaApi: true, sourceLabel: 'Tilda' } }, {
-    transactions: [{ _id: 'tx', type: 'income', amount: 1000, paymentMethod: 'obligation' }],
+    transactions: [{ _id: 'tx', eventId: event._id, type: 'income', amount: 1000, paymentMethod: 'obligation' }],
   })
   expect(screen.getByLabelText('Импорт не проверен')).toBeTruthy()
   expect(screen.getByText('Tilda')).toBeTruthy()
@@ -113,6 +177,10 @@ it('renders import/API/obligation indicators and map action', () => {
   press(screen.getByRole('link'))
   expect(Linking.openURL).toHaveBeenCalledWith(`https://2gis.ru/search/${encodeURIComponent('Красноярск')}`)
   expect(screen.onPress).not.toHaveBeenCalled()
+})
+it('не относит обещание без привязки к показанной работе', () => {
+  const screen = setup({}, { transactions: [{ _id: 'tx', type: 'income', amount: 1000, paymentMethod: 'obligation' }] })
+  expect(screen.queryByText('Обязательство')).toBeNull()
 })
 it('syncing blocks tap, failed/conflict show explicit overlay and sync route', () => {
   const busy = setup({ syncStatus: 'syncing' })
@@ -166,7 +234,8 @@ describe('MobileEventCard', () => {
       />
     ))
 
-    expect(screen.getByText('Свадьба • Ведение, Аппаратура')).toBeTruthy()
+    expect(screen.getByText('Свадьба')).toBeTruthy()
+  expect(screen.getByText('Ведение • Аппаратура')).toBeTruthy()
     expect(screen.getByText('Анна Иванова')).toBeTruthy()
     expect(screen.getByText('Красноярск, Мира, д.10')).toBeTruthy()
     expect(screen.getByText(/Просрочен задаток:.*15.*000 ₽/)).toBeTruthy()
@@ -177,16 +246,39 @@ describe('MobileEventCard', () => {
   })
 })
 
-it.each([false, true])('пустые колонки сохраняют прочерки в обеих темах: dark=%s', (dark) => {
+it.each([false, true])('без даты заявки оставляет только «Без даты», пустые суммы сохраняют прочерк: dark=%s', (dark) => {
   const screen = setup({ status: 'draft', address: undefined, isByContract: false }, { client: undefined }, dark)
-  expect(screen.getAllByText('—')).toHaveLength(2)
+  expect(screen.getByText('—')).toBeTruthy()
   expect(screen.getAllByText('-')).toHaveLength(2)
-  expect(screen.queryByText('Без даты')).toBeNull()
+  expect(screen.getByText('Без даты')).toBeTruthy()
+  expect(within(screen.getByTestId('card-date')).queryByText('Заявка')).toBeNull()
   expect(screen.queryByText('Адрес не указан')).toBeNull()
   expect(screen.queryByText('0 ₽')).toBeNull()
   expect(screen.queryByText('Оплачено / договор')).toBeNull()
   expect(screen.getByLabelText('Клиент не указан')).toBeTruthy()
   expect(screen.queryByTestId('card-reminder')).toBeNull()
+})
+it.each([false, true])('номер дня заявки отделён от даты проведения у отменённой работы, dark=%s', dark => {
+  const screen = setup({ status: 'canceled', eventDate: null, requestCreatedAt: '2026-09-07', createdAt: '2026-04-03' }, {}, dark)
+  const palette = dark ? darkPalette : lightPalette
+  const column = within(screen.getByTestId('card-date'))
+  expect(column.getByText('Без даты')).toHaveStyle({ color: palette.cardTitle })
+  expect(column.getByText('Заявка')).toHaveStyle({ color: palette.cardMeta })
+  expect(column.getByText('07.09.26')).toHaveStyle({ color: palette.cardMeta })
+  expect(screen.getByTestId('card').props.accessibilityLabel).toContain('Отменено, Без даты, заявка от 07.09.26')
+  expect(screen.queryByTestId('card-date-heading')).toBeNull()
+})
+it('если нет даты заявки, при отсутствии даты проведения показана дата создания', () => {
+  const screen = setup({ createdAt: '2026-01-03T17:00:00' })
+  expect(within(screen.getByTestId('card-date')).getByText('03.01.26')).toBeTruthy()
+})
+it('если указано только окончание, показывает срок с пометкой «До»', () => {
+  const screen = setup({ status: 'canceled', dateEnd: '2026-03-12T20:00:00' })
+  const column = within(screen.getByTestId('card-date'))
+  expect(column.getByText('До')).toBeTruthy()
+  expect(column.getByText('12')).toBeTruthy()
+  expect(column.getByText('20:00')).toBeTruthy()
+  expect(column.queryByText('Без даты')).toBeNull()
 })
 it.each([
   [0, 0, '—'], [0, 30000, '30 000 ₽'], [10000, 0, '10 000 ₽'],
@@ -230,7 +322,9 @@ it.each([false, true])('reminder использует временной ста�
   expect(screen.getByText('Позвонить')).toHaveStyle({ color: palette.status.overdue.text })
 })
 it('дата — день недели и число в одной строке, месяц и время без точек', () => {
-  const screen = setup({ eventDate: '2026-10-09T21:00:00' })
+  const screen = setup({ eventDate: '2026-10-09T21:00:00', requestCreatedAt: '2026-09-07' })
+  expect(screen.queryByText('Без даты')).toBeNull()
+  expect(screen.queryByText('07.09.26')).toBeNull()
   expect(screen.getByText('ПТ')).toBeTruthy()
   expect(screen.getByText('09')).toBeTruthy()
   expect(screen.getByText('окт')).toBeTruthy()
@@ -254,7 +348,7 @@ it.each([false, true])('источники нейтральные, как Status
   for (const sourceLabel of ['Cigam', 'Tilda', 'Сайт']) {
     const screen = setup({ clientData: { createdViaApi: true, sourceLabel } }, {}, dark)
     expect(screen.getByText(sourceLabel)).toHaveStyle({ color: palette.status.neutral.text, backgroundColor: palette.status.neutral.background, borderColor: palette.status.neutral.border, borderWidth: 1, borderRadius: 999 })
-    expect(screen.getByTestId('card-shell')).toHaveStyle({ paddingVertical: 10.4, paddingLeft: 14.4, paddingRight: 10.4 })
+    expect(screen.getByTestId('card-shell')).toHaveStyle({ paddingVertical: 10, paddingLeft: 16, paddingRight: 12 })
     expect(screen.getByTestId('card-footer')).toHaveStyle({ minHeight: 44, paddingTop: 8 })
     screen.unmount()
   }
@@ -262,12 +356,12 @@ it.each([false, true])('источники нейтральные, как Status
   expect(telegram.getByText('Telegram')).toHaveStyle({ color: palette.status.neutral.text, backgroundColor: palette.status.neutral.background })
   telegram.unmount()
 })
-it.each([320, 390, 414])('длинное имя и шесть каналов при %s; имя доступно полностью', (width) => {
+it.each([320, 390, 414, 430])('длинное имя и шесть каналов при %s; имя доступно полностью', (width) => {
   jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 })
   const longName = 'Очень длинное имя клиента '.repeat(8).trim()
   const screen = setup({}, { client: { ...client, firstName: longName } })
   expect(screen.getByLabelText(`Клиент: ${longName}`)).toBeTruthy()
-  if (width >= 390) {
+  if (width >= 420) {
     expect(screen.getByLabelText('ВКонтакте')).toBeTruthy()
     expect(screen.getByLabelText('Электронная почта')).toBeTruthy()
     expect(screen.queryByLabelText('Все способы связи')).toBeNull()
@@ -284,7 +378,7 @@ it('кнопки быстрых и прочих контактов оставл�
   jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 390, height: 800, scale: 1, fontScale: 1 })
   const screen = setup({ otherContacts: [{ clientId: 'other' }] })
   const clientRow = within(screen.getByTestId('event-client-found'))
-  expect(clientRow.getAllByRole('button')).toHaveLength(6)
+  expect(clientRow.getAllByRole('button')).toHaveLength(5)
   expect(clientRow.getByRole('button', { name: 'Клиент: Анна' })).toBeTruthy()
   press(clientRow.getByRole('button', { name: 'Все способы связи' }))
   expect(screen.getByText('Электронная почта')).toBeTruthy()
@@ -295,15 +389,15 @@ it.each([false, true])('типографика PWA, прошедшая заяв�
   jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 390, height: 800, scale: 1, fontScale: 1 })
   const screen = setup({ status: 'draft', eventDate: '2020-10-09T21:00:00' }, {}, dark)
   expect(screen.getByTestId('card-shell')).toHaveStyle({ minHeight: 248 })
-  expect(screen.getByText('09')).toHaveStyle({ fontSize: 15.2 })
+  expect(screen.getByText('09')).toHaveStyle({ fontSize: 20 })
   expect(screen.getByText('ПТ')).toHaveStyle({ fontSize: 14 })
-  expect(screen.getByText('окт')).toHaveStyle({ fontSize: 16, color: dark ? '#ebd3a5' : '#7d6435' })
+  expect(screen.getByText('окт')).toHaveStyle({ fontSize: 16, color: dark ? darkPalette.generalText : lightPalette.generalText })
   expect(screen.getByText('Заявка')).toHaveStyle({ borderWidth: 1, borderRadius: 999 })
   screen.unmount()
   for (const [amount, colors] of [
-    [0, dark ? ['#e2e8f0', '#334155', '#475569'] : ['#374151', '#ffffff', '#cbd5e1']],
-    [100, dark ? ['#ecfdf5', '#064e3b', '#14532d'] : ['#166534', '#dcfce7', '#86efac']],
-    [-100, dark ? ['#fee2e2', '#7f1d1d', '#991b1b'] : ['#b91c1c', '#fee2e2', '#fca5a5']],
+    [0, Object.values((dark ? darkPalette : lightPalette).eventCardProfit.zero)],
+    [100, Object.values((dark ? darkPalette : lightPalette).eventCardProfit.positive)],
+    [-100, Object.values((dark ? darkPalette : lightPalette).eventCardProfit.negative)],
   ] as const) {
     const closed = setup({ status: 'closed' }, { transactions: [{ _id: 'tx', eventId: event._id, amount: Math.abs(amount), type: amount < 0 ? 'expense' : 'income' }] }, dark)
     expect(closed.getByLabelText(new RegExp('^Итог:'))).toHaveStyle({ color: colors[0], backgroundColor: colors[1], borderColor: colors[2], borderWidth: 1, borderRadius: 999, minWidth: 92 })

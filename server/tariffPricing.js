@@ -91,7 +91,7 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
         : Tariffs.findById(user.tariffId).lean(),
       config ?? getBillingConfig(),
     ])
-    const tariffDiscounts = settings?.tariffDiscounts ?? { 6: 10, 12: 20 }
+    const tariffDiscounts = settings?.tariffDiscounts ?? { 3: 0, 6: 10, 12: 20 }
     const currentTariff = current ?? (user.tariffId ? {
       _id: user.tariffId, price: periods[0]?.monthlyPrice ?? 0,
     } : null)
@@ -147,7 +147,7 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
       return { ok: true, order: { ...paidOrder, quotedAt }, periods }
     }
     if (!TARIFF_MONTHS.includes(months) || (upgrade !== undefined && (upgrade !== true || months !== 1)))
-      return { ok: false, error: 'Выберите 1, 6 или 12 месяцев', status: 400 }
+      return { ok: false, error: 'Выберите 1, 3, 6 или 12 месяцев', status: 400 }
     if (!allowed.includes(months)) {
       if (quoteKey) return stale()
       return { ok: false, error: tariffMonthsMessage(tariff), code: 'TARIFF_BLOCKED', status: 409 }
@@ -190,5 +190,6 @@ export const createTariffPricing = ({ Users, Tariffs, Payments, getBillingConfig
         new Date(periods[0]?.endsAt) <= now) return stale()
     return { ok: true, account, unused, cancellation: subscription.cancellation }
   }
-  return { offers, prepare, prepareCancellation }
+  const currentPeriods = async (user, now) => readPeriods(user, now, await readAccount(user))
+  return { offers, prepare, prepareCancellation, currentPeriods }
 }

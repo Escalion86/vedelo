@@ -1,4 +1,5 @@
 import PersonalTariffSettings from '@components/PersonalTariffSettings'
+import TariffGift from '@components/TariffGift'
 import FormWrapper from '@components/FormWrapper'
 import ComboBox from '@components/ComboBox'
 import AppButton from '@components/AppButton'
@@ -133,7 +134,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
     if (!user) return null
 
     return (
-      <FormWrapper flex className="flex-col gap-3">
+      <FormWrapper className="flex flex-col gap-3">
         <div className="w-full text-center">
           Пользователь {getPersonFullName(user, { fallback: '-' })}
         </div>
@@ -146,6 +147,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
           items={options}
           placeholder="Не выбран"
           activePlaceholder
+          disabled={isSaving || preferences.busy}
           value={tariffId ?? ''}
           onChange={(value) => setTariffId(value || null)}
           fullWidth
@@ -165,6 +167,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
         <div className="flex flex-wrap justify-end gap-2">
           <AppButton
             variant="secondary"
+            disabled={isSaving || preferences.busy}
             onClick={() => modalsFunc.user?.topup(user?._id)}
           >
             Пополнить баланс
@@ -173,6 +176,7 @@ const userTariffChangeFunc = (userId, onSuccess) => {
             onClick={handleSave}
             disabled={
               isSaving ||
+              preferences.busy ||
               !tariffId ||
               !selectedTariff ||
               !hasMonthlyTariff(selectedTariff) ||
@@ -183,6 +187,14 @@ const userTariffChangeFunc = (userId, onSuccess) => {
             {isSaving ? 'Сохранение…' : 'Сохранить'}
           </AppButton>
         </div>
+        {preferences.data?.canGiftTariff === true && (
+          <TariffGift
+            user={user}
+            preferences={preferences}
+            disabled={isSaving || tariffId !== preferences.data.tariffId}
+            onSuccess={onSuccess}
+          />
+        )}
         <PersonalTariffSettings preferences={preferences} />
       </FormWrapper>
     )

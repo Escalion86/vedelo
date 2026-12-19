@@ -1,5 +1,6 @@
+import { NumericField } from '../../shared/ui/NumericField'
 import { useState } from 'react'
-import { Button, CompactField, Notice, SectionTitle, Surface } from '../../shared/ui/components'
+import { Button, Notice, SectionTitle, Surface } from '../../shared/ui/components'
 import { FilterOverlay } from '../../shared/ui/FilterOverlay'
 import { FieldHelp } from '../../shared/ui/FieldHelp'
 import { getFieldHelp } from '../../shared/domain/fieldHelp'
@@ -11,11 +12,10 @@ const zones = [
   ['Asia/Krasnoyarsk', 'Красноярск'], ['Asia/Irkutsk', 'Иркутск'], ['Asia/Yakutsk', 'Якутск'],
   ['Asia/Vladivostok', 'Владивосток'], ['Asia/Magadan', 'Магадан'], ['Asia/Kamchatka', 'Камчатка'],
 ] as const
-type Workspace = { timeZone: string; defaultEventDurationMinutes: string; eventFormVariant: 'classic' | 'compact'; showColleagueTransferFields: boolean }
+type Workspace = { timeZone: string; defaultEventDurationMinutes: string; showColleagueTransferFields: boolean }
 const initial: SettingsConfig<Workspace>['initial'] = (settings) => ({
   timeZone: settings?.timeZone || 'Asia/Krasnoyarsk',
   defaultEventDurationMinutes: String(settings?.custom?.defaultEventDurationMinutes ?? 60),
-  eventFormVariant: settings?.custom?.eventFormVariant === 'classic' ? 'classic' : 'compact',
   showColleagueTransferFields: settings?.custom?.showColleagueTransferFields === true,
 })
 const config: SettingsConfig<Workspace> = {
@@ -52,11 +52,8 @@ export function WorkspaceSettings() {
       visible={zoneOpen} onOpen={() => setZoneOpen(true)} onClose={() => setZoneOpen(false)}
       options={zones.map(([value, label]) => ({ value, label, selected: draft.timeZone === value }))}
       onSelect={(timeZone) => { editor.change({ ...draft, timeZone }); setZoneOpen(false) }} />
-    <CompactField label="Стандартная длительность, мин" help={getFieldHelp('settings.defaultDuration')} value={draft.defaultEventDurationMinutes} keyboardType="number-pad" editable={!disabled}
+    <NumericField kind="duration" min={15} max={1440} label="Стандартная длительность, мин" help={getFieldHelp('settings.defaultDuration')} value={draft.defaultEventDurationMinutes} keyboardType="number-pad" editable={!disabled}
       onChangeText={defaultEventDurationMinutes => editor.change({ ...draft, defaultEventDurationMinutes })} />
-    <FieldHelp label="Форма" text={getFieldHelp('settings.eventForm')} />
-    <Button title={`Форма: ${draft.eventFormVariant === 'classic' ? 'Классическая' : 'Компактная'}`} variant="secondary" disabled={disabled}
-      onPress={() => editor.change({ ...draft, eventFormVariant: draft.eventFormVariant === 'classic' ? 'compact' : 'classic' })} />
     <Button title={`Передача коллеге: ${draft.showColleagueTransferFields ? 'включена' : 'выключена'}`} variant="secondary" disabled={disabled}
       accessibilityState={{ selected: draft.showColleagueTransferFields }} onPress={() => editor.change({ ...draft, showColleagueTransferFields: !draft.showColleagueTransferFields })} />
     {editor.readError || editor.error ? <Notice tone="warning" message={editor.readError || editor.error} /> : null}

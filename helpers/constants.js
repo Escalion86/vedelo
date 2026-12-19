@@ -238,6 +238,7 @@ export const DEFAULT_ADDRESS = Object.freeze({
 export const DEFAULT_EVENT = Object.freeze({
   clientId: null,
   description: '',
+  importantNote: '',
   eventType: '',
   financeComment: '',
   requestCreatedAt: null,

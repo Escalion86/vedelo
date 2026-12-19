@@ -13,6 +13,7 @@ import type { MobileBilling } from '../billing/types'
 import { canUseUserSupport } from '../support/userAccess'
 import { getSupportUnreadCount } from '../support/api'
 import { menuGroups, type MenuGroup } from './menu'
+import { SearchField } from '../../shared/ui/SearchField'
 import { MenuRow } from './MenuRow'
 
 export function MenuCatalogue({ onNavigate, supportUnread = 0, groups = menuGroups, activePath = '' }: {
@@ -44,6 +45,12 @@ export function MenuSheet({ onNavigate = (href) => router.push(href as never), a
 }) {
   const styles = useThemeStyles(createStyles)
   const { refreshUser, user } = useAuth()
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLocaleLowerCase('ru').replace(/ё/g, 'е')
+  const results = query ? [...menuGroups.flatMap(group => group.items),
+    { title: 'Синхронизация', icon: 'sync' as const, href: '/sync', androidOnly: false },
+  ].filter(item => (!item.androidOnly || Platform.OS === 'android') &&
+    item.title.toLocaleLowerCase('ru').replace(/ё/g, 'е').includes(query)) : []
   const [billing, setBilling] = useState<MobileBilling | null>(null)
   const [supportUnread, setSupportUnread] = useState(0)
   const supportAvailable = canUseUserSupport(user)
@@ -63,6 +70,10 @@ export function MenuSheet({ onNavigate = (href) => router.push(href as never), a
   }, [refreshUser, supportAvailable, user?._id, user?.tenantId]))
 
   return <View style={styles.content}>
+    <SearchField testID="menu-search" label="Поиск раздела" placeholder="Все разделы" value={search} onChangeText={setSearch} />
+    {query ? results.length ? <MenuCatalogue onNavigate={onNavigate} activePath={activePath}
+      supportUnread={supportAvailable ? supportUnread : 0} groups={results.map(item => ({ title: item.title, items: [item] }))} />
+      : <Text style={styles.empty}>Раздел не найден</Text> : <>
     <View style={styles.personal}>
       <MenuRow title={[user?.firstName, user?.secondName].filter(Boolean).join(' ') || 'Профиль'}
         icon="account-circle-outline" onPress={() => onNavigate('/(tabs)/profile')} />
@@ -73,10 +84,12 @@ export function MenuSheet({ onNavigate = (href) => router.push(href as never), a
       <MenuRow title="Синхронизация" icon="sync" onPress={() => onNavigate('/sync')} />
     </View>
     <MenuCatalogue onNavigate={onNavigate} supportUnread={supportAvailable ? supportUnread : 0} activePath={activePath} />
+    </>}
   </View>
 }
 const createStyles = (palette: Palette) => StyleSheet.create({
-  content: { padding: 6, borderRadius: 16, backgroundColor: palette.canvas },
+  content: { padding: 12, borderRadius: 20, backgroundColor: palette.surface },
+  empty: { fontFamily: typography.fontFamily, color: palette.cardMuted, fontSize: 15, paddingVertical: 16 },
   personal: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border, marginBottom: 6, paddingBottom: 6 },
-  hint: { fontFamily: typography.fontFamily, color: palette.cardMuted, fontSize: 11, paddingLeft: 42, paddingRight: 12, paddingBottom: 4 },
+  hint: { fontFamily: typography.fontFamily, color: palette.cardMuted, fontSize: 13, paddingLeft: 42, paddingRight: 12, paddingBottom: 4 },
 })

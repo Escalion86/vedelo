@@ -1,0 +1,31 @@
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  column-gap: 12px;
+  align-items: start;
+}
+
+.fields > * {
+  width: 100%;
+  min-width: 0;
+}
+
+.fields > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.fields input {
+  min-width: 0;
+}
+
+.fields :global(.groupe) {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--cabinet-muted);
+}
+
+:global(.cabinet-dialog):has(> .clientBody) {
+  max-width: 44rem;
+  min-width: 0;
+}

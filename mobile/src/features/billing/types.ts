@@ -7,7 +7,7 @@ export type TariffChangeQuote = {
   blockedReason: string
 }
 
-export type TariffMonths = 1 | 6 | 12
+export type TariffMonths = 1 | 3 | 6 | 12
 
 export type TariffPeriodQuote = TariffChangeQuote & {
   months: TariffMonths
@@ -75,7 +75,7 @@ export type MobileTariff = {
 
 export type MobileBilling = {
   subscription?: Subscription
-  tariffDiscounts?: Record<6 | 12, number>
+  tariffDiscounts?: { 3?: number; 6: number; 12: number }
   paymentProvider?: 'tochka' | 'yookassa' | 'ozon-pay'
   paymentProviderConfigured?: boolean
   pendingTariffChange?: { tariffId: string; startsAt: string; title: string } | null

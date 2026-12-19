@@ -15,6 +15,11 @@ const { createRoot } = require('react-dom/client')
 let clientsQueryState = { data: [], isPending: false }
 const cache = new Map()
 const mocks = {
+  './AdditionalEvent.module.css': {},
+  '@components/CabinetIcon': () => null,
+  '@helpers/useWorkItemTerminology': () => ({
+    labelCapitalized: 'Мероприятие', genitive: 'мероприятия', accusative: 'мероприятие',
+  }),
   '@components/CardButtons': () => null,
   '@components/ContactsIconsButtons': ({ user }) =>
     React.createElement('span', { 'data-contact-actions': user?._id }, user?._id),
@@ -132,11 +137,16 @@ test('task view shows the event client and additional contacts', async () => {
       2
     )
 
-    const mainClientCard = [...container.querySelectorAll('[role="button"]')].find(
+    const mainClientCard = [...container.querySelectorAll('button')].find(
       (node) => node.textContent.includes('Анна Иванова')
     )
     await React.act(async () => mainClientCard.click())
     assert.equal(openedClientId, 'client-main')
+    const extraClientCard = [...container.querySelectorAll('button')].find(
+      (node) => node.textContent.includes('Павел Петров')
+    )
+    await React.act(async () => extraClientCard.click())
+    assert.equal(openedClientId, 'client-extra')
   } finally {
     await React.act(async () => root.unmount())
   }

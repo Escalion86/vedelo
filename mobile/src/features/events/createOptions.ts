@@ -4,8 +4,10 @@ export const initialWorkItemStatus = (value: unknown): 'draft' | 'active' =>
 export const initialWorkItemMode = (value: unknown): 'manual' | 'voice' | 'text' | 'photo' =>
   value === 'voice' || value === 'text' || value === 'photo' ? value : 'manual'
 
-export type CreateWorkItemChoice = 'draft' | 'voice' | 'text' | 'photo' | 'task' | 'event'
-export const createWorkItemRoute = (choice: CreateWorkItemChoice) => choice === 'task' || choice === 'event'
+export type CreateWorkItemChoice = 'draft' | 'voice' | 'text' | 'photo' | 'task' | 'event' | 'income' | 'expense'
+export const createWorkItemRoute = (choice: CreateWorkItemChoice) => choice === 'income' || choice === 'expense'
+  ? { pathname: '/finance/edit/new' as const, params: { initialType: choice } }
+  : choice === 'task' || choice === 'event'
   ? { pathname: '/tasks/[id]' as const, params: { id: 'new', kind: choice } }
   : ({
   pathname: choice === 'voice' || choice === 'text' ? '/events/assistant' as const : '/events/edit/new' as const,

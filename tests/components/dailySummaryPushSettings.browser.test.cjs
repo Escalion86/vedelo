@@ -6,13 +6,13 @@ const { startHarness } = require('./periodPickerHarness.cjs')
 const entry = `
   import { createRoot } from 'react-dom/client';
   import { createStore, Provider } from 'jotai';
-  import PushNotificationsSettings from './components/PushNotificationsSettings';
+  import NotificationsContent from './layouts/content/NotificationsContent';
   import siteSettingsAtom from './state/atoms/siteSettingsAtom';
   document.title = 'Настройки уведомлений';
   const store = createStore();
   store.set(siteSettingsAtom, window.initialSiteSettings);
   createRoot(document.getElementById('root')).render(
-    <Provider store={store}><PushNotificationsSettings /></Provider>
+    <Provider store={store}><main className="cabinet-canvas"><NotificationsContent /></main></Provider>
   );
 `
 
@@ -39,7 +39,7 @@ test('daily summary uses a partial account patch, retains time and confirms only
 
   const harness = await startHarness(entry, mocks)
   try {
-    for (const [width, dark] of [[390, false], [390, true], [1365, false], [1365, true]]) {
+    for (const [width, dark] of [[320, true], [390, false], [390, true], [1365, false], [1365, true]]) {
       const page = await harness.browser.newPage({ viewport: { width, height: 900 } })
       const errors = []
       page.on('pageerror', (error) => errors.push(error.message))
@@ -79,6 +79,14 @@ test('daily summary uses a partial account patch, retains time and confirms only
         await summary.getByText('Включена', { exact: true }).waitFor()
         assert.equal(await page.title(), 'Настройки уведомлений')
         assert.equal(await time.inputValue(), '12:15')
+        const panels = page.locator('[data-push-panel]')
+        const backgrounds = await panels.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor))
+        assert.equal(backgrounds.length, 3)
+        assert.equal(new Set(backgrounds).size, 1)
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        if (process.env.PERIOD_QA_DIR) {
+          await page.screenshot({path: path.join(process.env.PERIOD_QA_DIR, 'push-' + width + (dark ? '-dark' : '-light') + '.jpg'), fullPage: true})
+        }
         const layout = await summary.evaluate((node) => ({
           theme: document.body.classList.contains('theme-dark'),
           horizontalOverflow: node.scrollWidth > node.clientWidth,

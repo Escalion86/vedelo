@@ -3,11 +3,15 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { List } from 'react-window'
-import AddIconButton from '@components/AddIconButton'
-import ClipboardActionButton from '@components/ClipboardActionButton'
+import CabinetIcon from '@components/CabinetIcon'
+import RecordPanel, { RecordHeading, useRecordPane } from './RecordPanel'
+import clientViewFunc from '@layouts/modals/modalsFunc/clientViewFunc'
 import EmptyState from '@components/EmptyState'
-import Input from '@components/Input'
-import SectionCard from '@components/SectionCard'
+import Notice from '@components/Notice'
+import AppButton from '@components/AppButton'
+import CardListSearch from '@components/CardListSearch'
+import list from './CardList.module.css'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import ClientCard from '@layouts/cards/ClientCard'
 import { useAtomValue } from 'jotai'
 import { modalsFuncAtom } from '@state/atoms'
@@ -30,10 +34,30 @@ const CLIENT_FILTER_OPTIONS = [
   { value: 'canceled', label: 'Есть отмены' },
 ]
 
+const CLIENT_SORTS = [
+  'Сначала свежие заявки',
+  'По имени от А до Я',
+  'По имени от Я до А',
+]
+const clientName = (client) =>
+  [client.firstName, client.secondName, client.thirdName]
+    .filter(Boolean)
+    .join(' ')
+const matchesClient = (client, filter) => {
+  if (filter === 'requests') return client.requestsCount > 0
+  if (filter === 'events') return client.eventsCount > 0
+  if (filter === 'canceled') return client.canceledEventsCount > 0
+  return true
+}
+
 const ClientsContent = ({ onHeaderCountChange }) => {
   const snackbar = useSnackbar()
+  const terms = useWorkItemTerminology()
+  const filterLabel = (option) =>
+    option.value === 'events' ? `С ${terms.pluralInstrumental}` : option.label
   const { isCompact } = useUiDensity()
-  const { data: clients = [] } = useClientsQuery()
+  const clientsQuery = useClientsQuery()
+  const { data: clients = [] } = clientsQuery
   const { data: eventsPayload } = useEventsQuery({
     scope: 'all',
     enabled: false,
@@ -75,12 +99,16 @@ const ClientsContent = ({ onHeaderCountChange }) => {
     }
   }
   const [clientFilter, setClientFilter] = useState('all')
+  const [sortIndex, setSortIndex] = useState(0)
+  const [historyId, setHistoryId] = useState(null)
   const handlePasteSearch = async () => {
     try {
       const text = await navigator.clipboard.readText()
       setSearch(String(text ?? '').trim())
     } catch {
-      snackbar.error('Не удалось прочитать буфер обмена — вставьте текст вручную')
+      snackbar.error(
+        'Не удалось прочитать буфер обмена — вставьте текст вручную'
+      )
     }
   }
   const itemHeight = isCompact ? 178 : 190
@@ -100,16 +128,23 @@ const ClientsContent = ({ onHeaderCountChange }) => {
     modalsFunc.client.messenger(messengerClientId)
   }, [messengerClientId, messengerClient, modalsFunc.client])
 
-  const clientsWithStats = useMemo(() => {
+  const groupedEvents = useMemo(() => {
+    const groups = new Map()
+    for (const event of events) {
+      if (!groups.has(event.clientId)) groups.set(event.clientId, [])
+      groups.get(event.clientId).push(event)
+    }
+    return groups
+  }, [events])
+
+  const foundClients = useMemo(() => {
     const lowerSearch = search.trim().toLowerCase()
     const digitsSearch = normalizeDigits(search)
     const now = new Date()
     return clients
       .map((client) => {
-        const clientStats = events.reduce(
+        const clientStats = (groupedEvents.get(client._id) ?? []).reduce(
           (stats, event) => {
-            if (event.clientId !== client._id) return stats
-
             const statusFlags = getEventStatusFlags(event, now)
             const endDateValue = event.dateEnd ?? event.eventDate
             const endDate = endDateValue ? new Date(endDateValue) : null
@@ -157,19 +192,14 @@ const ClientsContent = ({ onHeaderCountChange }) => {
       })
       .filter((client) => {
         if (messengerClientId) return client._id === messengerClientId
-        if (clientFilter === 'requests') return client.requestsCount > 0
-        if (clientFilter === 'events') return client.eventsCount > 0
-        if (clientFilter === 'canceled') return client.canceledEventsCount > 0
-        return true
-      })
-      .filter((client) => {
-        if (messengerClientId) return client._id === messengerClientId
         if (!lowerSearch) return true
         const textMatch = [
           client.firstName,
           client.secondName,
           client.thirdName,
           client.telegram,
+          client.whatsapp,
+          client.email,
           client.instagram,
           client.vk,
           client.max,
@@ -196,28 +226,72 @@ const ClientsContent = ({ onHeaderCountChange }) => {
         return contactsDigits.includes(digitsSearch)
       })
       .sort((a, b) => {
+        if (sortIndex)
+          return (
+            clientName(a).localeCompare(clientName(b), 'ru') *
+            (sortIndex === 1 ? 1 : -1)
+          )
         if (a.lastRequest && b.lastRequest)
           return b.lastRequest.getTime() - a.lastRequest.getTime()
         if (a.lastRequest) return -1
         if (b.lastRequest) return 1
         return (b.requestsCount || 0) - (a.requestsCount || 0)
       })
-  }, [clientFilter, clients, events, search, messengerClientId])
+  }, [clients, groupedEvents, search, messengerClientId, sortIndex])
+
+  const clientsWithStats = useMemo(
+    () =>
+      !messengerClientId && clientFilter !== 'all'
+        ? foundClients.filter((client) => matchesClient(client, clientFilter))
+        : foundClients,
+    [clientFilter, foundClients, messengerClientId]
+  )
+  const counts = useMemo(
+    () =>
+      CLIENT_FILTER_OPTIONS.map(
+        (option) =>
+          foundClients.filter((client) => matchesClient(client, option.value))
+            .length
+      ),
+    [foundClients]
+  )
+  const { ref, split, selectedId, select } = useRecordPane(clientsWithStats)
 
   const RowComponent = useCallback(
-    ({ index, style }) => {
+    ({ ariaAttributes, index, style }) => {
       const client = clientsWithStats[index]
       return (
-        <ClientCard
-          style={style}
-          client={client}
-          onEdit={() => modalsFunc.client?.edit(client._id)}
-          onView={() => modalsFunc.client?.view(client._id)}
-          onDelete={() => modalsFunc.client?.delete(client._id)}
-        />
+        <div {...ariaAttributes} style={style}>
+          <ClientCard
+            style={{
+              height: style.height,
+              padding: split ? '5px 8px' : '0 8px 10px',
+            }}
+            client={client}
+            selected={selectedId === client._id}
+            onEdit={
+              modalsFunc.client?.edit &&
+              (() => modalsFunc.client.edit(client._id))
+            }
+            onWorks={() => {
+              if (!split) return modalsFunc.client?.events?.(client._id)
+              select(client._id)
+              setHistoryId(client._id)
+            }}
+            onView={() => {
+              if (!split) return modalsFunc.client?.view?.(client._id)
+              select(client._id)
+              setHistoryId(null)
+            }}
+            onDelete={
+              modalsFunc.client?.delete &&
+              (() => modalsFunc.client.delete(client._id))
+            }
+          />
+        </div>
       )
     },
-    [clientsWithStats, modalsFunc.client]
+    [clientsWithStats, modalsFunc.client, select, selectedId, split]
   )
 
   useEffect(() => {
@@ -225,49 +299,38 @@ const ClientsContent = ({ onHeaderCountChange }) => {
   }, [clientsWithStats.length, onHeaderCountChange])
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="px-4 pt-2 pb-2">
-        <div className="flex items-end gap-2">
-          <div className="min-w-0 flex-1">
-            <Input
-              label="Поиск клиента"
-              value={search}
-              onChange={setSearch}
-              placeholder="Введите имя или телефон"
-              noMargin
-            />
-          </div>
-          <ClipboardActionButton
-            action="paste"
-            large
-            onClick={handlePasteSearch}
-            title="Вставить в поиск из буфера обмена"
-          />
-          <AddIconButton
-            onClick={() => modalsFunc.client?.add()}
-            disabled={!modalsFunc.client?.add}
-            title="Добавить клиента"
-            size="base"
-            variant="neutral"
-            className="mb-0.5 shrink-0"
-          />
-        </div>
-        <div className="mt-3 flex items-center gap-3">
-          <button
-            type="button"
-            className="filter-control filter-control--primary"
-            onClick={() => setClientFilter('all')}
+    <div className={list.workspace} ref={ref}>
+      <header className={list.head} data-split={split}>
+        <RecordHeading
+          title="Клиенты"
+          label="Найдено клиентов"
+          count={clientsWithStats.length}
+        />
+        <div className={list.find}>
+          <CardListSearch
+            label="Поиск клиента"
+            value={search}
+            onChange={setSearch}
+            placeholder={
+              split ? 'Имя, телефон или мессенджер' : 'Имя или телефон'
+            }
           >
-            {CLIENT_FILTER_OPTIONS.find((item) => item.value === clientFilter)
-              ?.label || 'Все клиенты'}
-          </button>
+            <button
+              type="button"
+              onClick={handlePasteSearch}
+              aria-label="Вставить в поиск из буфера обмена"
+              title="Вставить в поиск из буфера обмена"
+            >
+              <CabinetIcon name="paste" size={18} />
+            </button>
+          </CardListSearch>
           <DropDown
             renderInPortal
             menuPadding={false}
             menuClassName="filter-menu w-[min(260px,calc(100vw-24px))] flex-col items-stretch overflow-hidden"
             trigger={
               <FiltersButton
-                active={clientFilter !== 'all'}
+                active={clientFilter !== 'all' || sortIndex > 0}
                 count={clientFilter !== 'all' ? 1 : 0}
                 aria-label={
                   clientFilter !== 'all'
@@ -290,48 +353,141 @@ const ClientsContent = ({ onHeaderCountChange }) => {
                   }`}
                   onClick={() => setClientFilter(option.value)}
                 >
-                  {option.label}
+                  {filterLabel(option)}
                   {active ? (
                     <FontAwesomeIcon icon={faCheck} className="h-4 w-4" />
                   ) : null}
                 </button>
               )
             })}
+            <div className="mt-1 border-t px-3 py-2 text-sm font-medium">
+              Сортировка
+            </div>
+            {CLIENT_SORTS.map((label, index) => (
+              <button
+                type="button"
+                key={label}
+                role="menuitemradio"
+                aria-checked={sortIndex === index}
+                className={`filter-menu-item ${sortIndex === index ? 'filter-menu-item--active' : ''}`}
+                onClick={() => setSortIndex(index)}
+              >
+                {label}
+                {sortIndex === index && <CabinetIcon name="check" size={16} />}
+              </button>
+            ))}
           </DropDown>
         </div>
-      </div>
-      <SectionCard className="min-h-0 flex-1 overflow-visible">
-        {clientsWithStats.length > 0 ? (
-          <List
-            rowCount={clientsWithStats.length}
-            rowHeight={itemHeight}
-            rowComponent={RowComponent}
-            rowProps={{}}
-            style={{ height: '100%', width: '100%' }}
-          />
-        ) : clients.length === 0 ? (
-          <EmptyState
-            bordered={false}
-            icon={<FontAwesomeIcon icon={faUserPlus} className="h-5 w-5" />}
-            title="Пока нет ни одного клиента"
-            hint="Клиенты появляются автоматически из заявок. Можно добавить клиента и вручную."
-            actionLabel="Добавить клиента"
-            onAction={() => modalsFunc.client?.add()}
-          />
-        ) : (
-          <EmptyState
-            bordered={false}
-            icon={<FontAwesomeIcon icon={faUser} className="h-5 w-5" />}
-            title="Клиенты не найдены"
-            hint="Попробуйте изменить поисковый запрос или сбросить фильтр."
-            actionLabel="Сбросить поиск и фильтр"
-            onAction={() => {
-              setSearch('')
-              setClientFilter('all')
-            }}
+        <button
+          type="button"
+          className={list.add}
+          onClick={() => modalsFunc.client?.add()}
+          disabled={!modalsFunc.client?.add}
+          aria-label="Добавить клиента"
+        >
+          <CabinetIcon name="add" size={18} />
+          Клиент
+        </button>
+      </header>
+      <div className={list.columns} data-split={split}>
+        <div className={list.catalog}>
+          {split && !messengerClientId && (
+            <div
+              className={list.presets}
+              role="group"
+              aria-label="Фильтры клиентов"
+            >
+              {CLIENT_FILTER_OPTIONS.map((option, index) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={option.value === clientFilter}
+                  onClick={() => setClientFilter(option.value)}
+                >
+                  <span>
+                    {index === 0
+                      ? 'Все'
+                      : index === 3
+                        ? 'С отменами'
+                        : filterLabel(option)}
+                  </span>
+                  <small>{counts[index]}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          {!split && clientFilter !== 'all' && (
+            <button
+              type="button"
+              className={list.reset}
+              onClick={() => setClientFilter('all')}
+            >
+              {filterLabel(
+                CLIENT_FILTER_OPTIONS.find(
+                  (item) => item.value === clientFilter
+                )
+              )}{' '}
+              · Сбросить
+            </button>
+          )}
+          <div className={list.body}>
+            {clientsQuery.isError && !clients.length ? (
+              <Notice tone="error" role="alert">
+                Не удалось загрузить клиентов.{' '}
+                <AppButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => clientsQuery.refetch()}
+                >
+                  Повторить
+                </AppButton>
+              </Notice>
+            ) : clientsQuery.isPending && !clients.length ? (
+              <div className={list.loading} role="status">
+                Загрузка клиентов…
+              </div>
+            ) : clientsWithStats.length > 0 ? (
+              <List
+                rowCount={clientsWithStats.length}
+                rowHeight={split ? 183 : itemHeight}
+                rowComponent={RowComponent}
+                rowProps={{}}
+                style={{ height: '100%', width: '100%' }}
+              />
+            ) : clients.length === 0 ? (
+              <EmptyState
+                bordered={false}
+                icon={<FontAwesomeIcon icon={faUserPlus} className="h-5 w-5" />}
+                title="Пока нет ни одного клиента"
+                hint="Клиенты появляются автоматически из заявок. Можно добавить клиента и вручную."
+                actionLabel="Добавить клиента"
+                onAction={() => modalsFunc.client?.add()}
+              />
+            ) : (
+              <EmptyState
+                bordered={false}
+                icon={<FontAwesomeIcon icon={faUser} className="h-5 w-5" />}
+                title="Клиенты не найдены"
+                hint="Попробуйте изменить поисковый запрос или сбросить фильтр."
+                actionLabel="Сбросить поиск и фильтр"
+                onAction={() => {
+                  setSearch('')
+                  setClientFilter('all')
+                }}
+              />
+            )}
+          </div>
+        </div>
+        {split && (
+          <RecordPanel
+            id={selectedId}
+            factory={clientViewFunc}
+            label="Карточка клиента"
+            viewProps={{ history: selectedId === historyId, setHistoryId }}
+            empty="Нет клиентов для просмотра"
           />
         )}
-      </SectionCard>
+      </div>
     </div>
   )
 }

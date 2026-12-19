@@ -1,0 +1,149 @@
+[
+  {
+    "name": "Частичная оплата",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":4000,"profit":2500,"remaining":6000,"forecast":8500}
+  },
+  {
+    "name": "Обещанная оплата",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"income","category":"final_payment","amount":6000,"paymentMethod":"obligation","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":4000,"profit":2500,"remaining":6000,"forecast":8500}
+  },
+  {
+    "name": "Обязательство исполнено",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"income","category":"final_payment","amount":6000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":10000,"profit":8500,"remaining":0,"forecast":8500}
+  },
+  {
+    "name": "Чаевые",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"income","category":"tips","amount":500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":4000,"profit":3000,"remaining":6000,"forecast":9000}
+  },
+  {
+    "name": "Плановый расход",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"expense","category":"taxes","amount":700,"paymentMethod":"obligation","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":4000,"profit":2500,"remaining":6000,"forecast":7800}
+  },
+  {
+    "name": "Отмена с возвратом",
+    "event": {"_id":"E","status":"canceled","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"expense","category":"refund","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":0,"profit":-1500,"remaining":0,"forecast":-1500}
+  },
+  {
+    "name": "Реферальные поступления и прочие доходы",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"income","category":"referral_in","amount":500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"3","eventId":"E","type":"income","category":"colleague_percent","amount":300,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"4","eventId":"E","type":"income","category":"other","amount":1000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":4000,"profit":4300,"remaining":6000,"forecast":10300}
+  },
+  {
+    "name": "Возврат и старые категории",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"advance","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"income","category":"client_payment","amount":2000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"income","category":"","amount":500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"3","eventId":"E","type":"expense","category":"refund","amount":1350,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":2650,"profit":2650,"remaining":7350,"forecast":10000}
+  },
+  {
+    "name": "Возврат больше суммы договорных поступлений",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"advance","amount":1200,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"refund","amount":1700,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"expense","category":"taxes","amount":10000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":0,"profit":-10500,"remaining":10000,"forecast":-500}
+  },
+  {
+    "name": "Закрытая работа без остатка",
+    "event": {"_id":"E","status":"closed","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":4000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":1500,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":4000,"profit":2500,"remaining":0,"forecast":2500}
+  },
+  {
+    "name": "Убыток и будущий расход",
+    "event": {"_id":"E","status":"active","contractSum":6000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"expense","category":"organizer","amount":7000,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"other","amount":500,"paymentMethod":"obligation","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":0,"profit":-7000,"remaining":6000,"forecast":-1500}
+  },
+  {
+    "name": "Точность копеек",
+    "event": {"_id":"E","status":"active","contractSum":0.3,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":0.1,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"1","eventId":"E","type":"income","category":"final_payment","amount":0.2,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"},
+      {"_id":"2","eventId":"E","type":"expense","category":"taxes","amount":0.03,"paymentMethod":"transfer","date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":0.3,"profit":0.27,"remaining":0,"forecast":0.27}
+  },
+  {
+    "name": "Доля единого платежа",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z"},
+    "transactions": [
+      {"_id":"0","eventId":null,"type":"income","category":"other","amount":1000.01,"paymentMethod":"transfer","allocations":[{"eventId":"E","amount":400,"category":"deposit"},{"eventId":"F","amount":600.01,"category":"final_payment"}],"date":"2027-01-03T12:00:00Z"}
+    ],
+    "expected": {"paid":400,"profit":400,"remaining":9600,"forecast":10000}
+  },
+  {
+    "name": "Плановый задаток и расход вместе с уже оплаченной дорогой",
+    "event": {"_id":"E","status":"active","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z","waitDeposit":true,"depositExpectedAmount":1500},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":1500,"paymentMethod":"obligation","date":"2026-12-01T10:00:00Z"},
+      {"_id":"1","eventId":"E","type":"expense","category":"travel","amount":300,"paymentMethod":"cash","date":"2026-12-01T10:00:00Z"},
+      {"_id":"2","eventId":"E","type":"expense","category":"organizer","amount":700,"paymentMethod":"obligation","date":"2026-12-01T10:00:00Z"}
+    ],
+    "expected": {"contractSum":10000,"paid":0,"income":0,"expense":300,"promisedIncome":1500,"plannedExpense":700,"depositPaid":0,"depositRemaining":1500,"depositPending":true,"profit":-300,"remaining":10000,"forecast":9000}
+  },
+  {
+    "name": "Задаток записан до сбоя подтверждения заявки",
+    "event": {"_id":"E","status":"draft","contractSum":10000,"eventDate":"2026-12-10T12:00:00Z","waitDeposit":true,"depositExpectedAmount":1500},
+    "transactions": [
+      {"_id":"0","eventId":"E","type":"income","category":"deposit","amount":1250.25,"paymentMethod":"cash","date":"2026-12-01T10:00:00Z"}
+    ],
+    "expected": {"contractSum":10000,"paid":1250.25,"income":1250.25,"expense":0,"promisedIncome":0,"plannedExpense":0,"depositPaid":1250.25,"depositRemaining":249.75,"depositPending":true,"profit":1250.25,"remaining":8749.75,"forecast":10000}
+  }
+]
+

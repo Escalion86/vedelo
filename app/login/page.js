@@ -60,6 +60,7 @@ export default async function Login({ searchParams }) {
       callbackUrl={callbackUrl}
       initialMode={initialMode}
       initialReferrerId={initialReferrerId}
+      previewOnly={process.env.NEXT_PUBLIC_VEDELO_DEV === '1'}
       primaryMethod={primaryMethod}
       initialPhone={initialPhone}
     />

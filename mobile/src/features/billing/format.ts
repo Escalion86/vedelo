@@ -3,7 +3,10 @@ import type { MobileBilling, MobileTariff, TariffMonths } from './types'
 export const formatRubles = (value: number) =>
   `${Math.max(Number(value || 0), 0).toLocaleString('ru-RU')} ₽`
 
-export const tariffTerms: readonly TariffMonths[] = [1, 6, 12]
+export const tariffTerms: readonly TariffMonths[] = [1, 3, 6, 12]
+
+export const formatTariffPeriod = (months: TariffMonths) =>
+  months === 1 ? '1 месяц' : months === 3 ? '3 месяца' : `${months} месяцев`
 
 export function allowedTariffMonths(tariff: MobileTariff): readonly TariffMonths[] {
   if (!tariff.price) return [1]
@@ -16,7 +19,8 @@ export function tariffPriceLabel(tariff: MobileTariff, current = false) {
   const allowed = allowedTariffMonths(tariff)
   if (allowed.includes(1)) return `${formatRubles(tariff.price)}${current ? ' в месяц' : '/мес'}`
   if (!allowed.length) return 'Нет доступных сроков оплаты'
-  return `Оплата за ${allowed.join(' или ')} месяцев`
+  const prefix = allowed.length > 1 ? `${allowed.slice(0, -1).join(', ')} или ` : ''
+  return `Оплата за ${prefix}${formatTariffPeriod(allowed[allowed.length - 1])}`
 }
 
 export const formatBillingDate = (value?: string | null) => {

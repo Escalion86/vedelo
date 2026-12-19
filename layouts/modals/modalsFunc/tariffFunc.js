@@ -1,11 +1,10 @@
 import fieldHelp from '@helpers/fieldHelp.json'
-import FieldHelp from '@components/FieldHelp'
 import ErrorsList from '@components/ErrorsList'
 import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import IconCheckBox from '@components/IconCheckBox'
 import { DEFAULT_TARIFF } from '@helpers/constants'
-import { TARIFF_MONTHS, allowedTariffMonths } from '@helpers/tariffMonths.mjs'
+import { TARIFF_MONTHS, allowedTariffMonths, tariffMonthsLabel } from '@helpers/tariffMonths.mjs'
 import { getTariffFeatureHelp } from '@helpers/tariffFeatureHelp'
 import useErrors from '@helpers/useErrors'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
@@ -218,7 +217,7 @@ const tariffFunc = (tariffId, clone = false) => {
 
     return (
       <>
-        <FormWrapper>
+        <FormWrapper className="cabinet-tariff-form">
           <Input
             label="Название тарифа"
             type="text"
@@ -230,7 +229,7 @@ const tariffFunc = (tariffId, clone = false) => {
             error={errors.title}
             required
           />
-          <FormWrapper twoColumns>
+          <div className="grid min-w-0 gap-x-3 tablet:grid-cols-2">
             <Input
               label="Мероприятий в месяц"
               help={fieldHelp['admin.tariffMonthlyLimit']}
@@ -242,6 +241,7 @@ const tariffFunc = (tariffId, clone = false) => {
               }}
               min={0}
               step={1}
+              fullWidth
             />
             <Input
               label="Стоимость в месяц (₽)"
@@ -253,15 +253,16 @@ const tariffFunc = (tariffId, clone = false) => {
               }}
               min={0}
               step={100}
+              fullWidth
             />
-          </FormWrapper>
+          </div>
           {paid && (
-            <fieldset className="mb-3 min-w-0">
+            <fieldset className="cabinet-feature-group @container">
               <legend className="text-sm font-semibold">Доступные сроки оплаты</legend>
-              <div className="flex flex-wrap gap-x-3">
+              <div className="cabinet-periods grid grid-cols-2 @lg:grid-cols-4">
                 {TARIFF_MONTHS.map((months) => {
                   const checked = allowedMonths.includes(months)
-                  const label = months === 1 ? '1 месяц' : months + ' месяцев'
+                  const label = tariffMonthsLabel(months)
                   return (
                     <button
                       key={months}
@@ -274,7 +275,7 @@ const tariffFunc = (tariffId, clone = false) => {
                           value === months ? !current.includes(value) : current.includes(value)
                         )
                       )}
-                      className="min-h-10 cursor-pointer rounded text-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="min-h-10 cursor-pointer text-sm"
                     >
                       <IconCheckBox checked={checked} label={label} noMargin />
                     </button>
@@ -286,64 +287,61 @@ const tariffFunc = (tariffId, clone = false) => {
               ) : (
                 <p className="text-sm text-gray-500">
                   {allowedMonths.length === 1 && allowedMonths[0] !== 1
-                    ? `Тариф можно оплатить только за ${allowedMonths[0]} месяцев сразу.`
+                    ? `Тариф можно оплатить только за ${tariffMonthsLabel(allowedMonths[0])} сразу.`
                     : 'Пользователь сможет выбрать только отмеченные сроки.'}
                   {!allowedMonths.includes(1) && ' Без помесячной оплаты продление только вручную.'}
                 </p>
               )}
             </fieldset>
           )}
-          <div className="grid gap-2">
-            <div className="flex items-center gap-1">
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={allowClientReviews}
-              onClick={() => setAllowClientReviews((prev) => !prev)}
-              className="cursor-pointer rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2"
-            >
-              <IconCheckBox checked={allowClientReviews} label="Отзывы клиентов" noMargin />
-            </button>
-            <FieldHelp text={fieldHelp['admin.tariffReviews']} label="Отзывы клиентов" />
-            </div>
+          <fieldset className="cabinet-feature-group">
+            <legend>Возможности тарифа</legend>
             <IconCheckBox
+              interactive
+              checked={allowClientReviews}
+              onClick={() => setAllowClientReviews((prev) => !prev)}
+              label="Отзывы клиентов"
+              help={fieldHelp['admin.tariffReviews']}
+              noMargin
+            />
+            <IconCheckBox
+              interactive
               checked={allowCalendarSync}
               onClick={() => setAllowCalendarSync((prev) => !prev)}
               label="Синхронизация с календарем"
               noMargin
             />
             <IconCheckBox
+              interactive
               checked={allowStatistics}
               onClick={() => setAllowStatistics((prev) => !prev)}
               label="Просмотр статистики"
               noMargin
             />
             <IconCheckBox
+              interactive
               checked={allowDocuments}
               onClick={() => setAllowDocuments((prev) => !prev)}
               label="Работа с документами"
               noMargin
             />
             <IconCheckBox
+              interactive
               checked={allowTelephony}
               onClick={() => setAllowTelephony((prev) => !prev)}
               label="IP-телефония"
               noMargin
             />
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                role="checkbox"
-                aria-label="Помощник разговора"
-                aria-checked={allowCallCoach}
-                onClick={() => setAllowCallCoach((prev) => !prev)}
-                className="cursor-pointer rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2"
-              >
-                <IconCheckBox checked={allowCallCoach} label="Помощник разговора" noMargin />
-              </button>
-              <FieldHelp text={getTariffFeatureHelp('allowCallCoach')} label="Помощник разговора" />
-            </div>
             <IconCheckBox
+              interactive
+              checked={allowCallCoach}
+              onClick={() => setAllowCallCoach((prev) => !prev)}
+              label="Помощник разговора"
+              help={getTariffFeatureHelp('allowCallCoach')}
+              noMargin
+            />
+            <IconCheckBox
+              interactive
               checked={allowAi}
               onClick={() => setAllowAi((prev) => !prev)}
               label="ИИ-возможности"
@@ -359,59 +357,67 @@ const tariffFunc = (tariffId, clone = false) => {
                   onChange={(value) => setAiIncludedRubPerMonth(value)}
                   min={0}
                   step={100}
+                  fullWidth
                 />
               </div>
             )}
             <IconCheckBox
+              interactive
               checked={allowProposals}
               onClick={() => setAllowProposals((prev) => !prev)}
               label="Коммерческие предложения"
               noMargin
             />
+          </fieldset>
+          <fieldset className="cabinet-feature-group">
+            <legend>Интеграции</legend>
             <IconCheckBox
+              interactive
               checked={allowAvitoIntegration}
               onClick={() => setAllowAvitoIntegration((prev) => !prev)}
               label="Интеграция Avito"
               noMargin
             />
             <IconCheckBox
+              interactive
               checked={allowVkIntegration}
               onClick={() => setAllowVkIntegration((prev) => !prev)}
               label="Интеграция VK"
               noMargin
             />
             <IconCheckBox
+              interactive
               checked={allowTelegramIntegration}
               onClick={() => setAllowTelegramIntegration((prev) => !prev)}
               label="Интеграция Telegram"
               noMargin
             />
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                role="checkbox"
-                aria-label="Интернет-эквайринг Ozon Pay"
-                aria-checked={allowOzonPayIntegration}
-                onClick={() => setAllowOzonPayIntegration((prev) => !prev)}
-                className="cursor-pointer rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2"
-              >
-                <IconCheckBox checked={allowOzonPayIntegration} label="Интернет-эквайринг Ozon Pay" noMargin />
-              </button>
-              <FieldHelp text={getTariffFeatureHelp('allowOzonPayIntegration')} label="Интернет-эквайринг Ozon Pay" />
-            </div>
             <IconCheckBox
+              interactive
+              checked={allowOzonPayIntegration}
+              onClick={() => setAllowOzonPayIntegration((prev) => !prev)}
+              label="Интернет-эквайринг Ozon Pay"
+              help={getTariffFeatureHelp('allowOzonPayIntegration')}
+              noMargin
+            />
+            <IconCheckBox
+              interactive
               checked={allowPublicLeadApi}
               onClick={() => setAllowPublicLeadApi((prev) => !prev)}
               label="Подключение сайта по API"
               noMargin
             />
+          </fieldset>
+          <fieldset className="cabinet-feature-group">
+            <legend>Видимость</legend>
             <IconCheckBox
+              interactive
               checked={hidden}
               onClick={() => setHidden((prev) => !prev)}
               label="Скрытый тариф"
               noMargin
             />
-          </div>
+          </fieldset>
         </FormWrapper>
         <ErrorsList errors={errors} />
       </>

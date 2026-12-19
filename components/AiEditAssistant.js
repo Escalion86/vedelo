@@ -1,6 +1,7 @@
 'use client'
 
 import AiBadge from '@components/AiBadge'
+import AiPlanReview from '@components/AiPlanReview'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -12,46 +13,55 @@ import Input from '@components/Input'
 import Notice from '@components/Notice'
 import VoiceDraftOverlay from '@components/VoiceDraftOverlay'
 import Modal from '@layouts/modals/Modal'
+import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
-import { AI_EDIT_LABELS } from '@helpers/aiEditContract.mjs'
 import { parseClipboardPhone, requestsClipboardPhone } from '@helpers/aiAssistantClipboard.mjs'
 import { queryKeys } from '@helpers/queryKeys'
 import { apiJson } from '@helpers/apiClient'
 import { aiEventEditorOptions } from '@helpers/aiEventEditor.mjs'
 import useSnackbar from '@helpers/useSnackbar'
 
-const valueLabel = (value, field) => {
-  if (value === null || value === undefined || value === '') return 'Не указано'
-  if (typeof value === 'boolean') return value ? 'Да' : 'Нет'
-  if (['amount', 'contractSum', 'depositExpectedAmount'].includes(field))
-    return `${Number(value).toLocaleString('ru-RU')} ₽`
-  if (['eventDate', 'dateEnd', 'depositDueAt', 'date'].includes(field))
-    return new Date(value).toLocaleString('ru-RU')
-  if (field === 'additionalEvents') return value.map((task) =>
-    `${task.done ? '✓ ' : ''}${task.title || task.description} — ${task.date ? new Date(task.date).toLocaleString('ru-RU') : 'без даты'}`
-  ).join('\n')
-  if (field === 'address') return Object.entries(value).filter(([key, v]) => typeof v === 'string' && v && !key.startsWith('link')).map(([, v]) => v).join(', ') || 'Не указано'
-  if (Array.isArray(value)) return value.join(', ') || 'Нет'
-  return AI_EDIT_LABELS[value] || String(value)
+
+const candidateLabel = (candidate) => {
+  if (candidate.entity) return candidate.label
+  const date = candidate.localDateLabel || (candidate.date
+    ? new Date(candidate.date).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+    : 'Без даты')
+  return `${candidate.client} · ${candidate.title} · ${date}`
 }
 
-const VoiceEventPicker = ({ candidates, onSelect }) => (
+const RecordPicker = ({ candidates, onSelect, busy }) => (
   <div className="flex min-w-0 flex-col gap-2">
     {candidates.map((candidate) => (
-      <AppButton key={candidate.id} variant="secondary" fullWidth className="justify-start whitespace-normal text-left" onClick={() => onSelect(candidate.id)}>
-        {candidate.client} · {candidate.title} · {candidate.date ? new Date(candidate.date).toLocaleString('ru-RU') : 'Без даты'}
+      <AppButton key={`${candidate.entity || 'event'}-${candidate.id}`} variant="secondary" fullWidth disabled={busy} className="justify-start whitespace-normal text-left" onClick={() => onSelect(candidate)}>
+        <span className="min-w-0 break-words">{candidateLabel(candidate)}</span><AiBadge />
       </AppButton>
     ))}
   </div>
 )
 
-function VoiceClarification({ question, requestText, onRetry, canRetry }) {
-  const [text, setText] = useState(requestText)
+function SelectedRecord({ candidate, onChange, busy }) {
+  if (!candidate) return null
+  return <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <p className="min-w-0 break-words font-semibold">{candidateLabel(candidate)}</p>
+    {onChange ? <AppButton variant="secondary" size="sm" onClick={onChange} disabled={busy}>Изменить выбор</AppButton> : null}
+  </div>
+}
+
+function Clarification({ question, requestText, answer, onAnswer, onDictate, onSubmit, selection, busy, error }) {
+  const fullRequest = `${requestText}\nВопрос помощника: ${question}\nУточнение: ${answer.trim()}`
+  const tooLong = fullRequest.length > 12000
   return <div className="flex min-w-0 flex-col gap-3">
+    <SelectedRecord {...selection} />
+    <p className="whitespace-pre-wrap break-words text-sm">{requestText}</p>
     <Notice tone="info">{question}</Notice>
-    {canRetry ? <>
-      <Textarea label="Уточнённый запрос" value={text} onChange={setText} rows={4} maxLength={12000} fullWidth />
-      <AppButton disabled={!text.trim() || text.trim() === requestText.trim()} onClick={() => onRetry(text)}>Разобрать уточнение</AppButton>
+    {onSubmit ? <>
+      <Textarea label="Ваш ответ" value={answer} onChange={onAnswer} rows={2} maxLength={12000} disabled={busy} fullWidth />
+      {tooLong || error ? <Notice tone="error" role="alert">{tooLong ? 'Сократите запрос и ответ до 12 000 символов.' : error}</Notice> : null}
+      <div className="flex flex-wrap gap-2">
+        <AppButton variant="secondary" disabled={busy} onClick={onDictate}>Продиктовать ответ<AiBadge /></AppButton>
+        <AppButton disabled={busy || tooLong || !answer.trim()} onClick={() => onSubmit(fullRequest)}>Разобрать уточнение<AiBadge /></AppButton>
+      </div>
     </> : null}
   </div>
 }
@@ -67,7 +77,12 @@ export default function AiEditAssistant({
   const queryClient = useQueryClient()
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const clientId = initialClient?._id
-  const [eventId, setEventId] = useState(initialEventId)
+  const [selected, setSelected] = useState(null)
+  const [candidates, setCandidates] = useState([])
+  const [pendingPlans, setPendingPlans] = useState([])
+  const [revision, setRevision] = useState(null)
+  const [previousSteps, setPreviousSteps] = useState(null)
+  const [answer, setAnswer] = useState('')
   const [text, setText] = useState('')
   const [voice, setVoice] = useState(mode === 'voice')
   const [busy, setBusy] = useState(false)
@@ -82,20 +97,44 @@ export default function AiEditAssistant({
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+  useEffect(() => {
+    if (!unified || clientId || initialEventId || standaloneVoice) return
+    const controller = new AbortController()
+    apiJson('/api/events/ai-edit?pendingActions=1', { cache: 'no-store', signal: controller.signal })
+      .then((response) => {
+        if (!controller.signal.aborted && Array.isArray(response?.plans))
+          setPendingPlans(response.plans.filter((plan) => plan.actionPlan && plan.planId && !plan.done && plan.steps?.length))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPendingPlans(null)
+      })
+    return () => controller.abort()
+  }, [unified, clientId, initialEventId, standaloneVoice])
   const [pendingVoiceRequest, setPendingVoiceRequest] = useState(false)
   const prepareRef = useRef(null)
   const wantsClipboard = !clientId && (requestsClipboardPhone(text) || result?.needsClipboardPhone || Boolean(clipboardPhone))
+  const matches = result?.recordCandidates || result?.candidates
+  const clarifying = Boolean(result?.question && !matches?.length &&
+    !result.needsClipboardPhone && !result.clipboardNotice && result.intent !== 'question')
   const closeVoice = useCallback(() => {
-    if (standaloneVoice) closeModal?.()
+    if (standaloneVoice && !clarifying && !revision) closeModal?.()
     else setVoice(false)
-  }, [standaloneVoice, closeModal])
+  }, [standaloneVoice, closeModal, clarifying, revision])
   const receiveTranscript = useCallback((transcript) => {
+    setVoice(false)
+    if (revision) {
+      setRevision((current) => ({ ...current, text: [current.text, transcript].filter(Boolean).join(' ') }))
+      return
+    }
+    if (clarifying) {
+      setAnswer((current) => [current, transcript].filter(Boolean).join(' '))
+      return
+    }
     inputSource.current = 'voice'
     setText((current) => [current, transcript].filter(Boolean).join('\n'))
     setResult(null)
-    setVoice(false)
     if (standaloneVoice) setPendingVoiceRequest(true)
-  }, [standaloneVoice])
+  }, [standaloneVoice, clarifying, revision])
 
   useEffect(() => {
     setOnShowOnCloseConfirmDialog?.(Boolean(text && !result?.done))
@@ -126,13 +165,21 @@ export default function AiEditAssistant({
       const phone = parseClipboardPhone(await navigator.clipboard.readText())
       if (!phone) throw new Error('В буфере должен быть один телефон. Скопируйте только номер или вставьте его в поле ниже.')
       setClipboardPhone(phone)
-      setResult({ question: 'Телефон вставлен. Проверьте номер и продолжите обработку запроса.' })
+      setResult({ clipboardNotice: true, question: 'Телефон вставлен. Проверьте номер и продолжите обработку запроса.' })
     } catch (err) {
       setError(err instanceof TypeError || err?.name === 'NotAllowedError'
         ? 'Браузер не разрешил чтение буфера. Вставьте телефон вручную в поле ниже.' : err.message)
     } finally { inFlight.current = false; setBusy(false) }
   }
-  const prepare = async (selectedId = eventId, requestText = text) => {
+  const openEditor = async (plan) => {
+    const payload = await apiJson(`/api/events/${plan.eventId}`, { cache: 'no-store' })
+    if (!mounted.current) return
+    const options = aiEventEditorOptions(plan, payload.data)
+    queryClient.setQueryData(queryKeys.event(plan.eventId), payload.data)
+    closeModal?.()
+    modalsFunc.event?.edit?.(plan.eventId, options)
+  }
+  const prepare = async (candidate = selected, requestText = text) => {
     if (inFlight.current) return
     if (!standaloneVoice && wantsClipboard && !parseClipboardPhone(clipboardPhone)) {
       if (clipboardPhone) {
@@ -145,7 +192,6 @@ export default function AiEditAssistant({
     inFlight.current = true
     setBusy(true)
     setError('')
-    setText(requestText)
     try {
       const readVoicePhone = async () => {
         const value = parseClipboardPhone(await navigator.clipboard.readText())
@@ -157,7 +203,10 @@ export default function AiEditAssistant({
         phone = await readVoicePhone()
       }
       if (!mounted.current) return
-      const body = { text: requestText, eventId: selectedId,
+      const recordTarget = candidate?.entity ? { entity: candidate.entity, id: candidate.id } : null
+      const selectedId = initialEventId || (!recordTarget && candidate?.id) || null
+      const body = { text: requestText, eventId: selectedId, supportsActionPlan: true,
+        ...(recordTarget ? { recordTarget } : {}),
         ...(inputSource.current === 'voice' ? { inputSource: 'voice' } : {}),
         ...(unified && !selectedId ? { mode: 'auto', deferClientCreation: true } : {}),
         ...(clientId ? { mode: 'create' } : {}),
@@ -170,7 +219,23 @@ export default function AiEditAssistant({
         next = await request({ ...body, clipboardPhone: phone })
         if (!mounted.current) return
       }
-      if ((unified || clientId) && next.fields) {
+      if (next.actionPlan) {
+        if (selectedId || clientId || !unified || !next.planId || !next.steps?.length)
+          throw new Error('Проверьте выбранную запись и повторите запрос.')
+      } else if (recordTarget && (next.recordDraft || next.fields || next.planId || next.candidates?.length))
+        throw new Error('Ответ не соответствует выбранной записи. Повторите запрос.')
+      else if (selectedId && (next.recordDraft || next.recordCandidates?.length || next.fields || (next.planId && next.eventId !== selectedId)))
+        throw new Error('Ответ не соответствует выбранной записи. Повторите запрос.')
+      else if (next.intent === 'record') {
+        const { entity, fields } = next.recordDraft || {}
+        if (!unified || clientId || selectedId || !fields || !['client', 'personalItem', 'transaction'].includes(entity))
+          throw new Error('Проверьте выбранную запись и повторите запрос.')
+        closeModal?.()
+        if (entity === 'client') modalsFunc.client.add(undefined, { initialClientDraft: fields })
+        if (entity === 'transaction') modalsFunc.transaction.add(null, { initialValues: fields })
+        if (entity === 'personalItem') openPersonalItem(modalsFunc, { kind: fields.kind, initialDraft: fields })
+        return
+      } else if ((unified || clientId) && next.fields) {
         if (!clientId && next.client?._id) {
           queryClient.setQueryData(queryKeys.client(next.client._id), next.client)
           await queryClient.invalidateQueries({ queryKey: ['clients'] })
@@ -185,20 +250,16 @@ export default function AiEditAssistant({
           initialClientDraft: clientId ? undefined : next.clientDraft,
         })
         return
-      }
-      if (standaloneVoice && next.planId) {
-        const payload = await apiJson(`/api/events/${next.eventId}`, { cache: 'no-store' })
-        if (!mounted.current) return
-        const options = aiEventEditorOptions(next, payload.data)
-        queryClient.setQueryData(queryKeys.event(next.eventId), payload.data)
-        closeModal?.()
-        modalsFunc.event?.edit?.(next.eventId, options)
-        return
-      }
+      } else if (standaloneVoice && next.planId && !next.canRevise) return await openEditor(next)
+      setText(requestText)
+      setAnswer('')
+      if (phone) setClipboardPhone(phone)
+      if (!candidate) setCandidates(next.recordCandidates || next.candidates || [])
+      setPreviousSteps(null)
       setResult(next)
       setApplyStarted(false)
     } catch (err) {
-      if (standaloneVoice) {
+      if (standaloneVoice && !clarifying) {
         if (mounted.current) {
           snackbar.error(err?.name === 'NotAllowedError' ? 'Разрешите чтение буфера или продиктуйте номер телефона.' : err.message)
           closeModal?.()
@@ -207,6 +268,31 @@ export default function AiEditAssistant({
     }
     finally { inFlight.current = false; setBusy(false) }
   }
+  const revise = async (reply) => {
+    if (inFlight.current || applyStarted || result.conflict || result.done) return
+    inFlight.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const next = await request({
+        mode: 'auto', supportsActionPlan: true, revisePlanId: result.planId,
+        actionPlan: Boolean(result.actionPlan), text: reply,
+      })
+      if (!mounted.current) return
+      if (next.question) {
+        setRevision({ request: reply, question: next.question, text: '' })
+        return
+      }
+      if (!next.planId || !next.steps?.length || Boolean(next.actionPlan) !== Boolean(result.actionPlan) ||
+        (!next.actionPlan && next.eventId !== result.eventId))
+        throw new Error('Не удалось проверить новый план. Предыдущий план сохранён для проверки.')
+      setRevision(null)
+      setPreviousSteps(result.steps)
+      setResult(next)
+    } catch (err) {
+      setError(err.message)
+    } finally { inFlight.current = false; setBusy(false) }
+  }
   const apply = async () => {
     if (inFlight.current) return
     inFlight.current = true
@@ -214,7 +300,12 @@ export default function AiEditAssistant({
     setError('')
     setApplyStarted(true)
     try {
-      const next = await request({ mode: 'apply', planId: result.planId })
+      const next = await request({
+        mode: 'apply', planId: result.planId,
+        ...(result.actionPlan ? { actionPlan: true } : {}),
+      })
+      if (next.planId !== result.planId || Boolean(next.actionPlan) !== Boolean(result.actionPlan))
+        throw new Error('Не удалось подтвердить результат.')
       setResult(next)
     } catch (err) {
       if ([404, 409].includes(err.status)) setResult((current) => ({ ...current, conflict: true, error: err.message }))
@@ -222,7 +313,7 @@ export default function AiEditAssistant({
     }
     finally {
       // A response may be lost after a successful write: refresh even on failure.
-      await Promise.all(['events', 'event', 'clients', 'client', 'clientRelations', 'transactions', 'statistics', 'histories'].map(
+      await Promise.all(['events', 'event', 'clients', 'client', 'clientRelations', 'transactions', 'statistics', 'histories', 'personalItems', 'personalCalendar'].map(
         (key) => queryClient.invalidateQueries({ queryKey: [key] })
       ))
       setBusy(false)
@@ -245,14 +336,60 @@ export default function AiEditAssistant({
 
   if (standaloneVoice && voice)
     return <VoiceDraftOverlay onClose={closeVoice} onTranscript={receiveTranscript} />
-  if (standaloneVoice && (pendingVoiceRequest || busy))
+  if (standaloneVoice && (pendingVoiceRequest || (busy && !result?.planId)))
     return <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 px-6 text-white" role="status">Обрабатываю запрос…</div>
 
-  if (standaloneVoice) return result?.candidates?.length ? (
+  const picker = {
+    candidates: matches, busy,
+    onSelect: (candidate) => {
+      setSelected(candidate)
+      prepare(candidate)
+    },
+  }
+  const selection = {
+    candidate: selected,
+    busy,
+    onChange: selected && !initialEventId && candidates.length > 1 ? () => {
+      setSelected(null)
+      setError('')
+      setResult({ [selected.entity ? 'recordCandidates' : 'candidates']: candidates, question: 'Выберите запись для изменения.' })
+    } : undefined,
+  }
+  const clarification = {
+    selection, question: result?.question, requestText: text, answer, busy, error,
+    onAnswer: setAnswer,
+    onDictate: () => setVoice(true),
+    onSubmit: clarifying ? (value) => prepare(selected, value) : null,
+  }
+  const review = result?.planId ? {
+    plan: result, started: applyStarted, busy, error, revision, previousSteps,
+    title: result.actionPlan ? result.title : selected ? candidateLabel(selected)
+      : [result.clientName, result.eventTitle, result.localDateLabel || (result.eventDate && new Date(result.eventDate).toLocaleString('ru-RU'))].filter(Boolean).join(' · '),
+    onApply: apply, onRevise: revise, onReset: standaloneVoice ? null : resetPlan,
+    onSelectAnother: selection.onChange,
+    onRevision: (value) => { setError(''); setRevision(value) },
+    onDictate: () => setVoice(true),
+    onEdit: !result.actionPlan && result.eventId ? async () => {
+      if (inFlight.current) return
+      inFlight.current = true
+      setBusy(true)
+      setError('')
+      try { await openEditor(result) }
+      catch (err) { setError(err.message) }
+      finally { inFlight.current = false; setBusy(false) }
+    } : null,
+  } : null
+  if (standaloneVoice && review) return (
+    <Modal title={result.done ? 'Изменения сохранены' : 'Проверьте изменения'}
+      Children={AiPlanReview} childrenProps={review}
+      onlyCloseButtonShow crossActsAsDecline={false} closeButtonName="Закрыть" onClose={closeModal}
+    />
+  )
+  if (standaloneVoice) return matches?.length ? (
     <Modal
-      title={`Выберите ${terms.accusative}`}
-      Children={VoiceEventPicker}
-      childrenProps={{ candidates: result.candidates, onSelect: (id) => { setEventId(id); prepare(id) } }}
+      title={result.recordCandidates ? 'Выберите запись' : `Выберите ${terms.accusative}`}
+      Children={RecordPicker}
+      childrenProps={picker}
       onlyCloseButtonShow
       crossActsAsDecline={false}
       closeButtonName="Отмена"
@@ -260,11 +397,8 @@ export default function AiEditAssistant({
     />
   ) : result?.question ? (
     <Modal title={result.intent === 'question' ? 'Вопрос без изменения записей' : 'Уточните запрос'}
-      Children={VoiceClarification}
-      childrenProps={{ question: result.question, requestText: text, canRetry: result.intent !== 'question', onRetry: (value) => {
-        inputSource.current = 'text'
-        prepare(initialEventId, value)
-      } }}
+      Children={Clarification}
+      childrenProps={clarification}
       onlyCloseButtonShow crossActsAsDecline={false} closeButtonName="Закрыть" onClose={closeModal}
     />
   ) : null
@@ -274,10 +408,27 @@ export default function AiEditAssistant({
     : unified ? 'Что нужно создать или изменить?' : 'Что нужно изменить?'
   const content = (
     <div className="flex min-w-0 flex-col gap-4">
-      {!standaloneVoice || !result?.planId ? <>
+      {!text && !result && !busy && (pendingPlans === null ? (
+        <Notice tone="warning">Не удалось проверить незавершённые изменения. Перед повтором откройте помощник заново.</Notice>
+      ) : pendingPlans.length > 0 ? (
+        <div className="space-y-2">
+          <p className="font-semibold">Незавершённые изменения</p>
+          {pendingPlans.map((plan) => (
+            <AppButton key={plan.planId} variant="secondary" fullWidth className="whitespace-normal" onClick={() => {
+              setResult(plan)
+              setApplyStarted(true)
+              setError('')
+            }}>
+              <span className="min-w-0 break-words">{plan.title} · Сохранено {plan.completed?.length || 0} из {plan.steps.length}</span>
+            </AppButton>
+          ))}
+        </div>
+      ) : null)}
+      {clarifying ? <Clarification {...clarification} /> : result?.actionPlan || result?.canRevise ? null : <>
+      {!result?.planId ? <SelectedRecord {...selection} /> : null}
       <p>{clientId
         ? `Опишите ${terms.accusative} для этого клиента. ИИ заполнит поля формы для проверки.`
-        : unified ? `Опишите новую заявку или изменения ${terms.genitive}. ИИ определит действие: откроет заполненную форму или предложит выбрать запись и проверить изменения.` : `Опишите изменения ${terms.genitive}, клиента, оплат или задач. Сначала проверьте предложение, затем примените его.`}</p>
+        : unified ? `Опишите, что создать или изменить. Можно сразу указать клиента, ${terms.accusative}, транзакции и задачи. Перед сохранением проверьте предложения.` : `Опишите изменения ${terms.genitive}, клиента, оплат или задач. Сначала проверьте предложение, затем примените его.`}</p>
       <Textarea
         label={requestLabel}
         ariaLabel={requestLabel}
@@ -287,7 +438,6 @@ export default function AiEditAssistant({
           setText(value)
           setResult(null)
           setError('')
-          if (!initialEventId) setEventId(null)
         }}
         rows={5}
         maxLength={12000}
@@ -296,7 +446,7 @@ export default function AiEditAssistant({
       />
       {wantsClipboard ? <div className="flex min-w-0 flex-col gap-2">
         <Input label="Телефон клиента из буфера" ariaLabel="Телефон клиента из буфера"
-          value={clipboardPhone} onChange={(value) => { setClipboardPhone(value); setResult(null); setError(''); if (!initialEventId) setEventId(null) }}
+          value={clipboardPhone} onChange={(value) => { setClipboardPhone(value); setResult(null); setError('') }}
           disabled={busy || applyStarted || Boolean(result?.planId)} fullWidth />
         {!result?.planId && !applyStarted ? <AppButton variant="secondary" disabled={busy} onClick={readClipboard}>Вставить телефон из буфера</AppButton> : null}
       </div> : null}
@@ -304,60 +454,19 @@ export default function AiEditAssistant({
         <div className="flex flex-wrap gap-2">
           <AppButton variant="secondary" disabled={busy} onClick={() => setVoice(true)}>Продиктовать<AiBadge /></AppButton>
           <AppButton disabled={busy || !text.trim()} onClick={() => prepare()}>
-            {busy ? 'Подготавливаем…' : clientId ? 'Заполнить форму' : eventId ? 'Подготовить изменения' : unified ? 'Разобрать запрос' : `Найти ${terms.accusative}`}<AiBadge />
+            {busy ? 'Подготавливаем…' : clientId ? 'Заполнить форму' : initialEventId || selected ? 'Подготовить изменения' : unified ? 'Разобрать запрос' : `Найти ${terms.accusative}`}<AiBadge />
           </AppButton>
         </div>
       ) : null}
-      </> : null}
-      {voice ? <VoiceDraftOverlay onClose={closeVoice} onTranscript={receiveTranscript} /> : null}
-      {error ? <Notice tone="error" role="alert">{error}</Notice> : null}
+      {error && !review ? <Notice tone="error" role="alert">{error}</Notice> : null}
       {result?.question ? <Notice tone="info">{result.question}</Notice> : null}
-      {result?.candidates?.map((candidate) => (
-        <AppButton key={candidate.id} variant="secondary" disabled={busy} onClick={() => {
-          setEventId(candidate.id)
-          prepare(candidate.id)
-        }}>
-          {candidate.client} · {candidate.title} · {candidate.date ? new Date(candidate.date).toLocaleString('ru-RU') : 'Без даты'}<AiBadge />
-        </AppButton>
-      ))}
-      {result?.steps?.length ? (
-        <div className="flex flex-col gap-3" aria-label="Предлагаемые изменения">
-          <p className="font-semibold">{result.clientName ? `${result.clientName} · ` : ''}{result.eventTitle}{result.eventDate ? ` · ${new Date(result.eventDate).toLocaleString('ru-RU')}` : ''}</p>
-          {result.steps.some((step) => step.entity === 'client') ? (
-            <Notice tone="warning">Изменится общая карточка клиента. Эти данные используются и в других {terms.pluralPrepositional}.</Notice>
-          ) : null}
-          {result.steps.map((step, index) => (
-            <section key={index} className="ui-surface-card min-w-0 rounded-lg p-3">
-              <p className="mb-2 font-semibold">
-                {step.entity === 'event' ? terms.labelCapitalized : step.entity === 'client' ? 'Клиент' : step.operation === 'create' ? 'Новая транзакция' : 'Транзакция'}
-                {result.completed?.includes(index) ? ' · Выполнено' : ''}
-              </p>
-              {step.description ? <p className="mb-2 text-sm">{step.description}</p> : null}
-              {step.changes.map((change) => (
-                <div key={change.field} className="mb-3 min-w-0 break-words">
-                  <p className="font-medium">{change.label}</p>
-                  {step.operation !== 'create' ? <p className="whitespace-pre-wrap opacity-70">Было: {valueLabel(change.before, change.field)}</p> : null}
-                  <p className="whitespace-pre-wrap">Станет: {valueLabel(change.after, change.field)}</p>
-                </div>
-              ))}
-            </section>
-          ))}
-          {result.conflict ? <Notice tone="warning">{result.error}</Notice> : null}
-          {result.done ? <Notice tone="success" role="status">Изменения сохранены</Notice> : (
-            <div className="flex flex-wrap gap-2">
-              <AppButton variant="secondary" disabled={busy || (applyStarted && !result.conflict)} onClick={resetPlan}>
-                {result.conflict ? 'Подготовить оставшиеся заново' : 'Уточнить запрос'}
-              </AppButton>
-              {!result.conflict ? <AppButton disabled={busy} onClick={apply}>
-                {busy ? 'Применяем…' : applyStarted ? 'Повторить / сверить' : 'Применить изменения'}
-              </AppButton> : null}
-            </div>
-          )}
-        </div>
-      ) : null}
+      {matches?.length ? <RecordPicker {...picker} /> : null}
+      </>}
+      {voice ? <VoiceDraftOverlay onClose={closeVoice} onTranscript={receiveTranscript} /> : null}
+      {result?.steps?.length ? <AiPlanReview {...review} /> : null}
       {!result?.done ? <p className="text-sm opacity-70">{clientId
         ? 'Заполнение формы использует ИИ по условиям вашего тарифа.'
-        : <>Разбор, поиск и подготовка используют ИИ по условиям вашего тарифа. Применение готового плана не вызывает ИИ.{unified ? ' Для телефона из буфера скажите: «Возьми телефон клиента из буфера обмена». При подготовке новой заявки неизвестный номер создаёт карточку клиента.' : ''}</>
+        : <>Разбор, поиск и подготовка используют ИИ по условиям вашего тарифа. Применение готового плана не вызывает ИИ.{unified ? ' Чтобы вставить телефон из буфера, скажите «Возьми телефон клиента из буфера обмена».' : ''}</>
       }</p> : null}
     </div>
   )

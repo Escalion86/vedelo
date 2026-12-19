@@ -217,6 +217,7 @@ test('pull исключает копию ожидающего платежа т�
     '@server/callCoachAccess': { hasCallCoachAccess: async () => false },
     '@server/mobile/routeHelpers': { mobileSuccess: data => data },
     '@server/mobile/syncCursor': load('server/mobile/syncCursor.js', {}),
+    '@helpers/eventImportantNote.mjs': require('../../helpers/eventImportantNote.mjs'),
   }
   for (const name of ['Events', 'Clients', 'Transactions', 'Services', 'ServiceGroups', 'MobileSyncTombstones']) {
     mocks[`@models/${name}`] = model(name)

@@ -1,3 +1,4 @@
+import { NumericField } from '../../shared/ui/NumericField'
 import { useState } from 'react'
 import { Alert, Modal, ScrollView, StyleSheet, Text, View } from 'react-native'
 import {
@@ -351,7 +352,7 @@ export function ProposalPackagesEditor({
                   setLine({ ...line, value: { ...line.value, description } })
                 }
               />
-              <CompactField
+              <NumericField
                 label="Стоимость позиции"
                 value={line.price}
                 keyboardType="decimal-pad"
@@ -404,7 +405,7 @@ export function ProposalPackagesEditor({
           ) : null}
           {total ? (
             <>
-              <CompactField
+              <NumericField
                 label="Итоговая стоимость"
                 value={total.value}
                 keyboardType="decimal-pad"

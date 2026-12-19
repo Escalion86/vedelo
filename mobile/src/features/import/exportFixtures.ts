@@ -14,7 +14,7 @@ export const exportFixture = (): ExportData => ({
   transactions: [
     { _id: 'income', eventId: 'work', clientId: 'client', type: 'income', amount: 700.5, category: 'services', date: '2026-01-01T07:00:00Z', comment: 'Первая строка\nВторая "строка";' },
     { _id: 'expense', eventId: 'work', type: 'expense', amount: 200.25 },
-    { _id: 'obligation', eventId: 'work', type: 'income', amount: 100.25 },
+    { _id: 'obligation', eventId: 'work', paymentMethod: 'obligation', type: 'income', amount: 100.25 },
     { _id: 'orphan', eventId: 'deleted', clientId: 'deleted', type: 'expense', amount: 7, category: 'other' },
     { _id: 'unlinked', type: 'income', amount: 3 },
   ],

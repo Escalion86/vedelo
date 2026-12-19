@@ -20,7 +20,7 @@ export async function readTariffInput(request) {
       return invalid('Укажите, включён ли «Помощник разговора» в тариф')
     if (key === 'allowedMonths') {
       if (!isValidTariffMonths(value))
-        return invalid('Укажите сроки оплаты без повторов. Допустимые значения — 1, 6 и 12 месяцев')
+        return invalid('Укажите сроки оплаты без повторов. Допустимые значения — 1, 3, 6 и 12 месяцев')
       fields.allowedMonths = TARIFF_MONTHS.filter((months) => value.includes(months))
     } else {
       if (value !== null && typeof value === 'object') return invalid('Некорректное значение поля тарифа')

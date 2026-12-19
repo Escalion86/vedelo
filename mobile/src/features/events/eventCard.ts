@@ -1,7 +1,9 @@
 import type { Client, Event, Service, Transaction } from '../../shared/domain/types'
 import { eventFilterStatus } from './filters'
+import { toDateKey } from './calendar'
 import { isWaitingForDeposit } from '../../shared/domain/deposits'
-import { transactionParts } from '../../shared/domain/transactionAllocations'
+import { eventTransactionsFor } from '../../shared/domain/transactionAllocations'
+import { paymentSummary } from '../../shared/domain/paymentSummary.generated'
 
 export type EventCardTone = 'neutral' | 'success' | 'warning' | 'danger' | 'blue'
 
@@ -78,35 +80,8 @@ export const getEventCardFinance = (
   event: Event,
   transactions: Transaction[]
 ) => {
-  const actual = transactions.flatMap(transactionParts).filter((transaction) =>
-    (!transaction.eventId || transaction.eventId === event._id) && Number.isFinite(Number(transaction.amount)))
-  const paid = actual
-    .filter((transaction) => transaction.type === 'income')
-    .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-  const expense = actual
-    .filter((transaction) => transaction.type === 'expense')
-    .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-  const depositPaid = actual
-    .filter(
-      (transaction) =>
-        transaction.type === 'income' &&
-        ['deposit', 'advance'].includes(transaction.category || '')
-    )
-    .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-  const contractSum = Number(event.contractSum || 0)
-  const expectedDeposit = Number(event.depositExpectedAmount || 0)
-  return {
-    hasObligations: actual.some((transaction) => transaction.paymentMethod === 'obligation'),
-    paid,
-    expense,
-    net: paid - expense,
-    contractSum,
-    depositPaid,
-    depositPending: Boolean(
-      event.waitDeposit &&
-        (expectedDeposit <= 0 ? !depositPaid : depositPaid < expectedDeposit)
-    ),
-  }
+  const summary = paymentSummary(eventTransactionsFor(transactions, event._id), event)
+  return { ...summary, net: summary.profit }
 }
 
 const formatTaskDate = (date: Date, now: Date) => {
@@ -137,7 +112,6 @@ export const getEventCardTaskPresentation = (task: NonNullable<Event['additional
   }
 }
 
-// Display projection only: preserve the existing totals and obligation rules.
 export const getEventCardMoneyText = ({ paid, contractSum }: ReturnType<typeof getEventCardFinance>) => {
   if (paid <= 0 && contractSum <= 0) return '—'
   if (paid === contractSum) return formatEventCardMoney(paid)
@@ -149,7 +123,6 @@ export const getEventCardAttention = (
   transactions: Transaction[],
   now = new Date()
 ) => {
-  const finance = getEventCardFinance(event, transactions)
   const depositDueAt = validDate(event.depositDueAt)
   const hasOverdueDeposit = Boolean(
     isWaitingForDeposit(event, transactions) &&
@@ -205,6 +178,13 @@ export const getEventCardStatusKey = (event: Event, now = new Date()) => {
   const status = eventFilterStatus(event, now)
   return status === 'request' ? 'draft' : status
 }
+export const getEventCardRequestDate = (event: Event) => {
+  const key = toDateKey(event.requestCreatedAt) ?? toDateKey(event.createdAt)
+  if (!key) return null
+  const [year, month, day] = key.split('-')
+  return `${day}.${month}.${year.slice(-2)}`
+}
+
 export const getEventCardDateParts = (value?: string | null) => {
   const date = validDate(value)
   if (!date) return null

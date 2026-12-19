@@ -13,6 +13,7 @@ import Notice from '@components/Notice'
 import ReviewLinkCardPreview from '@components/ReviewLinkCardPreview'
 import ReviewPageView from '@components/ReviewPageView'
 import SurfaceCard from '@components/SurfaceCard'
+import s from './CabinetExtraWorkspace.module.css'
 import Textarea from '@components/Textarea'
 import { faTrashAlt } from '@fortawesome/free-regular-svg-icons'
 import useSnackbar from '@helpers/useSnackbar'
@@ -156,8 +157,7 @@ const ReviewPageSettingsContent = () => {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-4">
-      <div className="mx-auto grid w-full max-w-5xl gap-4 lg:grid-cols-2 lg:items-start">
+    <div className={s.settings}>
         <section className="flex min-w-0 flex-col gap-3">
           {!canEdit ? (
             <Notice tone="info" role="status">
@@ -166,10 +166,10 @@ const ReviewPageSettingsContent = () => {
               оформление, но менять его сейчас нельзя.
             </Notice>
           ) : null}
-          <SurfaceCard paddingClassName="p-4" className="space-y-3">
+          <SurfaceCard paddingClassName="p-0" className={s.settingCard + " space-y-3"}>
             <div>
               <h2 className="text-lg font-semibold text-gray-900">
-                Страница отзыва
+                Оформление
               </h2>
               <MutedText className="text-gray-500">
                 Так клиент увидит страницу, которая открывается по ссылке из
@@ -331,7 +331,7 @@ const ReviewPageSettingsContent = () => {
           </Notice>
         </section>
         <section className="flex min-w-0 flex-col gap-3">
-          <SurfaceCard paddingClassName="p-4" className="space-y-3">
+          <SurfaceCard paddingClassName="p-0" className={s.settingCard + " space-y-3"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold text-gray-900">
                 Предпросмотр формы
@@ -387,7 +387,7 @@ const ReviewPageSettingsContent = () => {
               происходит на реальной ссылке.
             </MutedText>
           </SurfaceCard>
-          <SurfaceCard paddingClassName="p-4" className="space-y-3">
+          <SurfaceCard paddingClassName="p-0" className={s.settingCard + " space-y-3"}>
             <h2 className="text-lg font-semibold text-gray-900">
               Карточка ссылки в мессенджере
             </h2>
@@ -401,7 +401,6 @@ const ReviewPageSettingsContent = () => {
             </MutedText>
           </SurfaceCard>
         </section>
-      </div>
     </div>
   )
 }

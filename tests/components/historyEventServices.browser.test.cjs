@@ -54,7 +54,11 @@ test.before(async () => {
   }
   harness = await startHarness(app, {
     '@state/atoms': 'export {default as modalsFuncAtom} from "./state/atoms/modalsFuncAtom"; export {default as modalsAtom} from "./state/atoms/modalsAtom"',
-    '@state/atoms/loggedUserAtom': 'import {atom} from "jotai"; export default atom({_id:"user",role:"user"})',
+    '@state/atoms/loggedUserAtom': `
+      import {atom} from "jotai"
+      const createdAt = new URLSearchParams(location.search).get('createdAt')
+      export default atom({_id:"user",role:"user",createdAt})
+    `,
     '@state/selectors/windowDimensionsTailwindSelector': 'import {atom} from "jotai"; export default atom(innerWidth<600?"phoneV":"desktop")',
     '@helpers/useSnackbar': 'const notify={success(){},error:console.error}; export default ()=>notify',
     'next/navigation': 'export const useRouter=()=>({refresh(){}}); export const usePathname=()=>"/cabinet/history"',
@@ -62,8 +66,12 @@ test.before(async () => {
 })
 test.after(async () => harness?.close())
 
-for (const form of ['compact', 'classic']) {
-  test(`История → мероприятие → услуги → сохранение (${form})`, { timeout: 120000 }, async () => {
+for (const [saved, createdAt, form] of [
+  ['compact', '2026-12-14T16:59:59Z', 'compact'],
+  ['classic', '2026-12-14T16:59:59Z', 'classic'],
+  ['classic', '2026-12-14T17:00:00Z', 'compact'],
+]) {
+  test(`История → мероприятие → услуги → сохранение (${saved} → ${form})`, { timeout: 120000 }, async () => {
     for (const width of [390, 1365]) for (const dark of [false, true]) {
       const page = await harness.browser.newPage({ viewport: { width, height: 850 } })
       page.setDefaultTimeout(7500)
@@ -99,13 +107,14 @@ for (const form of ['compact', 'classic']) {
           }
           return route.fulfill({ json: { success: true, data: responses[url] ?? [] } })
         })
-        const url = `${harness.origin}/cabinet/history?form=${form}${dark ? '&dark' : ''}`
+        const url = `${harness.origin}/cabinet/history?form=${saved}&createdAt=${createdAt}${dark ? '&dark' : ''}`
         await page.goto(url)
-        await page.locator('article').waitFor()
+        const record = page.getByRole('button', { name: /Юбилей/ })
+        await record.waitFor()
         assert.equal(page.url(), url)
         assert.equal(await page.title(), 'История действий')
         const button = name => page.getByRole('button', { name, exact: true }).last()
-        await page.locator('article').getByRole('button', { name: /Юбилей/ }).click()
+        await record.click()
         assert.equal(catalogRequests, 0)
         await button('Открыть карточку').click()
         const titles = page.getByText('Услуги:', { exact: true }).locator('..')
@@ -140,8 +149,8 @@ for (const form of ['compact', 'classic']) {
           await button('Применить').click()
           await page.locator('summary').filter({ hasText: 'Выступление, Музыка' }).waitFor()
         }
-        await button('Применить').click()
-        await titles.filter({ hasText: 'Выступление, Музыка' }).waitFor()
+          await button('Сохранить').click()
+          await titles.filter({ hasText: 'Выступление, Музыка' }).waitFor()
         assert.equal(catalogRequests, 1)
         assert.deepEqual(writes.map(item => item.servicesIds), [['show', 'music']])
         assert.deepEqual(errors, [])

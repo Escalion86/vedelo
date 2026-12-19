@@ -27,6 +27,22 @@ beforeEach(() => {
   Object.assign(mockRelated, { data: [], isPending: false, isError: false, isFetching: false })
 })
 afterEach(() => { act(() => jest.runOnlyPendingTimers()); jest.useRealTimers(); jest.restoreAllMocks() })
+it('показывает своё назначение, клиента работы, плательщика и комментарий отдельно', () => {
+  mockTransactions.data = [{ ...income, category: 'other', customPurpose: 'Аренда', partyClientId: 'payer', comment: 'Первый зал' }]
+  mockRelated.data = [{ _id: 'c', firstName: 'Анна' }, { _id: 'payer', firstName: 'Ирина' }, { _id: 'e', eventType: 'Съёмка', status: 'active' }]
+  const screen = setup()
+  expect(screen.getByText(/^Аренда/)).toBeTruthy()
+  expect(screen.getByText('Анна')).toBeTruthy()
+  expect(screen.getByText('Кто заплатил · Ирина')).toBeTruthy()
+  expect(screen.getByText('Первый зал')).toBeTruthy()
+  expect(screen.getByTestId('transaction-card-local-in').props.accessibilityLabel).toContain('Кто заплатил · Ирина')
+})
+it('скрывает идентификатор недоступного получателя расхода', () => {
+  mockTransactions.data = [{ ...income, type: 'expense', category: 'other', customPurpose: 'Возврат', partyClientId: 'private-id' }]
+  const screen = setup()
+  expect(screen.getByText('Кому заплатили · Сохранённый контакт')).toBeTruthy()
+  expect(screen.queryByText(/private-id/)).toBeNull()
+})
 it('T: empty/create и no-matches/reset различаются; сводка по умолчанию свёрнута', () => {
   const empty = setup()
   expect(empty.getByText('Транзакции')).toBeTruthy()
@@ -56,6 +72,20 @@ it('T: overlay типа и связей не размонтирует списо
   fireEvent(screen.UNSAFE_getAllByType(Modal).find((modal) => modal.props.visible)!, 'requestClose')
   expect(screen.queryByTestId('transaction-relations')).toBeNull()
   expect(screen.UNSAFE_getByType(FlatList)).toBe(list)
+})
+it('сводка отражает только видимые операции, не прибавляет обещания и обновляется при сбросе периода', () => {
+  mockTransactions.data = [income, obligation, { ...income, _id: 'expense', amount: 25.75, type: 'expense', date: obligation.date }]
+  const screen = setup()
+  const result = () => screen.getByTestId('transaction-filtered-net')
+  expect(result()).toHaveTextContent('74,25 ₽')
+  fireEvent.press(screen.getByTestId('transaction-period-trigger'))
+  fireEvent.press(screen.getByText('Сегодня'))
+  expect(result()).toHaveTextContent('100 ₽')
+  fireEvent.press(screen.getByRole('button', { name: 'Сбросить период' }))
+  expect(result()).toHaveTextContent('74,25 ₽')
+  fireEvent.press(screen.getByTestId('transaction-type-trigger'))
+  fireEvent.press(screen.getByRole('button', { name: 'Обязательства' }))
+  expect(result()).toHaveTextContent('0 ₽')
 })
 it('T: период — draft/apply, отмена без эффекта, active-day dot, reset', () => {
   mockTransactions.data = [income, obligation]

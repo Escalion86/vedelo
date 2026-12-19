@@ -1,7 +1,17 @@
+import {
+  CatalogWorkspace,
+  CatalogHeading,
+  CatalogRow,
+  CatalogAction,
+  useCatalogSelection,
+} from './CatalogWorkspace'
+import css from './CatalogWorkspace.module.css'
+import contacts from '@components/ContactFields.module.css'
 import ErrorsList from '@components/ErrorsList'
 import FormWrapper from '@components/FormWrapper'
 import YandexProfileSection from '@components/YandexProfileSection'
 import Input from '@components/Input'
+import formatRecordPhone from '../cards/RecordPhone'
 import InputImages from '@components/InputImages'
 import PhoneInput from '@components/PhoneInput'
 import compareArrays from '@helpers/compareArrays'
@@ -15,22 +25,31 @@ import {
   normalizeVkInput,
 } from '@helpers/socialInput'
 import useErrors from '@helpers/useErrors'
-import { isValidMaxContact, normalizeMaxContactInput } from '@helpers/maxContact'
+import {
+  isValidMaxContact,
+  normalizeMaxContactInput,
+} from '@helpers/maxContact'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import usersAtom from '@state/atoms/usersAtom'
 import { useAtom, useAtomValue } from 'jotai'
 import { useMemo, useState } from 'react'
 import { modalsFuncAtom } from '@state/atoms'
+import { signOut } from 'next-auth/react'
+import { getServerSyncQueueCount } from '@helpers/serverSyncQueue'
+import useSnackbar from '@helpers/useSnackbar'
 
 const normalizePhone = (value) =>
   value ? String(value).replace(/[^\d]/g, '') : ''
 
 const ProfileContent = () => {
+  const selection = useCatalogSelection('contacts')
   const [loggedUser, setLoggedUser] = useAtom(loggedUserAtom)
   const users = useAtomValue(usersAtom)
   const setUser = useAtomValue(itemsFuncAtom).user.set
   const modalsFunc = useAtomValue(modalsFuncAtom)
+  const snackbar = useSnackbar()
+  const [leaving, setLeaving] = useState(false)
 
   const [fullName, setFullName] = useState(getPersonFullName(DEFAULT_USER))
 
@@ -65,14 +84,14 @@ const ProfileContent = () => {
     if (!loggedUser) return false
     return (
       getPersonFullName(loggedUser) !== fullName ||
-      loggedUser.email !== email ||
-      loggedUser.phone !== phone ||
-      loggedUser.whatsapp !== whatsapp ||
-      loggedUser.telegram !== telegram ||
-      (loggedUser.max ?? '') !== max ||
-      loggedUser.instagram !== instagram ||
-      loggedUser.vk !== vk ||
-      !compareArrays(loggedUser.images, images)
+      (loggedUser.email ?? DEFAULT_USER.email) !== email ||
+      (loggedUser.phone ?? DEFAULT_USER.phone) !== phone ||
+      (loggedUser.whatsapp ?? DEFAULT_USER.whatsapp) !== whatsapp ||
+      (loggedUser.telegram ?? DEFAULT_USER.telegram) !== telegram ||
+      (loggedUser.max ?? DEFAULT_USER.max) !== max ||
+      (loggedUser.instagram ?? DEFAULT_USER.instagram) !== instagram ||
+      (loggedUser.vk ?? DEFAULT_USER.vk) !== vk ||
+      !compareArrays(loggedUser.images ?? DEFAULT_USER.images, images)
     )
   }, [
     loggedUser,
@@ -122,20 +141,27 @@ const ProfileContent = () => {
       return
     }
     setIsSaving(true)
-    const result = await setUser({
-      _id: loggedUser._id,
-      ...buildSingleNamePatch(fullName),
-      email,
-      phone,
-      whatsapp,
-      telegram,
-      max: normalizeMaxContactInput(max),
-      instagram,
-      vk,
-      images,
-    })
-    if (result?._id) setLoggedUser(result)
-    setIsSaving(false)
+    try {
+      const result = await setUser({
+        _id: loggedUser._id,
+        ...buildSingleNamePatch(fullName),
+        email,
+        phone,
+        whatsapp,
+        telegram,
+        max: normalizeMaxContactInput(max),
+        instagram,
+        vk,
+        images,
+      })
+      if (result?._id) setLoggedUser(result)
+    } catch {
+      addError({
+        profile: 'Не удалось сохранить изменения. Повторите попытку.',
+      })
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   if (!loggedUser) {
@@ -146,114 +172,236 @@ const ProfileContent = () => {
     )
   }
 
-  return (
-    <div className="flex h-full flex-col overflow-y-auto px-2 pb-6">
-      <div className="profile-sticky-bar sticky top-0 z-10 -mx-2 border-b border-gray-200 px-2 py-2 backdrop-blur">
-        <div className="flex justify-end">
-          <button
-            type="button"
-            className="modal-action-button bg-general px-6 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-gray-300"
-            disabled={!isFormChanged || isSaving}
-            onClick={handleSave}
-          >
-            {isSaving ? 'Сохранение...' : 'Сохранить'}
-          </button>
-        </div>
+  const leaveAccount = async () => {
+    setLeaving(true)
+    try {
+      await signOut({ callbackUrl: '/login' })
+    } catch {
+      setLeaving(false)
+      snackbar.error('Не удалось выйти. Проверьте подключение и повторите попытку.')
+    }
+  }
+  const requestSignOut = () => {
+    if (getServerSyncQueueCount() > 0) {
+      modalsFunc.confirm({
+        title: 'Выйти из учётной записи?',
+        text: 'Часть изменений ещё не отправлена на сервер. Лучше дождаться синхронизации перед выходом.',
+        onConfirm: leaveAccount,
+      })
+    } else if (isFormChanged) {
+      modalsFunc.confirm({ onConfirm: leaveAccount })
+    } else {
+      void leaveAccount()
+    }
+  }
+
+  const name = getPersonFullName(loggedUser, { fallback: 'Профиль' })
+  const list = (
+    <>
+      <div className={css.group}>
+        <CatalogRow
+          name={name}
+          description={loggedUser.email || formatRecordPhone(loggedUser.phone)}
+          avatar={name
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0])
+            .join('')
+            .toLocaleUpperCase('ru')}
+        />
       </div>
-      <FormWrapper className="w-full">
-        <InputImages
-          label="Фотографии"
-          directory="users"
-          images={images}
-          onChange={(nextImages) => {
-            removeError('images')
-            setImages(nextImages)
-          }}
-          error={errors.images}
+      <div className={css.group}>
+        <CatalogRow
+          name="Контакты"
+          description="Фото, ФИО, телефон и мессенджеры"
+          icon="phone"
+          active={selection.key === 'contacts'}
+          onClick={() => selection.select('contacts')}
         />
-        <Input
-          label="ФИО"
-          value={fullName}
-          onChange={(value) => {
-            removeError('firstName')
-            setFullName(value)
-          }}
-          error={errors.firstName}
-          showErrorText
-          required
-          fullWidth
-          autoComplete="name"
+        <CatalogRow
+          name="Безопасность"
+          description="Пароль и способы входа"
+          icon="lock"
+          active={selection.key === 'security'}
+          onClick={() => selection.select('security')}
         />
-        <FormWrapper grid>
-          <PhoneInput
-            label="Телефон"
-            value={phone}
-            onChange={setPhone}
-            error={errors.phone}
-            copyPasteButtons
-          />
-          <PhoneInput
-            label="Whatsapp"
-            value={whatsapp}
-            onChange={setWhatsapp}
-            error={errors.whatsapp}
-            copyPasteButtons
-          />
-          <Input
-            prefix="t.me/"
-            label="Telegram (никнейм)"
-            value={telegram}
-            onChange={setTelegram}
-            copyPasteButtons
-            normalizePastedValue={normalizeTelegramInput}
-          />
-          <Input
-            label="MAX"
-            placeholder="Ссылка или номер телефона"
-            value={max}
-            onChange={(value) => { removeError('max'); setMax(value) }}
-            error={errors.max}
-            showErrorText
-            copyPasteButtons
-          />
-          <Input
-            prefix="instagram.com/"
-            label="Instagram"
-            value={instagram}
-            onChange={setInstagram}
-            copyPasteButtons
-            normalizePastedValue={normalizeInstagramInput}
-          />
-          <Input
-            prefix="vk.com/"
-            label="Vk"
-            value={vk}
-            onChange={setVk}
-            copyPasteButtons
-            normalizePastedValue={normalizeVkInput}
-          />
-          <Input
-            label="Email"
-            value={email}
-            onChange={setEmail}
-            error={errors.email}
-            copyPasteButtons
-            normalizePastedValue={normalizeEmailInput}
-          />
-        </FormWrapper>
-        <ErrorsList errors={errors} />
-        <div className="mt-4 flex items-center justify-between">
-          <button
-            type="button"
-            className="h-9 cursor-pointer rounded border border-gray-300 px-4 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
-            onClick={() => modalsFunc.user?.changePassword?.()}
+      </div>
+      <CatalogHeading>Подписка</CatalogHeading>
+      <div className={css.group}>
+        <CatalogRow
+          name="Выбрать тариф"
+          icon="medal"
+          href="/cabinet/tariff-select"
+        />
+        <CatalogRow
+          name="Баланс и платежи"
+          badge={
+            loggedUser.balance != null &&
+            Number.isFinite(Number(loggedUser.balance))
+              ? `${Number(loggedUser.balance).toLocaleString('ru-RU')} ₽`
+              : undefined
+          }
+          icon="wallet"
+          href="/cabinet/billing-history"
+        />
+        <CatalogRow
+          name="Пригласить друзей"
+          icon="gift"
+          href="/cabinet/referrals"
+        />
+      </div>
+      <div className={css.group}>
+        <CatalogRow
+          name="Общие настройки"
+          icon="settings"
+          href="/cabinet/settings"
+        />
+      </div>
+      {!loggedUser.impersonation?.active && (
+        <CatalogAction
+          icon="logout"
+          tone="danger"
+          disabled={leaving || isSaving}
+          onClick={requestSignOut}
+        >
+          {leaving ? 'Выходим…' : 'Выйти из учётной записи'}
+        </CatalogAction>
+      )}
+    </>
+  )
+  return (
+    <CatalogWorkspace
+      selection={selection}
+      title={selection.key === 'contacts' ? 'Контакты' : 'Безопасность'}
+      list={list}
+    >
+      <div hidden={selection.key !== 'contacts'} className={css.stack}>
+        <div className={css.sticky}>
+          <CatalogHeading
+            action={
+              <CatalogAction
+                tone="primary"
+                icon="check"
+                disabled={!isFormChanged || isSaving}
+                onClick={handleSave}
+              >
+                {isSaving ? 'Сохранение…' : 'Сохранить'}
+              </CatalogAction>
+            }
           >
-            Установить / сменить пароль
-          </button>
+            Контакты
+          </CatalogHeading>
         </div>
-      </FormWrapper>
-      {!loggedUser.impersonation?.active ? <YandexProfileSection key={loggedUser._id} userId={loggedUser._id} confirm={modalsFunc.confirm} /> : null}
-    </div>
+        <FormWrapper className="w-full">
+          <InputImages
+            label="Фотографии"
+            directory="users"
+            images={images}
+            onChange={(nextImages) => {
+              removeError('images')
+              setImages(nextImages)
+            }}
+            error={errors.images}
+          />
+          <Input
+            label="ФИО"
+            value={fullName}
+            onChange={(value) => {
+              removeError('firstName')
+              setFullName(value)
+            }}
+            error={errors.firstName}
+            showErrorText
+            required
+            fullWidth
+            autoComplete="name"
+          />
+          <FormWrapper className={contacts.fields}>
+            <PhoneInput
+              label="Телефон"
+              value={phone}
+              onChange={setPhone}
+              error={errors.phone}
+              copyPasteButtons
+            />
+            <PhoneInput
+              label="WhatsApp"
+              value={whatsapp}
+              onChange={setWhatsapp}
+              error={errors.whatsapp}
+              copyPasteButtons
+            />
+            <Input
+              prefix="t.me/"
+              label="Telegram (никнейм)"
+              ariaLabel="Telegram (никнейм)"
+              value={telegram}
+              onChange={setTelegram}
+              copyPasteButtons
+              normalizePastedValue={normalizeTelegramInput}
+            />
+            <Input
+              label="MAX"
+              ariaLabel="MAX"
+              placeholder="Ссылка или телефон"
+              value={max}
+              onChange={(value) => {
+                removeError('max')
+                setMax(value)
+              }}
+              error={errors.max}
+              showErrorText
+              copyPasteButtons
+            />
+            <Input
+              prefix="instagram.com/"
+              label="Instagram"
+              ariaLabel="Instagram"
+              value={instagram}
+              onChange={setInstagram}
+              copyPasteButtons
+              normalizePastedValue={normalizeInstagramInput}
+            />
+            <Input
+              prefix="vk.com/"
+              label="VK"
+              ariaLabel="VK"
+              value={vk}
+              onChange={setVk}
+              copyPasteButtons
+              normalizePastedValue={normalizeVkInput}
+            />
+            <Input
+              label="Email"
+              ariaLabel="Email"
+              value={email}
+              onChange={setEmail}
+              error={errors.email}
+              copyPasteButtons
+              normalizePastedValue={normalizeEmailInput}
+            />
+          </FormWrapper>
+          <ErrorsList errors={errors} />
+        </FormWrapper>
+      </div>
+      <div hidden={selection.key !== 'security'} className={css.stack}>
+        <h2 className={css.title}>Безопасность</h2>
+        <div className={css.group}>
+          <CatalogRow
+            icon="lock"
+            name="Установить / сменить пароль"
+            onClick={() => modalsFunc.user?.changePassword?.()}
+          />
+        </div>
+        {!loggedUser.impersonation?.active ? (
+          <YandexProfileSection
+            key={loggedUser._id}
+            userId={loggedUser._id}
+            confirm={modalsFunc.confirm}
+          />
+        ) : null}
+      </div>
+    </CatalogWorkspace>
   )
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { addMoney, eventPayments, paymentSummary } from '../../shared/domain/paymentSummary.generated'
 import { buildStatisticsChartData } from './monthlyStatistics'
 const id = z.string().min(1)
 const date = z.string().refine((value) => Number.isFinite(Date.parse(value))).nullable()
@@ -9,7 +10,7 @@ export type StatisticsFilters = { year: number | null; town: string; status: Sta
 const payload = z.object({
   events: z.array(z.object({ _id: id, clientId: id.nullable(), eventType: z.string(), description: z.string(), eventDate: date, dateEnd: date, status: z.enum(['draft', 'active', 'canceled', 'closed']), contractSum: amount, isTransferred: z.boolean().optional(), address: z.object({ town: z.string(), street: z.string(), house: z.string() }) })),
   clients: z.array(z.object({ _id: id, firstName: z.string(), secondName: z.string() })),
-  transactions: z.array(z.object({ _id: id, eventId: id.nullable(), clientId: id.nullable(), amount, type: z.enum(['income', 'expense']), category: z.string(), date, comment: z.string() })),
+  transactions: z.array(z.object({ _id: id, eventId: id.nullable(), clientId: id.nullable(), amount, type: z.enum(['income', 'expense']), category: z.string(), paymentMethod: z.string().optional(), date, comment: z.string() })),
   filters: z.object({ year: z.number().int().nullable(), town: z.string(), status: z.enum(statisticsStatuses) }),
 })
 export type StatisticsPayload = z.infer<typeof payload>
@@ -25,34 +26,31 @@ export function statisticsPath(filters: StatisticsFilters) {
   return `/mobile/v1/statistics?${query}`
 }
 export function calculateStatistics(data: StatisticsPayload, now = new Date(), countEvents = data.events) {
-  const eventFinance = new Map(data.events.map((event) => [event._id, { income: 0, expense: 0 }]))
-  let income = 0; let expense = 0; let taxes = 0; let commissions = 0
+  const eventFinance = eventPayments(data.events, data.transactions) as Map<string, ReturnType<typeof paymentSummary>>
+  const { income, expense, profit: net, promisedIncome, plannedExpense } = paymentSummary(data.transactions)
+  let taxes = 0
+  let commissions = 0
   const categories = new Map<string, number>()
   for (const transaction of data.transactions) {
-    const amount = transaction.amount
-    if (transaction.type === 'income') income += amount
-    else {
-      expense += amount
-      if (transaction.category === 'taxes') taxes += amount
-      if (['referral_out', 'organizer'].includes(transaction.category)) commissions += amount
-      const category = transaction.category || 'other'
-      categories.set(category, (categories.get(category) || 0) + amount)
-    }
-    const finance = transaction.eventId ? eventFinance.get(transaction.eventId) : null
-    if (finance) finance[transaction.type] += amount
+    if (transaction.paymentMethod === 'obligation' || transaction.type !== 'expense') continue
+    const { amount } = transaction
+    if (transaction.category === 'taxes') taxes = addMoney(taxes, amount)
+    if (['referral_out', 'organizer'].includes(transaction.category)) commissions = addMoney(commissions, amount)
+    const category = transaction.category || 'other'
+    categories.set(category, addMoney(categories.get(category) ?? 0, amount))
   }
-  const paymentLeft = data.events.reduce((sum, event) => sum + Math.max(event.contractSum - Math.max(eventFinance.get(event._id)?.income || 0, 0), 0), 0)
+  const paymentLeft = data.events.reduce((sum, event) => addMoney(sum, eventFinance.get(event._id)?.remaining ?? 0), 0)
+  const forecast = addMoney(net, paymentLeft, -plannedExpense)
   const depositPaid = data.events.reduce((sum, event) => {
     const end = event.dateEnd ?? event.eventDate
     const eligible = event.status === 'draft' || (event.status === 'active' && (!end || Date.parse(end) >= now.getTime()))
-    if (!eligible) return sum
-    return sum + data.transactions.filter(tx => tx.eventId === event._id && tx.type === 'income' && tx.amount > 0).reduce((total, tx) => total + tx.amount, 0)
+    return eligible ? addMoney(sum, eventFinance.get(event._id)?.paid ?? 0) : sum
   }, 0)
   const months = buildStatisticsChartData({ selectedYear: data.filters.year, filteredEvents: data.events, filteredTransactions: data.transactions, countEvents, eventsMap: new Map(data.events.map(event => [event._id, event])), eventFinanceMap: eventFinance, currentDate: now })
   const transactionCount = new Set(data.transactions.map(transaction => transaction._id)).size
-  return { transactionCount, income, expense, taxes, commissions, depositPaid, months, net: income - expense, margin: income > 0 ? ((income - expense) / income) * 100 : 0, paymentLeft, eventFinance,
+  return { transactionCount, income, expense, taxes, commissions, depositPaid, months, net, promisedIncome, plannedExpense, forecast, margin: income > 0 ? (net / income) * 100 : 0, paymentLeft, eventFinance,
     topExpenses: Array.from(categories, ([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount).slice(0, 5),
-    topEvents: data.events.map((event) => { const finance = eventFinance.get(event._id)!; return { event, profit: finance.income - finance.expense } }).sort((a, b) => b.profit - a.profit).slice(0, 5) }
+    topEvents: data.events.map((event) => { const finance = eventFinance.get(event._id)!; return { event, profit: finance.profit } }).sort((a, b) => b.profit - a.profit).slice(0, 5) }
 }
 export const csvCell = (value: unknown) => {
   const text = String(value ?? '')
@@ -64,7 +62,7 @@ export function statisticsCsv(data: StatisticsPayload, workItemLabel: string) {
   const rows = [
     ['Тип', 'ID', 'Дата', 'Клиент', 'Статус/категория', 'Сумма', 'Доход', 'Расход', 'Комментарий'],
     ...data.events.map((event) => { const finance = eventFinance.get(event._id)!; return [workItemLabel, event._id, event.eventDate || '', names.get(event.clientId || '') || '', event.status, event.contractSum, finance.income, finance.expense, event.description] }),
-    ...data.transactions.map((tx) => ['Транзакция', tx._id, tx.date || '', names.get(tx.clientId || '') || '', tx.category || tx.type, tx.amount, tx.type === 'income' ? tx.amount : 0, tx.type === 'expense' ? tx.amount : 0, tx.comment]),
+    ...data.transactions.map((tx) => [tx.paymentMethod === 'obligation' ? (tx.type === 'income' ? 'К получению' : 'К выплате') : 'Транзакция', tx._id, tx.date || '', names.get(tx.clientId || '') || '', tx.category || tx.type, tx.amount, tx.paymentMethod !== 'obligation' && tx.type === 'income' ? tx.amount : 0, tx.paymentMethod !== 'obligation' && tx.type === 'expense' ? tx.amount : 0, tx.comment]),
   ]
   return `\ufeff${rows.map((row) => row.map(csvCell).join(';')).join('\r\n')}`
 }

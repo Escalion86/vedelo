@@ -7,6 +7,7 @@ import FieldHelp from './FieldHelp'
 const IconCheckBox = ({
   checked = false,
   onClick = null,
+  interactive = false,
   small = false,
   big = false,
   label = null,
@@ -25,6 +26,23 @@ const IconCheckBox = ({
   uncheckedIconColor = null,
 }) => {
   if (readOnly && !checked) return null
+  if (interactive && !readOnly && onClick) {
+    return hidden ? null : (
+      <div className={cn('flex min-w-0 items-center gap-1', !noMargin && 'my-1', wrapperClassName)}>
+        <label className={cn('cabinet-choice', labelClassName)}>
+          <input
+            type="checkbox"
+            checked={Boolean(checked)}
+            disabled={disabled}
+            aria-invalid={error ? true : undefined}
+            onChange={onClick}
+          />
+          {label}
+        </label>
+        {help ? <FieldHelp text={help} label={typeof label === 'string' ? label : 'поле'} /> : null}
+      </div>
+    )
+  }
   const useDefaultColors =
     checkedIconColor === null && uncheckedIconColor === null
   const iconColor = disabled

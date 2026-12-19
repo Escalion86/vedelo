@@ -15,7 +15,6 @@ import useSnackbar from '@helpers/useSnackbar'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import Textarea from '@components/Textarea'
-import SurfaceCard from '@components/SurfaceCard'
 import LoadingSpinner from '@components/LoadingSpinner'
 import ClientReviewCard from '@components/ClientReviewCard'
 
@@ -112,7 +111,7 @@ export default function EventClientReview({ event }) {
   }
   if (!eligible && !review && !query.isError) return null
   return (
-    <SurfaceCard className="space-y-3">
+    <section className="space-y-2" aria-label="Отзыв клиента">
       <h3 className="font-semibold">Отзыв клиента <FieldHelp text={fieldHelp['review.request']} label="Отзыв клиента" /></h3>
       {query.isPending ? (
         <LoadingSpinner text="Загружаем…" />
@@ -137,7 +136,7 @@ export default function EventClientReview({ event }) {
           {eligible && query.data.allowClientReviews && !review?.submittedAt ? (
             <>
               {!review && event.status !== 'closed' ? (
-                <label className="flex cursor-pointer items-center gap-2">
+                <label className="cabinet-choice">
                   <input
                     type="checkbox"
                     checked={confirmed}
@@ -192,6 +191,6 @@ export default function EventClientReview({ event }) {
           ) : null}
         </>
       )}
-    </SurfaceCard>
+    </section>
   )
 }

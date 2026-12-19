@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { faRotateRight } from '@fortawesome/free-solid-svg-icons'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import CabinetIcon from '@components/CabinetIcon'
+import AppButton from '@components/AppButton'
+import styles from './RecordDetails.module.css'
+import details from './ContactDetails.module.css'
 import formatDateTime from '@helpers/formatDateTime'
 import getPersonFullName from '@helpers/getPersonFullName'
 import useSnackbar from '@helpers/useSnackbar'
@@ -67,21 +69,13 @@ const MessageBubble = ({ message }) => {
 
   return (
     <div className={`flex ${isOutgoing ? 'justify-end' : 'justify-start'}`}>
-      <div
-        className={`max-w-[88%] rounded-lg px-3 py-2 text-sm ${
-          isOutgoing ? 'bg-general text-white' : 'bg-gray-100 text-gray-800'
-        }`}
-      >
-        <div
-          className={`mb-1 text-[10px] font-semibold uppercase tracking-wide ${
-            isOutgoing ? 'text-white/75' : 'text-gray-500'
-          }`}
-        >
+      <div className={details.bubble} data-outgoing={isOutgoing}>
+        <strong>
           {message.providerLabel || PROVIDER_LABELS[message.provider] || 'Чат'}
           {' · '}
           {isOutgoing ? 'Вы' : 'Клиент'}
-        </div>
-        <div className="whitespace-pre-wrap break-words">{message.text}</div>
+        </strong>
+        <div className="break-words whitespace-pre-wrap">{message.text}</div>
         {photoAttachments.length > 0 ? (
           <div className="mt-2 grid grid-cols-1 gap-2">
             {photoAttachments.map((attachment, index) => (
@@ -90,7 +84,7 @@ const MessageBubble = ({ message }) => {
                 href={attachment.photoUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="block overflow-hidden rounded border border-black/10 bg-white/20"
+                className="overflow-hidden"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -122,11 +116,6 @@ const MessageBubble = ({ message }) => {
                   href={attachment.videoUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className={`inline-flex rounded border px-3 py-2 text-xs font-semibold ${
-                    isOutgoing
-                      ? 'border-white/30 text-white'
-                      : 'border-gray-300 text-gray-700'
-                  }`}
                 >
                   Открыть видео
                 </a>
@@ -154,11 +143,6 @@ const MessageBubble = ({ message }) => {
                 href={attachment.fileUrl}
                 target="_blank"
                 rel="noreferrer"
-                className={`flex max-w-80 items-center justify-between gap-3 rounded border px-3 py-2 text-xs ${
-                  isOutgoing
-                    ? 'border-white/30 text-white'
-                    : 'border-gray-300 bg-white text-gray-700'
-                }`}
               >
                 <span className="min-w-0">
                   <span className="block truncate font-semibold">
@@ -175,10 +159,10 @@ const MessageBubble = ({ message }) => {
             ))}
           </div>
         ) : null}
-        <div className="mt-1 text-[10px] opacity-70">
+        <small data-failed={message.status === 'failed'}>
           {formatDateTime(message.sentAt || message.createdAt)}
           {message.status === 'failed' ? ' · ошибка отправки' : ''}
-        </div>
+        </small>
       </div>
     </div>
   )
@@ -222,8 +206,8 @@ const clientMessengerFunc = (clientId) => {
     )
     const canReply = Boolean(
       selectedConversation &&
-        ['avito', 'vk', 'telegram'].includes(selectedConversation.provider) &&
-        selectedConversation.canReply !== false
+      ['avito', 'vk', 'telegram'].includes(selectedConversation.provider) &&
+      selectedConversation.canReply !== false
     )
 
     const applyPayload = useCallback((payload) => {
@@ -283,7 +267,6 @@ const clientMessengerFunc = (clientId) => {
 
     useEffect(() => {
       // Первичная загрузка переписки выставляет loading до ответа сервера.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       load()
     }, [load])
 
@@ -318,9 +301,10 @@ const clientMessengerFunc = (clientId) => {
       !['avito', 'vk', 'telegram'].includes(selectedConversation.provider)
     ) {
       const firstReplyConversation = replyConversations[0]
-      if (firstReplyConversation) setSelectedKey(
-        `${firstReplyConversation.provider}:${firstReplyConversation._id}`
-      )
+      if (firstReplyConversation)
+        setSelectedKey(
+          `${firstReplyConversation.provider}:${firstReplyConversation._id}`
+        )
     }
 
     const sendMessage = async () => {
@@ -356,66 +340,74 @@ const clientMessengerFunc = (clientId) => {
     const clientName = getPersonFullName(client, { fallback: 'Клиент' })
 
     if (loading && messages.length === 0) {
-      return <div className="text-sm text-gray-500">Загрузка переписки...</div>
-    }
-
-    if (conversations.length === 0) {
       return (
-        <div className="rounded border border-dashed border-gray-300 bg-gray-50 px-3 py-2 text-sm text-gray-500">
-          Переписок с клиентом пока нет.
-        </div>
+        <p role="status" className={styles.muted}>
+          Загружаем переписку…
+        </p>
       )
     }
 
+    if (conversations.length === 0) {
+      return <div className={styles.muted}>Переписок с клиентом пока нет.</div>
+    }
+
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3 text-sm tablet:h-[70dvh] tablet:min-h-[420px] tablet:flex-none">
-        <div className="flex items-start justify-between gap-2 rounded border border-gray-200 bg-gray-50 px-3 py-2">
+      <div
+        className={`${styles.view} tablet:h-[70dvh] tablet:flex-none min-h-0 flex-1`}
+      >
+        <div className={details.heading}>
           <button
             type="button"
-            className="min-w-0 cursor-pointer rounded px-1 py-0.5 text-left transition hover:bg-gray-200/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)]/40"
+            className={styles.identityLine}
             onClick={() => modalsFunc.client.view(clientId)}
             title="Открыть карточку клиента"
             aria-label={`Открыть карточку клиента ${clientName}`}
           >
-            <div className="truncate font-semibold text-gray-900">
-              {clientName}
-            </div>
-            <div className="text-xs text-gray-600">
-              Каналов: {conversations.length}
-            </div>
+            <span>
+              <strong>{clientName}</strong>
+              <small className={styles.muted}>
+                Каналов · {conversations.length}
+              </small>
+            </span>
+            <CabinetIcon name="next" size={16} />
           </button>
-          <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2">
+          <div className={details.tools}>
             <ContactsIconsButtons
               user={client}
               compactButtons
-              className="my-0 flex-wrap justify-end"
+              cabinetIcons
+              className={styles.contactButtons}
             />
             <NovofonCallButton
               client={client}
-              className="h-8 w-8 rounded border border-gray-200 bg-white"
+              className="contact-quick-button"
               size="sm"
             />
             <button
               type="button"
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded border border-gray-200 bg-white text-gray-600 hover:border-general hover:text-general disabled:cursor-not-allowed disabled:opacity-60"
+              aria-label="Обновить сообщения"
               onClick={() => load({ showSuccess: true })}
               disabled={loading}
               title="Обновить сообщения"
             >
-              <FontAwesomeIcon
-                icon={faRotateRight}
-                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+              <CabinetIcon
+                name="sync"
+                size={17}
+                className={loading ? 'animate-spin' : ''}
               />
             </button>
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto rounded border border-gray-200 bg-white p-2">
+        <div className={details.stream} role="log" aria-label="Переписка">
           {messages.length === 0 ? (
-            <div className="text-sm text-gray-500">Сообщений пока нет.</div>
+            <div className={styles.muted}>Сообщений пока нет.</div>
           ) : (
             messages.map((message) => (
-              <MessageBubble key={`${message.provider}-${message._id}`} message={message} />
+              <MessageBubble
+                key={`${message.provider}-${message._id}`}
+                message={message}
+              />
             ))
           )}
           <div ref={bottomRef} />
@@ -423,17 +415,11 @@ const clientMessengerFunc = (clientId) => {
 
         {replyConversations.length > 0 ? (
           <div className="flex flex-col gap-2">
-            <div className="flex flex-col gap-2 tablet:flex-row tablet:items-center">
-              <label className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Ответить через
-              </label>
+            <label className={details.search}>
+              <span className="shrink-0 text-sm">Ответить через</span>
               <select
-                className="min-h-10 cursor-pointer rounded border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-general"
-                value={
-                  canReply
-                    ? selectedKey
-                    : `${replyConversations[0].provider}:${replyConversations[0]._id}`
-                }
+                className={`${details.field} cursor-pointer`}
+                value={selectedKey}
                 onChange={(event) => setSelectedKey(event.target.value)}
               >
                 {replyConversations.map((conversation) => (
@@ -441,13 +427,15 @@ const clientMessengerFunc = (clientId) => {
                     key={`${conversation.provider}:${conversation._id}`}
                     value={`${conversation.provider}:${conversation._id}`}
                   >
-                    {PROVIDER_LABELS[conversation.provider] || conversation.provider}
+                    {PROVIDER_LABELS[conversation.provider] ||
+                      conversation.provider}
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
             <textarea
-              className="min-h-20 w-full resize-y rounded border border-gray-300 px-3 py-2 text-sm outline-none focus:border-general"
+              className={`${details.field} min-h-20 resize-y`}
+              aria-label="Написать клиенту"
               value={text}
               onChange={(event) => setText(event.target.value)}
               placeholder="Написать клиенту"
@@ -460,14 +448,14 @@ const clientMessengerFunc = (clientId) => {
                 написать вам снова.
               </Notice>
             ) : null}
-            <button
-              type="button"
-              className="action-icon-button action-icon-button--success flex h-10 w-full cursor-pointer items-center justify-center rounded px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 tablet:w-auto tablet:self-end"
+            <AppButton
+              className="tablet:self-end flex min-h-11 items-center justify-center gap-2"
               onClick={sendMessage}
               disabled={sending || !canReply || !text.trim()}
             >
-              {sending ? 'Отправка...' : 'Отправить'}
-            </button>
+              <CabinetIcon name="send" size={17} />
+              {sending ? 'Отправка…' : 'Отправить'}
+            </AppButton>
           </div>
         ) : null}
       </div>

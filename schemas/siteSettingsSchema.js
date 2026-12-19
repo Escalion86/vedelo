@@ -137,6 +137,7 @@ const siteSettingsSchema = {
   },
   tariffDiscounts: {
     type: new Schema({
+      3: { type: Number, min: 0, max: 99, validate: Number.isInteger },
       6: { type: Number, min: 0, max: 99, validate: Number.isInteger, required: true },
       12: { type: Number, min: 0, max: 99, validate: Number.isInteger, required: true },
     }, { _id: false }),

@@ -61,12 +61,13 @@ export const ClientPickerField = ({
   )
 }
 
-export const EventClientPicker = ({ clients, excludedIds, value, onSelect, onClose, testID }: {
+export const EventClientPicker = ({ clients, excludedIds, value, onSelect, onClose, onCreate, testID }: {
   clients: Client[]
   excludedIds: ReadonlySet<string>
   value: string
   onSelect: (clientId: string) => void
   onClose: () => void
+  onCreate?: () => void
   testID: string
 }) => {
   const styles = useThemeStyles(createStyles)
@@ -116,6 +117,12 @@ export const EventClientPicker = ({ clients, excludedIds, value, onSelect, onClo
                 {selected ? <MaterialCommunityIcons name="check" size={20} color={palette.selectionText} /> : null}
               </Pressable>
             }} />
+          {onCreate ? <Pressable testID={`${testID}-create`} accessibilityRole="button"
+            accessibilityLabel="Новый клиент" onPress={onCreate}
+            style={({ pressed }) => [styles.create, pressed && styles.pressed]}>
+            <MaterialCommunityIcons name="account-plus-outline" size={20} color={palette.selectionText} />
+            <Text style={[styles.name, { color: palette.selectionText }]}>Новый клиент</Text>
+          </Pressable> : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -134,6 +141,8 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   meta: { color: palette.cardMuted, fontFamily: typography.fontFamily, fontSize: 13 },
   iconButton: { alignItems: 'center', borderRadius: radius.sm, justifyContent: 'center', minHeight: 48, minWidth: 48 },
   pressed: { backgroundColor: palette.rowPressed },
+  create: { minHeight: 48, borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'center', gap: spacing.sm, backgroundColor: palette.rowSelected, marginBottom: spacing.sm },
   picker: { backgroundColor: palette.canvas, flex: 1 },
   pickerContent: { alignSelf: 'center', flex: 1, gap: spacing.md, maxWidth: 620, width: '100%' },
   pickerHeader: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between' },

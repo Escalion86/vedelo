@@ -87,6 +87,7 @@ export async function analyzePbxChunk({
           ? 'voice_transcription'
           : 'call_transcription',
         timeoutMs: COACH_TIMEOUT_MS,
+        live: true,
         allowEmpty: true,
       }
     )

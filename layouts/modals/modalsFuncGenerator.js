@@ -58,6 +58,7 @@ import clientFunc from './modalsFunc/clientFunc'
 import clientContactMergeFunc from './modalsFunc/clientContactMergeFunc'
 import clientViewFunc from './modalsFunc/clientViewFunc'
 import clientMessengerFunc from './modalsFunc/clientMessengerFunc'
+import confirmFunc from './confirmFunc'
 import clientTransactionsFunc from './modalsFunc/clientTransactionsFunc'
 import clientSelectFunc from './modalsFunc/clientSelectFunc'
 import clientEventsFunc from './modalsFunc/clientEventsFunc'
@@ -85,16 +86,7 @@ const modalsFuncGenerator = (router, itemsFunc, loggedUser, options = {}) => {
 
   return {
     add: addModal,
-    confirm: ({
-      title = 'Отмена изменений',
-      text = 'Вы уверены, что хотите закрыть окно без сохранения изменений?',
-      onConfirm,
-    }) =>
-      addModal({
-        title,
-        text,
-        onConfirm,
-      }),
+    confirm: (props) => addModal(confirmFunc(props)),
     minimalSize: () =>
       addModal({
         title: 'Маленький размер фотографии',
@@ -125,7 +117,9 @@ const modalsFuncGenerator = (router, itemsFunc, loggedUser, options = {}) => {
       acceptedIds,
       maxEvents,
       canSelectNone,
-      modalTitle
+      modalTitle,
+      showCountNumber,
+      selectionHint
     ) =>
       addModal(
         selectEventsFunc(
@@ -136,7 +130,9 @@ const modalsFuncGenerator = (router, itemsFunc, loggedUser, options = {}) => {
           acceptedIds,
           maxEvents,
           canSelectNone,
-          modalTitle
+          modalTitle,
+          showCountNumber,
+          selectionHint
         )
       ),
     selectUsers: (
@@ -188,7 +184,7 @@ const modalsFuncGenerator = (router, itemsFunc, loggedUser, options = {}) => {
     },
     settings: {
       towns: () => addModal(townsFunc()),
-      eventTypes: () => addModal(eventTypesFunc()),
+      eventTypes: () => addModal(eventTypesFunc(workItemTerms)),
       clientTypes: () => addModal(clientTypesFunc()),
       artistRequisitesEditor: () => addModal(artistRequisitesEditorFunc()),
     },
@@ -383,6 +379,7 @@ const modalsFuncGenerator = (router, itemsFunc, loggedUser, options = {}) => {
     },
     service: {
       add: (serviceId) => addModal(serviceFunc(serviceId, true)),
+      addToGroup: (groupId) => addModal(serviceFunc(null, true, undefined, groupId)),
       edit: (serviceId) => addModal(serviceFunc(serviceId)),
       view: (serviceId) => addModal(serviceViewFunc(serviceId)),
       delete: async (serviceId) => {

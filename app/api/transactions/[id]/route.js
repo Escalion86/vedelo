@@ -12,6 +12,7 @@ import { OBLIGATION_PAYMENT_METHOD } from '@helpers/transactionObligation'
 import { recordSyncTombstone } from '@server/mobile/sync'
 import { recordActivityHistory } from '@server/activityHistory'
 import { normalizeTransactionCategory as normalizeCategory } from '@helpers/transactionCategory.mjs'
+import { transactionParticipant } from '@server/transactionParticipant.mjs'
 import { hasAllocations } from '@helpers/transactionAllocations.mjs'
 import { deleteCreatedResource } from '@server/idempotentResourceCreation'
 import {
@@ -120,6 +121,12 @@ export const PUT = async (req, { params }) => {
 
   update.eventId = nextEventId
   update.clientId = nextClientId
+  const participant = await transactionParticipant({
+    tenantId, body, existing, event, split, clients: Clients,
+    category: update.category ?? normalizeCategory(existing.category),
+  })
+  if (participant.error) return fail(participant)
+  Object.assign(update, participant.fields)
   update.syncVersion = Number(existing?.syncVersion || 1) + 1
   if (split) Object.assign(update, split.fields)
 

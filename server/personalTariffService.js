@@ -10,6 +10,7 @@ import { createTariffPricing, stale } from './tariffPricing.js'
 import { fundSubscription } from './subscriptionFunding.mjs'
 import { isRegistrationOfferTariff } from '../helpers/tariffAccess.js'
 import { hasMonthlyTariff, tariffMonthsMessage } from '../helpers/tariffMonths.mjs'
+import { tariffGiftUntil } from '../helpers/tariffGift.mjs'
 
 const failure = (error, status = 409) => ({ ok: false, error, status })
 
@@ -159,6 +160,8 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
           tariffActiveUntil: until,
           nextChargeAt: until,
           billingStatus: 'active',
+          // A registration trial (including a gift) only covers its own tariff.
+          ...(isRegistrationOfferTariff(user) ? { trialEndsAt: null } : {}),
           ...(!order.upgrade ? {
             pendingTariffChange: null,
             // A bank order sold for manual renewal cannot opt the buyer
@@ -181,6 +184,49 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
     await flushReceipt(updated)
     delete updated.pendingBillingReceipt
     return { ok: true, user: updated, tariff }
+  }
+
+  const gift = async ({ user, developerId, tariffId, expectedUntil, unit, count, now = new Date() }) => {
+    if (!developerId || user.archive) return failure('Нет доступа', 403)
+    const changed = () => failure('Срок или тариф изменился. Откройте окно заново и проверьте дату')
+    const previous = user.tariffActiveUntil ? new Date(user.tariffActiveUntil) : null
+    if (typeof tariffId !== 'string' || !sameTariffId(user.tariffId, tariffId) ||
+        expectedUntil !== (previous?.toISOString() ?? null)) return changed()
+    const until = tariffGiftUntil(previous, unit, count, now)
+    if (!until) return failure('Укажите целое число от 1 до 3650 дней или от 1 до 120 месяцев', 400)
+    const tariff = await Tariffs.findById(user.tariffId).lean()
+    if (!(tariff?.price > 0)) return failure('Для продления нужен платный тариф')
+
+    const startsAt = previous > now ? previous : now
+    const fields = { tariffActiveUntil: until, billingStatus: 'active' }
+    if (user.pendingTariffChange) fields['pendingTariffChange.startsAt'] = until
+    if (isRegistrationOfferTariff(user)) {
+      // Registration offers expire without a debit, even after an extension.
+      fields['registrationOffer.endsAt'] = until
+      fields.trialEndsAt = until
+    } else {
+      // Recover legacy paid months against their original end before moving it.
+      const periods = await pricing.currentPeriods(user, now)
+      fields.tariffPeriods = [
+        ...periods,
+        { tariffId: user.tariffId, startsAt, endsAt: until, amount: 0, gift: true },
+      ]
+      fields.nextChargeAt = until
+      if (!user.nextChargeAt && !user.pendingTariffChange) fields.tariffAutoRenew = false
+    }
+
+    const updated = await Users.findOneAndUpdate(
+      { ...billingSnapshot(user), archive: { $ne: true }, pendingBillingReceipt: null },
+      {
+        $set: fields,
+        $inc: { billingRevision: 1 },
+        $push: { tariffGifts: {
+          developerId, tariffId: user.tariffId, grantedAt: now, startsAt, endsAt: until, unit, count,
+        } },
+      },
+      { returnDocument: 'after', runValidators: true }
+    ).lean()
+    return updated ? { ok: true, user: updated } : changed()
   }
 
   const schedule = async ({
@@ -377,5 +423,5 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
     }
     return changed
   }
-  return { ...pricing, change, schedule, cancel, grant, renewScheduled, flushReceipt, setAutoRenew, terminate }
+  return { ...pricing, change, schedule, cancel, grant, gift, renewScheduled, flushReceipt, setAutoRenew, terminate }
 }

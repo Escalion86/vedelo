@@ -9,6 +9,7 @@ import { faTelegramPlane } from '@fortawesome/free-brands-svg-icons/faTelegramPl
 import { faInstagram } from '@fortawesome/free-brands-svg-icons/faInstagram'
 import { faVk } from '@fortawesome/free-brands-svg-icons/faVk'
 import { faSms } from '@fortawesome/free-solid-svg-icons/faSms'
+import CabinetIcon from '@components/CabinetIcon'
 import ClientChatButton from '@components/ClientChatButton'
 import NovofonCallButton from '@components/NovofonCallButton'
 import { getMaxContactAction } from '@helpers/maxContact'
@@ -35,7 +36,48 @@ const copyTextToClipboard = async (text) => {
   if (!copied) throw new Error('Не удалось скопировать номер')
 }
 
+const cabinetContactIcons = new Map([
+  [
+    faTelegramPlane,
+    <CabinetIcon
+      key="telegram"
+      name="send"
+      size={17}
+      fill="currentColor"
+      style={{ color: 'var(--cabinet-info)' }}
+    />,
+  ],
+  [
+    faWhatsapp,
+    <CabinetIcon
+      key="whatsapp"
+      name="whatsapp"
+      size={17}
+      style={{ color: 'var(--cabinet-success)' }}
+    />,
+  ],
+  [
+    faSms,
+    <CabinetIcon
+      key="sms"
+      name="chat"
+      size={17}
+      style={{ color: 'var(--cabinet-accent)' }}
+    />,
+  ],
+  [
+    faEnvelope,
+    <CabinetIcon
+      key="mail"
+      name="mail"
+      size={17}
+      style={{ color: 'var(--cabinet-accent)' }}
+    />,
+  ],
+])
+
 const ContactIconBtn = ({
+  cabinetIcons,
   url,
   icon,
   size = 'lg',
@@ -64,7 +106,9 @@ const ContactIconBtn = ({
         title={actionTitle}
         data-preferred-contact={preferred ? 'true' : undefined}
       >
-        <FontAwesomeIcon className={cn('h-5 w-5', className)} icon={icon} />
+        {(cabinetIcons && cabinetContactIcons.get(icon)) || (
+          <FontAwesomeIcon className={cn('h-5 w-5', className)} icon={icon} />
+        )}
       </button>
     )
   }
@@ -125,6 +169,7 @@ const ContactIconBtnWithTitle = ({
 )
 
 const MaxContactButton = ({
+  cabinetIcons,
   action,
   withTitle,
   buttonClassName,
@@ -136,16 +181,23 @@ const MaxContactButton = ({
     action.type === 'link'
       ? 'Открыть контакт в MAX'
       : `Скопировать ${action.phone} и открыть MAX`
-  const badge = (
-    <span
-      className={cn(
-        'inline-flex h-5 min-w-5 items-center justify-center rounded px-0.5 text-[7px] leading-none font-bold tracking-[-0.04em] text-white',
-        unconfirmed ? 'bg-red-500' : 'bg-[#615cff]'
-      )}
-    >
-      MAX
-    </span>
-  )
+  const badge =
+    cabinetIcons && !withTitle ? (
+      <CabinetIcon
+        name="max"
+        size={17}
+        style={{ color: 'var(--cabinet-info)' }}
+      />
+    ) : (
+      <span
+        className={cn(
+          'inline-flex h-5 min-w-5 items-center justify-center rounded px-0.5 text-[7px] leading-none font-bold tracking-[-0.04em] text-white',
+          unconfirmed ? 'bg-red-500' : 'bg-[#615cff]'
+        )}
+      >
+        MAX
+      </span>
+    )
   const actionTitle = preferred ? `${title} — приоритетный канал связи` : title
 
   if (withTitle) {
@@ -196,6 +248,7 @@ const ContactsIconsButtons = ({
   forceMax = true,
   showChat = false,
   compactButtons = false,
+  cabinetIcons = false,
   onPhoneMessengerAttempt,
 }) => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
@@ -254,7 +307,10 @@ const ContactsIconsButtons = ({
             provider === 'max' ? maxAction.phone : targetClient.phone,
           [unavailableField]: false,
           ...(makePreferred
-            ? { preferredContactChannel: provider, preferredContactChannelOther: '' }
+            ? {
+                preferredContactChannel: provider,
+                preferredContactChannelOther: '',
+              }
             : {}),
         },
         false,
@@ -332,6 +388,7 @@ const ContactsIconsButtons = ({
       {message || smsViaPhone ? (
         user?.phone ? (
           <Btn
+            cabinetIcons={cabinetIcons}
             icon={faSms}
             className="text-green-700"
             url={
@@ -346,6 +403,15 @@ const ContactsIconsButtons = ({
       ) : user?.phone || (showChat && user?.whatsapp) ? (
         <NovofonCallButton
           client={user}
+          phoneIcon={
+            cabinetIcons && !withTitle ? (
+              <CabinetIcon
+                name="phone"
+                size={17}
+                style={{ color: 'var(--cabinet-ink)' }}
+              />
+            ) : undefined
+          }
           withTitle={withTitle}
           allowNovofon={showChat}
           preferred={preferredChannel === 'phone'}
@@ -354,6 +420,7 @@ const ContactsIconsButtons = ({
       ) : null}
       {user?.whatsapp ? (
         <Btn
+          cabinetIcons={cabinetIcons}
           icon={faWhatsapp}
           className="text-green-600"
           url={`https://wa.me/${user.whatsapp}${
@@ -368,6 +435,7 @@ const ContactsIconsButtons = ({
         user?.phone &&
         !user?.whatsappPhoneUnavailable && (
           <Btn
+            cabinetIcons={cabinetIcons}
             icon={faWhatsapp}
             className="text-red-400"
             url={`https://wa.me/${user.phone}${
@@ -382,6 +450,7 @@ const ContactsIconsButtons = ({
       )}
       {!message && user?.viber && (
         <Btn
+          cabinetIcons={cabinetIcons}
           icon={faViber}
           className="text-purple-600"
           url={'viber://chat?number=' + user.viber}
@@ -393,6 +462,7 @@ const ContactsIconsButtons = ({
       {!message &&
         (user?.telegram ? (
           <Btn
+            cabinetIcons={cabinetIcons}
             icon={faTelegramPlane}
             className="text-blue-600"
             url={`tg://resolve?domain=${user.telegram}`}
@@ -402,6 +472,7 @@ const ContactsIconsButtons = ({
           />
         ) : user?.telegramPhone ? (
           <Btn
+            cabinetIcons={cabinetIcons}
             icon={faTelegramPlane}
             className="text-blue-600"
             url={`tg://resolve?phone=${user.telegramPhone}`}
@@ -414,6 +485,7 @@ const ContactsIconsButtons = ({
           user?.phone &&
           !user?.telegramPhoneUnavailable && (
             <Btn
+              cabinetIcons={cabinetIcons}
               icon={faTelegramPlane}
               className="text-red-400"
               url={`tg://resolve?phone=${user.phone}`}
@@ -426,6 +498,7 @@ const ContactsIconsButtons = ({
         ))}
       {!message && maxAction && (
         <MaxContactButton
+          cabinetIcons={cabinetIcons}
           action={maxAction}
           withTitle={withTitle}
           buttonClassName={compactButtonClassName}
@@ -436,6 +509,7 @@ const ContactsIconsButtons = ({
       )}
       {!message && user?.instagram && (
         <Btn
+          cabinetIcons={cabinetIcons}
           icon={faInstagram}
           className="text-yellow-700"
           url={'https://instagram.com/' + user.instagram}
@@ -448,22 +522,33 @@ const ContactsIconsButtons = ({
           type="button"
           className={cn(
             'cursor-pointer',
-            withTitle ? 'group flex items-center gap-x-2 text-left' : compactButtonClassName || 'inline-flex h-6 min-w-6 items-center justify-center',
+            withTitle
+              ? 'group flex items-center gap-x-2 text-left'
+              : compactButtonClassName ||
+                  'inline-flex h-6 min-w-6 items-center justify-center'
           )}
           title="Открыть профиль в Avito (beta)"
           aria-label={`Открыть профиль в Avito (beta)${preferredChannel === 'avito' ? ' — приоритетный канал связи' : ''}`}
-          data-preferred-contact={preferredChannel === 'avito' ? 'true' : undefined}
+          data-preferred-contact={
+            preferredChannel === 'avito' ? 'true' : undefined
+          }
           onClick={(event) => {
             event.stopPropagation()
             window.open(avitoUrl, '_blank', 'noopener,noreferrer')
           }}
         >
-          <span className="text-xs font-bold text-[var(--ui-primary)]" aria-hidden="true">Av</span>
+          <span
+            className="text-xs font-bold text-[var(--ui-primary)]"
+            aria-hidden="true"
+          >
+            Av
+          </span>
           {withTitle ? <span>Avito (beta)</span> : null}
         </button>
       )}
       {!message && user?.vk && (
         <Btn
+          cabinetIcons={cabinetIcons}
           icon={faVk}
           url={'https://vk.com/' + user.vk}
           className="text-blue-600"
@@ -474,6 +559,7 @@ const ContactsIconsButtons = ({
       )}
       {!message && user?.email && (
         <Btn
+          cabinetIcons={cabinetIcons}
           icon={faEnvelope}
           className="text-red-400"
           url={'mailto:' + user.email}

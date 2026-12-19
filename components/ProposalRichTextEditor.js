@@ -356,8 +356,8 @@ const ProposalRichTextEditor = ({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="proposal-rich-text-editor overflow-hidden rounded-lg border border-gray-300 bg-white">
-        <div className="proposal-rich-text-toolbar flex flex-wrap items-center gap-1 border-b border-gray-200 bg-gray-50 p-2">
+      <div className="cabinet-rich-editor proposal-rich-text-editor overflow-hidden rounded-lg border border-gray-300 bg-white">
+        <div className="cabinet-rich-tools proposal-rich-text-toolbar" role="group" aria-label="Форматирование текста">
           <select
             aria-label="Семейство шрифта"
             className="h-10 min-w-0 cursor-pointer rounded border border-gray-300 bg-white px-2 text-sm"
@@ -445,6 +445,7 @@ const ProposalRichTextEditor = ({
             type="button"
             variant={selection.bold ? 'primary' : 'secondary'}
             aria-pressed={selection.bold}
+            aria-label="Полужирный"
             onClick={() => editor.chain().focus().toggleBold().run()}
             title="Полужирный"
           >
@@ -455,6 +456,7 @@ const ProposalRichTextEditor = ({
             type="button"
             variant={selection.italic ? 'primary' : 'secondary'}
             aria-pressed={selection.italic}
+            aria-label="Курсив"
             onClick={() => editor.chain().focus().toggleItalic().run()}
             title="Курсив"
           >

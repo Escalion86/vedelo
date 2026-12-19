@@ -1,0 +1,2149 @@
+.vedelo-calendar {
+  container: cabinet-calendar / inline-size;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  color: var(--cabinet-ink);
+  --v-bg: var(--cabinet-surface);
+  --v-paper: var(--cabinet-paper);
+  --v-ink: var(--cabinet-ink);
+  --v-tint: var(--cabinet-selected);
+  --v-line: var(--cabinet-divider);
+  --v-accent: var(--cabinet-accent);
+  --v-muted: var(--cabinet-muted);
+  --v-gold: var(--cabinet-primary);
+  --v-alert: var(--cabinet-danger);
+  --v-rose: var(--cabinet-danger-soft);
+  --v-on: var(--cabinet-on-primary);
+  --v-mint: var(--cabinet-success-soft);
+  --v-ok: var(--cabinet-success);
+  --v-clearance: 10px;
+  --ds-gap: var(--workspace-pad);
+  --ds-soft: color-mix(in srgb, var(--v-paper) 50%, var(--v-bg));
+  color-scheme: light;
+}
+body.theme-dark .vedelo-calendar {
+  color-scheme: dark;
+}
+.vedelo-calendar .vd-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: auto;
+}
+.vedelo-calendar button,
+.vedelo-calendar .vc-list {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+.vedelo-calendar button:hover {
+  background: var(--v-paper);
+}
+.vedelo-calendar button:disabled {
+  opacity: 0.55;
+}
+.vedelo-calendar .vd-tabs {
+  display: flex;
+  background: var(--v-paper);
+  padding: 3px;
+  border-radius: 13px;
+}
+.vedelo-calendar .vd-tabs button {
+  flex: 1;
+  border-radius: 10px;
+  color: var(--v-muted);
+}
+.vedelo-calendar .vd-tabs [aria-pressed='true'] {
+  color: var(--v-ink);
+  background: var(--v-bg);
+  box-shadow: 0 1px 3px #0001;
+}
+.vedelo-calendar .vd-results {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.vedelo-calendar .vd-chevron {
+  color: var(--v-muted);
+  flex: none;
+}
+.vedelo-calendar {
+  --c-book: light-dark(#386e9b, #8fbfe9);
+  --c-lead: light-dark(#a36a13, #e8ba6e);
+  --c-personal: light-dark(#835da2, #c7a6df);
+  --c-task: light-dark(#72736b, #bdbcb6);
+  --c-soft: color-mix(in srgb, var(--v-paper) 72%, var(--v-bg));
+}
+.vedelo-calendar .vd-page.vc-page {
+  padding: 11px 15px 0;
+  min-height: 0;
+  gap: 0;
+}
+.vedelo-calendar .vc-top,
+.vedelo-calendar .vc-sequence,
+.vedelo-calendar .vc-key,
+.vedelo-calendar .vc-title,
+.vedelo-calendar .vc-subhead,
+.vedelo-calendar .vc-row,
+.vedelo-calendar .vc-adjust {
+  display: flex;
+  align-items: center;
+}
+.vedelo-calendar .vc-top {
+  gap: 6px;
+  min-height: 46px;
+}
+.vedelo-calendar .vc-top h1 {
+  margin: 0 auto 0 0;
+  font-size: 23px;
+  min-width: 0;
+}
+.vedelo-calendar .vc-top .vc-month {
+  font-weight: 655;
+  gap: 7px;
+  letter-spacing: -0.043em;
+  font-size: inherit;
+  justify-content: flex-start;
+  border-radius: 10px;
+  white-space: nowrap;
+  line-height: 1.16;
+}
+.vedelo-calendar .vc-month span {
+  font-weight: 450;
+  color: var(--v-muted);
+  font-size: 0.87em;
+}
+.vedelo-calendar .vc-month svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+  color: var(--v-muted);
+}
+.vedelo-calendar .vc-sequence {
+  border-radius: 13px;
+  background: var(--v-paper);
+}
+.vedelo-calendar .vc-sequence button,
+.vedelo-calendar .vc-list {
+  width: 44px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+.vedelo-calendar .vc-sequence button:hover {
+  background: var(--v-tint);
+}
+.vedelo-calendar .vc-sequence:before {
+  content: '';
+  height: 16px;
+  width: 1px;
+  background: var(--v-line);
+  order: 1;
+}
+.vedelo-calendar .vc-sequence button:last-child {
+  order: 2;
+}
+.vedelo-calendar .vc-sequence svg {
+  width: 18px;
+  height: 18px;
+}
+.vedelo-calendar .vc-list {
+  border: 1px solid var(--v-line);
+}
+.vedelo-calendar .vc-calendar {
+  margin: 6px -4px 0;
+  touch-action: pan-y;
+}
+.vedelo-calendar .vc-days,
+.vedelo-calendar .vc-weeknames {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+.vedelo-calendar .vc-weeknames {
+  line-height: 27px;
+  color: var(--v-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+}
+.vedelo-calendar .vc-weeknames span:nth-last-child(-n + 2) {
+  color: var(--v-accent);
+}
+.vedelo-calendar .vc-days {
+  row-gap: 1px;
+  position: relative;
+  isolation: isolate;
+}
+.vedelo-calendar .vc-days:before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 28.5714%;
+  border-radius: 14px;
+  background: var(--c-soft);
+  z-index: -1;
+}
+.vedelo-calendar .vc-day {
+  position: relative;
+  border-radius: 12px;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  height: 46px;
+  font-size: 16px;
+  line-height: 19px;
+  font-weight: 510;
+  letter-spacing: -0.025em;
+  isolation: isolate;
+}
+.vedelo-calendar .vc-day b {
+  font-weight: inherit;
+}
+.vedelo-calendar .vc-day:before {
+  content: '';
+  position: absolute;
+  inset: 1px 2px;
+  border-radius: 12px;
+  z-index: -1;
+}
+.vedelo-calendar .vc-day.vc-outside {
+  color: var(--v-muted);
+  opacity: 0.69;
+  font-weight: 400;
+}
+.vedelo-calendar .vc-day[aria-current='date'] b {
+  color: var(--v-accent);
+  font-weight: 720;
+}
+.vedelo-calendar .vc-day[aria-current='date']:before {
+  border: 1px solid var(--v-gold);
+}
+.vedelo-calendar .vc-day[aria-pressed='true']:before {
+  background: var(--v-tint);
+  border: 1.5px solid var(--v-gold);
+  box-shadow: inset 0 0 0 0.45px var(--v-gold);
+}
+.vedelo-calendar .vc-day[aria-pressed='true'] b {
+  font-weight: 750;
+  color: var(--v-accent);
+}
+.vedelo-calendar
+  .vc-day[aria-current='date']:not([aria-pressed='true']):before {
+  border-style: dashed;
+}
+.vedelo-calendar .vc-signs {
+  max-width: calc(100% - 10px);
+  min-height: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 9px;
+  letter-spacing: -0.03em;
+}
+.vedelo-calendar .vc-busy {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  background: var(--v-alert);
+  color: var(--v-on);
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+  line-height: 12px;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  font-weight: 750;
+}
+.vedelo-calendar [data-cal-kind='book'] {
+  --c-type: var(--c-book);
+}
+.vedelo-calendar [data-cal-kind='lead'] {
+  --c-type: var(--c-lead);
+}
+.vedelo-calendar [data-cal-kind='personal'] {
+  --c-type: var(--c-personal);
+}
+.vedelo-calendar [data-cal-kind='task'] {
+  --c-type: var(--c-task);
+}
+.vedelo-calendar .vc-mark {
+  display: inline-block;
+  width: 9px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--c-type);
+  flex: none;
+}
+.vedelo-calendar .vc-mark[data-cal-kind='lead'] {
+  border: 1.5px solid var(--c-type);
+  background: transparent;
+  height: 6px;
+}
+.vedelo-calendar .vc-signs .vc-mark:is([data-cal-kind='book'], [data-cal-kind='lead']) {
+  flex-shrink: 1;
+  min-width: 3px;
+}
+.vedelo-calendar .vc-mark[data-cal-kind='task'] {
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+}
+.vedelo-calendar .vc-mark[data-cal-kind='personal'] {
+  height: 6px;
+  width: 6px;
+  transform: rotate(45deg);
+  border-radius: 1px;
+  margin: 0 1px;
+}
+.vedelo-calendar .vc-signs small {
+  font-size: 10px;
+  font-weight: 590;
+  line-height: 11px;
+  margin-left: 1px;
+  color: var(--v-muted);
+}
+.vedelo-calendar .vc-key {
+  justify-content: space-between;
+  font-size: 12px;
+  line-height: 1.17;
+  color: var(--v-muted);
+  letter-spacing: -0.01em;
+  gap: 4px;
+  border-bottom: 1px solid var(--v-line);
+  margin: 0 -1px 5px;
+}
+.vedelo-calendar .vc-key > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.vedelo-calendar .vc-key button {
+  width: 40px;
+  color: var(--v-ink);
+  border-radius: 12px;
+}
+.vedelo-calendar .vc-key svg {
+  height: 18px;
+  width: 18px;
+}
+.vedelo-calendar .vc-title {
+  gap: 8px;
+  min-height: 47px;
+  justify-content: space-between;
+}
+.vedelo-calendar .vc-title h2 {
+  font-size: 19px;
+  letter-spacing: -0.038em;
+  line-height: 1.22;
+  font-weight: 635;
+  margin-right: auto;
+}
+.vedelo-calendar .vc-slots {
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--v-accent);
+  font-weight: 570;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  position: relative;
+  isolation: isolate;
+  padding: 0 11px;
+  background: none;
+  border-radius: 12px;
+  flex: none;
+}
+.vedelo-calendar .vc-slots:before {
+  content: '';
+  position: absolute;
+  inset: 4px 0;
+  z-index: -1;
+  border-radius: 11px;
+  background: var(--v-tint);
+}
+.vedelo-calendar .vc-slots svg {
+  width: 16px;
+  height: 16px;
+}
+.vedelo-calendar .vc-today {
+  color: var(--v-accent);
+  font-size: 13px;
+  font-weight: 555;
+  border-radius: 9px;
+  flex: none;
+}
+.vedelo-calendar .vc-scale {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+  width: 100%;
+  border-radius: 8px;
+  margin: 0 0 3px;
+  padding: 2px 0 4px;
+  justify-content: center;
+}
+.vedelo-calendar .vc-track {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 12px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--v-paper);
+  outline: 1px solid var(--v-line);
+  outline-offset: -1px;
+}
+.vedelo-calendar .vc-track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--c-type);
+  min-width: 2px;
+  border-radius: 3px;
+}
+.vedelo-calendar .vc-track i[data-cal-kind='lead'] {
+  background:
+    repeating-linear-gradient(120deg, var(--c-type) 0 2px, transparent 2px 5px),
+    var(--v-tint);
+  box-shadow: inset 0 0 0 1px var(--c-type);
+}
+.vedelo-calendar .vc-track i.vc-overlap {
+  background: var(--v-alert);
+  z-index: 1;
+  border-radius: 1px;
+}
+.vedelo-calendar .vc-track i[data-cal-kind='task'] {
+  width: 3px;
+  box-shadow: 0 0 0 1px var(--v-bg);
+  border-radius: 0;
+}
+.vedelo-calendar .vc-labels {
+  font-size: 11.5px;
+  line-height: 1.18;
+  color: var(--v-muted);
+  display: flex;
+  justify-content: space-between;
+  letter-spacing: 0;
+  font-weight: 480;
+}
+.vedelo-calendar .vc-results {
+  margin: 1px -5px var(--v-clearance, 25px);
+  padding: 0 5px 9px;
+  scroll-padding: 5px;
+}
+.vedelo-calendar .vc-conflict {
+  color: var(--v-alert);
+  isolation: isolate;
+  position: relative;
+  border-radius: 10px;
+  justify-content: flex-start;
+  padding: 0 11px;
+  gap: 8px;
+  font-size: 13.5px;
+  letter-spacing: -0.015em;
+  width: 100%;
+  font-weight: 550;
+}
+.vedelo-calendar .vc-conflict:before {
+  content: '';
+  position: absolute;
+  inset: 3px 0;
+  z-index: -1;
+  border-radius: 10px;
+  background: var(--v-rose);
+}
+.vedelo-calendar .vc-conflict svg {
+  width: 17px;
+  height: 17px;
+}
+.vedelo-calendar .vc-conflict .vd-chevron {
+  margin-left: auto;
+  width: 14px;
+}
+.vedelo-calendar .vc-row {
+  width: 100%;
+  text-align: left;
+  gap: 11px;
+  padding: 9px 3px 9px 0;
+  justify-content: flex-start;
+  min-height: 68px;
+  border-radius: 10px;
+}
+.vedelo-calendar .vc-row + .vc-row {
+  border-top: 1px solid var(--v-line);
+  border-radius: 0;
+}
+.vedelo-calendar .vc-row:has(.vc-important) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.vedelo-calendar .vc-row .vc-important {
+  flex: 0 0 100%;
+}
+.vedelo-calendar .vc-row .vc-times {
+  width: 47px;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.vedelo-calendar .vc-row .vc-times b {
+  font-size: 15px;
+  line-height: 1.2;
+  font-weight: 605;
+}
+.vedelo-calendar .vc-row .vc-times small {
+  font-size: 13px;
+  color: var(--v-muted);
+  letter-spacing: -0.015em;
+}
+.vedelo-calendar .vc-row .vc-label {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding-left: 13px;
+  font-size: 15px;
+  line-height: 1.24;
+}
+.vedelo-calendar .vc-row .vc-label:before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  content: '';
+  border-radius: 3px;
+  background: var(--c-type);
+}
+.vedelo-calendar .vc-row[data-cal-kind='lead'] .vc-label:before {
+  background: repeating-linear-gradient(
+    180deg,
+    var(--c-type) 0 7px,
+    transparent 7px 10px
+  );
+}
+.vedelo-calendar .vc-row .vc-label b {
+  font-weight: 595;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.02em;
+}
+.vedelo-calendar .vc-row .vc-label small {
+  font-size: 13px;
+  color: var(--v-muted);
+  overflow-wrap: anywhere;
+}
+.vedelo-calendar .vc-row .vc-type {
+  font-size: 12.5px;
+  color: var(--c-type);
+  font-weight: 565;
+  flex: none;
+  letter-spacing: -0.01em;
+}
+.vedelo-calendar .vc-row .vd-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--v-muted);
+}
+.vedelo-calendar .vc-row[data-cal-kind='task'] .vc-type {
+  color: var(--v-muted);
+}
+.vedelo-calendar .vc-none {
+  padding: 16px 6px;
+  text-align: center;
+  color: var(--v-muted);
+}
+.vedelo-calendar .vc-none strong {
+  display: block;
+  font-weight: 590;
+  color: var(--v-ink);
+  font-size: 17px;
+}
+.vedelo-calendar .vc-none p {
+  margin: 7px 0 2px;
+  font-size: 14px;
+}
+.vedelo-calendar .vc-none button {
+  margin: 12px auto;
+  width: auto;
+  padding-inline: 18px;
+}
+.vedelo-calendar .vc-note {
+  color: var(--v-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 8px 0 5px;
+}
+.vedelo-calendar .vc-options {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin: 6px 0;
+}
+.vedelo-calendar .vc-options button,
+.vedelo-calendar .vc-months button {
+  border-radius: 12px;
+  font-size: 14px;
+  background: var(--v-paper);
+  border: 1px solid transparent;
+  font-weight: 490;
+}
+.vedelo-calendar .vc-options button[aria-pressed='true'],
+.vedelo-calendar .vc-months button[aria-pressed='true'] {
+  border-color: var(--v-gold);
+  background: var(--v-tint);
+  font-weight: 645;
+  color: var(--v-accent);
+}
+.vedelo-calendar .vc-adjust {
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.vedelo-calendar .vc-adjust label {
+  margin: 6px 0;
+}
+.vedelo-calendar .vc-adjust input {
+  min-width: 0;
+  padding: 8px 10px;
+}
+.vedelo-calendar .vc-subhead {
+  justify-content: space-between;
+  gap: 12px;
+  margin: 9px 0 7px;
+  color: var(--v-muted);
+  font-size: 14px;
+}
+.vedelo-calendar .vc-windows {
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: var(--v-paper);
+  margin: 10px 0;
+}
+.vedelo-calendar .vc-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+}
+.vedelo-calendar .vc-window + .vc-window {
+  border-top: 1px solid var(--v-line);
+}
+.vedelo-calendar .vc-window b {
+  font-size: 16px;
+  font-weight: 590;
+}
+.vedelo-calendar .vc-window small {
+  font-size: 13px;
+  color: var(--v-muted);
+  display: block;
+  line-height: 1.3;
+  margin-top: 3px;
+}
+.vedelo-calendar .vc-window button {
+  flex: none;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--v-accent);
+  font-weight: 570;
+  background: var(--v-bg);
+  border-radius: 11px;
+  padding: 0 10px;
+}
+.vedelo-calendar .vc-window button svg {
+  width: 17px;
+  height: 17px;
+}
+.vedelo-calendar .vc-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.vedelo-calendar .vc-year {
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.vedelo-calendar .vc-year button {
+  width: 44px;
+  background: var(--v-paper);
+  border-radius: 12px;
+}
+.vedelo-calendar .vc-error {
+  color: var(--v-alert);
+  font-size: 14px;
+  line-height: 1.32;
+  margin-top: 8px;
+}
+.vedelo-calendar .vc-now {
+  font-weight: 600;
+  color: var(--v-accent);
+}
+.vedelo-calendar .vc-move-row {
+  padding: 10px 0;
+}
+.vedelo-calendar .vc-move-row + .vc-move-row {
+  border-top: 1px solid var(--v-line);
+}
+.vedelo-calendar .vc-move-row .vc-row {
+  padding: 3px 0 7px;
+}
+.vedelo-calendar .vc-move-row .vc-move {
+  border-radius: 11px;
+  width: 100%;
+  background: var(--v-bg);
+  color: var(--v-accent);
+  font-weight: 550;
+  font-size: 14px;
+}
+.vedelo-calendar .vc-move-row .vc-move svg {
+  width: 16px;
+  height: 16px;
+}
+.vedelo-calendar .vc-alert:empty {
+  display: none;
+}
+.vedelo-calendar .vc-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.4;
+  padding: 10px;
+  margin-top: 8px;
+  color: var(--v-alert);
+  background: var(--v-rose);
+  border-radius: 12px;
+  font-size: 14px;
+}
+@container cabinet-calendar (max-width:365px) {
+  .vedelo-calendar .vd-page.vc-page {
+    padding: 10px 10px 0;
+  }
+  .vedelo-calendar .vc-day {
+    font-size: 15px;
+    height: 44px;
+  }
+  .vedelo-calendar .vc-top h1 {
+    font-size: 21px;
+  }
+  .vedelo-calendar .vc-key {
+    font-size: 11.5px;
+  }
+  .vedelo-calendar .vc-key > span {
+    gap: 4px;
+  }
+  .vedelo-calendar .vc-title h2 {
+    font-size: 18px;
+  }
+  .vedelo-calendar .vc-title {
+    gap: 6px;
+  }
+  .vedelo-calendar .vc-slots {
+    font-size: 13px;
+    padding: 0 8px;
+    gap: 5px;
+  }
+  .vedelo-calendar .vc-row {
+    gap: 8px;
+  }
+  .vedelo-calendar .vc-row .vc-label {
+    padding-left: 10px;
+    font-size: 14px;
+  }
+  .vedelo-calendar .vc-row .vc-type {
+    font-size: 12px;
+  }
+  .vedelo-calendar .vc-busy {
+    right: 1px;
+    top: 2px;
+    width: 10px;
+    height: 11px;
+    line-height: 11px;
+  }
+  .vedelo-calendar .vc-sequence button {
+    width: 41px;
+  }
+}
+@container cabinet-calendar (max-width:329px) {
+  .vedelo-calendar .vc-top .vc-month {
+    font-size: 19px;
+    gap: 4px;
+  }
+  .vedelo-calendar .vc-month span {
+    font-size: 15px;
+  }
+  .vedelo-calendar .vc-top {
+    gap: 4px;
+  }
+  .vedelo-calendar .vc-list,
+  .vedelo-calendar .vc-sequence button {
+    width: 37px;
+  }
+  .vedelo-calendar .vc-key {
+    font-size: 11px;
+    gap: 3px;
+  }
+  .vedelo-calendar .vc-key button {
+    width: 30px;
+  }
+  .vedelo-calendar .vc-mark {
+    width: 7px;
+  }
+  .vedelo-calendar .vc-title h2 {
+    font-size: 16px;
+  }
+  .vedelo-calendar .vc-slots {
+    padding: 0 7px;
+    font-size: 12.5px;
+    gap: 4px;
+  }
+  .vedelo-calendar .vc-slots svg {
+    width: 14px;
+    height: 14px;
+  }
+  .vedelo-calendar .vc-title .vc-today {
+    font-size: 12px;
+  }
+  .vedelo-calendar .vc-row {
+    gap: 5px;
+  }
+  .vedelo-calendar .vc-row .vc-times {
+    width: 43px;
+  }
+  .vedelo-calendar .vc-row .vc-label {
+    font-size: 14px;
+  }
+  .vedelo-calendar .vc-row .vc-type {
+    font-size: 11.5px;
+  }
+  .vedelo-calendar .vc-row .vd-chevron {
+    width: 12px;
+  }
+  .vedelo-calendar .vc-window button {
+    padding: 0 7px;
+    font-size: 13px;
+  }
+}
+.vedelo-calendar .vd-page.vc-page.kc-page {
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 17px var(--ds-gap) 18px;
+  gap: 17px;
+}
+.vedelo-calendar .kc-head {
+  flex: none;
+  gap: 13px;
+  min-height: 43px;
+  align-items: center;
+}
+.vedelo-calendar .kc-head h1 {
+  font-size: clamp(23px, 2.7cqi, 31px);
+  margin: 0 6px 0 0;
+  letter-spacing: -0.043em;
+}
+.vedelo-calendar .kc-head h1 .vc-month {
+  gap: 7px;
+  min-height: 40px;
+}
+.vedelo-calendar .kc-head .vc-month:hover {
+  background: none;
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-head .vc-month span {
+  font-weight: 490;
+  font-size: 0.92em;
+  letter-spacing: -0.035em;
+}
+.vedelo-calendar .kc-head .vc-month svg {
+  width: 17px;
+  height: 17px;
+  margin-left: 1px;
+}
+.vedelo-calendar .kc-head .vc-sequence {
+  border-radius: 11px;
+  gap: 0;
+  flex-shrink: 0;
+}
+.vedelo-calendar .kc-head .vc-sequence button {
+  width: 39px;
+  min-height: 39px;
+  border-radius: 11px;
+}
+.vedelo-calendar .kc-head .kc-today {
+  min-height: 39px;
+  padding: 0 14px;
+  border: 1px solid var(--v-line);
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 555;
+}
+.vedelo-calendar .kc-head .kc-today:hover {
+  background: var(--v-tint);
+  border-color: var(--v-gold);
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-head .vd-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  width: clamp(193px, 21cqi, 253px);
+  margin-left: auto;
+  border-radius: 13px;
+}
+.vedelo-calendar .kc-head .vd-tabs button {
+  min-height: 37px;
+  font-size: 14px;
+  letter-spacing: -0.016em;
+}
+.vedelo-calendar .kc-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.27fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  gap: clamp(15px, 1.9cqi, 29px);
+}
+.vedelo-calendar .kc-calendar {
+  container: month / inline-size;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.vedelo-calendar .kc-weeknames {
+  gap: 0;
+  margin: 0 0 6px;
+  min-height: 29px;
+  font-size: 13px;
+  line-height: 28px;
+  letter-spacing: 0;
+  font-weight: 555;
+  flex: none;
+}
+.vedelo-calendar .kc-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--kc-rows), minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  gap: 1px;
+  background: var(--v-line);
+  border: 1px solid var(--v-line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.vedelo-calendar .kc-calendar .vc-day {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  background: var(--v-bg);
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  gap: 0;
+  line-height: 1.2;
+  color: var(--v-ink);
+  border-radius: 0;
+  text-align: left;
+  font-size: 16px;
+}
+.vedelo-calendar .kc-calendar .vc-day[data-weekend] {
+  background: var(--ds-soft);
+}
+.vedelo-calendar .kc-calendar .vc-day[data-weekend] .kc-cellhead b {
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-calendar .vc-day:before {
+  display: none;
+}
+.vedelo-calendar .kc-calendar .vc-day.kc-out {
+  background: color-mix(in srgb, var(--v-paper) 78%, var(--v-bg));
+}
+.vedelo-calendar .kc-calendar .vc-day.kc-out .kc-cellhead b {
+  font-weight: 400;
+  color: var(--v-muted);
+}
+.vedelo-calendar
+  .kc-calendar
+  .vc-day.kc-past:not([aria-pressed='true'])
+  .kc-cellhead
+  b {
+  color: var(--v-muted);
+}
+.vedelo-calendar .kc-calendar .vc-day:not([aria-pressed='true']):hover {
+  background: color-mix(in srgb, var(--v-tint) 48%, var(--v-bg));
+  box-shadow: inset 0 0 0 1px var(--v-gold);
+}
+.vedelo-calendar .kc-calendar .vc-day[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--v-tint) 78%, var(--v-bg));
+  box-shadow: inset 0 0 0 2px var(--v-gold);
+}
+.vedelo-calendar .kc-calendar .vc-day:focus-visible {
+  outline: 2.5px solid var(--v-accent);
+  outline-offset: -3px;
+}
+.vedelo-calendar .kc-cellhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1px;
+  padding: clamp(5px, 1.5cqi, 9px) clamp(5px, 1.5cqi, 10px) 0;
+}
+.vedelo-calendar .kc-cellhead b {
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  font-weight: 550;
+  font-size: 16px;
+  letter-spacing: -0.026em;
+}
+.vedelo-calendar .kc-calendar .vc-day[aria-pressed='true'] .kc-cellhead b {
+  font-weight: 700;
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-calendar .vc-day[aria-current='date'] .kc-cellhead b {
+  color: var(--v-on);
+  background: var(--v-gold);
+  font-weight: 690;
+}
+.vedelo-calendar .kc-danger {
+  display: inline-flex;
+  color: var(--v-alert);
+}
+.vedelo-calendar .kc-danger svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.25;
+}
+.vedelo-calendar .kc-stamps {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  margin: 5px 5px 0;
+  gap: 3px;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+.vedelo-calendar .kc-mark {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  line-height: 1;
+  min-width: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--c-type) 12%, var(--v-bg));
+  color: var(--c-type);
+}
+.vedelo-calendar .kc-mark[data-cal-kind='task'] {
+  color: var(--v-muted);
+}
+.vedelo-calendar .kc-mark[data-cal-kind='lead'] {
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-mark .vc-mark {
+  height: 10px;
+  width: 3px;
+  border-radius: 2px;
+}
+.vedelo-calendar .kc-mark .vc-mark[data-cal-kind='lead'] {
+  height: 10px;
+  width: 3px;
+  border-radius: 2px;
+  border: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--c-lead) 0 40%,
+    transparent 40% 60%,
+    var(--c-lead) 60%
+  );
+}
+.vedelo-calendar .kc-mark .vc-mark[data-cal-kind='task'] {
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+}
+.vedelo-calendar .kc-mark .vc-mark[data-cal-kind='personal'] {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+}
+.vedelo-calendar .kc-time {
+  font-size: clamp(11.5px, 2.7cqi, 13px);
+  line-height: 1.12;
+  letter-spacing: -0.026em;
+  white-space: nowrap;
+  font-weight: 555;
+}
+.vedelo-calendar .kc-time > span {
+  display: none;
+}
+.vedelo-calendar .kc-more {
+  text-align: left;
+  margin-left: 4px;
+  color: var(--v-muted);
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 1.14;
+}
+.vedelo-calendar .kc-month[data-rows='6'] .kc-stamps {
+  gap: 2px;
+  margin-top: 3px;
+}
+.vedelo-calendar .kc-month[data-rows='6'] .kc-mark {
+  padding-block: 2px;
+}
+.vedelo-calendar .kc-calendar[data-simple] .kc-stamps {
+  flex-wrap: wrap;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  margin: 9px 8px 0;
+}
+.vedelo-calendar .kc-calendar[data-simple] .kc-mark {
+  padding: 0;
+  background: none;
+}
+.vedelo-calendar .kc-calendar[data-simple] .kc-time {
+  display: none;
+}
+.vedelo-calendar .kc-calendar[data-simple] .kc-more {
+  margin-left: 0;
+}
+.vedelo-calendar .kc-calendar .kc-key {
+  margin: 14px 0 0;
+  padding-inline: 3px;
+  min-height: 22px;
+  border-bottom: 0;
+  flex: none;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.vedelo-calendar .kc-key .vc-mark[data-cal-kind='book'] {
+  height: 11px;
+  width: 4px;
+}
+.vedelo-calendar .kc-key .vc-mark[data-cal-kind='lead'] {
+  border: 0;
+  width: 4px;
+  height: 11px;
+  background: linear-gradient(
+    to bottom,
+    var(--c-lead) 0 40%,
+    transparent 40% 60%,
+    var(--c-lead) 60%
+  );
+}
+.vedelo-calendar .kc-key .vc-mark[data-cal-kind='task'] {
+  width: 6px;
+  height: 6px;
+}
+.vedelo-calendar .kc-key .kc-key-alert svg {
+  width: 14px;
+  height: 14px;
+  color: var(--v-alert);
+}
+@container month (min-width:685px) {
+  .vedelo-calendar .kc-mark .kc-time > span {
+    display: inline;
+  }
+  .vedelo-calendar .kc-mark .kc-time {
+    font-size: clamp(11.5px, 1.68cqi, 14px);
+  }
+  .vedelo-calendar .kc-month .kc-stamps {
+    gap: 4px;
+  }
+  .vedelo-calendar .kc-month .kc-mark {
+    padding-inline: 6px;
+  }
+}
+@container month (max-width:415px) {
+  .vedelo-calendar .kc-cellhead {
+    padding: 6px 4px 0;
+  }
+  .vedelo-calendar .kc-cellhead b {
+    width: 24px;
+    height: 24px;
+    font-size: 15px;
+  }
+  .vedelo-calendar .kc-danger svg {
+    width: 14px;
+    height: 14px;
+  }
+  .vedelo-calendar .kc-stamps {
+    margin: 5px 3px 0;
+    gap: 4px;
+  }
+  .vedelo-calendar .kc-mark {
+    padding-inline: 3px;
+    gap: 3px;
+  }
+  .vedelo-calendar .kc-mark .kc-time {
+    font-size: 11.5px;
+  }
+  .vedelo-calendar .kc-mark .vc-mark[data-cal-kind='personal'] {
+    width: 5px;
+    height: 5px;
+    margin-inline: 0;
+  }
+  .vedelo-calendar .kc-calendar .kc-key {
+    font-size: 11.5px;
+    gap: 5px;
+  }
+}
+@container month (max-width:365px) {
+  .vedelo-calendar .kc-calendar .kc-key .kc-key-alert {
+    display: none;
+  }
+  .vedelo-calendar .kc-cellhead {
+    padding-inline: 3px;
+  }
+  .vedelo-calendar .kc-danger svg {
+    width: 12px;
+    height: 12px;
+  }
+  .vedelo-calendar .kc-mark {
+    padding-inline: 1px;
+    gap: 2px;
+    background: transparent;
+  }
+  .vedelo-calendar .kc-stamps {
+    margin-inline: 3px;
+  }
+  .vedelo-calendar .kc-mark .kc-time {
+    font-size: 11px;
+  }
+}
+.vedelo-calendar .kc-week {
+  display: grid;
+  grid-template-columns: 32px repeat(7, minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--v-line);
+  gap: 1px;
+  background: var(--v-line);
+  border-radius: 15px;
+  overflow: hidden;
+  --kc-week-top: 66px;
+}
+.vedelo-calendar .kc-week .kc-weekday {
+  text-align: center;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+.vedelo-calendar .kc-week .kc-weekday[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--v-tint) 48%, var(--v-bg));
+}
+.vedelo-calendar .kc-axis {
+  position: relative;
+  min-width: 0;
+  margin: var(--kc-week-top) 0 12px;
+  isolation: isolate;
+}
+.vedelo-calendar .kc-axis:before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--kc-week-top)) 0 -12px;
+  background: var(--v-bg);
+  z-index: -1;
+}
+.vedelo-calendar .kc-axis span {
+  position: absolute;
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  left: 0;
+  transform: translateY(-50%);
+  color: var(--v-muted);
+}
+.vedelo-calendar .kc-wh {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: var(--kc-week-top);
+  font-size: 12px;
+  font-weight: 535;
+  color: var(--v-muted);
+  border-bottom: 1px solid var(--v-line);
+}
+.vedelo-calendar .kc-wh .kc-cellhead {
+  padding: 3px 0 0;
+}
+.vedelo-calendar .kc-wh .kc-danger {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
+.vedelo-calendar .kc-wh .kc-danger svg {
+  width: 12px;
+  height: 12px;
+}
+.vedelo-calendar .kc-lane {
+  display: block;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-inline: 2px;
+}
+.vedelo-calendar .kc-hour {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--v-line);
+}
+.vedelo-calendar .kc-period {
+  display: block;
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  background: color-mix(in srgb, var(--c-type) 18%, var(--v-bg));
+  color: var(--c-type);
+  border-radius: 5px;
+  border-left: 3px solid var(--c-type);
+  text-align: left;
+  overflow: hidden;
+  padding-left: 4px;
+}
+.vedelo-calendar .kc-period[data-cal-kind='lead'] {
+  border-left-style: dashed;
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-period.kc-uncertain {
+  background: repeating-linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--c-type) 14%, var(--v-bg)) 0 3px,
+    transparent 3px 7px
+  );
+}
+.vedelo-calendar .kc-period span {
+  display: block;
+  font-size: 12px;
+  line-height: 1.2;
+  margin-top: 3px;
+  letter-spacing: -0.03em;
+  font-weight: 585;
+}
+.vedelo-calendar .kc-over {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  background: color-mix(in srgb, var(--v-alert) 20%, transparent);
+  box-shadow: inset 3px 0 0 var(--v-alert);
+}
+.vedelo-calendar .kc-dot {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  height: 1px;
+  background: var(--c-task);
+}
+.vedelo-calendar .kc-dot:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -3px;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--v-muted);
+}
+@container month (max-width:470px) {
+  .vedelo-calendar .kc-period {
+    left: 1px;
+    right: 1px;
+    border-left-width: 2px;
+    padding-left: 2px;
+  }
+  .vedelo-calendar .kc-period span {
+    font-size: 11px;
+  }
+}
+@container month (max-width:365px) {
+  .vedelo-calendar .kc-period span {
+    display: none;
+  }
+  .vedelo-calendar .kc-week {
+    grid-template-columns: 24px repeat(7, minmax(0, 1fr));
+  }
+  .vedelo-calendar .kc-week .kc-wh .kc-danger {
+    top: 29px;
+    right: 2px;
+  }
+  .vedelo-calendar .kc-week .kc-wh .kc-danger svg {
+    width: 10px;
+    height: 10px;
+  }
+}
+.vedelo-calendar .kc-layout .kc-details {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  container: schedule / inline-size;
+  border: 1px solid var(--v-line);
+  border-radius: 18px;
+  overflow: hidden;
+  padding: 0;
+  --kc-pad: clamp(13px, 1.45cqi, 23px);
+}
+.vedelo-calendar .kc-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  flex-shrink: 0;
+  padding: 16px var(--kc-pad) 11px;
+}
+.vedelo-calendar .kc-when {
+  flex: 1;
+  min-width: 0;
+}
+.vedelo-calendar .kc-when h2 {
+  font-size: clamp(20px, 5.9cqi, 26px);
+  font-weight: 655;
+  letter-spacing: -0.043em;
+  line-height: 1.15;
+}
+.vedelo-calendar .kc-when span {
+  display: block;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.25;
+  color: var(--v-muted);
+  margin-top: 3px;
+}
+.vedelo-calendar .kc-details .vc-slots {
+  flex: none;
+  font-size: 13.5px;
+  min-height: 37px;
+  background: var(--v-tint);
+  border-radius: 10px;
+  padding-inline: 11px;
+}
+.vedelo-calendar .kc-details .vc-slots:before {
+  display: none;
+}
+.vedelo-calendar .kc-details .vc-slots:hover {
+  box-shadow: inset 0 0 0 1px var(--v-gold);
+}
+.vedelo-calendar .kc-details .vc-scale {
+  flex: none;
+  width: auto;
+  min-height: 37px;
+  padding: 3px 0;
+  margin: 0 var(--kc-pad) 10px;
+}
+.vedelo-calendar .kc-details .vc-scale:hover {
+  background: none;
+}
+.vedelo-calendar .kc-details .vc-track {
+  height: 10px;
+  outline: 0;
+}
+.vedelo-calendar .kc-details .vc-labels {
+  font-size: 12px;
+}
+.vedelo-calendar .kc-details .vc-conflict {
+  min-height: 39px;
+  margin: 0 var(--kc-pad) 7px;
+  flex: none;
+  width: auto;
+  font-size: 13.5px;
+  letter-spacing: -0.012em;
+  font-weight: 565;
+  border-radius: 10px;
+  background: var(--v-rose);
+  padding-inline: 10px;
+}
+.vedelo-calendar .kc-details .vc-conflict:before {
+  display: none;
+}
+.vedelo-calendar .kc-details .vc-conflict:hover {
+  box-shadow: inset 0 0 0 1px var(--v-alert);
+}
+.vedelo-calendar .kc-page .kc-details .kc-agenda {
+  margin: 0;
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 0;
+  scroll-padding-block: 5px;
+  padding: 0 var(--kc-pad) 10px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.vedelo-calendar .kc-agenda .vc-row {
+  min-height: 62px;
+  padding: 10px 0;
+  gap: 8px;
+  border-radius: 9px;
+}
+.vedelo-calendar .kc-agenda .vc-row + .vc-row {
+  border-radius: 0;
+}
+.vedelo-calendar .kc-agenda .vc-row:hover {
+  background: var(--ds-soft);
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-times {
+  width: clamp(41px, 13.4cqi, 51px);
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-times b {
+  font-weight: 590;
+  font-size: 14px;
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-times small {
+  font-size: 13px;
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-label {
+  font-size: 14.5px;
+  padding-left: 12px;
+  line-height: 1.25;
+  gap: 3px;
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-label:before {
+  inset: 1px auto 1px 0;
+  width: 3px;
+}
+.vedelo-calendar .kc-agenda .vc-row[data-cal-kind='task'] .vc-label:before {
+  width: 6px;
+  height: 6px;
+  inset: calc(50% - 3px) auto auto -1px;
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-label small {
+  font-size: 13px;
+}
+.vedelo-calendar .kc-agenda .vc-row .vc-type {
+  font-size: 12px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.vedelo-calendar .kc-agenda .vc-row[data-cal-kind='lead'] .vc-type {
+  color: var(--v-accent);
+}
+.vedelo-calendar .kc-agenda .vc-row .vd-chevron {
+  width: 13px;
+  height: 13px;
+}
+.vedelo-calendar .kc-agenda .kc-free {
+  border-radius: 10px;
+  min-height: 39px;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  justify-content: flex-start;
+  background: color-mix(in srgb, var(--v-mint) 75%, var(--v-bg));
+  color: var(--v-ok);
+  letter-spacing: -0.01em;
+  font-size: 12.5px;
+  line-height: 1.2;
+  padding: 6px 9px;
+  margin: 4px 0;
+  text-align: left;
+}
+.vedelo-calendar .kc-agenda .kc-free:hover {
+  background: var(--v-mint);
+  box-shadow: inset 0 0 0 1px var(--v-ok);
+}
+.vedelo-calendar .kc-agenda .kc-free b {
+  font-weight: 595;
+  font-size: 13.5px;
+  white-space: nowrap;
+  letter-spacing: -0.018em;
+}
+.vedelo-calendar .kc-agenda .kc-free .kc-plus {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  font-weight: 580;
+  font-size: 13px;
+  flex: none;
+}
+.vedelo-calendar .kc-plus svg {
+  width: 16px;
+  height: 16px;
+}
+.vedelo-calendar .kc-unknown {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+  margin: 3px 0 10px;
+  border-radius: 11px;
+  font-size: 13px;
+  background: var(--v-tint);
+  color: var(--v-accent);
+  padding: 10px 12px;
+}
+.vedelo-calendar .kc-unknown svg {
+  width: 17px;
+  height: 17px;
+}
+.vedelo-calendar .kc-blank {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 41px 0 23px;
+}
+.vedelo-calendar .kc-blank svg {
+  width: 31px;
+  height: 31px;
+  stroke-width: 1.4;
+  color: var(--v-accent);
+  margin-bottom: 5px;
+}
+.vedelo-calendar .kc-blank b {
+  font-weight: 610;
+  font-size: 17px;
+}
+.vedelo-calendar .kc-blank p,
+.vedelo-calendar .kc-limit p {
+  color: var(--v-muted);
+  font-size: 14px;
+  line-height: 1.44;
+}
+.vedelo-calendar .kc-limit {
+  border-top: 1px solid var(--v-line);
+  text-align: center;
+  padding: 16px 0;
+  margin-top: 8px;
+}
+.vedelo-calendar .kc-limit .kc-options {
+  color: var(--v-accent);
+  font-weight: 545;
+  margin: 4px auto;
+  padding: 0 10px;
+  font-size: 14px;
+  min-height: 36px;
+  border-radius: 10px;
+  gap: 3px;
+}
+.vedelo-calendar .kc-limit .kc-options svg {
+  width: 14px;
+  height: 14px;
+}
+.vedelo-calendar .kc-slots .kc-slot {
+  padding: 13px 3px;
+}
+.vedelo-calendar .kc-slots .kc-slot + .kc-slot {
+  border-top: 1px solid var(--v-line);
+}
+.vedelo-calendar .kc-slot-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  line-height: 1.25;
+}
+.vedelo-calendar .kc-slot-title b {
+  font-size: 17px;
+  letter-spacing: -0.022em;
+}
+.vedelo-calendar .kc-slot-title span {
+  font-size: 14px;
+  color: var(--v-ok);
+}
+.vedelo-calendar .kc-slot > small {
+  display: block;
+  color: var(--v-muted);
+  line-height: 1.4;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.vedelo-calendar .kc-put {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+.vedelo-calendar .kc-time-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  color: var(--v-muted);
+}
+.vedelo-calendar .kc-time-field input {
+  border-radius: 10px;
+  border: 1px solid var(--v-line);
+  background: var(--v-bg);
+  color: var(--v-ink);
+  padding: 6px 9px;
+  width: 125px;
+  min-height: 39px;
+  font-size: 15px;
+}
+.vedelo-calendar .kc-time-field input[aria-invalid='true'] {
+  border-color: var(--v-alert);
+}
+.vedelo-calendar .kc-put .kc-slot-add {
+  margin-left: auto;
+  background: var(--v-bg);
+  color: var(--v-accent);
+  border-radius: 10px;
+  min-height: 39px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 580;
+  gap: 5px;
+}
+.vedelo-calendar .kc-put .kc-slot-add:hover {
+  box-shadow: inset 0 0 0 1px var(--v-gold);
+}
+.vedelo-calendar .kc-put .kc-slot-add svg {
+  width: 17px;
+  height: 17px;
+}
+.vedelo-calendar .kc-put .kc-to {
+  color: var(--v-muted);
+  font-size: 14px;
+}
+@container schedule (min-width:405px) {
+  .vedelo-calendar .kc-agenda .vc-row {
+    min-height: 66px;
+    gap: 11px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vc-label {
+    font-size: 15.5px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vc-label small {
+    font-size: 13.5px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vc-type,
+  .vedelo-calendar .kc-agenda .kc-free {
+    font-size: 13.5px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vc-times b {
+    font-size: 15px;
+  }
+  .vedelo-calendar .kc-agenda .kc-free {
+    gap: 14px;
+    padding-inline: 12px;
+  }
+  .vedelo-calendar .kc-agenda .kc-free b {
+    font-size: 14.5px;
+  }
+  .vedelo-calendar .kc-agenda .kc-free .kc-plus {
+    font-size: 14px;
+  }
+}
+@container schedule (max-width:349px) {
+  .vedelo-calendar .kc-details .vc-slots {
+    padding-inline: 9px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .vedelo-calendar .kc-details .vc-conflict {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .vedelo-calendar .kc-when h2 {
+    font-size: 19px;
+  }
+  .vedelo-calendar .kc-when span {
+    font-size: 12.5px;
+  }
+  .vedelo-calendar .kc-agenda .kc-free .kc-plus span {
+    display: none;
+  }
+  .vedelo-calendar .kc-agenda .kc-free {
+    padding-inline: 8px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row {
+    gap: 7px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vc-label {
+    font-size: 14px;
+    padding-left: 10px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vc-type {
+    font-size: 11.5px;
+  }
+  .vedelo-calendar .kc-agenda .vc-row .vd-chevron {
+    display: none;
+  }
+}
+@container cabinet-calendar (max-width:860px) {
+  .vedelo-calendar .vd-page.vc-page.kc-page {
+    padding-inline: 15px;
+  }
+  .vedelo-calendar .kc-layout {
+    grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+    gap: 13px;
+  }
+  .vedelo-calendar .kc-head {
+    gap: 9px;
+  }
+  .vedelo-calendar .kc-head h1 {
+    font-size: 23px;
+    margin-right: 0;
+  }
+  .vedelo-calendar .kc-head .vd-tabs {
+    width: 178px;
+  }
+  .vedelo-calendar .kc-head .vd-tabs button {
+    font-size: 13px;
+  }
+  .vedelo-calendar .kc-head .kc-today {
+    font-size: 13.5px;
+    padding-inline: 12px;
+  }
+}
+@container cabinet-calendar (max-width:730px) {
+  .vedelo-calendar .vd-page.vc-page.kc-page {
+    padding-inline: 11px;
+  }
+  .vedelo-calendar .kc-layout {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: 11px;
+  }
+  .vedelo-calendar .kc-head h1 {
+    font-size: 22px;
+  }
+  .vedelo-calendar .kc-head .vc-sequence button {
+    width: 36px;
+  }
+  .vedelo-calendar .kc-head .vd-tabs {
+    width: 166px;
+  }
+}
+.vedelo-calendar .kc-calendar .kc-ruler {
+  position: absolute;
+  bottom: 9px;
+  left: 8px;
+  right: 8px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--v-line) 77%, transparent);
+}
+.vedelo-calendar .kc-ruler i {
+  background: var(--c-type);
+  position: absolute;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 3px;
+  inset-block: 0;
+}
+.vedelo-calendar .kc-ruler i[data-cal-kind='lead'] {
+  background: repeating-linear-gradient(
+    120deg,
+    var(--c-lead) 0 2px,
+    transparent 2px 3px
+  );
+}
+.vedelo-calendar .kc-ruler .kc-red {
+  background: var(--v-alert);
+}
+.vedelo-calendar .kc-ruler i[data-uncertain],
+.vedelo-calendar .kc-details .vc-track i[data-uncertain] {
+  background: repeating-linear-gradient(
+    120deg,
+    var(--c-type) 0 1px,
+    transparent 1px 5px
+  );
+}
+.vedelo-calendar .kc-calendar .kc-monthday:has(.kc-more) .kc-stamps {
+  gap: 2px;
+  margin-top: 3px;
+}
+.vedelo-calendar .kc-calendar .kc-monthday:has(.kc-more) .kc-mark {
+  padding-block: 2px;
+}
+.vedelo-calendar .kc-calendar .kc-monthday:has(.kc-more) .kc-ruler {
+  bottom: 6px;
+}
+.vedelo-calendar .kc-calendar .kc-month[data-rows='6'] .kc-ruler {
+  height: 3px;
+  bottom: 5px;
+}
+.vedelo-calendar .kc-calendar .kc-month[data-rows='6'] .kc-cellhead {
+  padding-top: 4px;
+}
+@container month (max-width:415px) {
+  .vedelo-calendar .kc-calendar .kc-ruler {
+    left: 4px;
+    right: 4px;
+  }
+}
+.vedelo-calendar .kc-weekday .kc-period {
+  container: booking / size;
+}
+.vedelo-calendar .kc-weekday .kc-period small {
+  display: none;
+}
+@container booking (min-width:54px) and (min-height:60px) {
+  .vedelo-calendar .kc-weekday .kc-period small {
+    display: block;
+    overflow: hidden;
+    font-size: 11.5px;
+    line-height: 1.28;
+    margin-top: 3px;
+    letter-spacing: -0.02em;
+    padding-right: 2px;
+  }
+  .vedelo-calendar .kc-weekday .kc-period small em {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-style: normal;
+  }
+}
+.vedelo-calendar .kc-details .kc-rule {
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 525;
+  color: var(--v-accent);
+  margin: 0 var(--kc-pad) 6px;
+  padding: 4px 8px;
+  gap: 6px;
+  min-height: 30px;
+  background: var(--v-tint);
+}
+.vedelo-calendar .kc-details .kc-rule svg {
+  width: 14px;
+  height: 14px;
+}
+@container schedule (min-width:324px) and (max-width:349px) {
+  .vedelo-calendar .kc-agenda .kc-free .kc-plus span {
+    display: inline;
+  }
+}
+@container schedule (max-width:405px) {
+  .vedelo-calendar .kc-details .kc-agenda .vc-row {
+    min-height: 57px;
+    padding-block: 9px;
+  }
+}
+@container schedule (min-width:405px) {
+  .vedelo-calendar .kc-details .kc-agenda .vc-row {
+    min-height: 62px;
+    padding-block: 9px;
+  }
+}
+/* В мобильном виде месяц и расписание прокручиваются вместе. */
+.vedelo-calendar .vc-page:not(.kc-page) {
+  display: block;
+  padding-top: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.vedelo-calendar .vc-schedule button {
+  scroll-margin-top: var(--vc-pinned, 0px);
+}
+.vedelo-calendar .vc-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-top: 10px;
+  background: var(--v-bg);
+  clip-path: inset(0 -5px var(--vc-offset, 0px));
+}
+.vedelo-calendar .vc-sticky .vc-calendar {
+  overflow: clip;
+  touch-action: pan-y pinch-zoom;
+}
+.vedelo-calendar .vc-sticky .vc-weeknames {
+  position: relative;
+  z-index: 1;
+  background: var(--v-bg);
+}
+.vedelo-calendar .vc-sticky .vc-days {
+  transform: translateY(var(--vc-shift, 0px));
+}
+.vedelo-calendar .vc-sticky .vc-key {
+  background: var(--v-bg);
+  transform: translateY(var(--vc-grid-cut, 0px));
+}
+.vedelo-calendar .vc-sticky .vc-key > * {
+  opacity: var(--vc-fade, 1);
+}
+.vedelo-calendar .vc-day[data-folded-out],
+.vedelo-calendar [data-collapsed='true'] .vc-key {
+  visibility: hidden;
+}
+.vedelo-calendar .vc-sticky .vc-title {
+  transform: translateY(calc(-1 * var(--vc-offset, 0px)));
+  background: var(--v-bg);
+}
+.vedelo-calendar [data-collapsed='true'] .vc-title {
+  box-shadow: inset 0 -1px var(--v-line);
+}
+.vedelo-calendar .vc-sticky .vc-title h2 {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.vedelo-calendar .vc-title .vc-expand {
+  flex: none;
+  width: 20px;
+  color: var(--v-accent);
+}
+.vedelo-calendar .vc-expand::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.vedelo-calendar .vc-schedule {
+  display: flow-root;
+  min-height: calc(100% - var(--vc-pinned, 0px));
+}
+.vedelo-calendar .vc-page:not(.kc-page) .vc-results {
+  overflow: visible;
+  padding-bottom: 22px;
+}
+.vedelo-calendar .vc-page .vc-list {
+  width: 40px;
+}
+.vedelo-calendar .vc-top h1 {
+  line-height: 1.15;
+}
+.vedelo-calendar .vc-row .vc-times {
+  display: flex;
+  flex-direction: column;
+}
+.vedelo-calendar .kc-calendar .kc-weekday .kc-lane {
+  width: calc(100% - 4px);
+}
+.vedelo-calendar .vc-page .vc-type {
+  max-width: 31%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vedelo-calendar .vc-sheet {
+  padding: 20px;
+  margin: auto;
+  width: min(440px, 100%);
+  border: 0;
+  border-radius: 24px;
+  color: var(--v-ink);
+  background: var(--v-bg);
+  max-height: 90dvh;
+  overflow: auto;
+}
+.vedelo-calendar .vc-sheet::backdrop {
+  background: #12100c69;
+}
+.vedelo-calendar .vc-sheet h2 {
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.vedelo-calendar .vc-sheet header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.vedelo-calendar .vc-sheet header h2 {
+  margin-right: auto;
+}
+.vedelo-calendar .vc-sheet header button {
+  width: 40px;
+  background: var(--v-paper);
+  border-radius: 50%;
+  min-height: 40px;
+}
+.vedelo-calendar .vc-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.vedelo-calendar .vc-dialog-grid button,
+.vedelo-calendar .vc-action {
+  border-radius: 12px;
+  font-weight: 560;
+}
+.vedelo-calendar .vc-dialog-grid [aria-pressed='true'],
+.vedelo-calendar .vc-sheet .vc-window button {
+  background: var(--v-tint);
+  color: var(--v-accent);
+}
+.vedelo-calendar .vc-fields {
+  display: flex;
+  gap: 8px;
+  margin-block: 16px;
+}
+.vedelo-calendar .vc-fields label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--v-muted);
+}
+.vedelo-calendar .vc-fields input,
+.vedelo-calendar .vc-fields select {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--v-paper);
+  color: var(--v-ink);
+  font-size: 16px;
+}
+.vedelo-calendar .vc-action {
+  width: 100%;
+  color: var(--v-accent);
+  margin-top: 8px;
+  background: var(--v-tint);
+}
+.vedelo-calendar .vc-sheet .vc-action:disabled {
+  cursor: default;
+}
+.vedelo-calendar .vc-sheet .vc-check {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--v-line);
+}
+.vedelo-calendar .vc-error {
+  color: var(--v-alert);
+}
+@media (max-width: 603px) {
+  .vedelo-calendar .vc-sheet {
+    margin: auto auto 0;
+    border-radius: 23px 23px 0 0;
+    padding: 16px 16px max(22px, env(safe-area-inset-bottom));
+  }
+  .vedelo-calendar .vc-fields input,
+  .vedelo-calendar .vc-fields select {
+    padding-inline: 3px;
+  }
+}
+@media (max-height: 630px) {
+  .vedelo-calendar .vd-page.kc-page {
+    min-height: 610px;
+  }
+  .vedelo-calendar {
+    overflow-y: auto;
+  }
+}

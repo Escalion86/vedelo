@@ -109,12 +109,12 @@ export default function HomeLanding({ faqItems, schemas, children }) {
           <div className={styles['hero-layout']}>
             <div>
               <h1 id="hero-title">
-                Веди свое дело
+                Веди своё дело
                 <br />
                 вместе с <span>Ведело</span>
               </h1>
               <p className={styles['hero-lead']}>
-                Заказы, клиенты и оплаты — в&nbsp;одном месте.
+                Сохраняйте заявки, планируйте звонки и&nbsp;следите за&nbsp;оплатой каждого заказа.
               </p>
               <div className={styles['hero-action']}>
                 <RegisterLink placement="hero" />
@@ -168,10 +168,10 @@ export default function HomeLanding({ faqItems, schemas, children }) {
           aria-labelledby="features-title"
         >
           <div className={styles.wrap}>
-            <h2 id="features-title">Всё важное по заказу — рядом</h2>
+            <h2 id="features-title">Один заказ от заявки до оплаты</h2>
             <p className={styles['section-lead']}>
-              От первого обращения до оплаты. Без поиска договорённостей по
-              разным заметкам.
+              Анна ищет ведущего на свадьбу. Посмотрите, как сохранить
+              договорённости, вовремя связаться с ней и проверить оплату.
             </p>
             <HomeFeaturePreview />
           </div>

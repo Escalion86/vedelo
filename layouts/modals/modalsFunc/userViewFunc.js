@@ -1,9 +1,9 @@
 import CardButtons from '@components/CardButtons'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
-import FormWrapper from '@components/FormWrapper'
+import styles from './RecordDetails.module.css'
+import details from './ContactDetails.module.css'
 import ImageGallery from '@components/ImageGallery'
-import TextLine from '@components/TextLine'
-import UserName from '@components/UserName'
+import getPersonFullName from '@helpers/getPersonFullName'
 import UserCard from '@layouts/cards/UserCard'
 import { USERS_ROLES } from '@helpers/constants'
 import formatDate from '@helpers/formatDate'
@@ -24,6 +24,13 @@ import PromoCodeHistory from '@components/PromoCodeHistory'
 import UserReferralPercent from '@components/UserReferralPercent'
 import switchImpersonation from '@helpers/switchImpersonation'
 import { faUserSecret } from '@fortawesome/free-solid-svg-icons'
+
+const Fact = ({ label, children }) => (
+  <div>
+    <dt>{label}</dt>
+    <dd>{children}</dd>
+  </div>
+)
 
 const LoginAsUserButton = ({ userId }) => {
   const [loading, setLoading] = useState(false)
@@ -140,91 +147,75 @@ const userViewFunc = (userId, params = {}) => {
     if (!user) return null
 
     return (
-      <FormWrapper flex className="flex-col">
-        <ImageGallery images={user?.images} unoptimized />
-        <div className="mt-1 flex flex-1 flex-col">
-          <div className="relative mb-1 flex min-h-6 items-center gap-x-2">
-            {/* {user.status === 'member' && (
-              <Tooltip title="Участник клуба">
-                <div className="w-6 h-6">
-                  <Image
-                    src="/img/svg_icons/medal.svg"
-                    width="24"
-                    height="24"
-                  />
-                </div>
-              </Tooltip>
-            )} */}
-            <UserName user={user} className="text-lg font-bold" />
-            {!setTopLeftComponent && (
-              <div className="absolute right-0">
-                <CardButtonsComponent user={user} />
-              </div>
-            )}
-          </div>
-          {user.personalStatus && (
-            <div className="text-general pt-1 pb-3 text-sm leading-[15px] font-normal italic">
-              {user.personalStatus}
-            </div>
-          )}
-          {isLoggedUserDev && <TextLine label="ID">{user?._id}</TextLine>}
-          {isLoggedUserDev && String(loggedUser?._id) !== String(user._id) && (
-            <LoginAsUserButton userId={user._id} />
-          )}
-          <TextLine label="Роль">{roleLabel}</TextLine>
-          <TextLine label="Тариф">{tariffInfo}</TextLine>
-          <TextLine label="Баланс">{formattedBalance} руб.</TextLine>
-          {['admin', 'dev'].includes(loggedUser?.role) &&
-            !loggedUser?.impersonation?.active && (
-              <PromoCodeHistory userId={String(user._id)} />
-            )}
-          <TextLine label="Создано мероприятий">{eventsCount}</TextLine>
-          <TextLine label="Создано заявок">{requestsCount}</TextLine>
-          <ContactsIconsButtons
-            user={user}
-            withTitle
-            grid
-            forceShowAll={params?.showContacts}
-          />
-          <TextLine label="Дата регистрации">
-            {formatDate(user.createdAt)}
-          </TextLine>
-          <TextLine label="Источник регистрации">
-            {formatRegistrationSource(getUserRegistrationSource(user))}
-          </TextLine>
-          <div className="mt-4 border-t border-gray-200 pt-4">
-            <h3 className="text-sm font-semibold text-gray-800">Реферер</h3>
-            {referrer ? (
-              <div className="mt-2">
-                <UserCard userId={referrer._id} user={referrer} />
-              </div>
-            ) : (
-              <div className="mt-1 text-sm text-gray-500">Нет реферера</div>
-            )}
-          </div>
-          <div className="mt-4 border-t border-gray-200 pt-4">
-            <h3 className="text-sm font-semibold text-gray-800">
-              Рефералы ({referrals.length})
-            </h3>
-            {isLoggedUserDev && !loggedUser?.impersonation?.active && !user.archive && (
-              <UserReferralPercent user={user} />
-            )}
-            {referrals.length > 0 ? (
-              <div className="mt-2 grid gap-3">
-                {referrals.map((referral) => (
-                  <UserCard
-                    key={referral._id}
-                    userId={referral._id}
-                    user={referral}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="mt-1 text-sm text-gray-500">Нет рефералов</div>
-            )}
-          </div>
+      <div className={styles.view}>
+        <ImageGallery images={user.images} unoptimized />
+        <div className={details.heading}>
+          <h2 className="min-w-0 flex-1">
+            {getPersonFullName(user, {
+              fallback: 'Без имени',
+              order: ['first', 'third', 'second'],
+            })}
+          </h2>
+          {!setTopLeftComponent && <CardButtonsComponent user={user} />}
         </div>
-      </FormWrapper>
+        {user.personalStatus && (
+          <p className={styles.muted}>{user.personalStatus}</p>
+        )}
+        <ContactsIconsButtons
+          user={user}
+          withTitle
+          grid
+          forceShowAll={params?.showContacts}
+        />
+        <dl className={details.facts}>
+          {isLoggedUserDev && <Fact label="ID">{user._id}</Fact>}
+          <Fact label="Роль">{roleLabel}</Fact>
+          <Fact label="Тариф">{tariffInfo}</Fact>
+          <Fact label="Баланс">{formattedBalance} ₽</Fact>
+          <Fact label="Создано мероприятий">{eventsCount}</Fact>
+          <Fact label="Создано заявок">{requestsCount}</Fact>
+          <Fact label="Дата регистрации">{formatDate(user.createdAt)}</Fact>
+          <Fact label="Источник регистрации">
+            {formatRegistrationSource(getUserRegistrationSource(user))}
+          </Fact>
+        </dl>
+        {isLoggedUserDev && String(loggedUser?._id) !== String(user._id) && (
+          <LoginAsUserButton userId={user._id} />
+        )}
+        {['admin', 'dev'].includes(loggedUser?.role) &&
+          !loggedUser?.impersonation?.active && (
+            <PromoCodeHistory userId={String(user._id)} />
+          )}
+        <div className={styles.section}>
+          <h3>Реферер</h3>
+          {referrer ? (
+            <div className="mt-2">
+              <UserCard userId={referrer._id} user={referrer} />
+            </div>
+          ) : (
+            <div className={styles.muted}>Нет реферера</div>
+          )}
+        </div>
+        <div className={styles.section}>
+          <h3>Рефералы ({referrals.length})</h3>
+          {isLoggedUserDev &&
+            !loggedUser?.impersonation?.active &&
+            !user.archive && <UserReferralPercent user={user} />}
+          {referrals.length > 0 ? (
+            <div className="mt-2 grid gap-3">
+              {referrals.map((referral) => (
+                <UserCard
+                  key={referral._id}
+                  userId={referral._id}
+                  user={referral}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className={styles.muted}>Нет рефералов</div>
+          )}
+        </div>
+      </div>
     )
   }
 
@@ -233,10 +224,6 @@ const userViewFunc = (userId, params = {}) => {
     declineButtonName: 'Закрыть',
     closeButtonShow: true,
     Children: UserModal,
-    // TopLeftComponent: () => {
-    //   return (
-    //   <CardButtons id={userId} typeOfItem="user" forForm direction="right" />
-    // )},
   }
 }
 

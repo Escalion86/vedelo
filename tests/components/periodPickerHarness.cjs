@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 const artifactDir = process.env.PERIOD_QA_DIR || '/home/aleksei/.hermes/cache/scratch/vedelo-period-web'
-async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}) {
+async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}, { dev = false } = {}) {
   const esbuild = require(process.env.ESBUILD_MODULE)
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
   const bundle = await esbuild.build({
@@ -14,7 +14,11 @@ async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}) {
     platform: 'browser',
     jsx: 'automatic',
     loader: { '.js': 'jsx' },
-    define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      'process.env.NEXT_PUBLIC_VEDELO_DEV': JSON.stringify(dev ? '1' : '0'),
+      'process.env': '{}',
+    },
     plugins: [
       {
         name: 'external-seams',

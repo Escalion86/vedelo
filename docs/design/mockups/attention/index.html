@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Важное · Три варианта для Ведело</title>
+    <link rel="icon" href="../../../../public/brand/vedelo-mark.svg" />
+    <link rel="stylesheet" href="preview.css" />
+  </head>
+  <body>
+    <header class="tools">
+      <div class="brand">
+        <img alt="" src="../../../../public/brand/vedelo-mark.svg" width="38" height="38" />
+        <div><strong>Ведело</strong><span><a href="hybrid.html">Новый макет</a></span></div>
+      </div>
+      <nav id="view" aria-label="Режим просмотра">
+        <button value="all">Сравнить</button>
+        <button value="a">По срочности</button>
+        <button value="b">По времени</button>
+        <button value="c">В фокусе</button>
+      </nav>
+      <div class="controls">
+        <button id="theme" title="Тёмная тема" aria-label="Тёмная тема" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 0 1 11 3a9 9 0 1 0 9.9 10Z" /></svg>
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1m0-14-1 1M6 18l-1 1" />
+          </svg>
+        </button>
+        <button id="reset" title="Сбросить все примеры" aria-label="Сбросить все примеры">
+          <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.5 7.3" /></svg>
+          <span>Сбросить</span>
+        </button>
+        <button id="help" title="Как сравнить варианты" aria-label="Как сравнить варианты">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.6 9.2a2.5 2.5 0 1 1 4.1 2c-1 .7-1.7 1-1.7 2.4m0 3h.01" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section id="a">
+        <button class="expand" value="a">По срочности</button>
+        <iframe title="По срочности" src="screen.html?a"></iframe>
+      </section>
+      <section id="b">
+        <button class="expand" value="b">По времени</button>
+        <iframe title="По времени" src="screen.html?b"></iframe>
+      </section>
+      <section id="c">
+        <button class="expand" value="c">В фокусе</button>
+        <iframe title="В фокусе" src="screen.html?c"></iframe>
+      </section>
+    </main>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <form method="dialog">
+        <h2 id="guide-title">Как сравнить варианты</h2>
+        <p>
+          В каждом макете свой набор одних и тех же тестовых записей на 15 декабря. Действия остаются в
+          открытой вкладке и не меняют данные CRM.
+        </p>
+        <ol>
+          <li>Перенесите звонок Анне на завтра. Проверьте, сохранилось ли время 16:00.</li>
+          <li>Назначьте следующий контакт Олегу.</li>
+          <li>Проверьте, сколько ожидается от Ирины. Запишите задаток и найдите оставшуюся сумму.</li>
+          <li>Создайте заявку через «+». Попробуйте найти её и назначить звонок.</li>
+        </ol>
+        <p>
+          Выберите название варианта, чтобы развернуть его. На широком экране кнопка «Сравнить» вернёт
+          все три макета.
+        </p>
+        <button class="ok">К макетам</button>
+      </form>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title">Вернуть исходные примеры?</h2>
+        <p>Изменения во всех трёх макетах исчезнут.</p>
+        <div class="controls">
+          <button autofocus>Отмена</button><button class="ok" value="yes">Сбросить</button>
+        </div>
+      </form>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const wide = matchMedia('(min-width: 1030px)')
+      const frames = [...document.querySelectorAll('iframe')]
+      const choices = [...document.querySelectorAll('#view button, .expand')]
+      const dark = () => document.body.classList.contains('night')
+      let selected = 'a'
+      let compare = true
+      function layout() {
+        const current = wide.matches && compare ? 'all' : selected
+        document.body.classList.toggle('compare', current === 'all')
+        for (const { parentElement: panel } of frames)
+          panel.hidden = current !== 'all' && panel.id !== current
+        for (const button of choices) button.setAttribute('aria-pressed', button.value === current)
+      }
+      for (const button of choices)
+        button.onclick = () => {
+          compare = button.value === 'all'
+          if (!compare) selected = button.value
+          layout()
+          if (button.classList.contains('expand'))
+            document.querySelector('#view [value=' + selected + ']').focus()
+        }
+      for (const button of document.querySelectorAll('.expand')) {
+        button.innerHTML +=
+          '<svg viewBox="0 0 24 24"><path d="M15 4h5v5M9 20H4v-5M20 4l-7 7M4 20l7-7"/></svg>'
+        button.title = 'Развернуть на весь экран'
+      }
+      wide.addEventListener('change', layout)
+      layout()
+      function notify(frame, message) {
+        frame.contentWindow.postMessage(message, '*')
+      }
+      for (const frame of frames) frame.addEventListener('load', () => notify(frame, { dark: dark() }))
+      $('theme').onclick = () => {
+        document.body.classList.toggle('night')
+        $('theme').setAttribute('aria-pressed', dark())
+        for (const frame of frames) notify(frame, { dark: dark() })
+      }
+      $('help').onclick = () => $('guide').showModal()
+      $('reset').onclick = () => {
+        $('confirm').returnValue = ''
+        $('confirm').showModal()
+      }
+      $('confirm').onclose = () => {
+        if ($('confirm').returnValue === 'yes')
+          for (const frame of frames) notify(frame, { reset: true })
+      }
+    </script>
+  </body>
+</html>

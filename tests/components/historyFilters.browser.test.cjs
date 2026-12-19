@@ -57,7 +57,8 @@ test('История показывает годы и местное время 
     try {
       await page.goto(`${origin}?scheme=${scheme}`)
       const entry = page.locator('article').filter({ hasText: 'Изменено мероприятие' })
-      await entry.getByRole('button', { name: /Изменено мероприятие/ }).click()
+      if (width >= 688) await page.getByRole('button', {name:/Изменено мероприятие/}).click()
+      else await entry.getByRole('button', { name: /Изменено мероприятие/ }).click()
       for (const [label, time] of [['Дата и время начала', '15:13'], ['Дата и время завершения', '16:47']]) {
         const change = entry.getByText(label, { exact: true }).locator('..')
         for (const year of ['2027', '2026']) {
@@ -99,7 +100,7 @@ async function capture(page, name) {
 async function metrics(page) {
   return page.evaluate(() => {
     const root = document.getElementById('root').firstElementChild
-    const list = root.lastElementChild,
+    const list = root.querySelector('[aria-label="Записи истории"]') || root.lastElementChild,
       toolbar = root.firstElementChild
     return {
       toolbar: toolbar.getBoundingClientRect().height,
@@ -192,12 +193,12 @@ test(
         )
         assert.equal((await metrics(page)).list, closed.list)
         await page
-          .locator('#root > div > div')
+          .locator(width >= 688 ? '[aria-label="Записи истории"]' : '#root > div > div')
           .last()
           .evaluate((n) => (n.scrollTop = 180))
         assert.ok(
           (await page
-            .locator('#root > div > div')
+            .locator(width >= 688 ? '[aria-label="Записи истории"]' : '#root > div > div')
             .last()
             .evaluate((n) => n.scrollTop)) > 0
         )

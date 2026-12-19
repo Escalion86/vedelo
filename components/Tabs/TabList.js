@@ -15,7 +15,7 @@ const TabList = ({
     ScrollButtonComponent={TabScrollButton}
     variant={variant}
     onChange={(e, newValue) => onChange(newValue)}
-    className={cn('border-b border-gray-600', className)}
+    className={cn('cabinet-tabs border-b border-gray-600', className)}
     scrollButtons={scrollButtons}
     allowScrollButtonsMobile={allowScrollButtonsMobile}
   >

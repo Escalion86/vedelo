@@ -1,12 +1,14 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 import fieldHelp from '@helpers/fieldHelp.json'
 import EventStatusPicker from '@components/ValuePicker/EventStatusPicker'
-import Button from '@components/Button'
+import AppButton from '@components/AppButton'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
+import MutedText from '@components/MutedText'
 import LoadingSpinner from '@components/LoadingSpinner'
 import useSnackbar from '@helpers/useSnackbar'
 import { DEFAULT_EVENT } from '@helpers/constants'
+import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 // import isEventExpiredFunc from '@helpers/isEventExpired'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
@@ -48,6 +50,7 @@ const eventStatusEditFunc = (eventId, options = {}) => {
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const snackbar = useSnackbar()
     const [siteSettings, setSiteSettings] = useAtom(siteSettingsAtom)
+    const terms = resolveWorkItemTerminology(siteSettings)
     // const isEventExpired = isEventExpiredFunc(event)
 
     // const totalIncome = useAtomValue(totalIncomeOfEventSelector(eventId))
@@ -142,7 +145,7 @@ const eventStatusEditFunc = (eventId, options = {}) => {
           )} из ${formatMoney(contractSum)})`
         )
       if (hasPendingAdditionalEvents)
-        reasons.push('не все задачи мероприятия отмечены выполненными')
+      reasons.push('есть невыполненные задачи')
       return reasons
     }, [
       closeState.hasObligations,
@@ -239,7 +242,7 @@ const eventStatusEditFunc = (eventId, options = {}) => {
         modalsFunc.add({
           title: 'Подтверждение закрытия/отмены',
           text:
-            'Закрытие или отмена мероприятия приведет к отмене и удалению невыполненных задач:\n' +
+            `При закрытии или отмене ${terms.genitive} невыполненные задачи будут отменены и удалены:\n` +
             pendingAdditionalEvents
               .map(
                 (item, index) =>
@@ -293,15 +296,15 @@ const eventStatusEditFunc = (eventId, options = {}) => {
 
     if (!hasEvent)
       return (
-        <div className="flex w-full justify-center text-lg ">
-          ОШИБКА! Мероприятие не найдено!
-        </div>
+        <Notice tone="error">Запись не найдена</Notice>
       )
 
     return (
       <div className="flex flex-col gap-y-2">
         {saveError ? <Notice tone="error">{saveError}</Notice> : null}
         <EventStatusPicker
+          label="Статус"
+          activeDescription={terms.mode === 'events' ? 'Мероприятие подтверждено' : 'Заказ подтверждён'}
           help={fieldHelp['event.status']}
           required
           status={status}
@@ -319,6 +322,11 @@ const eventStatusEditFunc = (eventId, options = {}) => {
             noMargin
           />
         )}
+        {needsCancelReason && !event.eventDate && !event.dateEnd && (
+          <MutedText className="text-sm">
+            После сохранения ищите заявку в разделе «Прошедшие» по фильтру «Отменённые».
+          </MutedText>
+        )}
         {closeBlockReasons.length > 0 && (
           <Notice tone="warning" className="text-sm">
             <div className="font-semibold">Статус «Закрыто» недоступен:</div>
@@ -330,16 +338,13 @@ const eventStatusEditFunc = (eventId, options = {}) => {
           </Notice>
         )}
         {closeBlockReasons.length > 0 && !canClose && (
-          <Button
-            thin
+          <AppButton
+            variant="secondary"
             className="self-start"
-            name={
-              closeState.hasObligations
-                ? 'Изменить транзакцию-обязательство'
-                : 'Внести транзакцию'
-            }
             onClick={openTransactionFromBlock}
-          />
+          >
+            {closeState.hasObligations ? 'Изменить обязательство' : 'Внести транзакцию'}
+          </AppButton>
         )}
         {/* {!canSetClosed && (
           <>
@@ -371,13 +376,13 @@ const eventStatusEditFunc = (eventId, options = {}) => {
       return (
         <Notice tone="error">
           <p>Не удалось загрузить данные для изменения статуса.</p>
-          <Button
-            name="Повторить"
+          <AppButton
+            variant="secondary"
             onClick={() => {
               eventQuery.refetch()
               transactionsQuery.refetch()
             }}
-          />
+          >Повторить</AppButton>
         </Notice>
       )
     return (
@@ -390,7 +395,8 @@ const eventStatusEditFunc = (eventId, options = {}) => {
   }
 
   return {
-    title: `Редактирование статуса мероприятия`,
+    title: 'Изменить статус',
+    contentClassName: 'cabinet-status-content',
     confirmButtonName: 'Применить',
     Children: LoadedEventStatusEditModal,
     // TopLeftComponent: () => (

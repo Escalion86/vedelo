@@ -1,4 +1,5 @@
 import Clients from '@models/Clients'
+import { withEventImportantNote } from '@helpers/eventImportantNote.mjs'
 import Events from '@models/Events'
 import MobileSyncTombstones from '@models/MobileSyncTombstones'
 import PersonalItems from '@models/PersonalItems'
@@ -79,7 +80,7 @@ export const GET = async (req) => {
         : [],
     ])
 
-  const events = eventRows.slice(0, MAX_ITEMS_PER_ENTITY)
+  const events = eventRows.slice(0, MAX_ITEMS_PER_ENTITY).map(withEventImportantNote)
   const clients = clientRows.slice(0, MAX_ITEMS_PER_ENTITY)
   const transactions = transactionRows.slice(0, MAX_ITEMS_PER_ENTITY)
   const services = serviceRows.slice(0, MAX_ITEMS_PER_ENTITY)

@@ -1,4 +1,4 @@
-import { MONTHS_FULL_1 } from './constants.js'
+import { addMoney, eventBalance, paymentSummary } from './paymentSummary.mjs'
 
 const isValidDate = (value) => {
   if (!value) return false
@@ -6,7 +6,7 @@ const isValidDate = (value) => {
   return !Number.isNaN(date.getTime())
 }
 
-const buildMonthLabel = (date) => MONTHS_FULL_1[date.getMonth()]
+const buildMonthLabel = (date) => date.toLocaleString('ru-RU', { month: 'long' })
 
 const getMonthKey = (date, year) =>
   `${year}-${String(date.getMonth() + 1).padStart(2, '0')}`
@@ -56,7 +56,8 @@ const ensureMonthBucket = ({
       isFuture: isFutureMonth(date.getMonth()),
       isOpenMonth: isOpenCurrentMonth(date.getMonth()),
       isUnfinished: isUnfinishedMonth(date.getMonth()),
-      plannedIncome: 0,
+      rows: [],
+      received: 0,
       paymentLeft: 0,
       eventCount: 0,
       eventCounts: createEmptyEventCounts(),
@@ -115,6 +116,7 @@ export const buildStatisticsChartData = ({
   filteredEvents.forEach((event) => {
     if (!event?.eventDate || !isValidDate(event.eventDate)) return
     const date = new Date(event.eventDate)
+    if (date.getFullYear() !== selectedYear) return
     const bucket = ensureMonthBucket({
       byMonth,
       date,
@@ -123,18 +125,9 @@ export const buildStatisticsChartData = ({
       isOpenCurrentMonth,
       isUnfinishedMonth,
     })
-    const finance = eventFinanceMap.get(event?._id) || {
-      income: 0,
-      expense: 0,
-    }
-    const paid = Math.max(Number(finance.income ?? 0), 0)
-    const contractSum = Number(event?.contractSum ?? 0)
-
-    if (bucket.isFuture) {
-      bucket.plannedIncome += finance.income - finance.expense
-    }
-
-    bucket.paymentLeft += Math.max(contractSum - paid, 0)
+    const finance = eventFinanceMap.get(event?._id)
+    bucket.received = addMoney(bucket.received, Math.max(0, finance?.paid ?? finance?.income ?? 0))
+    bucket.paymentLeft = addMoney(bucket.paymentLeft, eventBalance(event, finance))
   })
 
   filteredTransactions.forEach((transaction) => {
@@ -151,11 +144,7 @@ export const buildStatisticsChartData = ({
       isOpenCurrentMonth,
       isUnfinishedMonth,
     })
-    if (bucket.isFuture) return
-    const amount = Number(transaction.amount ?? 0)
-    if (transaction.type === 'income') bucket.income += amount
-    if (transaction.type === 'expense') bucket.expense += amount
-    bucket.profit = bucket.income - bucket.expense
+    bucket.rows.push(transaction)
   })
 
   const eventMonthIndexes = Array.from(byMonth.values())
@@ -190,19 +179,14 @@ export const buildStatisticsChartData = ({
   }
 
   return Array.from(byMonth.entries())
-    .filter(([key]) => {
-      if (!hasEventMonthRange) return true
-      const monthIndex = getMonthIndexFromKey(key)
-      return monthIndex >= minEventMonthIndex && monthIndex <= maxEventMonthIndex
-    })
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([, value]) => {
-      if (value.isFuture) {
-        return {
-          ...value,
-          profit: Number(value.plannedIncome ?? 0),
-        }
+    .map(([, { rows, ...month }]) => {
+      const { income, expense, profit, promisedIncome, plannedExpense } = paymentSummary(rows)
+      return {
+        ...month,
+        income, expense, profit, promisedIncome, plannedExpense,
+        forecast: addMoney(profit, month.paymentLeft, -plannedExpense),
+        plannedIncome: month.isFuture ? profit : 0,
       }
-      return value
     })
 }

@@ -70,6 +70,94 @@ test('a collision without ownership is rejected and an owned replay rechecks aut
   assert.equal(writes, 0)
 })
 
+test('cancellation reaches the original calendar before Google Tasks reconciliation', async () => {
+  await loadBindings()
+  const tenantId = 'tenant-a'
+  const user = { _id: tenantId, role: 'dev', googleCalendar: {
+    enabled: true, refreshToken: 'fixture', tasksBeta: { enabled: true },
+    deleteCanceledFromCalendar: true, statusColors: { canceled: '11' },
+  } }
+  const work = {
+    _id: 'work-id', tenantId, status: 'canceled', eventDate: new Date('2030-10-01T12:00:00Z'),
+    googleCalendarId: key, googleCalendarCalendarId: calendarId,
+  }
+  const removed = { _id: 'removed' }
+  const previous = { ...work, status: 'draft', additionalEvents: [removed] }
+  const guard = { syncVersion: 4 }
+  const options = { eventGuard: guard, requestOptions: { retry: false } }
+  const calls = []
+  let taskFailure = true
+  let missing = false
+  const db = async () => {}
+  const events = {
+    async delete(params) {
+      assert.deepEqual(params, { calendarId, eventId: key })
+      calls.push('delete')
+      if (missing) throw Object.assign(Error('gone'), { code: 410 })
+    },
+    async update(params) {
+      assert.equal(params.calendarId, calendarId)
+      assert.equal(params.eventId, key)
+      assert.match(params.resource.summary, /^\[ОТМЕНЕНО\] /)
+      assert.equal(params.resource.colorId, '11')
+      assert.deepEqual(params.resource.reminders, { useDefault: false, overrides: [] })
+      calls.push('update')
+      return { data: { id: key } }
+    },
+  }
+  const load = loader({
+    '@server/dbConnect': db, 'server\\dbConnect.js': db, 'server/dbConnect.js': db,
+    '@server/googleAdditionalSync': {
+      async syncGoogleAdditionalEvents(account, params) {
+        assert.equal(account, user)
+        assert.equal(params.previousEvent.additionalEvents[0]._id, removed._id)
+        assert.equal(params.requestOptions, options.requestOptions)
+        calls.push('tasks')
+        if (taskFailure) throw Object.assign(Error('tasks rate limit'), { code: 429 })
+        return { errors: [] }
+      },
+    },
+    '@server/googleEventDescription': {
+      buildGoogleEventDescription: async () => {
+        calls.push('description')
+        return { preparedText: '' }
+      },
+      sanitizeToPlainText: value => value,
+      isValidDateValue: date => date instanceof Date && Number.isFinite(date.getTime()),
+    },
+    '@server/googleUserCalendarClient': {
+      getUserCalendarClient: () => ({ events }),
+      getUserCalendarId: () => 'another-calendar',
+      normalizeCalendarSettings: account => account.googleCalendar,
+    },
+    '@models/Events': { updateOne: async (filter, update) => {
+      assert.deepEqual(filter, { _id: work._id, tenantId, googleCalendarId: key, ...guard })
+      assert.deepEqual(update, { googleCalendarId: '', googleCalendarCalendarId: '' })
+      calls.push('unlink')
+      return { matchedCount: 1 }
+    } },
+    '@models/SiteSettings': { findOne: () => chain(null) },
+    '@models/Histories': {}, '@models/Services': {}, '@models/Clients': {}, '@models/Transactions': {},
+  })
+  const { updateEventInCalendar } = load('server/CRUD.js')
+  const run = (event = { ...work }, check = async () => {}) =>
+    updateEventInCalendar(event, null, user, previous, check, options)
+
+  assert.equal(await run({ ...work, tenantId: 'other' }), undefined)
+  await assert.rejects(run(undefined, async () => { throw Error('obsolete') }), /obsolete/)
+  assert.deepEqual(calls, [])
+  await assert.rejects(run(), { code: 429 })
+  assert.deepEqual(calls.splice(0), ['delete', 'tasks'])
+  taskFailure = false
+  missing = true
+  assert.equal(await run(), null)
+  assert.deepEqual(calls.splice(0), ['delete', 'tasks', 'unlink'])
+  user.googleCalendar.deleteCanceledFromCalendar = false
+  taskFailure = true
+  await assert.rejects(run(), { code: 429 })
+  assert.deepEqual(calls, ['description', 'update', 'tasks'])
+})
+
 test('calendar sync keeps ownership when writing or cleaning Mongoose task links', async () => {
   await loadBindings()
   const Work = mongoose.model('CalendarLinkFixture', new mongoose.Schema({

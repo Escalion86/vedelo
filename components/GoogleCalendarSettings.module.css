@@ -1,0 +1,112 @@
+.settings {
+  color: var(--cabinet-ink);
+  overflow-wrap: anywhere;
+}
+.panel {
+  margin-top: 16px;
+  padding: 13px;
+  border-radius: 16px;
+  background: var(--cabinet-paper);
+}
+.panel:focus-visible,
+.settings select:focus-visible {
+  outline: 2px solid var(--cabinet-accent);
+  outline-offset: -2px;
+}
+.settings :global(.ui-btn),
+.dialog :global(.ui-btn) {
+  min-height: 40px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings select {
+  max-width: 100%;
+  min-height: 40px;
+  cursor: pointer;
+  color: var(--cabinet-ink);
+  background: var(--cabinet-surface);
+  border-color: var(--cabinet-divider);
+}
+.settings select:disabled {
+  cursor: default;
+}
+.reminders {
+  container-type: inline-size;
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.reminder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.reminder + .reminder {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cabinet-divider);
+}
+.reminder > :first-child {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.reminder select {
+  width: 100%;
+}
+.settings .reminder > button {
+  min-width: 40px;
+  min-height: 40px;
+}
+@container (min-width: 430px) {
+  .reminder {
+    grid-template-columns: minmax(138px, .7fr) minmax(230px, 1fr) auto;
+  }
+  .reminder > :first-child {
+    grid-column: auto;
+  }
+}
+.error, .result {
+  margin-top: 8px;
+  color: var(--cabinet-danger);
+}
+.result {
+  color: var(--cabinet-success);
+}
+.overlay.overlay {
+  margin: auto;
+  padding: 0;
+  width: min(390px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 20px;
+  background: var(--cabinet-surface);
+}
+.overlay::backdrop {
+  background-color: var(--cabinet-backdrop);
+  backdrop-filter: blur(3px);
+}
+.overlay.overlay .dialog {
+  padding: 18px;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.overlay .dialog h2 {
+  margin: 0 0 12px;
+}
+.dialog progress {
+  width: 100%;
+  margin-top: 8px;
+  accent-color: var(--cabinet-primary);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}

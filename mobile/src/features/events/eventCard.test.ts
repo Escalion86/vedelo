@@ -40,13 +40,13 @@ describe('event card presentation', () => {
     ).toMatchObject({ label: 'Завершено', marker: 'neutral' })
   })
 
-  it('повторяет сумму карточки PWA, включая обязательства', () => {
+  it('обещанный платёж отмечен отдельно от факта', () => {
     const result = getEventCardFinance(event({ contractSum: 30_000 }), [
       transaction({ amount: 10_000, category: 'deposit' }),
       transaction({ amount: 5_000, paymentMethod: 'obligation' }),
       transaction({ amount: 2_000, type: 'expense' }),
     ])
-    expect(result).toMatchObject({ paid: 15_000, expense: 2_000, net: 13_000 })
+    expect(result).toMatchObject({ paid: 10_000, expense: 2_000, net: 8_000, promisedIncome: 5_000 })
   })
 
   it('ставит просроченный задаток выше следующего контакта', () => {
@@ -83,11 +83,10 @@ it('finance fixture: matches PWA totals, legacy deposit, refunds and obligation 
     transaction({ amount: 500, type: 'expense', category: 'refund' }), transaction({ amount: 200, type: 'expense', category: 'travel' }),
     transaction({ amount: 2000, paymentMethod: 'obligation', category: 'deposit' }),
     transaction({ amount: 700, type: 'expense', paymentMethod: 'obligation' })]
-  expect(getEventCardFinance(event({ contractSum: 6000 }), rows)).toMatchObject({ paid: 6000, expense: 1400, net: 4600, depositPaid: 3000, contractSum: 6000, hasObligations: true })
-  // Current PWA list sums all rows; the detail screen separately excludes obligations.
-  const webIncome = rows.filter((row) => row.type === 'income').reduce((sum, row) => sum + row.amount, 0)
-  const webExpense = rows.filter((row) => row.type === 'expense').reduce((sum, row) => sum + row.amount, 0)
-  expect({ paid: webIncome, expense: webExpense, net: webIncome - webExpense }).toEqual({ paid: 6000, expense: 1400, net: 4600 })
+  expect(getEventCardFinance(event({ contractSum: 6000 }), rows)).toMatchObject({
+    paid: 3500, income: 4000, expense: 700, net: 3300, depositPaid: 1000, contractSum: 6000,
+    hasObligations: true, promisedIncome: 2000, plannedExpense: 700, remaining: 2500, forecast: 5100,
+  })
 })
 it('an obligation is not a received deposit; a real advance suppresses the warning', () => {
   const work = event({ waitDeposit: true, depositDueAt: '2026-09-01' })

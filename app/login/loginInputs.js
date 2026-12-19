@@ -1,13 +1,16 @@
 'use client'
 
 import Link from 'next/link'
+import CabinetIcon from '@components/CabinetIcon'
+import styles from './login.module.css'
 import Image from 'next/image'
 import { signIn } from 'next-auth/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Input from '@components/Input'
 import PhoneInput from '@components/PhoneInput'
 import YandexAuthButton from '@components/YandexAuthButton'
 import { reachGoal, reachGoalOnce } from '@helpers/metrikaGoals'
+import useSnackbar from '@helpers/useSnackbar'
 
 const normalizePhone = (value) => {
   if (!value) return ''
@@ -94,11 +97,36 @@ async function postJson(url, body) {
   return { res, json }
 }
 
+function PasswordInput({ label, value, onChange, autoComplete }) {
+  const [shown, setShown] = useState(false)
+  return (
+    <Input
+      label={label}
+      ariaLabel={label}
+      value={value}
+      onChange={onChange}
+      type={shown ? 'text' : 'password'}
+      autoComplete={autoComplete}
+      fullWidth
+      noMargin
+      postfix={
+        <button
+          type="button"
+          className={styles.reveal}
+          aria-label={`${shown ? 'Скрыть' : 'Показать'} ${label === 'Повторите пароль' ? 'повтор пароля' : label.toLowerCase()}`}
+          onClick={() => setShown((prev) => !prev)}
+        >
+          <CabinetIcon name={shown ? 'eyeOff' : 'eye'} />
+        </button>
+      }
+    />
+  )
+}
+
 const LegalConsent = ({ checked, onChange, children }) => (
-  <label className="flex cursor-pointer items-start gap-2 text-xs text-gray-600">
+  <label className={styles.consent}>
     <input
       type="checkbox"
-      className="mt-1 h-4 w-4 cursor-pointer"
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />
@@ -114,7 +142,7 @@ const RegistrationLegalConsents = ({
   personalDataAccepted,
   onPersonalDataAcceptedChange,
 }) => (
-  <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-gray-50 p-3">
+  <div className={styles.consents}>
     <LegalConsent checked={termsAccepted} onChange={onTermsAcceptedChange}>
       Я принимаю{' '}
       <Link
@@ -158,10 +186,10 @@ const RegistrationLegalConsents = ({
 )
 
 const AuthMethodHeading = ({ children }) => (
-  <div className="flex items-center gap-3 text-center text-xs text-gray-400">
-    <div className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+  <div className={styles.method}>
+    <div aria-hidden="true" />
     <span className="min-w-0">{children}</span>
-    <div className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+    <div aria-hidden="true" />
   </div>
 )
 
@@ -172,6 +200,7 @@ function validate_login(
   setSubmitting,
   phoneDigits,
   setPhoneHint,
+  snackbar,
   callbackUrl
 ) {
   event.preventDefault()
@@ -189,33 +218,36 @@ function validate_login(
         if (phoneDigits !== 11) {
           setPhoneHint(true)
         }
-        alert('Неверный телефон или пароль')
+        snackbar.error('Неверный телефон или пароль')
       } else {
         reachGoal('login_success', { method: 'credentials' })
         window.location.replace(callbackUrl)
       }
     })
-    .catch((err) => {
-      alert(`Error Occured: ${err}`)
+    .catch(() => {
+      snackbar.error('Не удалось войти. Проверьте подключение и повторите попытку.')
     })
     .finally(() => {
       setSubmitting(false)
     })
 }
 
-const VerificationBlock = ({ flow, phone, verifyState, setVerifyState, primaryMethod, sendSmsFallback, checkSmsCode }) => (
-  <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
-    <div className="font-medium text-gray-900">Подтверждение телефона</div>
+const VerificationBlock = ({
+  flow, phone, verifyState, setVerifyState, primaryMethod,
+  sendSmsFallback, checkSmsCode, previewOnly,
+}) => previewOnly ? null : (
+  <div className={styles.verify}>
+    <div className={styles.verifyTitle}>Подтверждение телефона</div>
     {!verifyState.callId && !verifyState.smsRequested && !verifyState.verified && (
-      <div className="mt-2 text-gray-600">
-        {primaryMethod === 'sms' ? 'Нажмите на кнопку ниже, чтобы получить код по СМС.' : 'Нажмите на кнопку ниже, чтобы подтвердить номер звонком.'}
+      <div className="mt-1">
+        {primaryMethod === 'sms' ? 'Мы отправим код по СМС.' : 'Для подтверждения нужно будет бесплатно позвонить на указанный номер.'}
       </div>
     )}
 
     {(verifyState.callId || verifyState.smsRequested) && !verifyState.verified && (
       <div className="mt-2 flex flex-col gap-2">
         {verifyState.authPhone && !verifyState.smsRequested && (
-          <div className="rounded-md bg-white p-3 text-sm text-gray-800">
+          <div className={styles.confirmNumber}>
             Подтвердите номер телефона, позвонив на{' '}
             <span className="font-semibold text-black">
               {formatPhoneForDisplay(verifyState.authPhone)}
@@ -225,7 +257,7 @@ const VerificationBlock = ({ flow, phone, verifyState, setVerifyState, primaryMe
         )}
         {verifyState.urlImage && !verifyState.smsRequested && (
           <div className="hidden md:block">
-            <div className="mb-2 text-xs text-gray-600">
+            <div className="mb-2">
               Или отсканируйте QR-код:
             </div>
             <div className="inline-flex rounded-md bg-white p-2">
@@ -252,7 +284,7 @@ const VerificationBlock = ({ flow, phone, verifyState, setVerifyState, primaryMe
           )}
 
           {!verifyState.smsReady && (
-            <div className="w-full text-center text-xs text-gray-500">
+            <div className="w-full text-center">
               {verifyState.smsRequested ? 'Код отправлен. Повторный запрос будет доступен через минуту.' : 'Кнопка SMS станет доступна через 60 секунд.'}
             </div>
           )}
@@ -277,6 +309,9 @@ const VerificationBlock = ({ flow, phone, verifyState, setVerifyState, primaryMe
       <div className="mt-3 flex flex-col gap-2">
         <Input
           label="Код из SMS"
+          ariaLabel="Код из SMS"
+          autoComplete="one-time-code"
+          inputMode="numeric"
           value={verifyState.smsCode}
           onChange={(value) =>
             setVerifyState((prev) => ({
@@ -297,7 +332,7 @@ const VerificationBlock = ({ flow, phone, verifyState, setVerifyState, primaryMe
 
         <button
           type="button"
-          className="cursor-pointer self-start rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400"
+          className="ui-btn ui-btn-secondary w-full"
           onClick={() =>
             checkSmsCode({
               flow,
@@ -314,7 +349,7 @@ const VerificationBlock = ({ flow, phone, verifyState, setVerifyState, primaryMe
     )}
 
     {verifyState.verified && (
-      <div className="mt-2 font-medium text-green-700">
+      <div className={styles.success} role="status">
         Телефон подтвержден
       </div>
     )}
@@ -326,9 +361,11 @@ const LoginInputs = ({
   initialMode = 'login',
   initialReferrerId = '',
   initialPhone = '',
+  previewOnly = false,
   primaryMethod = 'call',
 }) => {
   const vkOneTapContainerRef = useRef(null)
+  const snackbar = useSnackbar()
   const [vkConfig, setVkConfig] = useState({
     loaded: false,
     allowVkAuth: false,
@@ -342,8 +379,8 @@ const LoginInputs = ({
   const [mode, setMode] = useState(
     initialMode === 'register' ? 'register' : 'login'
   )
-  const vkAuthEnabled = vkConfig.loaded && vkConfig.allowVkAuth
-  const yandexAuthEnabled = vkConfig.loaded && vkConfig.allowYandexAuth && callbackUrl !== '/auth/yandex/complete'
+  const vkAuthEnabled = !previewOnly && vkConfig.loaded && vkConfig.allowVkAuth
+  const yandexAuthEnabled = !previewOnly && vkConfig.loaded && vkConfig.allowYandexAuth && callbackUrl !== '/auth/yandex/complete'
   const yandexStartUrl = `/api/yandex-id/start${initialReferrerId ? `?ref=${encodeURIComponent(initialReferrerId)}` : ''}`
   const [loginPhone, setLoginPhone] = useState(initialPhone || null)
   const [loginPassword, setLoginPassword] = useState('')
@@ -422,7 +459,7 @@ const LoginInputs = ({
       })
 
       if (!res.ok || json?.success === false) {
-        alert(getErrorMessage(json, 'Не удалось начать подтверждение телефона'))
+        snackbar.error(getErrorMessage(json, 'Не удалось начать подтверждение телефона'))
         return
       }
 
@@ -440,13 +477,13 @@ const LoginInputs = ({
         smsReady: false,
       }))
     } catch (error) {
-      alert('Не удалось начать подтверждение телефона')
+      snackbar.error('Не удалось начать подтверждение телефона')
     } finally {
       setVerifyState((prev) => ({ ...prev, loadingStart: false }))
     }
   }
 
-  const checkVerification = async ({
+  const checkVerification = useCallback(async ({
     flow,
     phone,
     callId,
@@ -468,7 +505,7 @@ const LoginInputs = ({
 
       if (!res.ok || json?.success === false) {
         if (!silent && json?.error?.code !== 'CHECK_RATE_LIMIT') {
-          alert(getErrorMessage(json, 'Не удалось проверить звонок'))
+          snackbar.error(getErrorMessage(json, 'Не удалось проверить звонок'))
         }
         return
       }
@@ -487,14 +524,14 @@ const LoginInputs = ({
       }))
     } catch (error) {
       if (!silent) {
-        alert('Не удалось проверить звонок')
+        snackbar.error('Не удалось проверить звонок')
       }
     } finally {
       if (!silent) {
         setVerifyState((prev) => ({ ...prev, loadingCheck: false }))
       }
     }
-  }
+  }, [snackbar])
 
   const sendSmsFallback = async ({ flow, phone, setVerifyState }) => {
     setVerifyState((prev) => ({ ...prev, loadingSmsSend: true }))
@@ -506,7 +543,7 @@ const LoginInputs = ({
       })
 
       if (!res.ok || json?.success === false) {
-        alert(getErrorMessage(json, 'Не удалось отправить SMS-код'))
+        snackbar.error(getErrorMessage(json, 'Не удалось отправить SMS-код'))
         return
       }
 
@@ -519,9 +556,9 @@ const LoginInputs = ({
         smsReady: false,
       }))
 
-      if (!json?.data?.alreadyConfirmed) alert('SMS-код отправлен')
+      if (!json?.data?.alreadyConfirmed) snackbar.success('SMS-код отправлен')
     } catch (error) {
-      alert('Не удалось отправить SMS-код')
+      snackbar.error('Не удалось отправить SMS-код')
     } finally {
       setVerifyState((prev) => ({ ...prev, loadingSmsSend: false }))
     }
@@ -529,7 +566,7 @@ const LoginInputs = ({
 
   const checkSmsCode = async ({ flow, phone, code, setVerifyState }) => {
     if (!String(code || '').trim()) {
-      alert('Введите код из SMS')
+      snackbar.error('Введите код из SMS')
       return
     }
 
@@ -543,7 +580,7 @@ const LoginInputs = ({
       })
 
       if (!res.ok || json?.success === false) {
-        alert(getErrorMessage(json, 'Неверный код'))
+        snackbar.error(getErrorMessage(json, 'Неверный код'))
         return
       }
 
@@ -557,7 +594,7 @@ const LoginInputs = ({
         status: 'ok',
       }))
     } catch (error) {
-      alert('Не удалось проверить SMS-код')
+      snackbar.error('Не удалось проверить SMS-код')
     } finally {
       setVerifyState((prev) => ({ ...prev, loadingSmsCheck: false }))
     }
@@ -566,7 +603,7 @@ const LoginInputs = ({
   const submitReset = async (event) => {
     event.preventDefault()
 
-    if (!resetPhone) return
+    if (previewOnly || !resetPhone) return
 
     if (!resetVerify.verified) {
       await startVerification({
@@ -580,7 +617,7 @@ const LoginInputs = ({
 
     if (!resetPassword) return
     if (String(resetPassword).length < 8) {
-      alert('Пароль должен быть не менее 8 символов')
+      snackbar.error('Пароль должен быть не менее 8 символов')
       return
     }
 
@@ -594,17 +631,17 @@ const LoginInputs = ({
       })
 
       if (!res.ok || json?.success === false) {
-        alert(getErrorMessage(json, 'Не удалось восстановить пароль'))
+        snackbar.error(getErrorMessage(json, 'Не удалось восстановить пароль'))
         return
       }
 
-      alert('Пароль обновлен. Войдите с новым паролем.')
+      snackbar.success('Пароль обновлен. Войдите с новым паролем.')
       setResetPhone('')
       setResetPassword('')
       setResetVerify(createVerifyState())
       setMode('login')
     } catch (error) {
-      alert('Не удалось восстановить пароль')
+      snackbar.error('Не удалось восстановить пароль')
     } finally {
       setIsResetLoading(false)
     }
@@ -613,7 +650,7 @@ const LoginInputs = ({
   const submitRegister = async (event) => {
     event.preventDefault()
 
-    if (!registerPhone) return
+    if (previewOnly || !registerPhone) return
 
     if (!registerVerify.verified) {
       await startVerification({
@@ -628,27 +665,27 @@ const LoginInputs = ({
     if (!registerPassword || !registerPasswordRepeat) return
 
     if (!registerTermsAccepted) {
-      alert('Необходимо принять Пользовательское соглашение')
+      snackbar.error('Необходимо принять Пользовательское соглашение')
       return
     }
 
     if (!registerPrivacyAccepted) {
-      alert('Необходимо принять Политику конфиденциальности')
+      snackbar.error('Необходимо принять Политику конфиденциальности')
       return
     }
 
     if (!registerPersonalDataAccepted) {
-      alert('Необходимо дать согласие на обработку персональных данных')
+      snackbar.error('Необходимо дать согласие на обработку персональных данных')
       return
     }
 
     if (registerPassword !== registerPasswordRepeat) {
-      alert('Пароли не совпадают')
+      snackbar.error('Пароли не совпадают')
       return
     }
 
     if (String(registerPassword).length < 8) {
-      alert('Пароль должен быть не менее 8 символов')
+      snackbar.error('Пароль должен быть не менее 8 символов')
       return
     }
 
@@ -667,7 +704,7 @@ const LoginInputs = ({
       })
 
       if (!res.ok || json?.success === false) {
-        alert(getErrorMessage(json, 'Не удалось зарегистрироваться'))
+        snackbar.error(getErrorMessage(json, 'Не удалось зарегистрироваться'))
         return
       }
 
@@ -679,7 +716,7 @@ const LoginInputs = ({
 
       if (signInResult?.error) {
         reachGoalOnce('registration_success', { method: 'phone' })
-        alert('Регистрация успешна. Войдите в кабинет.')
+        snackbar.success('Регистрация успешна. Войдите в кабинет.')
         setRegisterPhone(initialPhone || null)
         setRegisterPassword('')
         setRegisterPasswordRepeat('')
@@ -694,7 +731,7 @@ const LoginInputs = ({
       reachGoalOnce('registration_success', { method: 'phone' })
       window.location.replace(callbackUrl)
     } catch (error) {
-      alert('Не удалось зарегистрироваться')
+      snackbar.error('Не удалось зарегистрироваться')
     } finally {
       setIsRegisterLoading(false)
     }
@@ -737,6 +774,7 @@ const LoginInputs = ({
 
     return () => clearInterval(interval)
   }, [
+    checkVerification,
     registerVerify.callId,
     registerVerify.verified,
     registerVerify.smsRequested,
@@ -760,6 +798,7 @@ const LoginInputs = ({
 
     return () => clearInterval(interval)
   }, [
+    checkVerification,
     resetVerify.callId,
     resetVerify.verified,
     resetVerify.smsRequested,
@@ -928,7 +967,7 @@ const LoginInputs = ({
               window.location.replace(callbackUrl)
             } catch (error) {
               console.error('[VK One Tap] auth error', error)
-              alert(error?.message || 'Не удалось авторизоваться через VK ID')
+              snackbar.error(error?.message || 'Не удалось авторизоваться через VK ID')
               if (isMounted) setVkRenderNonce((prev) => prev + 1)
             } finally {
               if (isMounted) setVkLoading(false)
@@ -968,10 +1007,40 @@ const LoginInputs = ({
     registerPersonalDataAccepted,
     registerPrivacyAccepted,
     registerTermsAccepted,
+    snackbar,
     vkAuthEnabled,
     vkConfig,
     vkRenderNonce,
   ])
+
+  const headingRef = useRef(null)
+  const formPage = useRef(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const keepInputVisible = () => {
+      const input = document.activeElement
+      if (!(input instanceof HTMLInputElement) || !formPage.current?.contains(input)) return
+      const top = viewport?.offsetTop ?? 0
+      const bottom = top + (viewport?.height ?? window.innerHeight)
+      const rect = input.getBoundingClientRect()
+      if (rect.top < top + 8 || rect.bottom > bottom - 8) {
+        input.scrollIntoView({ block: 'center', behavior: 'instant' })
+      }
+    }
+    viewport?.addEventListener('resize', keepInputVisible)
+    window.addEventListener('resize', keepInputVisible)
+    return () => {
+      viewport?.removeEventListener('resize', keepInputVisible)
+      window.removeEventListener('resize', keepInputVisible)
+    }
+  }, [])
+  const previousMode = useRef(mode)
+  useEffect(() => {
+    if (previousMode.current === mode) return
+    previousMode.current = mode
+    headingRef.current?.focus({ preventScroll: true })
+    headingRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [mode])
 
   const renderVkAuthBlock = (label) =>
     vkAuthEnabled ? (
@@ -980,12 +1049,12 @@ const LoginInputs = ({
         {canUseVkOneTap ? (
           <div ref={vkOneTapContainerRef} className="w-full" />
         ) : (
-          <div className="rounded-lg bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
+          <div className={styles.vkHint}>
             Примите документы выше, чтобы зарегистрироваться через VK ID.
           </div>
         )}
         {vkLoading ? (
-          <div className="text-center text-xs text-gray-500">
+          <div className={styles.vkHint}>
             Авторизация VK ID...
           </div>
         ) : null}
@@ -993,32 +1062,32 @@ const LoginInputs = ({
     ) : null
 
   return (
-    <div className="relative flex min-h-[100dvh] w-screen items-center justify-center overflow-hidden bg-gradient-to-br from-[#f7efe1] via-[#ebd3a5] to-[#d8ba86] px-4 py-10">
-      <div className="pointer-events-none absolute top-12 -left-28 h-64 w-64 rounded-full bg-[#ebd3a5]/30 blur-3xl" />
-      <div className="pointer-events-none absolute -right-28 bottom-12 h-64 w-64 rounded-full bg-[#c9a86a]/30 blur-3xl" />
-
-      <div className="ring-general/30 relative z-10 w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl ring-1">
-        <div className="mb-6">
-          <div className="text-general text-xs tracking-[0.2em] uppercase">
-            Ведело
-          </div>
-          <h1 className="mt-2 text-2xl font-semibold text-gray-900">
+    <main ref={formPage} className={styles.page}>
+      <div className={styles.panel}>
+        <Link href="/" className={styles.brand} aria-label="Ведело — главная">
+          <Image src="/brand/vedelo-mark.svg" width={32} height={36} alt="" />
+          Ведело
+        </Link>
+        <div className={styles.intro}>
+          <h1 ref={headingRef} tabIndex={-1}>
             {mode === 'login'
               ? 'Вход в кабинет'
               : mode === 'reset'
                 ? 'Восстановление пароля'
                 : 'Регистрация'}
           </h1>
-          <p className="mt-2 text-sm text-gray-500">
+          <p>
             {mode === 'login'
               ? vkAuthEnabled || yandexAuthEnabled
                 ? 'Выберите способ входа или используйте телефон и пароль.'
                 : 'Введите телефон и пароль, чтобы продолжить работу.'
-              : mode === 'reset'
-                ? 'Подтвердите номер и задайте новый пароль.'
-                : vkAuthEnabled || yandexAuthEnabled
-                  ? 'Выберите способ регистрации или подтвердите телефон вручную.'
-                  : 'Подтвердите номер телефона и создайте аккаунт.'}
+              : previewOnly
+                ? 'Это тестовый стенд. Подтверждение телефона отключено.'
+                : mode === 'reset'
+                  ? 'Подтвердите номер и задайте новый пароль.'
+                  : vkAuthEnabled || yandexAuthEnabled
+                    ? 'Выберите способ регистрации или подтвердите телефон вручную.'
+                    : 'Подтвердите номер телефона и создайте аккаунт.'}
           </p>
         </div>
 
@@ -1032,6 +1101,7 @@ const LoginInputs = ({
                 setIsSubmitting,
                 loginPhoneDigits,
                 setLoginPhoneHint,
+                snackbar,
                 callbackUrl
               )
             }
@@ -1054,6 +1124,7 @@ const LoginInputs = ({
             <div className="flex flex-col gap-3">
               <PhoneInput
                 label="Телефон"
+                autoComplete="username"
                 value={loginPhone}
                 onChange={(nextValue) => {
                   setLoginPhone(nextValue)
@@ -1064,24 +1135,21 @@ const LoginInputs = ({
                 noMargin
               />
               {loginPhoneHint && loginPhoneDigits !== 11 && (
-                <div className="text-danger text-xs">
+                <div className={styles.error} role="alert">
                   Введите 11 цифр телефона.
                 </div>
               )}
 
-              <Input
+              <PasswordInput
                 label="Пароль"
-                type="password"
                 value={loginPassword}
                 onChange={setLoginPassword}
                 autoComplete="current-password"
-                fullWidth
-                noMargin
               />
             </div>
 
             <button
-              className="bg-general mt-2 w-full cursor-pointer rounded-lg border border-[#6f582f] px-4 py-2 text-sm font-semibold text-white shadow-md transition hover:bg-[#6f582f] hover:shadow-lg disabled:cursor-not-allowed disabled:border-gray-300 disabled:bg-gray-300 disabled:shadow-none"
+              className="ui-btn ui-btn-primary w-full"
               type="submit"
               disabled={!loginPhone || !loginPassword || isSubmitting}
             >
@@ -1092,6 +1160,7 @@ const LoginInputs = ({
           <form onSubmit={submitReset} className="flex flex-col gap-4">
             <PhoneInput
               label="Телефон"
+              autoComplete="tel"
               value={resetPhone}
               onChange={(nextValue) => {
                 setResetPhone(nextValue)
@@ -1103,12 +1172,13 @@ const LoginInputs = ({
               noMargin
             />
             {resetPhoneHint && resetPhoneDigits !== 11 && (
-              <div className="text-danger text-xs">
+              <div className={styles.error} role="alert">
                 Введите 11 цифр телефона.
               </div>
             )}
 
             <VerificationBlock
+              previewOnly={previewOnly}
               primaryMethod={primaryMethod}
               sendSmsFallback={sendSmsFallback}
               checkSmsCode={checkSmsCode}
@@ -1119,22 +1189,20 @@ const LoginInputs = ({
             />
 
             {resetVerify.verified && (
-              <Input
+              <PasswordInput
                 label="Новый пароль"
-                type="password"
                 value={resetPassword}
                 onChange={setResetPassword}
                 autoComplete="new-password"
-                fullWidth
-                noMargin
               />
             )}
 
             {(resetVerify.verified || (!resetVerify.callId && !resetVerify.smsRequested)) && (
               <button
                 type="submit"
-                className="ui-btn ui-btn-primary mt-2 w-full cursor-pointer rounded-lg"
+                className="ui-btn ui-btn-primary w-full"
                 disabled={
+                  previewOnly ||
                   !resetPhone ||
                   isResetLoading ||
                   resetVerify.loadingStart ||
@@ -1178,6 +1246,7 @@ const LoginInputs = ({
 
             <PhoneInput
               label="Телефон"
+              autoComplete="tel"
               value={registerPhone}
               disabled={Boolean(initialPhone)}
               onChange={(nextValue) => {
@@ -1190,12 +1259,13 @@ const LoginInputs = ({
               noMargin
             />
             {registerPhoneHint && registerPhoneDigits !== 11 && (
-              <div className="text-danger text-xs">
+              <div className={styles.error} role="alert">
                 Введите 11 цифр телефона.
               </div>
             )}
 
             <VerificationBlock
+              previewOnly={previewOnly}
               primaryMethod={primaryMethod}
               sendSmsFallback={sendSmsFallback}
               checkSmsCode={checkSmsCode}
@@ -1207,24 +1277,18 @@ const LoginInputs = ({
 
             {registerVerify.verified && (
               <>
-                <Input
+                <PasswordInput
                   label="Пароль"
-                  type="password"
                   value={registerPassword}
                   onChange={setRegisterPassword}
                   autoComplete="new-password"
-                  fullWidth
-                  noMargin
                 />
 
-                <Input
+                <PasswordInput
                   label="Повторите пароль"
-                  type="password"
                   value={registerPasswordRepeat}
                   onChange={setRegisterPasswordRepeat}
                   autoComplete="new-password"
-                  fullWidth
-                  noMargin
                 />
               </>
             )}
@@ -1232,8 +1296,9 @@ const LoginInputs = ({
             {(registerVerify.verified || (!registerVerify.callId && !registerVerify.smsRequested)) && (
               <button
                 type="submit"
-                className="ui-btn ui-btn-primary mt-2 w-full cursor-pointer rounded-lg"
+                className="ui-btn ui-btn-primary w-full"
                 disabled={
+                  previewOnly ||
                   !registerPhone ||
                   isRegisterLoading ||
                   registerVerify.loadingStart ||
@@ -1258,17 +1323,15 @@ const LoginInputs = ({
         )}
 
         {mode === 'login' ? (
-          <div className="mt-6 flex flex-col gap-2">
+          <div className={styles.links}>
             <button
               type="button"
-              className="text-general w-full cursor-pointer text-center text-sm font-medium transition hover:text-[#6f582f]"
               onClick={() => setMode('reset')}
             >
               Забыли пароль?
             </button>
             <button
               type="button"
-              className="text-general w-full cursor-pointer text-center text-sm font-medium transition hover:text-[#6f582f]"
               onClick={() => {
                 reachGoal('registration_page_open', { entry: 'login' })
                 setMode('register')
@@ -1276,15 +1339,12 @@ const LoginInputs = ({
             >
               Создать аккаунт
             </button>
-            <Link
-              href="/"
-              className="text-general w-full cursor-pointer text-center text-sm font-medium transition hover:text-[#6f582f]"
-            >
+            <Link href="/">
               На главную
             </Link>
           </div>
         ) : (
-          <div className="mt-6 flex flex-col gap-2">
+          <div className={styles.links}>
             {mode === 'register' && initialReferrerId ? (
               <a
                 href={`vedelo://login?mode=register&ref=${encodeURIComponent(initialReferrerId)}`}
@@ -1295,21 +1355,17 @@ const LoginInputs = ({
             ) : null}
             <button
               type="button"
-              className="text-general w-full cursor-pointer text-center text-sm font-medium transition hover:text-[#6f582f]"
               onClick={() => setMode('login')}
             >
               Вернуться ко входу
             </button>
-            <Link
-              href="/"
-              className="text-general w-full cursor-pointer text-center text-sm font-medium transition hover:text-[#6f582f]"
-            >
+            <Link href="/">
               На главную
             </Link>
           </div>
         )}
       </div>
-    </div>
+    </main>
   )
 }
 

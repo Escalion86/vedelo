@@ -11,7 +11,9 @@ import Notice from '@components/Notice'
 import AppButton from '@components/AppButton'
 import Textarea from '@components/Textarea'
 import SupportAttachmentPicker from '@components/SupportAttachmentPicker'
-import SupportTicketCard from '@components/SupportTicketCard'
+import Link from 'next/link'
+import { ExtraRow, ExtraTabs, useSplitView } from './CabinetExtraWorkspace'
+import s from './CabinetExtraWorkspace.module.css'
 import {
   useSupportTicketMutations,
   useSupportTicketQuery,
@@ -32,7 +34,7 @@ const STATUS_LABELS = {
 const formatDate = (value) =>
   value ? new Date(value).toLocaleString('ru-RU') : ''
 
-const TicketDetail = ({ ticketId, developer, onClose }) => {
+const TicketDetail = ({ ticketId, developer, onClose, setDirty }) => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const query = useSupportTicketQuery(ticketId)
   const { replyMutation, statusMutation, readMutation } =
@@ -40,6 +42,10 @@ const TicketDetail = ({ ticketId, developer, onClose }) => {
   const [message, setMessage] = useState('')
   const [files, setFiles] = useState([])
   const [error, setError] = useState('')
+  useEffect(() => {
+    setDirty(!!(message || files.length))
+    return () => setDirty(false)
+  }, [message, files.length, setDirty])
   const pages = useMemo(() => query.data?.pages || [], [query.data?.pages])
   const ticket = pages[0]?.data?.ticket
   const messages = useMemo(
@@ -70,10 +76,13 @@ const TicketDetail = ({ ticketId, developer, onClose }) => {
   }
 
   if (query.isLoading)
-    return <div className="p-4 text-gray-500">Загружаем диалог…</div>
+    return <div className={s.stack}><button type="button" className={s.link} onClick={onClose}>← К списку</button>
+      Загружаем диалог…</div>
   if (query.error || !ticket)
     return (
-      <Notice tone="error">{query.error?.message || 'Тикет не найден'}</Notice>
+      <Notice tone="error">{query.error?.message || 'Тикет не найден'}{' '}
+        <button type="button" className={s.link} onClick={onClose}>К списку</button>
+      </Notice>
     )
 
   return (
@@ -87,7 +96,7 @@ const TicketDetail = ({ ticketId, developer, onClose }) => {
           >
             ← К списку
           </button>
-          <span className="rounded-full bg-gray-100 px-2 py-1 text-xs">
+          <span className="rounded-full bg-(--cabinet-paper) px-2 py-1 text-xs">
             {CATEGORY_LABELS[ticket.category]}
           </span>
           {developer ? (
@@ -243,6 +252,9 @@ const FeedbackContent = ({ users = [] }) => {
   const [status, setStatus] = useState('')
   const [category, setCategory] = useState('')
   const [creating, setCreating] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const wide = useSplitView()
+  const modals = useAtomValue(modalsFuncAtom)
   const ticketsQuery = useSupportTicketsQuery({ status, category })
   const { createMutation } = useSupportTicketMutations()
   const tickets =
@@ -263,74 +275,56 @@ const FeedbackContent = ({ users = [] }) => {
     [users]
   )
 
-  const openTicket = (id) => router.replace(`/cabinet/feedback?ticketId=${id}`)
-  const closeTicket = () => router.replace('/cabinet/feedback')
+  const guard = next => {
+    if (!dirty) return next()
+    modals.add({
+      title: 'Выйти из диалога?', text: 'Текст ответа и вложения не сохранятся.',
+      confirmButtonName: 'Выйти', declineButtonName: 'Остаться', onDecline: () => {}, onConfirm: next,
+    })
+  }
+  const openTicket = id => id !== ticketId && guard(() => router.replace('/cabinet/feedback?ticketId=' + encodeURIComponent(id)))
+  const closeTicket = () => guard(() => router.replace('/cabinet/feedback'))
   const createTicket = async (formData) => {
     const result = await createMutation.mutateAsync(formData)
     setCreating(false)
     openTicket(result.data.ticket.id)
   }
 
-  return (
-    <div className="flex min-h-0 w-full flex-1 flex-col gap-3 p-2 sm:p-4">
-      {ticketId ? (
-        <TicketDetail
-          ticketId={ticketId}
-          developer={developer}
-          onClose={closeTicket}
-        />
-      ) : creating ? (
-        <SupportTicketComposer
-          onSubmit={createTicket}
-          onCancel={() => setCreating(false)}
-          loading={createMutation.isPending}
-          developer={developer}
-          recipients={developer ? recipients : []}
-        />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
-              className="filter-control cursor-pointer"
-            >
-              <option value="">Все статусы</option>
-              <option value="open">Открытые</option>
-              <option value="in_progress">В работе</option>
-              <option value="resolved">Решённые</option>
-            </select>
-            <select
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-              className="filter-control cursor-pointer"
-            >
-              <option value="">Все типы</option>
-              <option value="bug">Ошибки</option>
-              <option value="idea">Идеи</option>
-              <option value="question">Вопросы</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              className="filter-control filter-control--primary ml-auto cursor-pointer"
-            >
-              {developer ? 'Новый тикет пользователю' : 'Новое обращение'}
-            </button>
-          </div>
-          {ticketsQuery.error ? (
-            <Notice tone="error">{ticketsQuery.error.message}</Notice>
-          ) : null}
-          <div className="space-y-2">
-            {tickets.map((ticket) => (
-              <SupportTicketCard
-                key={ticket.id}
-                ticket={ticket}
-                developer={developer}
-                onOpen={openTicket}
-              />
-            ))}
-          </div>
+  if (creating) return <div className={s.frame + ' ' + s.composer}>
+    <SupportTicketComposer onSubmit={createTicket} onCancel={() => setCreating(false)}
+      loading={createMutation.isPending} developer={developer} recipients={developer ? recipients : []} />
+  </div>
+  const showList = !ticketId || wide
+  return <div className={s.frame}>
+    <div className={s.grid} data-full={!wide}>
+      {showList && <section className={s.catalog} aria-label="Обращения">
+        <div className={s.toolbar}>
+          <ExtraTabs label="Статус обращения"
+              options={[[ '', 'Все'], ['open','Открытые'], ['in_progress','В работе'], ['resolved','Решённые']]}
+              value={status} onChange={setStatus} />
+          <button type="button" className={s.primary} onClick={() => guard(() => {
+            if (ticketId) router.replace('/cabinet/feedback')
+            setCreating(true)
+          })}>{developer ? 'Новый тикет пользователю' : 'Новое обращение'}</button>
+        </div>
+        <div className={s.actions}>
+          <select aria-label="Тип обращения" value={category} onChange={event => setCategory(event.target.value)}>
+            <option value="">Все типы</option>
+            <option value="bug">Ошибки</option>
+            <option value="idea">Идеи</option>
+            <option value="question">Вопросы</option>
+          </select>
+        </div>
+        {ticketsQuery.error && <Notice tone="error">{ticketsQuery.error.message}</Notice>}
+        {!!tickets.length && <div className={s.list}>
+          {tickets.map(ticket => <ExtraRow key={ticket.id} title={ticket.title}
+            sub={[CATEGORY_LABELS[ticket.category], developer && ticket.createdByLabel,formatDate(ticket.lastMessageAt)].filter(Boolean).join(' · ')}
+            badge={ticket.unread ? 'Новый ответ' : STATUS_LABELS[ticket.status]}
+            tone={ticket.unread ? 'gold' : ticket.status === 'resolved' ? 'ok' : undefined}
+            selected={ticket.id === ticketId} onClick={() => openTicket(ticket.id)}>
+            {ticket.unread && <small>{STATUS_LABELS[ticket.status]}</small>}
+          </ExtraRow>)}
+        </div>}
           {ticketsQuery.isLoading ? (
             <p className="p-4 text-center text-gray-500">
               Загружаем обращения…
@@ -353,10 +347,15 @@ const FeedbackContent = ({ users = [] }) => {
               {ticketsQuery.isFetchingNextPage ? 'Загружаем…' : 'Показать ещё'}
             </button>
           ) : null}
-        </>
-      )}
+        <h2 className={s.label}>Справка</h2>
+        <Link className={s.action} href="/cabinet/learning">Обучение</Link>
+      </section>}
+      {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} developer={developer} onClose={closeTicket} setDirty={setDirty} />
+        : wide && <section className={s.detail}>
+          <h2 className={s.title}>Диалог с поддержкой</h2>
+          <p className={s.muted}>{tickets.length ? 'Выберите обращение, чтобы открыть переписку.' : 'Здесь появятся ответы на ваши обращения.'}</p>
+        </section>}
     </div>
-  )
+  </div>
 }
-
 export default FeedbackContent

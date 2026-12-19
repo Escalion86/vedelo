@@ -44,6 +44,15 @@ describe('mobile event calendar', () => {
     expect(countOccurrencesByDate(occurrences)).toEqual({ '2026-07-20': 1, '2026-07-15': 2 })
   })
 
+  it('даты заявки и создания не становятся датами проведения в календаре', () => {
+    const events: Event[] = [
+      { _id: 'canceled', status: 'canceled', requestCreatedAt: '2026-07-14' },
+      { _id: 'draft', status: 'draft', createdAt: '2026-07-15', additionalEvents: [{ date: '2026-07-16' }] },
+    ]
+    const occurrences = buildEventCalendarOccurrences(events)
+    expect(occurrences.map(({ kind, dateKey }) => [kind, dateKey])).toEqual([['contact', '2026-07-16']])
+  })
+
   it('moves between years without carrying an invalid day', () => {
     expect(toDateKey(moveMonth(new Date(2026, 0, 31), -1))).toBe('2025-12-01')
     expect(toDateKey(moveMonth(new Date(2026, 11, 31), 1))).toBe('2027-01-01')

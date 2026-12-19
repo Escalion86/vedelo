@@ -1,3 +1,4 @@
+import { NumericField } from '../../shared/ui/NumericField'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import type { Transaction } from '../../shared/domain/types'
@@ -104,7 +105,7 @@ export const EventFinanceSection = ({
     <View style={styles.section}>
       {group !== 'documents' ? <><Panel style={group && styles.section}>
         {!group ? <SectionTitle>Финансы</SectionTitle> : null}
-        <EventAiHighlight field="contractSum" active={aiFields?.has('contractSum')}><Field keyboardType="numeric" label="Договорная сумма" help={getFieldHelp('event.contractSum')}
+        <EventAiHighlight field="contractSum" active={aiFields?.has('contractSum')}><NumericField keyboardType="numeric" label="Договорная сумма" help={getFieldHelp('event.contractSum')}
           onChangeText={(contractSum) => setValues({ contractSum })} testID="event-contract-sum" value={v.contractSum} /></EventAiHighlight>
         {depositPaid ? (
           <Notice message="Задаток отмечен фактической транзакцией. Ожидание задатка скрыто." tone="info" />
@@ -121,7 +122,7 @@ export const EventFinanceSection = ({
             </View></EventAiHighlight>
             {v.waitDeposit ? (
               <>
-                <EventAiHighlight field="depositExpectedAmount" active={aiFields?.has('depositExpectedAmount')}><Field keyboardType="numeric" label="Сумма задатка" help={getFieldHelp('event.depositAmount')}
+                <EventAiHighlight field="depositExpectedAmount" active={aiFields?.has('depositExpectedAmount')}><NumericField keyboardType="numeric" label="Сумма задатка" help={getFieldHelp('event.depositAmount')}
                   onChangeText={(depositExpectedAmount) => setValues({ depositExpectedAmount })}
                   testID="event-deposit-amount" value={v.depositExpectedAmount} /></EventAiHighlight>
                 <EventAiHighlight field="depositDueAt" active={aiFields?.has('depositDueAt')}><Field label="Дата ожидания задатка" help={getFieldHelp('event.depositDueAt')}

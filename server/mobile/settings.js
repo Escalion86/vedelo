@@ -24,7 +24,6 @@ const sanitizeMobileSettings = (settings) => {
       onboardingStarterServicesCreated:
         custom.onboardingStarterServicesCreated === true,
       showColleagueTransferFields: custom.showColleagueTransferFields === true,
-      eventFormVariant: custom.eventFormVariant === 'classic' ? 'classic' : 'compact',
       defaultEventDurationMinutes: Number.isFinite(Number(custom.defaultEventDurationMinutes)) && Number(custom.defaultEventDurationMinutes) > 0 ? Number(custom.defaultEventDurationMinutes) : 60,
       cancelReasons: Array.isArray(custom.cancelReasons)
         ? custom.cancelReasons.filter((item) => typeof item === 'string')
@@ -50,7 +49,8 @@ export function normalizeWorkspaceSettings(body) {
       new Intl.DateTimeFormat('ru-RU', { timeZone: value })
       update.timeZone = value
     } else if (key === 'defaultEventDurationMinutes' && Number.isInteger(value) && value >= 15 && value <= 1440) update[`custom.${key}`] = value
-    else if (key === 'eventFormVariant' && ['compact', 'classic'].includes(value)) update[`custom.${key}`] = value
+    // Устаревшие APK отправляют поле вместе с другими настройками организации.
+    else if (key === 'eventFormVariant' && ['compact', 'classic'].includes(value)) continue
     else if (key === 'showColleagueTransferFields' && typeof value === 'boolean') update[`custom.${key}`] = value
     else invalid()
   }

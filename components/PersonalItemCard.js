@@ -15,6 +15,7 @@ import AppButton from './AppButton'
 import IconActionButton from './IconActionButton'
 import SurfaceCard from './SurfaceCard'
 import TaskPostponeActions from './TaskPostponeActions'
+import styles from '@layouts/content/WorkAgenda.module.css'
 
 export const taskTime = (date) => date ? new Date(date).toLocaleString('ru-RU', {
   day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -72,12 +73,14 @@ export default function PersonalItemCard({ item, client, attention = false, clas
           onClick={() => save({ fields: { status: done ? 'open' : 'completed' } },
             done ? 'Запись возвращена в работу' : 'Отмечено как выполненное')} />
         <div className="min-w-0 flex-1 px-1">
-          <div className="card-muted text-xs">{label}{done ? ' · Выполнено' : ''}</div>
+          <div className={styles.meta}>
+            <span className={styles.time}>{personalTime(item)}</span>
+            <span>{label}{done ? ' · Выполнено' : ''}</span>
+          </div>
           <button type="button" onClick={edit} disabled={isPending}
             className={`card-title cursor-pointer text-left font-semibold wrap-anywhere hover:underline ${done ? 'line-through' : ''}`}>
             {item.title}
           </button>
-          <div className="mt-1 text-sm">{personalTime(item)}</div>
           {item.remindAt && !done ? (
             <div className="card-muted text-xs">Напоминание · {taskTime(item.remindAt)}</div>
           ) : null}

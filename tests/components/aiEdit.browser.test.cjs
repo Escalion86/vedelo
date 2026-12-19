@@ -10,8 +10,9 @@ test.before(async () => {
   const esbuild = require('../../mobile/node_modules/esbuild')
   const { chromium } = require('playwright')
   const mocks = {
+    '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0;export const useAgendaEvents=()=>({data:{data:[]}});export const usePersonalItems=()=>({data:[]});export const usePersonalMutation=()=>({mutateAsync:async arg=>{window.personalSaved=arg.fields;return {_id:"task"}}});export const personalError=()=>"";',
     '@state/atoms': 'import {atom} from "jotai"; export const modalsFuncAtom=atom({});export {default as modalsAtom} from "./state/atoms/modalsAtom";',
-    '@state/atoms/loggedUserAtom': 'import {atom} from "jotai"; export default atom({_id:"user",role:"dev"});',
+  '@state/atoms/loggedUserAtom': 'import {atom} from "jotai"; export default atom({_id:"user",role:"dev",createdAt:"2026-12-01T00:00:00Z"});',
     '@state/atoms/tariffsAtom': 'import {atom} from "jotai"; export default atom([]);',
     '@state/selectors/windowDimensionsTailwindSelector': 'import {atom} from "jotai"; export default atom(window.innerWidth<600?"phoneV":"desktop");',
     '@state/selectors/additionalEventsOverdueCountAtom': 'import {atom} from "jotai"; export const additionalEventsOverdueCountAtom=atom(0);',
@@ -52,8 +53,14 @@ test.before(async () => {
         window.openAi=(id=null,mode='text',options={})=>store.set(modalsAtom,[{id:crypto.randomUUID(),props:{
           title:options.unified?'Создать / редактировать заказ':'Редактировать заказ с ИИ',Children:AiEditAssistant,frameless:mode==='voice',childrenProps:{eventId:id,mode,...options,standaloneVoice:mode==='voice'},
           onlyCloseButtonShow:true,crossActsAsDecline:false,closeButtonName:'Закрыть'}}]);
-        store.set(modalsFuncAtom,{event:{create(status,options){window.createdDraft={status,...options};if(window.renderCreatedDraft)openEditor(null,options)},edit(id,options){window.editedDraft={id,options};openEditor(id,options)},aiEdit:window.openAi},add(props){store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props}])},confirm:({onConfirm})=>onConfirm()});
+        store.set(modalsFuncAtom,{
+          client:{add(_onSuccess,options){window.clientForm=options.initialClientDraft}},
+          transaction:{add(id,options){window.transactionForm={id,...options.initialValues}}},
+          event:{create(status,options){window.createdDraft={status,...options};if(window.renderCreatedDraft)openEditor(null,options)},edit(id,options){window.editedDraft={id,options};openEditor(id,options)},aiEdit:window.openAi},add(props){store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props}])},confirm:({onConfirm})=>onConfirm()});
         const client=new QueryClient();
+        window.invalidated=[]
+        const invalidate=client.invalidateQueries.bind(client)
+        client.invalidateQueries=(options)=>{window.invalidated.push(options.queryKey[0]);return invalidate(options)}
         createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={client}>
           <main style={{padding:24}}><h1>Заказы</h1><button onClick={()=>window.openAi('event')}>Изменить с ИИ</button></main>
           <MobileBottomNav/><DesktopCreate/><ModalsPortal/>
@@ -88,6 +95,40 @@ test.before(async () => {
 test.after(async () => {
   await browser?.close()
   if (server?.listening) await new Promise((resolve) => server.close(resolve))
+})
+
+test('Отдельное создание открывает свою форму, задача сохраняется только по подтверждению', { timeout: 90000 }, async () => {
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    try {
+      const drafts = [
+        { entity: 'client', fields: { firstName: 'Анна' } },
+        { entity: 'transaction', fields: { type: 'expense', amount: 4000, paymentMethod: 'cash', category: 'travel', date: '2026-12-18T13:00:00Z' } },
+        { entity: 'personalItem', fields: { kind: 'task', title: 'Купить батарейки', description: 'Для микрофона', startAt: null, endAt: null, remindAt: null } },
+      ]
+      let n = 0
+      await page.route('**/api/events/ai-edit', route => route.fulfill({ json: { intent: 'record', recordDraft: drafts[n++] } }))
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => document.body.classList.toggle('theme-dark', dark), dark)
+      for (const text of ['Создай клиента Анна', 'Внеси расход', 'Напомни купить батарейки']) {
+        await page.evaluate(() => window.openAi(null, 'text', { unified: true }))
+        await page.getByRole('textbox').fill(text)
+        await page.getByRole('button', { name: 'Разобрать запрос ИИ' }).click()
+        if (text.startsWith('Создай')) await page.waitForFunction(() => window.clientForm?.firstName === 'Анна')
+        if (text.startsWith('Внеси')) await page.waitForFunction(() => window.transactionForm?.amount === 4000)
+      }
+      await page.getByPlaceholder('Например, отправить смету').waitFor()
+      assert.equal(await page.getByPlaceholder('Например, отправить смету').inputValue(), 'Купить батарейки')
+      assert.equal(await page.evaluate(() => !!(window.personalSaved || window.createdDraft)), false)
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await page.waitForFunction(() => window.personalSaved?.title === 'Купить батарейки')
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
 })
 
 test('Комментарий в других деталях сохраняет текст и снимает подсветку ИИ после правки', { timeout: 90000 }, async () => {
@@ -135,7 +176,7 @@ test('Комментарий в других деталях сохраняет �
       if (process.env.QA_SCREENSHOT_DIR) await page.screenshot({
         path: path.join(process.env.QA_SCREENSHOT_DIR, `comment-${width}-${dark ? 'dark' : 'light'}.png`),
       })
-      const apply = page.getByRole('button', { name: 'Применить', exact: true })
+      const apply = page.getByRole('button', { name: 'Сохранить', exact: true })
       await apply.click()
       await apply.waitFor({ state: 'hidden' })
       assert.equal(saved.description, 'Приехать за полчаса')
@@ -161,7 +202,7 @@ test('Saving a past event date requires a second confirmation', { timeout: 90000
       await page.getByRole('heading', { name: 'Заказы' }).waitFor()
       if (dark) await page.evaluate(() => document.body.classList.add('theme-dark'))
       await page.evaluate(() => window.openPastDateEditor())
-      const createWithPastDate = page.getByRole('button', { name: 'Создать', exact: true })
+      const createWithPastDate = page.getByRole('button', { name: 'Создать заказ', exact: true })
       const pastDateNotice = page.getByText('Дата начала 15.10.2025 уже прошла. Проверьте день, месяц и год.')
       assert.equal(await pastDateNotice.isVisible(), false)
       await createWithPastDate.click()
@@ -182,6 +223,182 @@ test('Saving a past event date requires a second confirmation', { timeout: 90000
     } finally {
       await page.close()
     }
+  }
+})
+
+const paymentRequest = 'Добавь две транзакции к свадьбе Анны. Получили 10 000, потратили 2 000 на дорогу.'
+const methodQuestion = 'Как получена оплата и как оплачивали дорогу?'
+const methodAnswer = 'Оплата переводом, дорога наличными'
+const paymentCandidates = [
+  { id: 'event', title: 'Свадьба', client: 'Анна', date: '2026-12-20T10:00:00Z', localDateLabel: '20.12.2026, 17:00' },
+  { id: 'other-event', title: 'Свадьба', client: 'Анна', date: '2026-12-20T12:00:00Z', localDateLabel: '20.12.2026, 19:00' },
+]
+const paymentPlan = {
+  planId: 'payment-plan', eventId: 'event', clientName: 'Анна', eventTitle: 'Свадьба', completed: [],
+  transactionSummary: { count: 2, income: 10000, expense: 2000, net: 8000 },
+  steps: [
+    { entity: 'transaction', operation: 'create', changes: [
+      { field: 'type', label: 'Доход / расход', after: 'income' },
+      { field: 'amount', label: 'Сумма', after: 10000 },
+      { field: 'paymentMethod', label: 'Способ оплаты', after: 'transfer' },
+    ] },
+    { entity: 'transaction', operation: 'create', changes: [
+      { field: 'type', label: 'Доход / расход', after: 'expense' },
+      { field: 'amount', label: 'Сумма', after: 2000 },
+      { field: 'paymentMethod', label: 'Способ оплаты', after: 'cash' },
+    ] },
+  ],
+}
+
+test('Две транзакции из текста сохраняют запрос и выбранное время, при конфликте виден первый результат', { timeout: 90000 }, async () => {
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    const errors = [], requests = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    try {
+      const dateQuestion = 'На какую дату назначена свадьба?'
+      await page.route('**/api/events/ai-edit', async route => {
+        const body = route.request().postDataJSON()
+        requests.push(body)
+        const payload = body.mode === 'apply' ? { ...paymentPlan, conflict: true, completed: [0], error: 'Данные изменились' }
+          : body.text === paymentRequest ? { candidates: [], question: dateQuestion }
+          : !body.eventId ? { candidates: paymentCandidates, question: 'Выберите запись' }
+          : !body.text.includes(methodAnswer) ? { question: methodQuestion }
+          : paymentPlan
+        await route.fulfill({ json: payload })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming?terms=events`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => {
+        document.body.classList.toggle('theme-dark', dark)
+        window.openAi(null, 'text', { unified: true })
+      }, dark)
+      await page.getByRole('textbox').fill(paymentRequest)
+      await page.getByRole('button', { name: 'Разобрать запрос ИИ' }).click()
+      const answer = page.getByRole('textbox', { name: 'Ваш ответ' })
+      const submit = page.getByRole('button', { name: 'Разобрать уточнение ИИ' })
+      await answer.fill('20 декабря')
+      await submit.click()
+      await page.getByRole('button', { name: /Анна · Свадьба · 20.12.2026, 19:00/ }).click()
+      await page.getByText(methodQuestion).waitFor()
+      await page.getByRole('button', { name: 'Изменить выбор' }).click()
+      const candidate = page.getByRole('button', { name: /Анна · Свадьба · 20.12.2026, 17:00/ })
+      await candidate.focus()
+      await candidate.press('Enter')
+      await answer.fill(methodAnswer)
+      await submit.click()
+      await page.getByText(/Итого без обязательств 8\s000 ₽/).waitFor()
+      assert.equal(await page.getByText('Новая транзакция', { exact: true }).count(), 2)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || !!window.createdDraft), false)
+      assert.deepEqual(requests.map(req => req.eventId), [null, null, 'other-event', 'event', 'event'])
+      assert.equal(requests.at(-1).text, `${paymentRequest}\nВопрос помощника: ${dateQuestion}\nУточнение: 20 декабря\nВопрос помощника: ${methodQuestion}\nУточнение: ${methodAnswer}`)
+      assert.equal(requests.at(-1).inputSource, undefined)
+      await page.getByRole('button', { name: 'Применить изменения' }).click()
+      await page.getByText('Сохранено действий — 1 из 2').waitFor()
+      await page.getByText('Новая транзакция · Выполнено').waitFor()
+      assert.deepEqual(requests.at(-1), { mode: 'apply', planId: paymentPlan.planId })
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
+test('Самостоятельная запись, короткая правка и продолжение связанного плана после частичного сохранения', { timeout: 90000 }, async () => {
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    const errors = [], requests = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    try {
+      const prompt = 'Исправь вчерашний расход на дорогу на 4000'
+      const expense = (amount) => ({
+        actionPlan: true, planId: `expense-${amount}`, title: 'Вчерашняя поездка', completed: [],
+        steps: [{ entity: 'transaction', operation: 'update', description: 'На такси', changes: [
+          { field: 'amount', label: 'Сумма', before: 2000, after: amount },
+        ] }],
+      })
+      const chain = {
+        actionPlan: true, planId: 'chain', title: 'Анна и встреча', completed: [],
+        steps: [
+          { entity: 'client', operation: 'create', changes: [{ field: 'firstName', label: 'Имя', after: 'Анна' }] },
+          { entity: 'personalItem', operation: 'create', description: 'Для нового клиента', changes: [
+            { field: 'kind', label: 'Тип', after: 'event' },
+            { field: 'title', label: 'Название', after: 'Выбрать площадку' },
+            { field: 'startAt', label: 'Начало', after: '2026-12-24T11:00:00Z' },
+          ] },
+        ],
+      }
+      let pending = []
+      await page.route('**/api/events/ai-edit?pendingActions=1', route => route.fulfill({ json: { plans: pending } }))
+      await page.route('**/api/events/ai-edit', async route => {
+        const body = route.request().postDataJSON()
+        requests.push(body)
+        let payload
+        if (body.mode === 'apply') {
+          if (body.planId !== 'chain') payload = { ...expense(4500), completed: [0], done: true }
+          else if (pending.length) payload = { ...chain, completed: [0, 1], done: true }
+          else {
+            payload = { ...chain, completed: [0], conflict: true, error: 'Сохранение прервано' }
+            pending = [{ ...chain, completed: [0] }]
+          }
+        } else if (body.revisePlanId) {
+          payload = body.text === 'Всё же 4500' ? { question: 'Уточните способ оплаты' } : expense(4500)
+        } else if (body.recordTarget) payload = expense(4000)
+        else if (body.text === prompt) payload = {
+          recordCandidates: [{ entity: 'transaction', id: 'taxi', label: 'Такси · 2 000 ₽' }, { entity: 'transaction', id: 'bus', label: 'Автобус · 200 ₽' }],
+          question: 'Уточните расход',
+        }
+        else payload = chain
+        await route.fulfill({ json: payload })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => document.body.classList.toggle('theme-dark', dark), dark)
+      const open = () => page.evaluate(() => window.openAi(null, 'text', { unified: true }))
+      const click = name => page.getByRole('button', { name, exact: true }).click()
+      const send = async text => {
+        await open()
+        await page.getByRole('textbox').fill(text)
+        await click('Разобрать запрос ИИ')
+      }
+      await send(prompt)
+      await page.getByRole('button', { name: /Такси · 2 000 ₽/ }).click()
+      await page.getByText(/Станет: 4\s000 ₽/).waitFor()
+      assert.equal(requests[0].supportsActionPlan, true)
+      assert.deepEqual(requests[1].recordTarget, { entity: 'transaction', id: 'taxi' })
+      assert.equal(requests[1].text, prompt)
+      await click('Уточнить')
+      await page.getByRole('textbox', { name: 'Что поправить?' }).fill('Всё же 4500')
+      await click('Обновить план ИИ')
+      await page.getByRole('textbox', { name: 'Ваш ответ' }).fill('Картой')
+      await click('Обновить план ИИ')
+      await page.getByText(/Станет: 4\s500 ₽/).waitFor()
+      assert.deepEqual(requests.at(-1), {
+        mode: 'auto', supportsActionPlan: true, actionPlan: true, revisePlanId: 'expense-4000',
+        text: 'Всё же 4500\nВопрос помощника: Уточните способ оплаты\nУточнение: Картой',
+      })
+      assert.equal(requests.some(r => r.mode === 'apply'), false)
+      await click('Применить изменения')
+      await page.getByText('Изменения сохранены', { exact: true }).waitFor()
+      assert.deepEqual(requests.at(-1), { mode: 'apply', planId: 'expense-4500', actionPlan: true })
+      await click('Закрыть')
+      await send('Создай клиента Анну и встречу выбрать площадку')
+      await page.getByText('1. Новый клиент').waitFor()
+      await page.getByText(/Выбрать площадку/).waitFor()
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || !!window.createdDraft), false)
+      await click('Применить изменения')
+      await page.getByText('Сохранено действий — 1 из 2').waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Уточнить' }).count(), 0)
+      await click('Закрыть')
+      await open()
+      await click('Анна и встреча · Сохранено 1 из 2')
+      await click('Повторить / сверить')
+      await page.getByText('Изменения сохранены', { exact: true }).waitFor()
+      assert.deepEqual(requests.slice(-2), Array(2).fill({ mode: 'apply', planId: 'chain', actionPlan: true }))
+      const invalidated = await page.evaluate(() => window.invalidated)
+      for (const key of ['personalItems', 'personalCalendar', 'transactions', 'clients', 'events']) assert.ok(invalidated.includes(key))
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
   }
 })
 
@@ -223,7 +440,6 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
         if (message.type() === 'error' && !message.text().includes('502 (Bad Gateway)')) errors.push(message.text())
       })
       let applyCalls = 0
-      let multipleCandidates = false
       const assistantRequests = []
       let transcriptCalls = 0, prepareCalls = 0, deferTranscript = false, releaseTranscript, transcriptReadyResolve
       const plan = {
@@ -239,7 +455,27 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
         const body = route.request().postDataJSON()
         assistantRequests.push(body)
         let payload
-        if (body.text?.startsWith('Свадьба 15 августа') && !body.clipboardPhone) {
+        if (body.text?.startsWith('Перенеси мою встречу')) {
+          payload = !body.recordTarget ? {
+            recordCandidates: [{ entity: 'personalItem', id: 'meeting', label: 'Встреча в кафе · 20.12.2026, 14:00' }],
+            question: 'Уточните встречу',
+          } : !body.text.includes('В 17 часов') ? { question: 'На какое время перенести?' } : {
+            actionPlan: true, planId: 'meeting-plan', title: 'Встреча в кафе', completed: [],
+            steps: [{ entity: 'personalItem', kind: 'event', operation: 'update', changes: [
+              { field: 'startAt', label: 'Начало', before: '2026-12-20T07:00:00Z', after: '2026-12-20T10:00:00Z' },
+            ] }],
+          }
+        } else if (body.text === 'Пересмотри две транзакции' || body.revisePlanId) {
+          payload = { ...paymentPlan, canRevise: true, planId: body.revisePlanId ? 'revised' : 'first' }
+          if (body.revisePlanId) {
+            payload.steps = structuredClone(paymentPlan.steps)
+            payload.steps[1].changes[1].after = 4500
+            payload.transactionSummary = { count: 2, income: 10000, expense: 4500, net: 5500 }
+          }
+        } else if (body.text?.startsWith(paymentRequest)) {
+          payload = !body.eventId ? { candidates: paymentCandidates }
+            : body.text.includes(methodAnswer) ? paymentPlan : { question: methodQuestion }
+        } else if (body.text?.startsWith('Свадьба 15 августа') && !body.clipboardPhone) {
           payload = { needsClipboardPhone: true }
         } else if (body.mode === 'auto' && (body.text.startsWith('Создай') || body.text.startsWith('Свадьба 15 августа'))) {
           if (body.text.includes('буфер')) assert.equal(body.clipboardPhone, '79992222222', JSON.stringify(body))
@@ -248,7 +484,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
           applyCalls++
           if (applyCalls === 1 || applyCalls === 3) return route.fulfill({ status: 502, json: { error: 'Ответ потерян' } })
           payload = { ...plan, completed: [0, 1], done: true }
-        } else if (!body.eventId) payload = { candidates: [{ id: 'event', title: 'Свадьба', client: 'Анна', date: '2026-10-25T10:00:00Z' }, ...(multipleCandidates ? [{id:'other-event',title:'День рождения',client:'Борис',date:'2026-10-26T10:00:00Z'}] : [])], question: 'Выберите запись' }
+        } else if (!body.eventId) payload = { candidates: [{ id: 'event', title: 'Свадьба', client: 'Анна', date: '2026-10-25T10:00:00Z' }], question: 'Выберите запись' }
         else payload = plan
         await route.fulfill({ json: payload })
       })
@@ -271,10 +507,10 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.deepEqual(errors, [], `Page failed: ${(await page.locator('body').innerText()).slice(0, 300)}`)
       if (dark) await page.evaluate(() => document.body.classList.add('theme-dark'))
       assert.equal(await page.title(), 'AI editor QA')
-      await page.getByRole('button', { name: /Добавить заявку/ }).click()
+      await page.getByRole('button', { name: /^(Создать запись|Добавить заявку)/ }).click()
       await page.getByRole('button', {name:'Из фотографии ИИ',exact:true}).waitFor()
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth), false)
-      assert.equal(await page.getByRole('button',{name:'Форма',exact:true}).locator('.ai-badge').count(),0)
+      assert.equal(await page.getByRole('button',{name:'Заявка',exact:true}).locator('.ai-badge').count(),0)
       await page.getByRole('button', {name:'Создать/Ред. свободным текстом ИИ',exact:true}).first().click()
       const analyze=page.getByRole('button',{name:'Разобрать запрос ИИ',exact:true})
       await analyze.waitFor()
@@ -290,7 +526,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await page.waitForFunction(()=>window.createdDraft?.initialClient?.phone===79992222222)
       assert.equal(assistantRequests.at(-1).inputSource, undefined)
       assert.equal(await page.evaluate(()=>window.clipboardReads),1)
-      await page.getByRole('button',{name:/Добавить заявку/}).click()
+      await page.getByRole('button',{name:/^(Создать запись|Добавить заявку)/}).click()
       await page.getByRole('button',{name:'Создать/Ред. свободным текстом ИИ',exact:true}).click()
       await page.evaluate(()=>{window.clipboardDenied=true})
       await page.getByRole('textbox').fill('Создай заявку, номер из буфера')
@@ -301,17 +537,17 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await analyze.waitFor({state:'detached'})
       await page.evaluate(()=>{window.clipboardDenied=false})
       const recognize=page.getByRole('button',{name:'Распознать и заполнить ИИ',exact:true})
-      await page.getByRole('button', {name:/Добавить заявку/}).click()
+      await page.getByRole('button', {name:/^(Создать запись|Добавить заявку)/}).click()
       await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).click()
       await recognize.waitFor()
       assert.equal(await page.getByRole('button',{name:'Выбрать изображение',exact:true}).locator('.ai-badge').count(),0)
       await page.getByRole('button',{name:'Отмена',exact:true}).click()
       if (width === 390) {
-        await page.getByRole('button', { name: /Добавить заявку/ }).click()
-        await page.getByRole('heading', { name: 'Заявка или заказ', exact: true }).waitFor()
+        await page.getByRole('button', { name: /^(Создать запись|Добавить заявку)/ }).click()
+          await page.getByRole('group', { name: 'Заявка или заказ', exact: true }).waitFor()
         assert.equal(await page.getByRole('button', { name: 'Создать/Ред. голосом ИИ', exact: true }).count(), 1)
         await page.waitForTimeout(350)
-        assert.ok((await page.getByRole('heading', { name: 'Заявка или заказ', exact: true }).boundingBox()).y >= 0)
+          assert.ok((await page.getByRole('group', { name: 'Заявка или заказ', exact: true }).boundingBox()).y >= 0)
         if (process.env.QA_SCREENSHOT_DIR) {
           await fs.mkdir(process.env.QA_SCREENSHOT_DIR, { recursive: true })
           await page.screenshot({ path: path.join(process.env.QA_SCREENSHOT_DIR, `ai-menu-${dark ? 'dark' : 'light'}.png`) })
@@ -326,9 +562,9 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.equal(await page.getByRole('button',{name:'Применить изменения',exact:true}).locator('.ai-badge').count(),0)
       await page.getByRole('button', { name: 'Уточнить запрос', exact: true }).click()
       await page.getByRole('textbox', { name: width === 390 ? 'Что нужно создать или изменить?' : 'Что нужно изменить?' }).fill('Стоимость 40000, получила 10000 наличными вчера')
-      await page.getByRole('button', { name: width === 390 ? 'Разобрать запрос ИИ' : 'Подготовить изменения ИИ', exact: true }).click()
-      if (width === 390) await page.getByRole('button', { name: /Анна · Свадьба/ }).click()
+      await page.getByRole('button', { name: 'Подготовить изменения ИИ', exact: true }).click()
       await page.getByText(/Станет: 40\s000 ₽/).waitFor()
+      assert.equal(assistantRequests.at(-1).eventId, 'event')
       if (process.env.QA_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.QA_SCREENSHOT_DIR, `ai-preview-${width}-${dark ? 'dark' : 'light'}.png`) })
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
       assert.equal(overflow, false)
@@ -385,7 +621,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.equal(await page.getByText('Проверьте изменения',{exact:true}).count(),0)
 
       if (width === 390) {
-        await page.getByRole('button', { name: /Добавить заявку/ }).click()
+        await page.getByRole('button', { name: /^(Создать запись|Добавить заявку)/ }).click()
         await page.getByRole('button', { name: 'Создать/Ред. голосом ИИ', exact: true }).last().click()
       } else await page.evaluate(() => window.openAi('event', 'voice'))
       await page.getByText('Говорите', { exact: true }).waitFor()
@@ -403,7 +639,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor()
       assert.equal(await page.getByText('Уточнение голосового запроса',{exact:true}).count(),0)
       assert.equal(await page.getByRole('button',{name:'Создать/Ред. голосом ИИ',exact:true}).count(),0)
-      assert.equal(await page.getByRole('button',{name:/Добавить заявку/}).getAttribute('aria-expanded'),'false')
+      assert.equal(await page.getByRole('button',{name:/^(Создать запись|Добавить заявку)/}).getAttribute('aria-expanded'),'false')
       assert.equal(assistantRequests.at(-1).inputSource, 'voice')
       assert.equal(assistantRequests.at(-1).eventId, 'event')
       assert.equal(await page.evaluate(()=>window.editedDraft.options.initialEvent.contractSum),40000)
@@ -411,20 +647,70 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.equal(applyCalls, 2, 'voice prepares the request but never applies edits automatically')
       assert.equal(manualWrites,0)
       if(process.env.QA_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.QA_SCREENSHOT_DIR,`ai-event-editor-${width}-${dark?'dark':'light'}.png`)})
-      await page.locator('svg[data-icon="xmark"]:visible').first().click()
+          await page.getByRole('button', { name: 'Закрыть окно', exact: true }).last().click()
       await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor({state:'detached'})
       assert.equal(applyCalls,2,'closing the regular event form discards the plan')
-      multipleCandidates=true
+      voiceText = paymentRequest
       await page.evaluate(()=>window.openAi(null,'voice',{unified:true}))
       await page.getByText('Говорите',{exact:true}).waitFor()
       await page.getByRole('button',{name:'Завершить запись',exact:true}).click()
       await page.getByText('Выберите заказ',{exact:true}).waitFor()
       assert.equal(await page.getByRole('textbox').count(),0)
-      await page.getByRole('button',{name:/Анна · Свадьба/}).click()
+      await page.getByRole('button',{name:/Анна · Свадьба · 20.12.2026, 17:00/}).click()
+      await page.getByText(methodQuestion).waitFor()
+      const answer = page.getByRole('textbox', { name: 'Ваш ответ' })
+      if (width === 390) {
+        voiceText = methodAnswer
+        await page.getByRole('button', { name: 'Продиктовать ответ ИИ' }).click()
+        await page.getByText('Говорите', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Завершить запись' }).click()
+        await answer.waitFor()
+        assert.equal(await answer.inputValue(), methodAnswer)
+      } else await answer.fill(methodAnswer)
+      await page.getByRole('button', { name: 'Разобрать уточнение ИИ' }).click()
       await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor()
-      multipleCandidates=false
-      await page.locator('svg[data-icon="xmark"]:visible').first().click()
+      assert.deepEqual(assistantRequests.at(-1), {
+        text: `${paymentRequest}\nВопрос помощника: ${methodQuestion}\nУточнение: ${methodAnswer}`,
+        inputSource: 'voice', eventId: 'event', supportsActionPlan: true,
+      })
+      await page.getByText(/Итого без обязательств 8\s000 ₽/).waitFor()
+      assert.equal(await page.getByText('Новая транзакция', { exact: true }).count(), 2)
+      await page.getByRole('button', { name: 'Закрыть окно', exact: true }).last().click()
       await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor({state:'detached'})
+      voiceText = 'Перенеси мою встречу'
+      await page.evaluate(() => window.openAi(null, 'voice', { unified: true }))
+      await page.getByText('Говорите', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Завершить запись' }).click()
+      await page.getByRole('button', { name: /Встреча в кафе · 20.12.2026, 14:00/ }).click()
+      await page.getByRole('textbox', { name: 'Ваш ответ' }).fill('В 17 часов')
+      await page.getByRole('button', { name: 'Разобрать уточнение ИИ' }).click()
+      await page.getByText('Личное событие', { exact: true }).waitFor()
+      assert.deepEqual(assistantRequests.at(-1).recordTarget, { entity: 'personalItem', id: 'meeting' })
+      assert.equal(assistantRequests.at(-1).inputSource, 'voice')
+      assert.equal(await page.getByRole('button', { name: 'Открыть в редакторе' }).count(), 0)
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+      await page.getByText('Личное событие', { exact: true }).waitFor({ state: 'detached' })
+      voiceText = 'Пересмотри две транзакции'
+      await page.evaluate(() => window.openAi('event', 'voice'))
+      await page.getByText('Говорите', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Завершить запись' }).click()
+      await page.getByRole('button', { name: 'Уточнить', exact: true }).click()
+      voiceText = 'Вторая 4500'
+      await page.getByRole('button', { name: 'Продиктовать правку ИИ' }).click()
+      await page.getByText('Говорите', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Завершить запись' }).click()
+      await page.getByRole('button', { name: 'Обновить план ИИ' }).click()
+      await page.getByText(/Итого без обязательств 5\s500 ₽/).waitFor()
+      await page.getByText(/2\s000 ₽ → 4\s500 ₽/).waitFor()
+      assert.deepEqual(assistantRequests.at(-1), {
+        mode: 'auto', supportsActionPlan: true, actionPlan: false, revisePlanId: 'first', text: voiceText,
+      })
+      await page.getByRole('button', { name: 'Открыть в редакторе' }).click()
+      await page.getByText('ИИ подготовил изменения.', { exact: false }).waitFor()
+      assert.equal(await page.evaluate(() => window.editedDraft.options.aiPlan.planId), 'revised')
+      await page.getByRole('button', { name: 'Закрыть окно', exact: true }).last().click()
+      await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor({state:'detached'})
+      voiceText = 'Перенеси заказ на завтра'
       assert.equal(applyCalls,2)
       if(width===1365)await page.evaluate(()=>{window.formVariant='classic'})
       await page.evaluate(()=>window.openAi('event','voice'))
@@ -435,7 +721,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       else await page.locator('summary').filter({hasText:'Финансы'}).click()
       const sumInput=page.getByPlaceholder('Договорная сумма',{exact:true})
       await sumInput.fill('45000')
-      await page.getByRole('button',{name:'Применить',exact:true}).click()
+      await page.getByRole('button',{name:'Сохранить',exact:true}).click()
       await page.getByRole('alert').filter({hasText:'Ответ потерян'}).waitFor()
       assert.equal(await sumInput.isDisabled(),true)
       assert.equal(manualWrites,0)
@@ -446,7 +732,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await page.evaluate(()=>{window.formVariant='compact'})
       voiceText = 'Создай заявку, возьми телефон клиента из буфера обмена'
       await page.evaluate(()=>{window.createdDraft=null})
-      await page.getByRole('button', {name:/Добавить заявку/}).click()
+      await page.getByRole('button', {name:/^(Создать запись|Добавить заявку)/}).click()
       await page.getByRole('button', {name:'Создать/Ред. голосом ИИ',exact:true}).click()
       await page.getByText('Говорите',{exact:true}).waitFor()
       await page.getByRole('button', {name:'Завершить запись'}).click()
@@ -455,7 +741,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.equal(await page.getByRole('button',{name:'Создать/Ред. голосом ИИ',exact:true}).count(),0)
       voiceText = 'Свадьба 15 августа, возьми скопированный контакт Анны'
       await page.evaluate(()=>{window.createdDraft=null;window.renderCreatedDraft=true})
-      await page.getByRole('button', {name:/Добавить заявку/}).click()
+      await page.getByRole('button', {name:/^(Создать запись|Добавить заявку)/}).click()
       await page.getByRole('button', {name:'Создать/Ред. голосом ИИ',exact:true}).click()
       await page.getByText('Говорите',{exact:true}).waitFor()
       assert.equal(await page.getByRole('textbox').count(),0)
@@ -471,8 +757,8 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
     }
     const shortPage = await browser.newPage({ viewport: { width: 390, height: 568 } })
     await shortPage.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming?terms=events`)
-    await shortPage.getByRole('button', { name: /Добавить заявку/ }).click()
-    await shortPage.getByRole('heading', { name: 'Заявка или мероприятие', exact: true }).waitFor()
+    await shortPage.getByRole('button', { name: /^(Создать запись|Добавить заявку)/ }).click()
+    await shortPage.getByRole('group', { name: 'Заявка или мероприятие', exact: true }).waitFor()
     await shortPage.getByRole('button', { name: 'Создать/Ред. свободным текстом ИИ', exact: true }).last().scrollIntoViewIfNeeded()
     assert.equal(await shortPage.getByRole('button', { name: 'Создать/Ред. голосом ИИ', exact: true }).count(), 1)
     await shortPage.close()

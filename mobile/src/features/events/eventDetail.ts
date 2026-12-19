@@ -1,16 +1,10 @@
 import type { Event, Transaction } from '../../shared/domain/types'
 import { getEventCardFinance } from './eventCard'
-import { eventTransactionsFor } from './eventFinance'
 import { parseEventDateInput } from '../../shared/domain/eventForm'
 
 export const getEventDetailFinance = (event: Event, transactions: Transaction[]) => {
-  const related = eventTransactionsFor(transactions, event._id).filter((item) => Number.isFinite(item.amount) && item.amount >= 0)
-  const summary = { ...getEventCardFinance(event, related.filter((item) => item.paymentMethod !== 'obligation')),
-    hasObligations: related.some((item) => item.paymentMethod === 'obligation') }
-  const clientPaid = related.filter((item) => item.type === 'income' && item.paymentMethod !== 'obligation')
-    .reduce((sum, item) => sum + item.amount, 0)
-  return { ...summary, clientPaid, remaining: Math.max(0, summary.contractSum - clientPaid),
-    overpaid: Math.max(0, clientPaid - summary.contractSum) }
+  const summary = getEventCardFinance(event, transactions)
+  return { ...summary, clientPaid: summary.paid }
 }
 const dateValue = (value?: string | null) => {
   if (!value) return null

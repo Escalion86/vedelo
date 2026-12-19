@@ -82,10 +82,10 @@ test('public КП: смена до apply, старая вкладка после
       await page.goto(`${origin}/?theme=${theme}&appTheme=${appTheme}`)
       const buttons = page.locator('.proposal-page-view button')
       await buttons.nth(1).click()
-      await assert.doesNotReject(() => page.getByRole('button', { name: 'Вы выбрали этот вариант' }).waitFor())
+      await assert.doesNotReject(() => page.getByRole('button', { name: 'Выбрано · нажмите, чтобы отменить' }).waitFor())
       assert.equal(current.selectedPackageId, 'extended')
       await buttons.nth(0).click()
-      await page.waitForFunction(() => document.querySelectorAll('.proposal-page-view button')[0]?.textContent === 'Вы выбрали этот вариант')
+      await page.waitForFunction(() => document.querySelectorAll('.proposal-page-view button')[0]?.textContent === 'Выбрано · нажмите, чтобы отменить')
       assert.equal(current.selectedPackageId, 'basic')
       current = { ...current, selectionLocked: true, applicationPending: true, appliedPackageId: '' }
       await buttons.nth(1).click()

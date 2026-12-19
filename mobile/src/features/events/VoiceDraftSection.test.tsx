@@ -83,6 +83,19 @@ it('the edit assistant routes text to its plan handler without creating a voice 
   expect(screen.queryByTestId('voice-draft-apply')).toBeNull()
 })
 
+it('поле уточнения принимает короткий ответ текстом и голосом', async () => {
+  const analyze = jest.fn(async () => undefined)
+  const screen = render(<VoiceDraftSection initialMode="voice" followUp onApply={jest.fn()} onAnalyzeText={analyze} />)
+  fireEvent.changeText(await screen.findByLabelText('Ваш ответ'), 'Обе вчера')
+  fireEvent.press(screen.getByText('Отправить ответ'))
+  await waitFor(() => expect(analyze).toHaveBeenCalledWith('Обе вчера', 'text'))
+  mockUpload.mockResolvedValueOnce({ transcript: 'Вторая наличными' })
+  fireEvent.press(screen.getByTestId('voice-draft-start'))
+  fireEvent.press(await screen.findByTestId('voice-draft-stop'))
+  await waitFor(() => expect(analyze).toHaveBeenLastCalledWith('Вторая наличными', 'voice'))
+  expect(mockPost).not.toHaveBeenCalled()
+})
+
 it('передаёт признак голоса для распознанной записи и повторного разбора её текста', async () => {
   const analyze = jest.fn(async () => undefined)
   const screen = render(<VoiceDraftSection initialMode="voice" onApply={jest.fn()} onAnalyzeText={analyze} />)

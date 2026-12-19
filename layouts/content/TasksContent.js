@@ -1,93 +1,106 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import cn from 'classnames'
-import { useSearchParams } from 'next/navigation'
-import { useAtomValue } from 'jotai'
-import { modalsFuncAtom } from '@state/atoms'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useClientsQuery } from '@helpers/useClientsQuery'
-import useEventCreateMenu from '@helpers/useEventCreateMenu'
-import { useEventsQuery } from '@helpers/useEventsQuery'
-import { usePersonalItems } from '@helpers/usePersonalItems'
+import { useAgendaEvents, useAgendaNow, useAgendaTransactions, usePersonalItems } from '@helpers/usePersonalItems'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
-import { getAdditionalEventsDisplayGroups } from '@helpers/additionalEvents'
-import { taskRows } from '@helpers/personalItems.mjs'
 import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
+import Icon from '@components/CabinetIcon'
 import AppButton from '@components/AppButton'
-import ContentHeader from '@components/ContentHeader'
-import CreateEventFab from '@components/CreateEventFab'
 import ListFiltersMenu from '@components/ListFiltersMenu'
 import Notice from '@components/Notice'
-import PersonalItemCard, { taskTime } from '@components/PersonalItemCard'
 import QuickActionButtons from '@components/QuickActionButtons'
-import SurfaceCard from '@components/SurfaceCard'
-import TaskGroupSection from '@components/TaskGroupSection'
+import { useWorkAgenda } from './WorkAgendaTools'
+import { dayStart, prettyDay, selectTaskGroups } from './WorkAgendaData.mjs'
+import { Call, Header, TaskContext } from './WorkAgendaChrome'
+import TaskDetail, { dueTime, openTaskPanel } from './WorkAgendaDetail'
+import s from './WorkAgendaPanels.module.css'
 
 const TaskFilterGroup = ({ label, options, value, onChange }) => (
   <div role="group" aria-label={label}>
     <QuickActionButtons
       buttonClassName="min-h-10 min-w-10 flex-auto rounded-full px-2! shadow-none!"
       actions={options.map(([key, title]) => ({
-        key,
-        label: title,
-        selected: value === key,
-        onClick: () => onChange(key),
+        key, label: title, selected: value === key, onClick: () => onChange(key),
       }))}
     />
   </div>
 )
 
-const LinkedTask = ({ row, terms, modals }) => (
-  <SurfaceCard
-    className={cn(
-      'additional-event-list-card transition',
-      row.done && 'additional-event-list-card--done border-emerald-200 bg-emerald-50/60'
-    )}
-  >
-    <div className="card-muted text-xs">По {terms.dative}{row.done ? ' · Выполнено' : ''}</div>
-    <button type="button" className="card-title cursor-pointer text-left font-semibold wrap-anywhere hover:underline"
-      onClick={() => modals.event.additionalEvents(row.event._id)}>
-      {row.task.title || 'Задача'}
+function TaskRow({ row, selected, agenda, onSelect, group }) {
+  const contextId = useId()
+  const { kind, title, personal, event, date, name, done } = row
+  const task = kind === 'task'
+  const money = kind === 'deposit'
+  const tag = money ? 'Ожидается' : task ? '' : 'Событие'
+  const desc = [name, personal ? 'Личное' : event?.eventType || ''].filter(Boolean).join(' · ')
+  const stamp = date && (['today', 'tomorrow'].includes(group) ? '' : prettyDay(date) + ' · ') + dueTime(row)
+  const open = () => {
+    onSelect(row)
+    if (window.matchMedia('(max-width: 687px)').matches) openTaskPanel(agenda, row)
+  }
+  return <div className={s.item} data-kind={kind} data-done={!!done} data-selected={selected}>
+    {task ? <button type="button" className={s.tick} disabled={!!agenda.busy || agenda.locked(row)}
+      aria-label={(done ? 'Вернуть в работу' : 'Отметить выполненным') + ' «' + title + '»'}
+      aria-pressed={!!done} onClick={() => agenda.toggle(row)}><span><Icon name="check" size={14} /></span></button>
+      : <button type="button" className={s.symbol} aria-label={(money ? 'Внести' : 'Открыть') + ' · ' + title}
+        onClick={money ? () => agenda.receive(row) : open}><Icon name={money ? 'wallet' : 'date'} size={20} /></button>}
+    <button type="button" className={s.summary} aria-label={title} aria-describedby={row.eventDay ? contextId : undefined}
+      aria-pressed={selected} onClick={open}>
+      {(stamp || tag) && <span>{stamp}{tag && <em>{stamp ? ' · ' : ''}{tag}</em>}</span>}
+      <b>{title}</b>
+      {row.eventDay ? <small id={contextId}><TaskContext eventDay={row.eventDay}>{desc}</TaskContext></small>
+        : desc && <small>{desc}</small>}
     </button>
-    <div className="mt-1 text-sm">{taskTime(row.date)}</div>
-    {row.task.description ? (
-      <p className="card-muted mt-2 line-clamp-2 text-sm whitespace-pre-wrap wrap-anywhere">{row.task.description}</p>
-    ) : null}
-    <AppButton variant="ghost" size="sm" className="mt-1 min-h-10 max-w-full text-left whitespace-normal wrap-anywhere"
-      onClick={() => modals.event.view(row.event._id)}>
-      {row.event.eventType || terms.labelCapitalized} · {taskTime(row.event.eventDate)}
-    </AppButton>
-  </SurfaceCard>
-)
+    {!done && /звон|набрать/i.test(title) && <Call client={row.client} />}
+    {!done && <button type="button" className={s.shift} data-money={money}
+      aria-label={(date ? 'Перенести' : 'Назначить срок') + ' · ' + title} onClick={() => agenda.move(row)}>
+      <Icon name="reschedule" size={18} />
+    </button>}
+    {money && <button type="button" className={s.pay} onClick={() => agenda.receive(row)}>Внести</button>}
+  </div>
+}
 
+const modes = [['open', 'В работе'], ['withoutDate', 'Без срока'], ['completed', 'Готово']]
+const empty = []
 export default function TasksContent({ onHeaderCountChange }) {
-  const modals = useAtomValue(modalsFuncAtom)
-  const { items: createItems } = useEventCreateMenu()
   const terms = useWorkItemTerminology()
+  const router = useRouter()
   const personal = usePersonalItems()
-  const linked = useEventsQuery()
-  const { data: clients } = useClientsQuery()
+  const linked = useAgendaEvents()
+  const transactions = useAgendaTransactions()
+  const clients = useClientsQuery()
   const [scope, setScope] = useState('all')
-  const [status, setStatus] = useState('all')
-  const activeFilters = [scope, status].filter((value) => value !== 'all').length
-  const [now, setNow] = useState(() => new Date())
+  const [status, setStatus] = useState('open')
+  const [query, setQuery] = useState('')
+  const [focus, setFocus] = useState('')
+  const [fold, setFold] = useState({})
+  const now = useAgendaNow()
   const target = useSearchParams()?.get('personalItemId')
   const opened = useRef(null)
-  const pending = (scope !== 'linked' && personal.isPending) || (scope !== 'personal' && linked.isPending)
-  const clientsById = useMemo(() => new Map((clients ?? []).map((client) => [client._id, client])), [clients])
-  const rows = useMemo(() => taskRows(personal.data ?? [], linked.data?.data ?? [], scope),
-    [personal.data, linked.data, scope])
-  const groups = useMemo(() => getAdditionalEventsDisplayGroups(rows, now).filter(({ key }) =>
-    status === 'all' || (key === 'completed') === (status === 'completed')
-  ), [rows, now, status])
-
+  const agenda = useWorkAgenda({
+    now, events: linked.data?.data ?? empty, clients: clients.data ?? empty,
+    transactions: transactions.isSuccess ? transactions.data : null, personal: personal.data ?? empty,
+  })
+  const { modals, tasks } = agenda
+  const { groups, buckets } = useMemo(() => selectTaskGroups(tasks, now, query, scope, status),
+    [tasks, now, query, scope, status])
+  const active = buckets[status].find(row => row.key === focus) || groups[0]?.items[0]
+  const onSelect = row => setFocus(row.key)
+  const sources = [['all', 'Все'], ['linked', 'По ' + terms.pluralDative], ['personal', 'Личные'],
+    ['event', 'События'], ['deposit', 'Задатки']]
+  const filters = Number(scope !== 'all') + Number(status !== 'open')
+  const reset = () => { setScope('all'); setStatus('open') }
+  const sourcesUsed = [
+    ...(['linked', 'deposit'].includes(scope) ? [] : [[personal, 'личные задачи и события']]),
+    ...(['personal', 'event'].includes(scope) ? [] : [[linked, 'задачи по ' + terms.pluralDative], [transactions, 'ожидания задатков']]),
+  ]
+  const pending = sourcesUsed.some(([request]) => request.isPending)
+  const failures = [...sourcesUsed, [clients, 'контакты']].filter(([request]) => request.isError)
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60000)
-    return () => clearInterval(timer)
-  }, [])
-  useEffect(() => {
-    onHeaderCountChange?.(pending ? null : rows.filter((row) => !row.done).length)
-  }, [pending, rows, onHeaderCountChange])
+    onHeaderCountChange?.(pending ? null : buckets.open.length)
+  }, [pending, buckets.open.length, onHeaderCountChange])
 
   const selected = target && personal.data?.find((item) => item._id === target)
   useEffect(() => {
@@ -99,85 +112,74 @@ export default function TasksContent({ onHeaderCountChange }) {
     }
   }, [modals, target, selected, personal.isFetching])
 
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <CreateEventFab
-        title="Добавить задачу или событие"
-        items={createItems.filter((item) => item.group === 'personal')}
-      />
-      <ContentHeader>
-        <ListFiltersMenu
-          label="Фильтры задач и событий"
-          active={activeFilters > 0}
-          count={activeFilters}
-          onReset={() => {
-            setScope('all')
-            setStatus('all')
-          }}
-        >
-          <TaskFilterGroup
-            label="Привязка"
-            value={scope}
-            onChange={setScope}
-            options={[
-              ['all', 'Все'],
-              ['personal', 'Без привязки'],
-              ['linked', 'По ' + terms.pluralDative],
-            ]}
-          />
-          <TaskFilterGroup
-            label="Статус"
-            value={status}
-            onChange={setStatus}
-            options={[
-              ['all', 'Все статусы'],
-              ['open', 'Открытые'],
-              ['completed', 'Выполненные'],
-            ]}
-          />
-        </ListFiltersMenu>
-      </ContentHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3 laptop:p-4">
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 pb-6 sm:pb-20">
-          {personal.isError && scope !== 'linked' ? (
-            <Notice tone="error" role="alert">Задачи и события без привязки не загрузились.{' '}
-              <AppButton size="sm" variant="secondary" onClick={() => personal.refetch()}>Повторить</AppButton>
-            </Notice>
-          ) : null}
-          {linked.isError && scope !== 'personal' ? (
-            <Notice tone="error" role="alert">Задачи по {terms.pluralDative} не загрузились.{' '}
-              <AppButton size="sm" variant="secondary" onClick={() => linked.refetch()}>Повторить</AppButton>
-            </Notice>
-          ) : null}
-          {target && personal.isSuccess && !personal.isFetching && !selected ? (
-            <Notice role="status">Запись удалена или недоступна.</Notice>
-          ) : null}
-          {pending ? <p role="status">Загружаем задачи и события…</p> : null}
-          {!pending && !groups.length && !(personal.isError || linked.isError) ? (
-            <p className="card-muted" role="status">
-              {status !== 'all' ? 'Нет записей с таким статусом.' : scope === 'linked'
-                ? `Добавьте задачу в карточке ${terms.genitive}.`
-                : 'Пока нет записей. Создайте задачу или запланируйте событие.'}
-            </p>
-          ) : null}
-          {groups.map(({ key, label, items }) => (
-            <TaskGroupSection key={key} group={key} title={label} count={items.length}>
-              <div className="flex flex-col gap-2">
-                {items.map((row) => row.personal ? (
-                  <PersonalItemCard
-                    key={row.key}
-                    item={row.personal}
-                    className="attention-layer-card"
-                    client={clientsById.get(row.personal.clientId)}
-                  />
-                ) : (
-                  <LinkedTask key={row.key} row={row} terms={terms} modals={modals} />
-                ))}
-              </div>
-            </TaskGroupSection>
-          ))}
+  return <div className={s.workspace}>
+    <header>
+      <Header title="Задачи" query={query} onChange={setQuery}
+        onCalendar={() => router.push('/cabinet/eventsUpcoming?view=calendar')}
+        extra={<div className={s.sources} role="group" aria-label="Привязка записи">
+          {sources.slice(0, 3).map(([id, label]) => <button key={id} type="button"
+            onClick={() => setScope(id)} aria-pressed={scope === id}>{label}</button>)}
+        </div>}
+        filter={<div className={s.filter}>
+          <ListFiltersMenu label="Фильтры задач и событий" active={filters > 0} count={filters} onReset={reset}>
+            <TaskFilterGroup label="Привязка" value={scope} onChange={setScope}
+              options={sources.map(([id, text]) => [id, id === 'personal' ? 'Без привязки' : text])} />
+            <TaskFilterGroup label="Статус" value={status} onChange={setStatus}
+              options={[['all', 'Все статусы'], ['open', 'Открытые'], ['withoutDate', 'Без срока'], ['completed', 'Выполненные']]} />
+          </ListFiltersMenu>
+        </div>}
+      >
+        <div className={s.mobileTabs} role="group" aria-label={terms.pluralCapitalized}>
+          <button type="button" onClick={() => router.push('/cabinet/eventsUpcoming')}>Предстоящие</button>
+          <button type="button" onClick={() => router.push('/cabinet/eventsPast')}>Прошедшие</button>
+          <button type="button" aria-pressed="true">Задачи</button>
         </div>
-      </div>
+      </Header>
+    </header>
+    <div className={s.taskColumns}>
+      <section className={s.catalog} aria-label="Список задач">
+        <div className={s.modes} role="group" aria-label="Состояние задачи">
+          {modes.map(([id, label]) => <button key={id} type="button" onClick={() => setStatus(id)} aria-pressed={status === id}>
+            {label}<span>{buckets[id].length}</span>
+          </button>)}
+        </div>
+        <div className={s.groups}>
+          {scope !== 'all' && <button type="button" className={s.clear} data-extra={['deposit', 'event'].includes(scope)}
+            onClick={() => setScope('all')} aria-label="Сбросить привязку">
+            {sources.find(([id]) => id === scope)[1]}<Icon name="close" size={15} />
+          </button>}
+          {status === 'all' && <button type="button" className={s.clear} data-extra onClick={() => setStatus('open')}>
+            Все статусы<Icon name="close" size={15} />
+          </button>}
+          {failures.map(([request, label]) => <Notice key={label} tone="error" role="alert">
+            Не удалось загрузить {label}. <AppButton size="sm" variant="secondary" onClick={() => request.refetch()}>Повторить</AppButton>
+          </Notice>)}
+          {target && personal.isSuccess && !personal.isFetching && !selected && <Notice role="status">Запись удалена или недоступна.</Notice>}
+          {pending && <p className={s.empty} role="status">Загружаем задачи и события…</p>}
+          {!pending && !groups.length && !failures.length && <div className={s.empty} role="status">
+            {query ? 'Ничего не найдено' : scope !== 'all' ? 'Нет подходящих записей'
+              : status === 'completed' ? 'Пока нет завершённых дел' : status === 'withoutDate' ? 'Нет задач без срока' : 'Пока нет записей'}
+            <button type="button" className={s.intent} onClick={() => query ? setQuery('') : scope !== 'all' ? reset() : agenda.create('task')}>
+              {query ? 'Очистить поиск' : scope !== 'all' ? 'Сбросить фильтр' : 'Добавить задачу'}
+            </button>
+          </div>}
+          {groups.map(({ key, label, items }) => {
+            const day = ['today', 'tomorrow'].includes(key) ? dayStart(now, key === 'today' ? 0 : 1) : null
+            return <section key={key} id={'tasks-' + key} className={s.group} data-late={key === 'overdue'}>
+              <h2>
+                <button type="button" aria-expanded={!fold[key]} onClick={() => setFold(prev => ({ ...prev, [key]: !prev[key] }))}>
+                  {key === 'withoutDate' ? 'Без срока' : label}<span className={s.counter}>{items.length}</span>
+                  <small>{day && prettyDay(day, { weekday: 'short', month: 'long' })}</small>
+                  <Icon name={fold[key] ? 'down' : 'up'} size={15} />
+                </button>
+              </h2>
+              {!fold[key] && items.map(row => <TaskRow key={row.key} row={row} group={key} selected={active?.key === row.key}
+                onSelect={onSelect} agenda={agenda} />)}
+            </section>
+          })}
+        </div>
+      </section>
+      {active && <div className={s.preview}><TaskDetail key={active.key} row={active} agenda={agenda} now={now} onSelect={onSelect} /></div>}
     </div>
-  )
+  </div>
 }

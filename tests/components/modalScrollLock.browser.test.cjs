@@ -91,7 +91,10 @@ test(
       res.end(html)
     })
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const browser = await chromium.launch({ headless: true })
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+    })
     try {
       for (const width of [390, 1365])
         for (const dark of [false, true])
@@ -202,8 +205,21 @@ test(
             )
             assert.equal(navigations, 1)
 
-            // Внутри длинной формы настоящий жест вверх прокручивает содержимое.
             const box = await content.boundingBox()
+            // Проверяем колесо до свайпа, чтобы инерция жеста не повлияла на результат.
+            const beforeWheel = await content.evaluate((el) => el.scrollTop)
+            await page.mouse.move(width / 2, box.y + box.height / 2)
+            await page.mouse.wheel(0, 150)
+            await page.waitForFunction(
+              (before) =>
+                [...document.querySelectorAll('div.overflow-y-auto')].at(-1)
+                  .scrollTop > before,
+              beforeWheel
+            )
+            await content.evaluate((el) => {
+              el.scrollTop = 0
+            })
+            // Внутри длинной формы настоящий жест вверх прокручивает содержимое.
             await gesture(
               width / 2,
               box.y + box.height * 0.7,
@@ -213,15 +229,6 @@ test(
               () =>
                 [...document.querySelectorAll('div.overflow-y-auto')].at(-1)
                   .scrollTop > 0
-            )
-            const beforeWheel = await content.evaluate((el) => el.scrollTop)
-            await page.mouse.move(width / 2, box.y + box.height / 2)
-            await page.mouse.wheel(0, 150)
-            await page.waitForFunction(
-              (before) =>
-                [...document.querySelectorAll('div.overflow-y-auto')].at(-1)
-                  .scrollTop > before,
-              beforeWheel
             )
             await content.evaluate((el) => {
               el.scrollTop = 0

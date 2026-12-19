@@ -94,11 +94,27 @@ requireValue(
   `google-services.json не содержит Android client ${app.android?.package}`
 )
 
+// В локальном APK карточку входящего звонка показывает withVedeloDevice.
+// Только для этого канала сверяем разрешение с реальным Android-манифестом.
+const overlay = 'android.permission.SYSTEM_ALERT_WINDOW'
+const localApk = !profile && process.env.APP_VARIANT === 'production' &&
+  process.env.VEDELO_ANDROID_UPDATE_CHANNEL === 'apk' && process.argv.includes('--local-apk')
+if (localApk) {
+  const manifest = resolve(root, 'android/app/src/main/AndroidManifest.xml')
+  const xml = existsSync(manifest) ? readFileSync(manifest, 'utf8') : ''
+  requireValue(
+    app.plugins.includes('./plugins/withVedeloDevice') &&
+      !app.android?.blockedPermissions?.includes(overlay) &&
+      /<uses-permission\s+android:name="android\.permission\.SYSTEM_ALERT_WINDOW"\s*\/>/.test(xml),
+    'Для штатного APK не подтверждено разрешение карточки входящего звонка'
+  )
+}
+
 for (const permission of [
   'android.permission.READ_CALL_LOG',
   'android.permission.WRITE_CALL_LOG',
   'android.permission.PROCESS_OUTGOING_CALLS',
-  'android.permission.SYSTEM_ALERT_WINDOW',
+  ...localApk ? [] : [overlay],
 ]) {
   requireValue(
     app.android?.blockedPermissions?.includes(permission),

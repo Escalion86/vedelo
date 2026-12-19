@@ -28,6 +28,7 @@ import {
   ErrorNotice,
   CompactField as Field,
   EmptyState,
+  Notice,
   PageHeader,
   Screen,
   SectionTitle,
@@ -42,6 +43,7 @@ import { clientTypeOptions } from '../../../src/shared/domain/clientTypes'
 import { ClientTypesSection } from '../../../src/features/settings/ClientTypesSection'
 import { readAiCreateReview, saveAiSuggestedClient, type AiCreateReview } from '../../../src/features/events/aiCreateReview'
 import { aiReviewError } from '../../../src/features/events/aiReview'
+import { checkAiDraft, unavailableAiDraft, useAiRecordDraft } from '../../../src/features/events/aiRecordDraft'
 import { ConfirmedAiClient } from '../../../src/features/events/ConfirmedAiForm'
 import { getAuthSessionEpoch } from '../../../src/shared/auth/tokenStore'
 import { localDataEpoch } from '../../../src/shared/storage/localEntityCoordination'
@@ -77,9 +79,10 @@ export default function ClientEditScreen() {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const navigation = useNavigation()
-  const params = useLocalSearchParams<{ id: string; returnTo?: string; phone?: string; name?: string; shareDraft?: string; aiDraft?: string }>()
+  const params = useLocalSearchParams<{ id: string; returnTo?: string; phone?: string; name?: string; shareDraft?: string; aiDraft?: string; aiRecord?: string }>()
   const { id } = params
   const isNew = id === 'new'
+  const record = useAiRecordDraft(isNew && !params.aiDraft ? params.aiRecord : undefined, 'client')
   const [aiScope] = useState(() => isNew && params.aiDraft ? { epoch: localDataEpoch(), auth: getAuthSessionEpoch() } : null)
   const [aiCreate, setAiCreate] = useState<AiCreateReview | null>(null)
   const alive = useRef(true)
@@ -90,7 +93,7 @@ export default function ClientEditScreen() {
   const queryClient = useQueryClient()
   const [sharedDraft] = useState(() => isNew && params.shareDraft ? readSharedDraft(params.shareDraft, deviceSession()?.generation) : null)
   useEffect(() => { if (sharedDraft) consumeSharedDraft(sharedDraft.id, sharedDraft.generation) }, [sharedDraft])
-  const [values, setValues] = useState(() => isNew ? { ...emptyValues, phone: params.phone || '', firstName: params.name || '', comment: sharedDraft?.text || '' } : emptyValues)
+  const [values, setValues] = useState(() => isNew ? { ...emptyValues, phone: params.phone || '', firstName: params.name || '', comment: sharedDraft?.text || '', ...record.fields } : emptyValues)
   const initialValues = useRef<typeof emptyValues | null>(null)
   const initialDates = useRef('[]')
   const [significantDates, setSignificantDates] = useState<SignificantDateDraft[]>([])
@@ -100,7 +103,7 @@ export default function ClientEditScreen() {
   const [attempt, setAttempt] = useState(0)
   const [loadError, setLoadError] = useState('')
   const [requisitesOpen, setRequisitesOpen] = useState(false)
-  const [dirty, setDirty] = useState(Boolean(sharedDraft))
+  const [dirty, setDirty] = useState(Boolean(sharedDraft || record.fields))
   const [savedId, setSavedId] = useState('')
   const [phoneChoice, setPhoneChoice] = useState<{ field: 'phone' | 'telegramPhone' | 'whatsapp'; numbers: string[]; session: number } | null>(null)
   const readingClipboard = useRef(false)
@@ -187,6 +190,7 @@ export default function ClientEditScreen() {
 
   const save = async () => {
     if (!ready || busy.current) return
+    if (!record.current()) { setError(unavailableAiDraft); return }
     if (![values.firstName, values.secondName, values.thirdName].some((part) => part.trim())) {
       setError('Укажите ФИО клиента')
       return
@@ -282,10 +286,12 @@ export default function ClientEditScreen() {
     ],
   )
 
+  if (!record.current()) return <Screen><ErrorNotice message={unavailableAiDraft} /><Button title="Назад" onPress={() => router.back()} /></Screen>
   if (!ready) return <Screen><PageHeader title="Редактирование клиента" />{loadError ? <><ErrorNotice message={loadError} /><Button title="Повторить чтение" onPress={() => setAttempt((value) => value + 1)} /></> : <EmptyState title="Загрузка клиента…" />}</Screen>
   return (
     <Screen keyboardShouldPersistTaps="handled">
       <PageHeader title={isNew ? 'Создание клиента' : 'Редактирование клиента'} />
+      {record.fields ? <Notice message={checkAiDraft} /> : null}
       {aiCreate?.clientAttempt ? <ConfirmedAiClient form={aiCreate.clientAttempt.form} clientTypeLabel={clientTypes.items.find(item => item.value === aiCreate.clientAttempt?.form.values.clientType)?.name} /> : null}
       <View style={{ gap: spacing.md }} pointerEvents={loading || aiCreate?.clientAttempt ? 'none' : 'auto'} accessibilityElementsHidden={!!aiCreate?.clientAttempt} importantForAccessibility={aiCreate?.clientAttempt ? 'no-hide-descendants' : 'auto'}>
       <Surface>

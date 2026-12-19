@@ -5,6 +5,7 @@ import { useNetInfo } from '@react-native-community/netinfo'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Client, Event, Service, Transaction } from '../../src/shared/domain/types'
 import { eventPlainText } from '../../src/shared/domain/eventForm'
+import { EventImportantNote } from '../../src/features/events/EventImportantNote'
 import { saveLocalEntity } from '../../src/shared/storage/mutations'
 import { useCachedEntities } from '../../src/shared/hooks/useCachedEntities'
 import { useWorkItemTerminology } from '../../src/shared/hooks/useWorkItemTerminology'
@@ -22,6 +23,8 @@ import { useProposalOverview } from '../../src/features/proposals/statusHooks'
 import { EventFinanceSummary } from '../../src/features/events/EventFinanceSummary'
 import { editEventSection, EventDetailActions } from '../../src/features/events/EventDetailActions'
 import { isWaitingForDeposit } from '../../src/shared/domain/deposits'
+import { eventSyncMessages } from '../../src/features/events/EventSyncNotice'
+import { useEventSaveFeedback } from '../../src/features/events/eventSaveFeedback'
 
 const taskGroups = [
   ['overdue', 'Просрочено'], ['today', 'Сегодня'], ['tomorrow', 'Завтра'],
@@ -32,7 +35,7 @@ export default function EventDetailScreen() {
   const terms = useWorkItemTerminology()
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
-  const { id } = useLocalSearchParams<{ id: string }>()
+  const { id: routeId } = useLocalSearchParams<{ id: string }>()
   const events = useCachedEntities<Event>('events')
   const clients = useCachedEntities<Client>('clients')
   const services = useCachedEntities<Service>('services')
@@ -48,11 +51,14 @@ export default function EventDetailScreen() {
   useFocusEffect(useCallback(() => {
     void Promise.all([refreshEvents(), refreshClients(), refreshServices(), refreshTransactions()])
   }, [refreshEvents, refreshClients, refreshServices, refreshTransactions]))
-  const event = events.data?.find((item) => item._id === id)
+  const feedback = useEventSaveFeedback(queryClient, routeId)
+  const event = events.data?.find((item) => item._id === feedback.id)
+    ?? (routeId !== feedback.id ? events.data?.find((item) => item._id === routeId) : undefined)
   const proposalStatuses = useProposalOverview('statuses', Boolean(online && event && !event._id.startsWith('local-') && (!event.syncStatus || event.syncStatus === 'synced') && !('isDemo' in event && event.isDemo)))
   if (events.isPending) return <Screen><PageHeader title={terms.labelCapitalized} /><ActivityIndicator accessibilityLabel="Загрузка работы" color={palette.primary} /></Screen>
   if (events.isError) return <Screen><PageHeader title={terms.labelCapitalized} /><Notice tone="danger" message="Не удалось прочитать работу" /><Button title="Повторить" onPress={() => void events.refetch()} /></Screen>
   if (!event) return <Screen><PageHeader title={terms.labelCapitalized} /><EmptyState title="Запись не найдена" description="Возможно, она удалена или ещё не загружена на устройство." /><Button title={`К списку ${terms.pluralGenitive}`} onPress={() => router.replace('/(tabs)/events')} /></Screen>
+  const id = event._id
   const status = getEventCardStatus(event)
   const finance = getEventDetailFinance(event, transactions.data || [])
   const relatedServices = services.data?.filter((service) => event.servicesIds?.includes(service._id)) || []
@@ -75,17 +81,16 @@ export default function EventDetailScreen() {
     finally { mutationBusy.current = false; setTaskBusy(false) }
   }
   const images = (event.images || []).filter((url) => typeof url === 'string' && /^https:\/\//i.test(url))
-  return <Screen>
+  const { notice, toast } = eventSyncMessages({ event, feedback, online, terms })
+  return <><Screen>
     <PageHeader title={event.eventType || terms.labelCapitalized} />
+    <EventImportantNote value={event.importantNote} />
+    {notice}
     <ProposalStatusChip status={proposalStatuses.data?.[event._id]} />
     {!isEventImportChecked(event) ? <Notice tone="warning" message="Проверьте данные импорта в разделе «Общие»." /> : null}
     {images.length ? <ScrollView horizontal contentContainerStyle={styles.gallery}>{images.map((uri, index) =>
       <View key={`${uri}-${index}`}><Image accessible accessibilityLabel={`Изображение ${index + 1}`} source={{ uri }} style={styles.image} resizeMode="contain" />
         <Text style={styles.muted}>{index + 1} / {images.length}</Text></View>)}</ScrollView> : null}
-    {!online ? <Notice message="Без сети показаны сохранённые данные. Изменения отправятся при подключении." /> : null}
-    {(event.syncStatus && event.syncStatus !== 'synced') || event._id.startsWith('local-') ? <Notice
-      tone={event.syncStatus === 'failed' || event.syncStatus === 'conflict' ? 'warning' : 'info'}
-      message={event.syncStatus === 'failed' ? 'Ошибка синхронизации. Проверьте очередь в меню.' : event.syncStatus === 'conflict' ? 'Есть конфликт изменений. Откройте синхронизацию в меню.' : 'Ожидает синхронизации'} /> : null}
     <View style={styles.tags}>
       {event.isTransferred ? <StatusChip label="Передано коллеге" tone="warning" /> : null}
       {event.isByContract ? <StatusChip label="По договору" tone="blue" /> : null}
@@ -164,7 +169,7 @@ export default function EventDetailScreen() {
         : <Text style={styles.muted}>Укажите адрес, чтобы построить маршрут.</Text>}
       <Button title="Документы" variant="secondary" onPress={() => router.push(`/events/${event._id}/documents` as never)} />
     </Surface>
-  </Screen>
+  </Screen>{toast}</>
 }
 const createStyles = (p: Palette) => StyleSheet.create({
   text: { color: p.text, fontSize: 15, lineHeight: 21 }, muted: { color: p.cardMuted, fontSize: 13, lineHeight: 19 },

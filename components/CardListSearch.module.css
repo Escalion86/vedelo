@@ -1,0 +1,76 @@
+.search {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  padding-left: 12px;
+  padding-right: 4px;
+  min-height: 44px;
+  border-radius: 12px;
+  background: var(--cabinet-paper);
+  color: var(--cabinet-muted);
+  gap: 8px;
+}
+
+.search:focus-within {
+  outline: 2px solid var(--cabinet-primary);
+  outline-offset: -2px;
+}
+
+.field {
+  min-width: 0;
+  flex: 1;
+}
+.search .field > div,
+.search .field input {
+  background: transparent !important;
+  color: var(--cabinet-ink);
+  min-width: 0;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.search .field input {
+  font-size: max(0.9375rem, 16px);
+  letter-spacing: -0.025em;
+}
+.search .field input::placeholder {
+  color: var(--cabinet-muted) !important;
+  opacity: 1;
+}
+.search > svg {
+  width: 18px;
+  height: 18px;
+}
+.search > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 0;
+  color: var(--cabinet-accent);
+  background: transparent;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.search > button:hover {
+  background: var(--cabinet-selected);
+}
+.search > button:focus-visible {
+  outline: 2px solid var(--cabinet-primary);
+  outline-offset: -4px;
+}
+.search > svg {
+  flex: none;
+}
+@container workspace (min-width: 688px) {
+  .search {
+    gap: 9px;
+  }
+  .search .field input {
+    font-size: 0.875rem;
+    letter-spacing: -0.012em;
+  }
+}

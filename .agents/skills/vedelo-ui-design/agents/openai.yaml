@@ -1,0 +1,4 @@
+interface:
+  display_name: "Дизайн Ведело"
+  short_description: "Цвет, стиль и удобство кабинета Ведело в Web/PWA и Android"
+  default_prompt: "Используй $vedelo-ui-design для проверки экрана «Важное» и предложи, как сделать следующий шаг по заявке заметнее в обеих темах."

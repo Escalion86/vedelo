@@ -9,7 +9,9 @@ import PropTypes from 'prop-types'
 import CardButtons from '@components/CardButtons'
 import CardOverlay from '@components/CardOverlay'
 import CardActions from '@components/CardActions'
-import CardStatusBar from '@components/CardStatusBar'
+import CabinetIcon from '@components/CabinetIcon'
+import card from './RecordCard.module.css'
+import styles from './TransactionCard.module.css'
 import { TRANSACTION_CATEGORIES } from '@helpers/constants'
 import formatDate from '@helpers/formatDate'
 import formatAddress from '@helpers/formatAddress'
@@ -20,12 +22,6 @@ import {
 } from '@helpers/transactionObligation'
 import { useAtomValue } from 'jotai'
 import CardWrapper from '@components/CardWrapper'
-
-const typeClassNames = {
-  income: 'bg-green-500',
-  expense: 'bg-red-500',
-  obligation: 'bg-amber-500',
-}
 
 const PAYMENT_METHOD_LABELS = {
   transfer: 'Перевод',
@@ -38,7 +34,8 @@ const PAYMENT_METHOD_LABELS = {
 const formatTransactionDate = (value) => {
   if (!value) return { day: '—', month: '', weekday: '', time: '' }
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return { day: '—', month: '', weekday: '', time: '' }
+  if (Number.isNaN(date.getTime()))
+    return { day: '—', month: '', weekday: '', time: '' }
   const month = date
     .toLocaleDateString('ru-RU', { month: 'short' })
     .replace('.', '')
@@ -49,7 +46,9 @@ const formatTransactionDate = (value) => {
   return {
     day: String(date.getDate()).padStart(2, '0'),
     month,
-    weekday: date.toLocaleDateString('ru-RU', { weekday: 'short' }).replace('.', ''),
+    weekday: date
+      .toLocaleDateString('ru-RU', { weekday: 'short' })
+      .replace('.', ''),
     time: timePart,
   }
 }
@@ -75,10 +74,8 @@ const TransactionCard = ({
   const eventTitle = event
     ? event?.eventType ||
       formatAddress(event?.address, '') ||
-      (event?.eventDate
-        ? `Мероприятие ${formatDate(event.eventDate, false, true)}`
-        : 'Мероприятие')
-    : 'Без мероприятия'
+      terms.labelCapitalized
+    : `Без ${terms.genitive}`
 
   const eventDateTime = event?.eventDate
     ? `${formatDate(event.eventDate, false, true)} ${new Date(
@@ -93,8 +90,10 @@ const TransactionCard = ({
     event && eventDateTime ? `${eventTitle} - ${eventDateTime}` : eventTitle
 
   const categoryLabel =
-    TRANSACTION_CATEGORIES.find((item) => item.value === normalizeTransactionCategory(transaction.category))
-      ?.name ?? null
+    TRANSACTION_CATEGORIES.find(
+      (item) =>
+        item.value === normalizeTransactionCategory(transaction.category)
+    )?.name ?? null
   const isObligation = transaction.paymentMethod === OBLIGATION_PAYMENT_METHOD
   const dateLabel = getTransactionDateLabel(transaction.paymentMethod)
   const transactionDate = formatTransactionDate(transaction.date)
@@ -107,76 +106,53 @@ const TransactionCard = ({
     : transactionType === 'income'
       ? '+'
       : '−'
-  const amountClassName = isObligation
-    ? 'text-amber-600'
-    : transactionType === 'income'
-      ? 'text-emerald-600'
-      : 'text-red-600'
   const paymentMethodLabel =
     PAYMENT_METHOD_LABELS[transaction.paymentMethod] ||
     transaction.paymentMethod ||
     'Способ не указан'
-  const title = split ? 'Общий платёж' : categoryLabel || transaction.comment || 'Транзакция'
+  const title = split
+    ? 'Общий платёж'
+    : transaction.customPurpose ||
+      categoryLabel ||
+      transaction.comment ||
+      'Транзакция'
 
   return (
     <CardWrapper
       style={style}
+      recordId={transaction._id}
       outerClassName="px-2 py-1"
       onClick={() => !loading && onEdit?.()}
-      onSwipeLeft={() => !loading && onEdit?.()}
-      onSwipeRight={onDelete ? () => !loading && onDelete() : null}
-      className="transaction-card-shell card-body-pad flex h-full w-full cursor-pointer p-3 pr-3 text-left hover:border-gray-300"
+      onSwipeLeft={loading ? null : onEdit}
+      onSwipeRight={loading ? null : onDelete}
+      className={`transaction-card-shell ${card.shell} ${styles.transaction}`}
     >
       <CardOverlay loading={loading} error={error} />
-      <CardActions>
-        <CardButtons
-          item={transaction}
-          compactTriggerClassName="card-menu-trigger h-10 min-h-10 w-10"
-          typeOfItem="transaction"
-          minimalActions
-          alwaysCompact
-          onEdit={onEdit}
-          onDelete={onDelete}
-        />
-      </CardActions>
-      <CardStatusBar
-        className={typeClassNames[transactionType] || 'bg-gray-300'}
-      />
+      {!loading && (
+        <CardActions>
+          <CardButtons
+            item={transaction}
+            typeOfItem="transaction"
+            minimalActions
+            alwaysCompact
+            onEdit={onEdit}
+            onDelete={onDelete}
+            showEditButton={Boolean(onEdit)}
+            showDeleteButton={Boolean(onDelete)}
+          />
+        </CardActions>
+      )}
 
-      <div className="grid h-full w-full grid-cols-[76px_minmax(0,1fr)_auto] gap-3 pr-8 pl-3">
-        <div
-          className="flex flex-col border-r border-gray-200 py-2 pr-3 text-center"
-          title={dateLabel}
-          aria-label={dateLabel}
-        >
-          <div className="flex items-baseline gap-x-1">
-            <span className="text-sm font-medium whitespace-nowrap uppercase">
-              {transactionDate.weekday}
-            </span>
-            <span className="card-title text-2xl leading-none">
-              {transactionDate.day}
-            </span>
+      <div className={styles.row} data-kind={transactionType}>
+        <span className={styles.icon} aria-hidden="true">
+          <CabinetIcon name={isObligation ? 'clock' : transactionType === 'income' ? 'cashin' : 'cashout'} size={17} />
+        </span>
+        <div className={styles.details}>
+          <div className={styles.title} title={title}>
+            {title}
           </div>
-          {transactionDate.month ? (
-            <span className="text-general text-base font-medium whitespace-nowrap">
-              {transactionDate.month}
-            </span>
-          ) : null}
-          {transactionDate.time ? (
-            <span className="card-meta mt-0.5 text-sm">{transactionDate.time}</span>
-          ) : null}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="min-w-0 truncate text-sm">
-            <span className="card-title">{title}</span>
-            <span className="card-muted text-xs font-medium">
-              {' · '}
-              {paymentMethodLabel}
-            </span>
-          </div>
-          <div className="card-meta truncate text-sm font-medium">
-            {relatedByEvent ? 'По связанной работе' : clientName || '-'}
+          <div className="truncate">
+            {relatedByEvent ? 'По связанной работе' : clientName}
           </div>
           {split ? (
             <button
@@ -192,24 +168,28 @@ const TransactionCard = ({
               {terms.pluralCapitalized} · {transaction.allocations.length}
             </button>
           ) : (
-            <div className="card-muted truncate text-xs">
+            <div className="truncate" title={eventTitleWithDate}>
               {eventTitleWithDate}
             </div>
           )}
-          {transaction.comment && transaction.comment !== title ? (
-            <div className="card-muted line-clamp-1 text-xs">
+          {transaction.comment && transaction.comment !== title && (
+            <div className="truncate" title={transaction.comment}>
               {transaction.comment}
             </div>
-          ) : null}
+          )}
         </div>
 
-        <div className="flex min-w-[92px] flex-col items-end justify-center gap-2 text-right">
-          <div
-            className={`text-base font-semibold whitespace-nowrap ${amountClassName}`}
-          >
+        <div className={styles.value}>
+          <b>
             {amountPrefix}
-            {amount.toLocaleString()} ₽
-          </div>
+            {amount.toLocaleString('ru-RU')} ₽
+          </b>
+          <span>{paymentMethodLabel}</span>
+          <span title={dateLabel}>
+            <span className="sr-only">{dateLabel} </span>
+            {transactionDate.weekday} {transactionDate.day}{' '}
+            {transactionDate.month} · {transactionDate.time}
+          </span>
         </div>
       </div>
     </CardWrapper>

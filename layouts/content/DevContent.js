@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import Button from '@components/Button'
 import IconCheckBox from '@components/IconCheckBox'
-import SectionCard from '@components/SectionCard'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
 import { useAtom } from 'jotai'
@@ -75,7 +74,9 @@ const DevContent = () => {
     setCleanupError('')
     setCleanupResult(null)
     try {
-      const response = await fetch('/api/events/cleanup-unchecked', { method: 'POST' })
+      const response = await fetch('/api/events/cleanup-unchecked', {
+        method: 'POST',
+      })
       const rawText = await response.text()
       const data = rawText ? JSON.parse(rawText) : null
       if (!data) throw new Error('Пустой ответ от сервера')
@@ -111,7 +112,9 @@ const DevContent = () => {
         setExportCopied(true)
       }
     } catch (exportErr) {
-      setExportError(exportErr.message || 'Не удалось получить данные календаря')
+      setExportError(
+        exportErr.message || 'Не удалось получить данные календаря'
+      )
     } finally {
       setExportLoading(false)
     }
@@ -169,232 +172,256 @@ const DevContent = () => {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 p-4">
-      <SectionCard className="flex flex-1 min-h-0 flex-col gap-4 overflow-auto p-4">
-        <IconCheckBox
-          label="Сохранять ответ Google Calendar в поле мероприятия"
-          checked={Boolean(siteSettings?.storeCalendarResponse)}
-          onClick={() =>
-            postData(
-              '/api/site',
-              { storeCalendarResponse: !siteSettings?.storeCalendarResponse },
-              (data) => setSiteSettings(data),
-              null,
-              false,
-              null
-            )
-          }
-          noMargin
-        />
-        <div className="flex flex-col gap-3">
-          <Button
-            name="Синхронизировать календарь"
-            onClick={handleSync}
-            loading={loading}
-            className="w-full sm:w-auto"
+    <div className="cabinet-settings">
+      <div className="cabinet-settings-pair">
+        <section className="cabinet-preferences">
+          <h2>Google Calendar</h2>
+          <IconCheckBox
+            label="Сохранять ответ Google Calendar в поле мероприятия"
+            checked={Boolean(siteSettings?.storeCalendarResponse)}
+            onClick={() =>
+              postData(
+                '/api/site',
+                { storeCalendarResponse: !siteSettings?.storeCalendarResponse },
+                (data) => setSiteSettings(data),
+                null,
+                false,
+                null
+              )
+            }
+            noMargin
           />
-        </div>
-        <Notice tone="warning" className="flex flex-col gap-3 rounded p-3">
-          <div>
-            Удалить все мероприятия, импортированные из Google Calendar, которые еще не
-            отмечены как проверенные.
+          <div className="flex flex-col gap-3">
+            <Button
+              name="Синхронизировать календарь"
+              onClick={handleSync}
+              loading={loading}
+              className="w-full sm:w-auto"
+            />
           </div>
-          <div className="text-xs">
-            Удаление касается только данных в CRM и не затрагивает Google Calendar.
-          </div>
-          <Button
-            name="Удалить непроверенные импорты"
-            onClick={handleCleanup}
-            loading={cleanupLoading}
-            className="w-full sm:w-auto bg-amber-600 text-white hover:bg-amber-700"
-          />
-          {cleanupError && (
-            <Notice tone="error" role="alert" className="rounded-md">
-              {cleanupError}
-            </Notice>
-          )}
-          {cleanupResult && (
-            <Notice tone="success" role="status" className="rounded-md">
-              Удалено мероприятий: <b>{cleanupResult.deleted ?? 0}</b>
-            </Notice>
-          )}
-        </Notice>
-        <Notice tone="info" className="flex flex-col gap-3 rounded p-3">
-          <div>
-            Экспортировать данные мероприятий для проверки парсинга (без
-            организаторов, участников и ссылок).
-          </div>
-          <Button
-            name="Скопировать данные для проверки"
-            onClick={handleExport}
-            loading={exportLoading}
-            className="w-full sm:w-auto bg-sky-600 text-white hover:bg-sky-700"
-          />
-          {exportError && (
-            <Notice tone="error" role="alert" className="rounded-md">
-              {exportError}
-            </Notice>
-          )}
-          {exportResult && (
-            <Notice tone="success" role="status" className="rounded-md">
-              <div>
-                Экспортировано событий: <b>{exportResult.count ?? 0}</b>
-              </div>
-              {exportResult.skipped ? (
-                <div>
-                  Пропущено (заявки в названии): <b>{exportResult.skipped}</b>
-                </div>
-              ) : null}
-              {exportCopied && (
-                <div className="mt-1 text-xs">
-                  Данные скопированы в буфер обмена.
-                </div>
-              )}
-              {!exportCopied && exportResult.text && (
-                <textarea
-                  readOnly
-                  className="mt-2 max-h-48 w-full resize-none rounded border border-gray-200 bg-white p-2 text-xs text-gray-900"
-                  value={exportResult.text}
-                />
-              )}
-            </Notice>
-          )}
-        </Notice>
-        {error && (
-          <Notice tone="error" role="alert" className="rounded-md">
-            {error}
-          </Notice>
-        )}
-        {result && (
-          <Notice tone="success" role="status" className="rounded-md">
+          <Notice tone="warning" className="flex flex-col gap-3 rounded p-3">
             <div>
-              Импортировано событий: <b>{result.imported ?? 0}</b>
+              Удалить все мероприятия, импортированные из Google Calendar,
+              которые еще не отмечены как проверенные.
             </div>
-            {Array.isArray(result.results) && result.results.length > 0 && (
-              <div className="mt-2 max-h-64 overflow-auto text-xs">
-                <ul className="list-disc space-y-1 pl-4">
-                  {result.results.map((item) => (
-                    <li key={item.googleId}>
-                      {item.title || 'Без названия'} — {item.action}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            <div className="text-xs">
+              Удаление касается только данных в CRM и не затрагивает Google
+              Calendar.
+            </div>
+            <Button
+              name="Удалить непроверенные импорты"
+              onClick={handleCleanup}
+              loading={cleanupLoading}
+              className="w-full bg-amber-600 text-white hover:bg-amber-700 sm:w-auto"
+            />
+            {cleanupError && (
+              <Notice tone="error" role="alert" className="rounded-md">
+                {cleanupError}
+              </Notice>
+            )}
+            {cleanupResult && (
+              <Notice tone="success" role="status" className="rounded-md">
+                Удалено мероприятий: <b>{cleanupResult.deleted ?? 0}</b>
+              </Notice>
             )}
           </Notice>
-        )}
-        <Notice tone="neutral" className="flex flex-col gap-3 rounded p-3">
-          <div className="font-semibold">
-            Генерация тестовых данных
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Input
-              label="Клиенты"
-              type="number"
-              min={0}
-              max={200}
-              value={generateCounts.clients}
-              onChange={(value) =>
-                setGenerateCounts((prev) => ({ ...prev, clients: value }))
-              }
-              noMargin
-            />
-            <Input
-              label="Услуги"
-              type="number"
-              min={0}
-              max={200}
-              value={generateCounts.services}
-              onChange={(value) =>
-                setGenerateCounts((prev) => ({ ...prev, services: value }))
-              }
-              noMargin
-            />
-            <Input
-              label="Заявки"
-              type="number"
-              min={0}
-              max={200}
-              value={generateCounts.requests}
-              onChange={(value) =>
-                setGenerateCounts((prev) => ({ ...prev, requests: value }))
-              }
-              noMargin
-            />
-            <Input
-              label="Мероприятия"
-              type="number"
-              min={0}
-              max={200}
-              value={generateCounts.events}
-              onChange={(value) =>
-                setGenerateCounts((prev) => ({ ...prev, events: value }))
-              }
-              noMargin
-            />
-            <Input
-              label="Транзакции"
-              type="number"
-              min={0}
-              max={500}
-              value={generateCounts.transactions}
-              onChange={(value) =>
-                setGenerateCounts((prev) => ({ ...prev, transactions: value }))
-              }
-              noMargin
-            />
-          </div>
-          <Button
-            name="Сгенерировать"
-            onClick={handleGenerate}
-            loading={generateLoading}
-            className="w-full sm:w-auto"
-          />
-          {generateError && (
+          {error && (
             <Notice tone="error" role="alert" className="rounded-md">
-              {generateError}
+              {error}
             </Notice>
           )}
-          {generateResult && (
-            <Notice tone="success" role="status" className="rounded-md">
-              <div>Клиенты: <b>{generateResult.clients ?? 0}</b></div>
-              <div>Услуги: <b>{generateResult.services ?? 0}</b></div>
-              <div>Заявки: <b>{generateResult.requests ?? 0}</b></div>
-              <div>Мероприятия: <b>{generateResult.events ?? 0}</b></div>
-              <div>Транзакции: <b>{generateResult.transactions ?? 0}</b></div>
-            </Notice>
-          )}
-        </Notice>
-        <Notice tone="warning" className="flex flex-col gap-3 rounded p-3">
-          <div>
-            Преобразовать все заявки из коллекции requests в мероприятия со статусом &quot;draft&quot;.
-          </div>
-          <Button
-            name="Преобразовать заявки в мероприятия"
-            onClick={handleConvertRequests}
-            loading={convertLoading}
-            className="w-full sm:w-auto bg-violet-600 text-white hover:bg-violet-700"
-          />
-          {convertError && (
-            <Notice tone="error" role="alert" className="rounded-md">
-              {convertError}
-            </Notice>
-          )}
-          {convertResult && (
+          {result && (
             <Notice tone="success" role="status" className="rounded-md">
               <div>
-                Преобразовано: <b>{convertResult.converted ?? 0}</b>
+                Импортировано событий: <b>{result.imported ?? 0}</b>
               </div>
-              <div>
-                Пропущено: <b>{convertResult.skipped ?? 0}</b>
-              </div>
-              <div>
-                Удалено заявок: <b>{convertResult.deleted ?? 0}</b>
-              </div>
+              {Array.isArray(result.results) && result.results.length > 0 && (
+                <div className="mt-2 max-h-64 overflow-auto text-xs">
+                  <ul className="list-disc space-y-1 pl-4">
+                    {result.results.map((item) => (
+                      <li key={item.googleId}>
+                        {item.title || 'Без названия'} — {item.action}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </Notice>
           )}
-        </Notice>
-      </SectionCard>
+        </section>
+        <section className="cabinet-preferences">
+          <h2>Проверка данных</h2>
+          <Notice tone="info" className="flex flex-col gap-3 rounded p-3">
+            <div>
+              Экспортировать данные мероприятий для проверки парсинга (без
+              организаторов, участников и ссылок).
+            </div>
+            <Button
+              name="Скопировать данные для проверки"
+              onClick={handleExport}
+              loading={exportLoading}
+              className="w-full sm:w-auto"
+            />
+            {exportError && (
+              <Notice tone="error" role="alert" className="rounded-md">
+                {exportError}
+              </Notice>
+            )}
+            {exportResult && (
+              <Notice tone="success" role="status" className="rounded-md">
+                <div>
+                  Экспортировано событий: <b>{exportResult.count ?? 0}</b>
+                </div>
+                {exportResult.skipped ? (
+                  <div>
+                    Пропущено (заявки в названии): <b>{exportResult.skipped}</b>
+                  </div>
+                ) : null}
+                {exportCopied && (
+                  <div className="mt-1 text-xs">
+                    Данные скопированы в буфер обмена.
+                  </div>
+                )}
+                {!exportCopied && exportResult.text && (
+                  <textarea
+                    readOnly
+                    className="mt-2 max-h-48 w-full resize-none rounded border border-gray-200 bg-white p-2 text-xs text-gray-900"
+                    value={exportResult.text}
+                  />
+                )}
+              </Notice>
+            )}
+          </Notice>
+        </section>
+        <section className="cabinet-preferences">
+          <Notice tone="neutral" className="flex flex-col gap-3 rounded p-3">
+            <div className="font-semibold">Генерация тестовых данных</div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Input
+                label="Клиенты"
+                type="number"
+                min={0}
+                max={200}
+                value={generateCounts.clients}
+                onChange={(value) =>
+                  setGenerateCounts((prev) => ({ ...prev, clients: value }))
+                }
+                noMargin
+              />
+              <Input
+                label="Услуги"
+                type="number"
+                min={0}
+                max={200}
+                value={generateCounts.services}
+                onChange={(value) =>
+                  setGenerateCounts((prev) => ({ ...prev, services: value }))
+                }
+                noMargin
+              />
+              <Input
+                label="Заявки"
+                type="number"
+                min={0}
+                max={200}
+                value={generateCounts.requests}
+                onChange={(value) =>
+                  setGenerateCounts((prev) => ({ ...prev, requests: value }))
+                }
+                noMargin
+              />
+              <Input
+                label="Мероприятия"
+                type="number"
+                min={0}
+                max={200}
+                value={generateCounts.events}
+                onChange={(value) =>
+                  setGenerateCounts((prev) => ({ ...prev, events: value }))
+                }
+                noMargin
+              />
+              <Input
+                label="Транзакции"
+                type="number"
+                min={0}
+                max={500}
+                value={generateCounts.transactions}
+                onChange={(value) =>
+                  setGenerateCounts((prev) => ({
+                    ...prev,
+                    transactions: value,
+                  }))
+                }
+                noMargin
+              />
+            </div>
+            <Button
+              name="Сгенерировать"
+              onClick={handleGenerate}
+              loading={generateLoading}
+              className="w-full sm:w-auto"
+            />
+            {generateError && (
+              <Notice tone="error" role="alert" className="rounded-md">
+                {generateError}
+              </Notice>
+            )}
+            {generateResult && (
+              <Notice tone="success" role="status" className="rounded-md">
+                <div>
+                  Клиенты: <b>{generateResult.clients ?? 0}</b>
+                </div>
+                <div>
+                  Услуги: <b>{generateResult.services ?? 0}</b>
+                </div>
+                <div>
+                  Заявки: <b>{generateResult.requests ?? 0}</b>
+                </div>
+                <div>
+                  Мероприятия: <b>{generateResult.events ?? 0}</b>
+                </div>
+                <div>
+                  Транзакции: <b>{generateResult.transactions ?? 0}</b>
+                </div>
+              </Notice>
+            )}
+          </Notice>
+        </section>
+        <section className="cabinet-preferences">
+          <h2>Прежние заявки</h2>
+          <Notice tone="warning" className="flex flex-col gap-3 rounded p-3">
+            <div>
+              Преобразовать все заявки из коллекции requests в мероприятия со
+              статусом &quot;draft&quot;.
+            </div>
+            <Button
+              name="Преобразовать заявки в мероприятия"
+              onClick={handleConvertRequests}
+              loading={convertLoading}
+              className="w-full sm:w-auto"
+            />
+            {convertError && (
+              <Notice tone="error" role="alert" className="rounded-md">
+                {convertError}
+              </Notice>
+            )}
+            {convertResult && (
+              <Notice tone="success" role="status" className="rounded-md">
+                <div>
+                  Преобразовано: <b>{convertResult.converted ?? 0}</b>
+                </div>
+                <div>
+                  Пропущено: <b>{convertResult.skipped ?? 0}</b>
+                </div>
+                <div>
+                  Удалено заявок: <b>{convertResult.deleted ?? 0}</b>
+                </div>
+              </Notice>
+            )}
+          </Notice>
+        </section>
+      </div>
     </div>
   )
 }

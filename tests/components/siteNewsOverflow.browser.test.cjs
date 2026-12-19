@@ -27,6 +27,7 @@ test(
         resolveDir: process.cwd(),
         loader: 'jsx',
       },
+      outdir:'qa',
       bundle: true,
       write: false,
       platform: 'browser',
@@ -84,13 +85,13 @@ test(
         await fs.readFile('app/globals.css', 'utf8'),
         { from: path.resolve('app/globals.css') }
       )
-    ).css
+    ).css + (result.outputFiles.find(file=>file.path.endsWith('.css'))?.text || '')
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${result.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`
     const server = http.createServer((req, res) => {
       res.end(html)
     })
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const browser = await chromium.launch({ headless: true })
+    const browser = await chromium.launch({ headless: true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
     try {
       for (const width of [320, 390, 414, 1365])
         for (const dark of [false, true]) {
@@ -100,7 +101,7 @@ test(
           const errors = []
           page.on('pageerror', (e) => errors.push(e.message))
           await page.goto(`http://127.0.0.1:${server.address().port}`)
-          await page.locator('article').nth(1).waitFor()
+          await page.locator('article').nth(width >= 688 ? 0 : 1).waitFor()
           await page.evaluate(
             (d) => document.body.classList.toggle('theme-dark', d),
             dark
@@ -109,7 +110,7 @@ test(
             viewport: innerWidth,
             document: document.documentElement.scrollWidth,
             header: document
-              .querySelector('.cabinet-header')
+            .querySelector('header')
               .getBoundingClientRect().width,
             canvas: document
               .querySelector('.cabinet-canvas')

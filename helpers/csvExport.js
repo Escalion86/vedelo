@@ -1,3 +1,4 @@
+import { eventPayments } from './paymentSummary.mjs'
 import formatAddress from '@helpers/formatAddress'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
@@ -89,19 +90,7 @@ export const buildExportDatasets = ({
   const servicesMap = new Map(
     services.filter((item) => item?._id).map((item) => [item._id, item])
   )
-  const financeMap = new Map()
-
-  expandTransactions(transactions).forEach((transaction) => {
-    if (!transaction?.eventId) return
-    const finance = financeMap.get(transaction.eventId) || {
-      income: 0,
-      expense: 0,
-    }
-    const amount = Number(transaction.amount ?? 0)
-    if (transaction.type === 'income') finance.income += amount
-    if (transaction.type === 'expense') finance.expense += amount
-    financeMap.set(transaction.eventId, finance)
-  })
+  const financeMap = eventPayments(events, expandTransactions(transactions))
 
   const resolveServicesTitles = (ids = []) =>
     Array.isArray(ids)
@@ -149,7 +138,7 @@ export const buildExportDatasets = ({
   const eventsRows = events
     .filter((event) => event?.status !== 'draft')
     .map((event) => {
-      const finance = financeMap.get(event._id) || { income: 0, expense: 0 }
+      const finance = financeMap.get(event._id)
       return {
         ID: event._id,
         'Дата начала': formatDateTime(event.eventDate),
@@ -165,7 +154,7 @@ export const buildExportDatasets = ({
         'Договорная сумма': Number(event.contractSum ?? 0),
         Доход: finance.income,
         Расход: finance.expense,
-        Прибыль: finance.income - finance.expense,
+        Прибыль: finance.profit,
       }
     })
 
@@ -211,7 +200,9 @@ export const buildExportDatasets = ({
   const transactionsRows = transactions.map((transaction) => ({
     ID: transaction._id,
     Дата: formatDateTime(transaction.date),
-    Тип: transaction.type ?? '',
+    Тип: transaction.paymentMethod === 'obligation'
+      ? (transaction.type === 'income' ? 'К получению' : 'К выплате')
+      : transaction.type ?? '',
     Категория: hasAllocations(transaction) ? 'Распределённый платёж' : transaction.category ?? '',
     Сумма: Number(transaction.amount ?? 0),
     Клиент: resolveClientName(transaction.clientId),

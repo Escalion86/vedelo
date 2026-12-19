@@ -3,6 +3,7 @@ import React from 'react'
 import { Alert } from 'react-native'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
+import { getFieldHelp } from '../../shared/domain/fieldHelp'
 const mockSave = jest.fn()
 const mockGetTemplate = jest.fn()
 const mockPreview = jest.fn()
@@ -135,6 +136,11 @@ it.each(['light', 'dark'] as const)('accepted proposal allows editing contacts b
   const Editor = subject.ProposalEditorScreen
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><Editor kind="proposal" id="p" /></ThemeProvider>)
   const field = await screen.findByTestId('rich-intro')
+  expect(screen.getByText(getFieldHelp('proposal.newVersion'))).toBeTruthy()
+  fireEvent.press(screen.getByLabelText('Подсказка: Блоки клиентской страницы'))
+  expect(screen.getByText(getFieldHelp('proposal.blocks'))).toBeTruthy()
+  fireEvent.press(screen.getByLabelText('Закрыть подсказку'))
+  expect(mockSave).not.toHaveBeenCalled()
   expect(field.props.editable).toBe(true)
   expect(screen.getByTestId('proposal-add-package')).toBeDisabled()
   expect(screen.getByTestId('proposal-remove-package-main')).toBeDisabled()
@@ -149,6 +155,7 @@ it.each(['light', 'dark'] as const)(
   async (mode) => {
     const screen = draw(mode)
     await screen.findByDisplayValue('Шаблон')
+    expect(screen.queryByText(getFieldHelp('proposal.newVersion'))).toBeNull()
     fireEvent.changeText(screen.getByLabelText('Название шаблона'), 'Новое имя')
     fireEvent.press(screen.getByTestId('proposal-save'))
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))

@@ -26,6 +26,7 @@ type Props = {
   onAnalyzeText?: (text: string, inputSource: AiAssistantInputSource) => Promise<void>
   initialMode?: 'manual' | 'voice' | 'text'
   initialText?: string
+  followUp?: boolean
 }
 
 type TranscriptResponse = { success: boolean; transcript?: string }
@@ -46,7 +47,7 @@ export const VoiceDraftSection = (props: Props) => {
   return <VoiceDraftEditor {...props} access={access} />
 }
 
-const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, access }: Props & { access: ReturnType<typeof useAiDraftAccess> }) => {
+const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, followUp, access }: Props & { access: ReturnType<typeof useAiDraftAccess> }) => {
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
@@ -97,7 +98,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
     if (!mounted.current) return
     if (onAnalyzeText) {
       await onAnalyzeText(text, source)
-      if (mounted.current) setMessage('Проверьте результат перед сохранением.')
+      if (mounted.current) setMessage(followUp ? '' : 'Проверьте результат перед сохранением.')
       return
     }
     const response = await api.post<DraftResponse>('/mobile/v1/events/ai-draft', { text })
@@ -139,7 +140,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
       if (!text) throw new Error('Не удалось распознать речь')
       inputSource.current = 'voice'
       setTranscript(text)
-      setMessage('Собираю поля мероприятия…')
+      setMessage(onAnalyzeText ? 'Разбираю запрос…' : 'Собираю поля мероприятия…')
       await requestDraft(text, 'voice')
     } catch (reason) {
       setMessage('')
@@ -193,7 +194,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
     }
     setBusy(true)
     setError('')
-    setMessage('Собираю поля мероприятия…')
+    setMessage(onAnalyzeText ? 'Разбираю запрос…' : 'Собираю поля мероприятия…')
     setPendingFields(null)
     try {
       await requestDraft(text, inputSource.current)
@@ -220,8 +221,10 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
       <View style={styles.titleRow}>
         <View style={styles.icon}><MaterialCommunityIcons name="microphone-outline" size={22} color={palette.primary} /></View>
         <View style={styles.grow}>
-          <SectionTitle>{initialMode === 'text' ? 'ИИ: свободный текст' : 'ИИ: голосовой черновик'}</SectionTitle>
-          <Text style={styles.hint}>Работает только с интернетом. Аудио и текст отправляются настроенному провайдеру распознавания и AI.</Text>
+          <SectionTitle>{followUp ? 'Уточнение' : initialMode === 'text' ? 'ИИ: свободный текст' : 'ИИ: голосовой черновик'}</SectionTitle>
+          <Text style={styles.hint}>{followUp
+            ? 'Можно ответить голосом или текстом. Повторять запрос не нужно.'
+            : 'Работает только с интернетом. Аудио и текст отправляются настроенному провайдеру распознавания и ИИ.'}</Text>
         </View>
       </View>
 
@@ -241,7 +244,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
 
       <Field
         testID="voice-draft-text"
-        label="Распознанный текст или описание"
+        label={followUp ? 'Ваш ответ' : 'Распознанный текст или описание'}
         value={transcript}
         onChangeText={(value) => {
           inputSource.current = 'text'
@@ -249,11 +252,11 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, ac
           setPendingFields(null)
           setMessage('')
         }}
-        placeholder="Например: свадьба 15 августа в 18:00, Красноярск, бюджет 50 тысяч…"
+        placeholder={followUp ? 'Дополните запрос…' : 'Например, свадьба 15 августа в 18:00, Красноярск, бюджет 50 тысяч…'}
         multiline
         editable={!recording && !busy}
       />
-      <Button title="Разобрать текст" usesAi onPress={() => void analyzeText()} loading={busy} disabled={recording || !transcript.trim() || !access.online} />
+      <Button title={followUp ? 'Отправить ответ' : 'Разобрать текст'} usesAi onPress={() => void analyzeText()} loading={busy} disabled={recording || !transcript.trim() || !access.online} />
       {pendingFields ? <Button testID="voice-draft-apply" title="Применить к форме" variant="secondary" onPress={() => { onApply(pendingFields); setPendingFields(null); setMessage('Поля применены. Проверьте форму перед сохранением.') }} /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}

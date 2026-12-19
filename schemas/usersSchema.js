@@ -22,6 +22,8 @@ const usersSchema = {
   walletCredits: { type: Schema.Types.Mixed, select: false },
   tariffAutoRenew: { type: Boolean, default: true },
   subscriptionCancellations: { type: [Schema.Types.Mixed], default: undefined, select: false },
+  // Keep the grant audit after the active periods have been consumed.
+  tariffGifts: { type: [Schema.Types.Mixed], default: undefined, select: false },
   // Only periods with unused time. Early renewals retain their own purchase prices.
   tariffPeriods: {
     type: [new Schema({
@@ -30,7 +32,8 @@ const usersSchema = {
       originalStartsAt: Date,
       funding: Schema.Types.Mixed,
       endsAt: { type: Date, required: true },
-      months: { type: Number, enum: [1, 6, 12], required: true },
+      gift: Boolean,
+      months: { type: Number, enum: [1, 3, 6, 12], required() { return !this.gift } },
       monthlyPrice: Number,
       discountPercent: Number,
       amount: { type: Number, required: true, min: 0 },

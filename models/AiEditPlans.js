@@ -7,6 +7,8 @@ const schema = new mongoose.Schema({
   eventSnapshot: { type: mongoose.Schema.Types.Mixed, required: true },
   serviceNames: { type: mongoose.Schema.Types.Mixed, default: {} },
   clientName: { type: String, default: '' },
+  requestText: String,
+  inputSource: String,
   provider: String,
   model: String,
   steps: { type: [mongoose.Schema.Types.Mixed], required: true },

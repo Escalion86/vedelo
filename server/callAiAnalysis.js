@@ -237,6 +237,7 @@ export const analyzeCallTranscript = async (
   const completion = await requestAiChatCompletion({
     settings,
     feature: options.feature || 'call_analysis',
+    purpose: 'recorded_call',
     operationId: options.operationId,
     groupId: options.groupId || '',
     messages: [

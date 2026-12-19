@@ -253,7 +253,7 @@ test('separates transferred event counts for chart tooltip', () => {
   assert.equal(april.eventCount, 1)
 })
 
-test('shows empty months only between months with events', () => {
+test('shows empty months between works and preserves separate expenses outside this range', () => {
   const events = [
     {
       _id: 'event-march',
@@ -304,10 +304,11 @@ test('shows empty months only between months with events', () => {
 
   assert.deepEqual(
     result.map((item) => item.monthKey),
-    ['2026-03', '2026-04', '2026-05', '2026-06']
+    ['2026-03', '2026-04', '2026-05', '2026-06', '2026-09', '2026-10']
   )
   assert.deepEqual(
     result.map((item) => item.eventCount),
-    [1, 0, 0, 1]
+    [1, 0, 0, 1, 0, 0]
   )
+  assert.deepEqual(result.slice(-2).map(row => row.profit), [-5000, -5000])
 })

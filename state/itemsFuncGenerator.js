@@ -1,3 +1,4 @@
+import { workItemToasts } from '@helpers/workItemToasts.mjs'
 import { postData, putData, deleteData } from '@helpers/CRUD'
 import isSiteLoadingAtom from './atoms/isSiteLoadingAtom'
 
@@ -67,21 +68,7 @@ const buildErrorToast = (baseText, error) => {
   return `${baseText}: ${details}`
 }
 
-const messages = {
-  event: {
-    update: {
-      success: 'Мероприятие обновлено',
-      error: 'Не удалось обновить мероприятие',
-    },
-    add: {
-      success: 'Мероприятие создано',
-      error: 'Не удалось создать мероприятие',
-    },
-    delete: {
-      success: 'Мероприятие удалено',
-      error: 'Не удалось удалить мероприятие',
-    },
-  },
+const commonMessages = {
   client: {
     update: {
       success: 'Клиент обновлен',
@@ -264,6 +251,7 @@ const itemsFuncGenerator = (
     // 'eventsTag',
   ]
 ) => {
+  const messages = { ...commonMessages, event: workItemToasts(options?.siteSettings) }
   const disableServerSync = Boolean(options?.disableServerSync)
   const eventActions = options?.eventActions
   const clientActions = options?.clientActions
@@ -302,7 +290,7 @@ const itemsFuncGenerator = (
                 item?._id && !clone
                   ? `${messages[itemName]?.update?.success || 'Изменение сохранено'} (локально)`
                   : `${messages[itemName]?.add?.success || 'Элемент создан'} (локально)`
-              snackbar.success(message)
+              snackbar.info(message)
             }
             return localItem
           }
@@ -419,7 +407,7 @@ const itemsFuncGenerator = (
             props['delete' + capitalizeFirstLetter(itemName)](itemId)
             setNotLoadingCard(itemName + itemId)
             if (messages[itemName]?.delete?.success)
-              snackbar.success(
+              snackbar.info(
                 `${messages[itemName].delete.success} (локально)`
               )
             return true
@@ -511,7 +499,7 @@ const itemsFuncGenerator = (
         _localUpdatedAt: new Date().toISOString(),
       })
       setNotLoadingCard('event' + eventId)
-      snackbar.success('Мероприятие отменено (локально)')
+      snackbar.info(`${messages.event.cancel.success} (локально)`)
       return true
     }
 
@@ -519,12 +507,12 @@ const itemsFuncGenerator = (
     if (eventActions?.updateStatus) {
       try {
         const data = await eventActions.updateStatus(eventId, 'canceled')
-        snackbar.success('Мероприятие отменено')
+        snackbar.success(messages.event.cancel.success)
         setNotLoadingCard('event' + eventId)
         return data
       } catch (error) {
         snackbar.error(
-          buildErrorToast('Не удалось отменить мероприятие', error)
+          buildErrorToast(messages.event.cancel.error, error)
         )
         setErrorCard('event' + eventId)
         const data = { errorPlace: 'EVENT CANCEL ERROR', eventId, error }
@@ -537,13 +525,13 @@ const itemsFuncGenerator = (
       `/api/events/${eventId}`,
       { status: 'canceled' },
       (data) => {
-        snackbar.success('Мероприятие отменено')
+        snackbar.success(messages.event.cancel.success)
         setNotLoadingCard('event' + eventId)
         props.setEvent(data)
       },
       (error) => {
         snackbar.error(
-          buildErrorToast('Не удалось отменить мероприятие', error)
+          buildErrorToast(messages.event.cancel.error, error)
         )
         setErrorCard('event' + eventId)
         const data = { errorPlace: 'EVENT CANCEL ERROR', eventId, error }
@@ -567,7 +555,7 @@ const itemsFuncGenerator = (
         _localUpdatedAt: new Date().toISOString(),
       })
       setNotLoadingCard('event' + eventId)
-      snackbar.success('Мероприятие закрыто (локально)')
+      snackbar.info(`${messages.event.close.success} (локально)`)
       return true
     }
 
@@ -575,11 +563,11 @@ const itemsFuncGenerator = (
     if (eventActions?.updateStatus) {
       try {
         const data = await eventActions.updateStatus(eventId, 'closed')
-        snackbar.success('Мероприятие закрыто')
+        snackbar.success(messages.event.close.success)
         setNotLoadingCard('event' + eventId)
         return data
       } catch (error) {
-        snackbar.error(buildErrorToast('Не удалось закрыть мероприятие', error))
+        snackbar.error(buildErrorToast(messages.event.close.error, error))
         setErrorCard('event' + eventId)
         const data = { errorPlace: 'EVENT CLOSE ERROR', eventId, error }
         addErrorModal(data)
@@ -591,12 +579,12 @@ const itemsFuncGenerator = (
       `/api/events/${eventId}`,
       { status: 'closed' },
       (data) => {
-        snackbar.success('Мероприятие закрыто')
+        snackbar.success(messages.event.close.success)
         setNotLoadingCard('event' + eventId)
         props.setEvent(data)
       },
       (error) => {
-        snackbar.error(buildErrorToast('Не удалось закрыть мероприятие', error))
+        snackbar.error(buildErrorToast(messages.event.close.error, error))
         setErrorCard('event' + eventId)
         const data = { errorPlace: 'EVENT CLOSE ERROR', eventId, error }
         addErrorModal(data)
@@ -638,7 +626,7 @@ const itemsFuncGenerator = (
         _localUpdatedAt: new Date().toISOString(),
       })
       setNotLoadingCard('event' + eventId)
-      snackbar.success('Мероприятие активировано (локально)')
+      snackbar.info(`${messages.event.activate.success} (локально)`)
       return true
     }
 
@@ -646,12 +634,12 @@ const itemsFuncGenerator = (
     if (eventActions?.updateStatus) {
       try {
         const data = await eventActions.updateStatus(eventId, 'active')
-        snackbar.success('Мероприятие активировано')
+        snackbar.success(messages.event.activate.success)
         setNotLoadingCard('event' + eventId)
         return data
       } catch (error) {
         snackbar.error(
-          buildErrorToast('Не удалось активировать мероприятие', error)
+          buildErrorToast(messages.event.activate.error, error)
         )
         setErrorCard('event' + eventId)
         const data = { errorPlace: 'EVENT ACTIVE ERROR', eventId, error }
@@ -664,13 +652,13 @@ const itemsFuncGenerator = (
       `/api/events/${eventId}`,
       { status: 'active' },
       (data) => {
-        snackbar.success('Мероприятие активировано')
+        snackbar.success(messages.event.activate.success)
         setNotLoadingCard('event' + eventId)
         props.setEvent(data)
       },
       (error) => {
         snackbar.error(
-          buildErrorToast('Не удалось активировать мероприятие', error)
+          buildErrorToast(messages.event.activate.error, error)
         )
         setErrorCard('event' + eventId)
         const data = { errorPlace: 'EVENT ACTIVE ERROR', eventId, error }

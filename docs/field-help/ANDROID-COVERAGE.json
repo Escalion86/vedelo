@@ -137,14 +137,14 @@
     "host": [
       {
         "path": "mobile/src/features/events/EventFinanceSection.tsx",
-        "line": 94,
-        "anchor": "<Field keyboardType=\"numeric\" label=\"Договорная сумма\" help={getFieldHelp('event.contractSum')}"
+        "line": 108,
+        "anchor": "<NumericField keyboardType=\"numeric\" label=\"Договорная сумма\" help={getFieldHelp('event.contractSum')}"
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/src/features/events/EventFinanceSection.tsx",
-      "line": 92,
+      "line": 108,
       "anchor": "label=\"Договорная сумма\""
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -175,14 +175,14 @@
     "host": [
       {
         "path": "mobile/src/features/events/EventFinanceSection.tsx",
-        "line": 111,
-        "anchor": "<Field keyboardType=\"numeric\" label=\"Сумма задатка\" help={getFieldHelp('event.depositAmount')}"
+        "line": 125,
+        "anchor": "<NumericField keyboardType=\"numeric\" label=\"Сумма задатка\" help={getFieldHelp('event.depositAmount')}"
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/src/features/events/EventFinanceSection.tsx",
-      "line": 106,
+      "line": 125,
       "anchor": "label=\"Сумма задатка\""
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -517,7 +517,7 @@
       {
         "path": "mobile/app/finance/edit/[id].tsx",
         "line": 119,
-        "anchor": "<FinanceRelationPicker help={getFieldHelp('transaction.event')} label={terms.labelCapitalized} value={values.eventId} testID=\"transaction-event\" disabled={locked} options={events.filter((event) => event.status === 'active' || event._id === values.eventId).map((event) => ({ id: event._id, title: event.eventType || terms.labelCapitalized, meta: event.eventDate && Number.isFinite(Date.parse(event.eventDate)) ? new Date(event.eventDate).toLocaleString('ru-RU') : 'Без даты', search: event.description }))} onChange={selectEvent} />"
+        "anchor": "<FinanceRelationPicker help={getFieldHelp('transaction.event')} label={terms.labelCapitalized} value={values.eventId} testID=\"transaction-event\""
       }
     ],
     "reason": "есть",
@@ -535,14 +535,14 @@
     "host": [
       {
         "path": "mobile/app/finance/edit/[id].tsx",
-        "line": 194,
-        "anchor": "<FinanceRelationPicker label=\"Клиент\" help={getFieldHelp('transaction.client')} value={selectedClientId} testID=\"transaction-client\" disabled={locked}"
+        "line": 254,
+        "anchor": "help={getFieldHelp('transaction.client')} value={selectedClientId} testID=\"transaction-client\""
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/app/finance/edit/[id].tsx",
-      "line": 118,
+      "line": 254,
       "anchor": "testID=\"transaction-client\""
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -692,14 +692,14 @@
     "host": [
       {
         "path": "mobile/src/features/services/ServiceEditor.tsx",
-        "line": 132,
-        "anchor": "<CompactField label=\"Цена, ₽\" help={getFieldHelp('service.price')} value={values.price} onChangeText={(price) => change({ price })} keyboardType=\"decimal-pad\" editable={!loading} />"
+        "line": 141,
+        "anchor": "<NumericField kind=\"price\" label=\"Цена, ₽\" help={getFieldHelp('service.price')} value={values.price} onChangeText={(price) => change({ price })} keyboardType=\"decimal-pad\" editable={!loading} />"
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/src/features/services/ServiceEditor.tsx",
-      "line": 131,
+      "line": 141,
       "anchor": "label=\"Цена, ₽\""
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -711,14 +711,14 @@
     "host": [
       {
         "path": "mobile/src/features/services/ServiceEditor.tsx",
-        "line": 131,
-        "anchor": "<CompactField label=\"Продолжительность, минут\" help={getFieldHelp('service.duration')} value={values.duration} onChangeText={(duration) => change({ duration })} keyboardType=\"decimal-pad\" editable={!loading} />"
+        "line": 140,
+        "anchor": "<NumericField kind=\"duration\" label=\"Продолжительность, минут\" help={getFieldHelp('service.duration')} value={values.duration} onChangeText={(duration) => change({ duration })} keyboardType=\"decimal-pad\" editable={!loading} />"
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/src/features/services/ServiceEditor.tsx",
-      "line": 130,
+      "line": 140,
       "anchor": "label=\"Продолжительность, минут\""
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -924,16 +924,22 @@
     "nativeDeviceVerified": false
   },
   "proposal.blocks": {
-    "status": "unavailable",
-    "host": null,
-    "reason": "нет: редактора КП нет",
+    "status": "implemented",
+    "host": [
+      {
+        "path": "mobile/src/features/proposals/ProposalEditorScreen.tsx",
+        "line": 812,
+        "anchor": "<SectionTitle help={getFieldHelp('proposal.blocks')}>"
+      }
+    ],
+    "reason": null,
     "evidence": {
-      "path": "mobile/src/features/navigation/menu.ts",
-      "line": 6,
-      "anchor": "pendingDescription"
+      "path": "mobile/src/features/proposals/ProposalEditorScreen.tsx",
+      "line": 812,
+      "anchor": "<SectionTitle help={getFieldHelp('proposal.blocks')}>"
     },
-    "webTransition": "Нет редактора, пункта КП и кнопки веб-перехода. /more/documents содержит DOCX, не КП.",
-    "adaptation": null,
+    "webTransition": "Открывается в мобильном приложении.",
+    "adaptation": "Подсказка к разделам страницы в редакторах предложения и шаблона.",
     "nativeDeviceVerified": false
   },
   "proposal.apply": {
@@ -950,16 +956,22 @@
     "nativeDeviceVerified": false
   },
   "proposal.newVersion": {
-    "status": "unavailable",
-    "host": null,
-    "reason": "нет: редактора КП нет",
+    "status": "implemented",
+    "host": [
+      {
+        "path": "mobile/src/features/proposals/ProposalEditorScreen.tsx",
+        "line": 699,
+        "anchor": "<Notice message={getFieldHelp('proposal.newVersion')} />"
+      }
+    ],
+    "reason": null,
     "evidence": {
-      "path": "mobile/src/features/navigation/menu.ts",
-      "line": 6,
-      "anchor": "pendingDescription"
+      "path": "mobile/src/features/proposals/ProposalEditorScreen.tsx",
+      "line": 699,
+      "anchor": "<Notice message={getFieldHelp('proposal.newVersion')} />"
     },
-    "webTransition": "Нет редактора, пункта КП и кнопки веб-перехода. /more/documents содержит DOCX, не КП.",
-    "adaptation": null,
+    "webTransition": "Открывается в мобильном приложении.",
+    "adaptation": "Текст показан в уведомлении редактора опубликованного КП до сохранения изменений.",
     "nativeDeviceVerified": false
   },
   "attention.withoutNextStep": {
@@ -1005,14 +1017,14 @@
     "host": [
       {
         "path": "mobile/src/features/statistics/StatisticsSection.tsx",
-        "line": 65,
-        "anchor": "<SectionTitle help={getFieldHelp('statistics.profitMargin')}>Финансовый результат</SectionTitle>"
+        "line": 77,
+        "anchor": "<HelpLabel style={styles.margin} label={`Маржа: ${analytics.margin.toFixed(1)}%`} help={getFieldHelp('statistics.profitMargin')} />"
       }
     ],
     "reason": "есть",
     "evidence": {
       "path": "mobile/src/features/statistics/StatisticsSection.tsx",
-      "line": 56,
+      "line": 74,
       "anchor": "Финансовый результат"
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
@@ -1020,16 +1032,22 @@
     "nativeDeviceVerified": false
   },
   "statistics.expectedProfit": {
-    "status": "unavailable",
-    "host": null,
-    "reason": "нет: прогноза/диаграммы нет; есть остаток к оплате, это не тот же показатель",
+    "status": "implemented",
+    "host": [
+      {
+        "path": "mobile/src/features/statistics/MonthlyProfitChart.tsx",
+        "line": 94,
+        "anchor": "<HelpLabel label=\"Ожидаемая прибыль\" help={getFieldHelp('statistics.expectedProfit')} style={styles.text} />"
+      }
+    ],
+    "reason": null,
     "evidence": {
-      "path": "mobile/src/features/statistics/StatisticsSection.tsx",
-      "line": 56,
-      "anchor": "Финансовый результат"
+      "path": "mobile/src/features/statistics/MonthlyProfitChart.tsx",
+      "line": 94,
+      "anchor": "<HelpLabel label=\"Ожидаемая прибыль\" help={getFieldHelp('statistics.expectedProfit')} style={styles.text} />"
     },
-    "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
-    "adaptation": null,
+    "webTransition": "Открывается в мобильном приложении.",
+    "adaptation": "Пояснение к графику прибыли с учётом запланированных расходов.",
     "nativeDeviceVerified": false
   },
   "statistics.includeRequests": {
@@ -1110,14 +1128,14 @@
     "nativeDeviceVerified": false
   },
   "settings.eventForm": {
-    "status": "implemented",
-    "host": [{ "path": "mobile/src/features/settings/WorkspaceSettings.tsx", "anchor": "getFieldHelp('settings.eventForm')" }],
-    "reason": "Общая настройка классической или компактной формы",
+    "status": "web-only",
+    "host": [],
+    "reason": "В Android всегда используется компактная форма. Выбор доступен в Web для аккаунтов, зарегистрированных раньше 15 декабря 2026 года.",
     "evidence": {
-      "path": "mobile/src/features/settings/WorkspaceSettings.tsx",
-      "anchor": "getFieldHelp('settings.eventForm')"
+      "path": "mobile/app/events/edit/[id].tsx",
+      "anchor": "<CompactEventForm draft={draft}"
     },
-    "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
+    "webTransition": "Из приложения перехода к выбору формы нет.",
     "adaptation": null,
     "nativeDeviceVerified": false
   },
@@ -1233,11 +1251,11 @@
   "integrations.googleFields": {
     "status": "unavailable",
     "host": null,
-    "reason": "нет: только сообщение о доступности в Web/PWA; кнопки перехода нет",
+    "reason": "нет: настройка состава записи доступна, подсказка к ней не подключена",
     "evidence": {
       "path": "mobile/src/features/integrations/GoogleCalendarForm.tsx",
-      "line": 114,
-      "anchor": "состав данных и цвета"
+      "line": 136,
+      "anchor": "Состав записи в календаре"
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
     "adaptation": null,
@@ -1341,11 +1359,11 @@
   "integrations.telegramAutoClients": {
     "status": "unavailable",
     "host": null,
-    "reason": "нет: Telegram только просмотр, управления автосозданием нет",
+    "reason": "нет: автосоздание клиентов доступно, подсказка к переключателю не подключена",
     "evidence": {
       "path": "mobile/src/features/integrations/TelegramSection.tsx",
-      "line": 15,
-      "anchor": "только просмотр"
+      "line": 51,
+      "anchor": "Создавать клиентов из новых переписок"
     },
     "webTransition": "Нет существующей кнопки перехода для этого поля; не считать вручную открытый сайт реализованным переходом",
     "adaptation": null,

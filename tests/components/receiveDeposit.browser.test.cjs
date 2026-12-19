@@ -44,7 +44,7 @@ test(
       import siteSettingsAtom from './state/atoms/siteSettingsAtom';import {modalsFuncAtom} from '@state/atoms';
       const due=new Date();due.setDate(due.getDate()-1);due.setHours(12,0,0,0);
       const date=new Date();date.setMonth(date.getMonth()+2);
-      window.event={_id:'event',status:'draft',eventType:'Корпоратив',waitDeposit:true,depositDueAt:due.toISOString(),depositExpectedAmount:15000,eventDate:date.toISOString(),address:{town:'Красноярск'}};
+      window.event={_id:'event',tenantId:'demo',status:'draft',eventType:'Корпоратив',waitDeposit:true,depositDueAt:due.toISOString(),depositExpectedAmount:15000,eventDate:date.toISOString(),address:{town:'Красноярск'}};
       window.clients=[];window.transactions=[];window.opened=0;window.postponed=0;
       const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});window.client=client;
       const store=createStore();store.set(siteSettingsAtom,{custom:{primaryEntityTerminology:'orders'}});
@@ -52,7 +52,7 @@ test(
       store.set(itemsFuncAtom,{event:{async set(patch){window.postponed++;window.event={...window.event,...patch};client.setQueriesData({queryKey:['events']},()=>({data:[window.event]}))}}});
       function Badge(){const {data}=useQuery({queryKey:['events',{scope:'upcoming'}]});const {data:transactions=[]}=useQuery({queryKey:['transactions',{}]});return <section id="event-card"><EventCard eventId="event" event={data?.data[0]||window.event} transactions={transactions}/></section>}
       createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={client}>
-        <main className="cabinet-canvas" style={{padding:16,maxWidth:960,margin:'auto'}}><h1>Важное</h1><Badge/><UpcomingEventsOverview/></main><ModalsPortal/>
+        <main className="cabinet-canvas" style={{padding:16,maxWidth:1280,margin:'auto'}}><h1>Важное</h1><Badge/><UpcomingEventsOverview/></main><ModalsPortal/>
       </QueryClientProvider></Provider>);
     `,
         loader: 'jsx',
@@ -63,13 +63,18 @@ test(
       outdir: 'memory-only',
       format: 'iife',
       jsx: 'automatic',
-      loader: { '.js': 'jsx', '.css': 'empty' },
+      loader: { '.js': 'jsx', '.css': 'empty', '.module.css': 'local-css' },
       define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
       plugins: [
         {
           name: 'boundaries',
           setup(build) {
             build.onResolve({ filter: /.*/ }, (args) => {
+              // Хуки общего плана используют локальные импорты тех же источников.
+              if (args.importer === path.resolve('helpers/usePersonalItems.js') &&
+                ['./useEventsQuery', './useTransactionsQuery'].includes(args.path)) {
+                return { path: '@helpers/' + args.path.slice(2), namespace: 'mock' }
+              }
               if (Object.hasOwn(mocks, args.path))
                 return { path: args.path, namespace: 'mock' }
               if (/^@(state|layouts|components|helpers)\//.test(args.path))
@@ -88,12 +93,14 @@ test(
         },
       ],
     })
-    const css = (
-      await require('postcss')([require('@tailwindcss/postcss')()]).process(
-        await fs.readFile('app/globals.css', 'utf8'),
-        { from: path.resolve('app/globals.css') }
-      )
-    ).css
+    const css = process.env.PERIOD_GLOBAL_CSS
+      ? await fs.readFile(process.env.PERIOD_GLOBAL_CSS, 'utf8')
+      : (
+          await require('postcss')([require('@tailwindcss/postcss')()]).process(
+            await fs.readFile('app/globals.css', 'utf8'),
+            { from: path.resolve('app/globals.css') }
+          )
+        ).css
     const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       res.end(
@@ -121,18 +128,30 @@ test(
             const body = route.request().postDataJSON()
             attempts++
             assert.deepEqual(body, { amount: 12000, paymentMethod: 'cash' })
-            if (attempts === 1)
+            if (attempts === 1) {
+              // Платёж сохранился, обновление статуса заявки прервано.
+              if (dark) await page.evaluate((body) => {
+                const paid = { _id:'payment', tenantId:'demo', eventId:'event', type:'income', category:'deposit', ...body }
+                window.transactions = [
+                  { ...paid, _id:'foreign', tenantId:'different', amount:1 },
+                  { ...paid, _id:'plan', paymentMethod:'obligation', amount:15000 },
+                  { ...paid, _id:'other', eventId:'other', amount:2 },
+                  paid,
+                ]
+              }, body)
               return route.fulfill({
                 status: 503,
                 json: {
                   error: 'Не удалось сохранить. Повторите подтверждение',
                 },
               })
+            }
             const result = await page.evaluate((body) => {
               window.event = { ...window.event, status: 'active' }
               const data = {
                 _id: 'payment',
                 eventId: 'event',
+                tenantId: 'demo',
                 type: 'income',
                 category: 'deposit',
                 ...body,
@@ -166,15 +185,23 @@ test(
           })
           assert.equal(backgrounds.today, backgrounds.tomorrow)
           assert.equal(backgrounds.today, backgrounds.requests)
-          assert.equal(new Set([backgrounds.canvas, backgrounds.requests, backgrounds.requestCard]).size, 3)
+          assert.equal(new Set([backgrounds.canvas, backgrounds.requests, backgrounds.requestCard]).size, 3,
+            JSON.stringify({ width, dark, backgrounds }))
           assert.notEqual(backgrounds.requests, 'rgba(0, 0, 0, 0)')
           assert.notEqual(backgrounds.requestCard, 'rgba(0, 0, 0, 0)')
-          const accents = await page.evaluate(() =>
-            ['overdue', 'today', 'tomorrow'].map((segment) =>
-              getComputedStyle(document.getElementById(`attention-seg-${segment}`)).borderLeftColor
-            )
-          )
-          assert.deepEqual(accents, ['rgb(220, 38, 38)', 'rgb(217, 119, 6)', 'rgb(37, 99, 235)'])
+          const go = async name => {
+            if (width < 960) await page.getByRole('button', { name, exact: true }).click()
+          }
+          assert.equal(await page.getByRole('button', { name: 'План', exact: true }).isVisible(), width < 960)
+          assert.equal(await page.locator('#attention-seg-today').isVisible(), width >= 960)
+          await go('План')
+          assert.equal(await page.locator('#attention-seg-today').isVisible(), true)
+          if (width >= 960) {
+            const plan = await page.locator('#attention-seg-today').boundingBox()
+            const inbox = await page.locator('#attention-seg-overdue').boundingBox()
+            assert.ok(plan.x >= inbox.x + inbox.width)
+          }
+          await go('Мои дела')
           assert.equal(
             await page
               .locator('#event-card')
@@ -190,6 +217,7 @@ test(
           await page
             .getByRole('button', { name: 'Перенести на завтра', exact: true })
             .click()
+          await page.getByRole('group', {name:'Перейти к разделу'}).getByRole('button', {name:/завтра/}).click()
           await page
             .locator('#attention-seg-tomorrow')
             .getByRole('button', { name: 'Задаток получен', exact: true })
@@ -246,6 +274,15 @@ test(
             .getByText('Не удалось сохранить. Повторите подтверждение')
             .waitFor()
           assert.match(await input.inputValue(), /12.?000/)
+          if (dark) {
+            await page.waitForFunction(() => window.client.getQueryData(['transactions', {}])?.length === 4)
+            await page.keyboard.press('Escape')
+            await input.waitFor({ state: 'detached' })
+            await page.getByRole('button', { name: 'Задаток получен', exact: true }).click()
+            await page.getByText(/После подтверждения заказ перейдёт/).waitFor()
+            assert.match(await input.inputValue(), /12.?000/)
+            assert.equal(await page.getByRole('combobox').inputValue(), 'cash')
+          }
           await page
             .getByRole('button', { name: 'Подтвердить', exact: true })
             .click()
@@ -263,6 +300,7 @@ test(
             0
           )
           assert.equal(attempts, 2)
+          await go('Мои дела')
           // Проверяем перенос настоящей задачи из UpcomingEventsOverview:
           // меняется её дата, остальные задачи и поля сохраняются.
           await page.evaluate(() => {
@@ -284,6 +322,7 @@ test(
           const taskActions = page.getByRole('group', { name: 'Перенести задачу', exact: true })
           await taskActions.getByRole('button', { name: 'Завтра', exact: true }).click()
           await page.waitForFunction(() => window.postponed === 2)
+          await go('План')
           assert.deepEqual(await page.evaluate(() => {
             const date = new Date(window.event.additionalEvents[0].date)
             const tomorrow = new Date()
@@ -351,8 +390,10 @@ test(
           const today = page.locator('#attention-seg-today')
           const showOverdue = overdue.getByRole('button', { name: 'Показать ещё (2) · Просрочено' })
           const showTomorrow = tomorrow.getByRole('button', { name: 'Показать ещё (1) · Завтра' })
-          await showOverdue.waitFor()
+          await go('План')
           await showTomorrow.waitFor()
+          await go('Мои дела')
+          await showOverdue.waitFor()
           assert.equal(await overdue.locator('.status-chip').textContent(), '13')
           assert.equal(await overdue.locator('.additional-event-list-card').count(), 12)
           assert.equal(await today.getByText('На сегодня задач нет').count(), 1)
@@ -378,13 +419,16 @@ test(
 
           await page.keyboard.press('Tab')
           assert.match(await page.evaluate(() => document.activeElement.textContent), /Просроченная задача 13/)
+          await go('План')
           await showTomorrow.click()
           assert.equal(await tomorrow.getByText('Завтрашняя задача 13', { exact: true }).count(), 1)
+          await go('Мои дела')
           await collapseOverdue.focus()
           await page.keyboard.press('Space')
           assert.equal(await overdue.getByText('Просроченная задача 13', { exact: true }).count(), 0)
           assert.equal(await tomorrow.getByText('Завтрашняя задача 13', { exact: true }).count(), 1)
 
+          await go('План')
           for (const [id, selector] of [
             ['attention-events', '.ui-surface-card'],
             ['attention-client-events', '.attention-layer-card'],

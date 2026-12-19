@@ -2,7 +2,11 @@
 
 import { useWindowDimensionsTailwindNum } from '@helpers/useWindowDimensions'
 import AccessTimeIcon from '@mui/icons-material/AccessTime'
-import { DateTimePicker as MUIDateTimePicker } from '@mui/x-date-pickers'
+import {
+  DatePicker,
+  DateTimePicker as MUIDateTimePicker,
+  TimePicker,
+} from '@mui/x-date-pickers'
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs'
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider'
 import { ruRU } from '@mui/x-date-pickers/locales'
@@ -10,9 +14,18 @@ import cn from 'classnames'
 import dayjs from 'dayjs'
 import 'dayjs/locale/ru'
 import ru from 'dayjs/locale/ru'
+import CabinetIcon from './CabinetIcon'
 import InputWrapper from './InputWrapper'
 
 dayjs.locale(ru)
+
+const CalendarIcon = () => <CabinetIcon name="date" size={18} />
+const ClockIcon = () => <CabinetIcon name="clock" size={18} />
+const localization = {
+  dateAdapter: AdapterDayjs,
+  adapterLocale: 'ru',
+  localeText: ruRU.components.MuiLocalizationProvider.defaultProps.localeText,
+}
 
 const toIsoOrNull = (date) => {
   if (!date) return null
@@ -35,6 +48,7 @@ const DateTimePicker = ({
   defaultValue,
   noMargin,
   startWithYear = false,
+  separateTime = false,
 }) => {
   const widthNum = useWindowDimensionsTailwindNum()
   const pickerFieldSx = {
@@ -88,6 +102,90 @@ const DateTimePicker = ({
     },
   }
 
+  const pickerProps = {
+    value: value === null ? null : value ? dayjs(value) : undefined,
+    defaultValue: defaultValue ? dayjs(defaultValue) : undefined,
+    onChange: (date) => {
+      const nextValue = toIsoOrNull(date)
+      if (nextValue !== undefined) onChange(nextValue)
+    },
+    disabled,
+  }
+
+  if (separateTime) {
+    const fieldProps = {
+      value,
+      disabled,
+      required,
+      error,
+      noMargin,
+      labelClassName,
+      fullWidth: true,
+      showDisabledIcon: false,
+      className: cn('min-w-0', className),
+      wrapperClassName: 'min-w-0',
+      paddingY: 'small',
+      paddingX: 'small',
+    }
+    const sx = {
+      ...pickerFieldSx,
+      minWidth: 0,
+      width: '100%',
+      '& .MuiPickersInputBase-root': {
+        ...pickerFieldSx['& .MuiPickersInputBase-root'],
+        fontFamily: 'inherit',
+        fontSize: 'clamp(0.875rem, 5cqi, 1rem)',
+      },
+      '& .MuiPickersSectionList-root .MuiPickersSectionList-section': {
+        color: 'var(--cabinet-ink)',
+      },
+      '& .MuiPickersSectionList-root': {
+        ...pickerFieldSx['& .MuiPickersSectionList-root'],
+        flex: '1 1 0',
+        minWidth: 0,
+        marginLeft: '4px',
+      },
+      '& .MuiInputAdornment-root': { margin: 0 },
+      '& .MuiInputAdornment-root .MuiIconButton-root': {
+        margin: 0,
+        width: 40,
+        height: 40,
+        color: 'var(--cabinet-accent)',
+      },
+    }
+    return (
+      <LocalizationProvider {...localization}>
+        <InputWrapper {...fieldProps} label={label} help={help}>
+          <DatePicker
+            {...pickerProps}
+            sx={sx}
+            format="DD.MM.YYYY"
+            openTo={startWithYear ? 'year' : 'day'}
+            slots={{ openPickerIcon: CalendarIcon }}
+            slotProps={{
+              textField: { InputProps: { 'aria-label': label } },
+              openPickerButton: { 'aria-label': 'Выбрать дату' },
+            }}
+          />
+        </InputWrapper>
+        <InputWrapper {...fieldProps} label="Время">
+          <TimePicker
+            {...pickerProps}
+            sx={sx}
+            format="HH:mm"
+            ampm={false}
+            timeSteps={{ minutes: 1 }}
+            slots={{ openPickerIcon: ClockIcon }}
+            slotProps={{
+              textField: { InputProps: { 'aria-label': 'Время' } },
+              openPickerButton: { 'aria-label': 'Выбрать время' },
+            }}
+          />
+        </InputWrapper>
+      </LocalizationProvider>
+    )
+  }
+
   return (
     <InputWrapper
       label={label}
@@ -120,13 +218,7 @@ const DateTimePicker = ({
       noMargin={noMargin}
       paddingY="small"
     >
-      <LocalizationProvider
-        dateAdapter={AdapterDayjs}
-        adapterLocale={'ru'}
-        localeText={
-          ruRU.components.MuiLocalizationProvider.defaultProps.localeText
-        }
-      >
+      <LocalizationProvider {...localization}>
         <MUIDateTimePicker
           className={cn(
             'border-0 ring-0 outline-hidden',
@@ -140,13 +232,7 @@ const DateTimePicker = ({
               ? ['year', 'month', 'day', 'hours', 'minutes']
               : ['year', 'month', 'day']
           }
-          value={value === null ? null : value ? dayjs(value) : undefined}
-          defaultValue={defaultValue ? dayjs(defaultValue) : undefined}
-          onChange={(date) => {
-            const nextValue = toIsoOrNull(date)
-            if (nextValue !== undefined) onChange(nextValue)
-          }}
-          disabled={disabled}
+          {...pickerProps}
           showDisabledIcon={false}
           // slotProps={{
           //   textField: {
@@ -188,16 +274,10 @@ const DateTimePicker = ({
             inputFormat="HH:mm"
             openTo="hours"
             views={['hours', 'minutes']}
-            value={value === null ? null : value ? dayjs(value) : undefined}
-            defaultValue={defaultValue ? dayjs(defaultValue) : undefined}
+            {...pickerProps}
             slots={{
               openPickerIcon: AccessTimeIcon,
             }}
-            onChange={(date) => {
-              const nextValue = toIsoOrNull(date)
-              if (nextValue !== undefined) onChange(nextValue)
-            }}
-            disabled={disabled}
             showDisabledIcon={false}
           />
         )}

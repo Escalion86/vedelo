@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import AppButton from '@components/AppButton'
+import CabinetIcon from '@components/CabinetIcon'
+import styles from './PaymentPanels.module.css'
 import BankRefundControls from '@components/BankRefundControls'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
@@ -182,12 +184,12 @@ const EventOzonPayments = ({
   }
 
   return (
-    <div className="mt-3 space-y-3">
+    <div className={styles.stack}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="card-muted text-xs font-semibold tracking-wide uppercase">Оплата через Ozon Банк</h4>
+        <h4 className={styles.heading}><CabinetIcon name="credit" size={18} />Оплата через Ozon Банк</h4>
         {enabled && canCreate && !showForm ? (
           <AppButton size="sm" variant="secondary" disabled={Boolean(working)} onClick={() => setShowForm(true)}>
-            Создать ссылку на оплату
+            <CabinetIcon name="link" size={16} />Создать ссылку на оплату
           </AppButton>
         ) : null}
       </div>
@@ -207,13 +209,14 @@ const EventOzonPayments = ({
       ) : null}
 
       {showForm && enabled && canCreate ? (
-        <form className="space-y-3" onSubmit={create} aria-busy={working === 'create' || undefined}>
+        <form className={`${styles.form} space-y-3`} onSubmit={create} aria-busy={working === 'create' || undefined}>
           <Notice tone="info">
             Создайте ссылку на оплату оказанной услуги. После оплаты Ozon Банк отправит чек на указанный email.
           </Notice>
-          <div className="grid min-w-0 gap-3 tablet:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-3 tablet:grid-cols-2">
             <Input
               label="Сумма оплаты"
+              className={styles.amount}
               ariaLabel="Сумма оплаты"
               type="number"
               decimalScale={2}
@@ -271,7 +274,7 @@ const EventOzonPayments = ({
       ) : null}
 
       {payments.length ? (
-        <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200">
+        <ul className={styles.list}>
           {payments.map(({ id, amount, serviceName, receiptEmail, status, payUrl, isTest, createdAt, canRefund, refundStatus, refundAdjustmentRequired }) => {
             const canResume = status === 'pending' && !payUrl && enabled && canCreate
             const canReconcile = refundStatus !== 'pending' && ['pending', 'review', 'paid'].includes(status)
@@ -279,20 +282,22 @@ const EventOzonPayments = ({
             const actionLabel = canResume ? 'Продолжить создание' : 'Проверить оплату'
             const busyLabel = canResume ? 'Создаём ссылку…' : 'Проверяем…'
             return (
-              <li className="flex flex-col gap-2 px-3 py-3 tablet:flex-row tablet:items-center tablet:justify-between" key={id}>
+              <li className={styles.bank} key={id}>
                 <div className="min-w-0 space-y-0.5">
-                  <p className="break-words text-sm font-semibold">{formatMoney(amount)} · {paymentStatuses[status] || 'Статус уточняется'}</p>
+                  <p className={styles.status} data-status={status}>
+                    <b>{formatMoney(amount)}</b> · {paymentStatuses[status] || 'Статус уточняется'}
+                  </p>
                   <p className="break-words text-sm">{serviceName}</p>
-                  <p className="break-words text-xs text-gray-600">
+                  <p className={styles.caption}>
                     {[receiptEmail, createdAt ? dateFormat.format(new Date(createdAt)) : '', isTest ? 'Тестовый платёж' : '']
                       .filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 {canReconcile || canRefund || displayedRefundStatus || refundAdjustmentRequired ? (
-                  <div className="flex min-w-0 flex-wrap items-center gap-2 tablet:justify-end">
+                  <div className={styles.actions}>
                     {status === 'pending' && payUrl?.startsWith('https://') ? (
                       <AppButton size="sm" variant="secondary" onClick={() => copy(payUrl)}>
-                        Скопировать ссылку
+                        <CabinetIcon name="copy" size={16} />Скопировать ссылку
                       </AppButton>
                     ) : null}
                     {canReconcile ? (

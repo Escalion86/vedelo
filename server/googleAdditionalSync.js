@@ -29,11 +29,42 @@ export const listGoogleTaskLists = async (user) => {
   return lists
 }
 
-// A persisted marker lets a retry find a task after a lost insert response.
-// If the outcome is still unknown we stop, rather than silently insert a duplicate.
+const missingTaskConfirmationMs = 60_000
+
+// Decide only after reaching the end of the original list. A second page can
+// contain another copy of the marker, even if the first page had a match.
+const findPendingTask = async (tasks, link, options) => {
+  if (!link.marker || !link.containerId || link.remoteId) throw new Error('unknown_create')
+  const marker = `[vedelo:${link.marker}]`
+  let pageToken
+  let match = ''
+  for (let page = 0; page < 5; page++) {
+    const { data } = await tasks.tasks.list({
+      tasklist: link.containerId, maxResults: 100, pageToken,
+      showCompleted: true, showHidden: true, showDeleted: false,
+      fields: 'kind,nextPageToken,items(id,notes,deleted)',
+    }, options)
+    options.signal?.throwIfAborted()
+    const emptyList = data?.kind === 'tasks#tasks' && data.items === undefined
+    if (!emptyList && !Array.isArray(data?.items)) {
+      throw new Error('unknown_create')
+    }
+    for (const entry of data.items ?? []) {
+      if (!entry?.id) throw new Error('unknown_create')
+      if (entry.deleted || !entry.notes?.includes(marker)) continue
+      if (match && match !== entry.id) throw new Error('ambiguous_create')
+      match = entry.id
+    }
+    pageToken = data.nextPageToken
+    if (pageToken == null || pageToken === '') return match
+    if (typeof pageToken !== 'string') throw new Error('unknown_create')
+  }
+  throw new Error('unknown_create')
+}
+
 export const reconcileAdditionalLink = async ({ link, item, event, timeZone, calendarId,
   taskListId, calendar, tasks, save, applyDone, reminders, taskContext, restore = false,
-  options = requestOptions, beforeWrite }) => {
+  options = requestOptions, beforeWrite, confirmTaskRemoved }) => {
   const mode = item ? normalizeGoogleTaskMode(item.googleSyncMode) : 'none'
   const wanted = mode === 'task' || (mode === 'event' && item?.date && !item.done)
   const target = link.remoteId && link.kind === mode ? link.containerId : mode === 'task' ? taskListId : calendarId
@@ -60,17 +91,29 @@ export const reconcileAdditionalLink = async ({ link, item, event, timeZone, cal
       // Calendar supports caller-supplied IDs: repeating the same ID is safe.
       link.pendingCreate = false
     } else {
-      let pageToken
-      let pages = 0
-      do {
-        const { data } = await tasks.tasks.list({ tasklist: link.containerId, maxResults: 100,
-          showCompleted: true, showHidden: true, pageToken }, options)
-        const matches = (data.items || []).filter((entry) => entry.notes?.includes(`[vedelo:${link.marker}]`))
-        if (matches.length > 1) throw new Error('ambiguous_create')
-        if (matches.length === 1) { link.remoteId = matches[0].id; link.pendingCreate = false; break }
-        pageToken = data.nextPageToken
-      } while (pageToken && ++pages < 5)
-      if (link.pendingCreate) throw new Error('unknown_create')
+      const missingSince = link.missingSince
+      // An interrupted search or a restored task invalidates the first check.
+      link.missingSince = null
+      const remoteId = await findPendingTask(tasks, link, options)
+      if (!item) {
+        await beforeWrite?.()
+        await confirmTaskRemoved()
+      }
+      if (!remoteId) {
+        if (item) throw new Error('unknown_create')
+        const now = new Date()
+        if (!missingSince || now - missingSince < missingTaskConfirmationMs) {
+          link.missingSince = missingSince || now
+          throw new Error('unknown_create')
+        }
+        // The CRM task is gone and two full scans found nothing. The normal
+        // removal path below will persist the cleared state in one write.
+        link.pendingCreate = false
+        link.fingerprint = ''
+        return
+      }
+      link.remoteId = remoteId
+      link.pendingCreate = false
     }
     await save()
   }
@@ -217,6 +260,11 @@ export const syncGoogleAdditionalEvents = async (user, {
       const item = event?.additionalEvents?.find((entry) => String(entry._id) === String(link.taskId))
       if ((link.kind === 'task' || item?.googleSyncMode === 'task') && !tasks) throw new Error('tasks_permission_required')
       await reconcileAdditionalLink({ link, item, event: event || eventMap.get(String(link.eventId)) || { _id: link.eventId },
+        confirmTaskRemoved: async () => {
+          if (await Events.exists({ _id: link.eventId, tenantId, 'additionalEvents._id': link.taskId })) {
+            throw new Error('local_conflict')
+          }
+        },
         timeZone, calendarId: event?.googleCalendarCalendarId || user.googleCalendar.calendarId || 'primary',
         taskContext: item?.googleSyncMode === 'task' ? await buildGoogleTaskContext(event, user, settings) : undefined,
         reminders: normalizeCalendarReminders(user.googleCalendar.reminders),
@@ -237,6 +285,9 @@ export const syncGoogleAdditionalEvents = async (user, {
       const known = ['select_task_list', 'unknown_create', 'ambiguous_create', 'local_conflict', 'tasks_permission_required']
       link.error = known.includes(error.message) ? error.message : 'google_sync_failed'
       await save()
+      // The Calendar worker cannot resolve an uncertain Tasks insert. Keep the
+      // marker and error for Tasks reconciliation without blocking other links.
+      if (options && link.kind === 'task' && link.pendingCreate && link.error === 'unknown_create') continue
       if (options) throw error
     } finally {
       await Links.updateOne(key, { $set: { lockToken: '', lockUntil: null } })

@@ -2,7 +2,17 @@
 'use client'
 
 import fieldHelp from '@helpers/fieldHelp.json'
-import PromoCodeRedeem from '@components/PromoCodeRedeem'
+import {
+  canChooseEventForm,
+  resolveEventFormVariant,
+} from '@helpers/eventFormVariant.mjs'
+import {
+  CatalogWorkspace,
+  CatalogHeading,
+  CatalogRow,
+  useCatalogSelection,
+} from './CatalogWorkspace'
+import css from './CatalogWorkspace.module.css'
 import IconActionButton from '@components/IconActionButton'
 import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
 
@@ -33,7 +43,10 @@ import {
 import { useSiteSettingsQuery } from '@helpers/useEntityQueries'
 import { SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY } from '@helpers/firstRunWizard.mjs'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
-import { canEditActivityProfile, getActivityProfile } from '@helpers/activityProfile.mjs'
+import {
+  canEditActivityProfile,
+  getActivityProfile,
+} from '@helpers/activityProfile.mjs'
 import { getOnboardingPreset } from '@helpers/onboardingPresets.mjs'
 
 const TIME_ZONE_OPTIONS = [
@@ -85,13 +98,15 @@ const SettingsContent = () => {
     const storedTheme = localStorage.getItem('theme')
     const isDark = storedTheme === 'dark'
     // Гидратация темы из браузерного хранилища с обновлением DOM.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDarkTheme(isDark)
     document.body.classList.toggle('theme-dark', isDark)
   }, [])
 
   const customSettings = siteSettingsState?.custom ?? {}
-  const canEditActivity = canEditActivityProfile({ user, tenantId: user?.tenantId || user?._id })
+  const canEditActivity = canEditActivityProfile({
+    user,
+    tenantId: user?.tenantId || user?._id,
+  })
   const activityProfile = getActivityProfile(siteSettingsState, canEditActivity)
   const workItemTerms = resolveWorkItemTerminology(siteSettingsState)
   const serverSyncDisabled = resolveServerSyncDisabled(siteSettingsState)
@@ -130,7 +145,6 @@ const SettingsContent = () => {
 
   useEffect(() => {
     // Начальный снимок внешней очереди перед подпиской на её изменения.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setQueuedChangesCount(getServerSyncQueueCount())
     if (typeof window === 'undefined') return undefined
     const handleQueueChanged = () => {
@@ -145,8 +159,11 @@ const SettingsContent = () => {
     }
   }, [])
 
-  const savedDuration = Number(customSettings?.defaultEventDurationMinutes ?? 60)
-  const normalizedDuration = Number.isFinite(savedDuration) && savedDuration > 0 ? savedDuration : 60
+  const savedDuration = Number(
+    customSettings?.defaultEventDurationMinutes ?? 60
+  )
+  const normalizedDuration =
+    Number.isFinite(savedDuration) && savedDuration > 0 ? savedDuration : 60
   const [previousDuration, setPreviousDuration] = useState(null)
   if (previousDuration !== normalizedDuration) {
     setPreviousDuration(normalizedDuration)
@@ -178,214 +195,369 @@ const SettingsContent = () => {
     }
   }, [defaultEventDuration, siteSettingsState, serverSyncDisabled])
 
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <PromoCodeRedeem />
-        <IconCheckBox
-          label="Темная тема"
-          checked={darkTheme}
-          onClick={() => {
-            const nextValue = !darkTheme
-            setDarkTheme(nextValue)
-            localStorage.setItem('theme', nextValue ? 'dark' : 'light')
-            document.body.classList.toggle('theme-dark', nextValue)
-          }}
-          checkedIconColor={checkBoxColors.checked}
-          uncheckedIconColor={checkBoxColors.unchecked}
-          noMargin
+  const selection = useCatalogSelection('work')
+  const labels = {
+    work: 'Рабочее пространство',
+    style: 'Внешний вид',
+    sync: 'Синхронизация',
+  }
+  const timeZone = siteSettingsState?.timeZone ?? 'Asia/Krasnoyarsk'
+  const zoneLabel =
+    TIME_ZONE_OPTIONS.find((item) => item.value === timeZone)?.name || timeZone
+  const list = (
+    <>
+      <CatalogHeading>Кабинет</CatalogHeading>
+      <div className={css.group}>
+        <CatalogRow
+          name={labels.work}
+          description={`${workItemTerms.pluralCapitalized} · ${zoneLabel}`}
+          icon="work"
+          active={selection.key === 'work'}
+          onClick={() => selection.select('work')}
         />
-        {loggedUserActiveRole?.dev && (
-          <LabeledContainer label="Конфиденциальность" noMargin>
-            <div className="flex w-full flex-col gap-3">
+        <CatalogRow
+          name={labels.style}
+          description={darkTheme ? 'Тёмная тема' : 'Светлая тема'}
+          icon="sun"
+          active={selection.key === 'style'}
+          onClick={() => selection.select('style')}
+        />
+        <CatalogRow
+          name={labels.sync}
+          description={
+            serverSyncDisabled ? 'Только на устройстве' : 'Локально и в облаке'
+          }
+          icon="sync"
+          active={selection.key === 'sync'}
+          onClick={() => selection.select('sync')}
+        />
+      </div>
+      <CatalogHeading>Подключения</CatalogHeading>
+      <div className={css.group}>
+        <CatalogRow
+          name="Уведомления"
+          description="Напоминания и сообщения"
+          icon="bell"
+          href="/cabinet/notifications"
+        />
+        <CatalogRow
+          name="Интеграции"
+          description="Сервисы и ключи доступа"
+          icon="link"
+          href="/cabinet/integrations"
+        />
+        <CatalogRow
+          name="Импорт и экспорт"
+          description="Перенос данных"
+          icon="sync"
+          href="/cabinet/import"
+        />
+      </div>
+    </>
+  )
+  return (
+    <CatalogWorkspace
+      selection={selection}
+      title={labels[selection.key]}
+      list={list}
+    >
+      <h2 className={css.title}>{labels[selection.key]}</h2>
+      {selection.key === 'work' && (
+        <>
+          {canEditActivity && (
+            <LabeledContainer label="Сфера деятельности" noMargin>
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 text-sm break-words">
+                  {activityProfile.otherDescription ||
+                    (activityProfile.preset
+                      ? getOnboardingPreset(activityProfile.preset).title
+                      : 'Не указана')}
+                </span>
+                <AppButton
+                  variant="secondary"
+                  onClick={() => setShowActivityEditor(true)}
+                >
+                  {activityProfile.preset ? 'Изменить сферу' : 'Указать сферу'}
+                </AppButton>
+              </div>
+            </LabeledContainer>
+          )}
+          {showActivityEditor && canEditActivity && (
+            <ActivityProfileDialog
+              profile={activityProfile}
+              onDismiss={() => setShowActivityEditor(false)}
+            />
+          )}
+          <ComboBox
+            label="Как называть основную работу"
+            help={fieldHelp['settings.terminology']}
+            items={PRIMARY_ENTITY_TERMINOLOGY_OPTIONS}
+            value={customSettings?.primaryEntityTerminology ?? 'auto'}
+            onChange={(value) =>
+              saveSiteSettingsPatch({
+                custom: {
+                  primaryEntityTerminology: value,
+                },
+              })
+            }
+            fullWidth
+            noMargin
+          />
+          <MutedText className="text-gray-500">
+            Сейчас в кабинете — «{workItemTerms.pluralCapitalized}». Авторежим
+            использует выбранную в мастере сферу работы.
+          </MutedText>
+          <ComboBox
+            label="Часовой пояс"
+            help={fieldHelp['settings.timeZone']}
+            items={TIME_ZONE_OPTIONS}
+            value={siteSettingsState?.timeZone ?? 'Asia/Krasnoyarsk'}
+            onChange={(value) => saveSiteSettingsPatch({ timeZone: value })}
+            fullWidth
+            noMargin
+          />
+          <InputDuration
+            label={`Стандартная длительность ${workItemTerms.genitive}`}
+            help={fieldHelp['settings.defaultDuration']}
+            min={15}
+            max={1440}
+            value={defaultEventDuration}
+            onChange={setDefaultEventDuration}
+            noMargin
+          />
+          <CatalogHeading>
+            Работа с {workItemTerms.pluralInstrumental}
+          </CatalogHeading>
+          {canChooseEventForm(user) && (
+            <ComboBox
+              label={`Форма создания и редактирования ${workItemTerms.genitive}`}
+              help={fieldHelp['settings.eventForm']}
+              items={EVENT_FORM_VARIANT_OPTIONS}
+              value={resolveEventFormVariant(user, siteSettingsState)}
+              onChange={(value) =>
+                saveSiteSettingsPatch({ custom: { eventFormVariant: value } })
+              }
+              fullWidth
+              noMargin
+            />
+          )}
+          <LabeledContainer label="Типы клиентов" noMargin>
+            <div className="flex items-center justify-between gap-3">
+              <MutedText>Общий список типов клиентов организации</MutedText>
+              <IconActionButton
+                icon={faPencilAlt}
+                variant="warning"
+                title="Редактировать типы клиентов"
+                onClick={() => modals.settings.clientTypes()}
+              />
+            </div>
+          </LabeledContainer>
+          <LabeledContainer label="Передача заказов коллеге" noMargin>
+            <div className="flex flex-col gap-2">
               <IconCheckBox
-                label="Отключить синхронизацию с сервером"
-                checked={serverSyncDisabled}
-                onClick={async () => {
-                  const nextValue = !serverSyncDisabled
-                  writeServerSyncDisabledToStorage(nextValue)
-                  const patch = {
+                checked={
+                  customSettings?.[SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY] === true
+                }
+                onClick={() =>
+                  saveSiteSettingsPatch({
                     custom: {
-                      ...(siteSettingsState?.custom ?? {}),
-                      disableServerSync: nextValue,
+                      [SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY]:
+                        customSettings?.[SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY] !==
+                        true,
                     },
-                  }
-                  if (nextValue) {
-                    setSiteSettings(
-                      mergeSiteSettingsPatch(siteSettingsState, patch)
-                    )
-                    return
-                  }
-                  await saveSiteSettingsPatch(patch, true)
-                }}
+                  })
+                }
+                label="Иногда передаю заказ коллеге"
                 checkedIconColor={checkBoxColors.checked}
                 uncheckedIconColor={checkBoxColors.unchecked}
-                noMargin
               />
               <MutedText className="text-gray-500">
-                {serverSyncDisabled
-                  ? 'Серверная синхронизация отключена: изменения сохраняются только локально на этом устройстве.'
-                  : 'Серверная синхронизация включена: изменения сохраняются в облаке и доступны на других устройствах.'}
+                Если включено, в редакторе заявки появятся поля «Передано
+                коллеге» и выбор коллеги. Если выключено, эти поля скрыты и
+                новые карточки ведутся как ваши собственные заказы.
               </MutedText>
-              {serverSyncDisabled ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <MutedText className="text-gray-500">
-                    Локальная очередь запросов: {queuedChangesCount}
-                  </MutedText>
-                  <button
-                    type="button"
-                    className="action-icon-button action-icon-button--warning flex h-9 cursor-pointer items-center justify-center rounded px-3 text-xs font-semibold"
-                    onClick={() => {
-                      clearServerSyncQueue()
-                    }}
-                  >
-                    Очистить очередь
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <MutedText className="text-gray-500">
-                    В очереди к синхронизации: {queuedChangesCount}
-                  </MutedText>
-                  <button
-                    type="button"
-                    className="action-icon-button action-icon-button--warning flex h-9 cursor-pointer items-center justify-center rounded px-3 text-xs font-semibold"
-                    onClick={() => {
-                      if (typeof window === 'undefined') return
-                      window.dispatchEvent(
-                        new CustomEvent(SERVER_SYNC_FLUSH_NOW_EVENT)
-                      )
-                    }}
-                    disabled={queuedChangesCount === 0}
-                  >
-                    Синхронизировать сейчас
-                  </button>
-                </div>
-              )}
             </div>
           </LabeledContainer>
-        )}
-        {canEditActivity && (
-          <LabeledContainer label="Сфера деятельности" noMargin>
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <span className="min-w-0 break-words text-sm">
-                {activityProfile.otherDescription || (activityProfile.preset ? getOnboardingPreset(activityProfile.preset).title : 'Не указана')}
-              </span>
-              <AppButton variant="secondary" onClick={() => setShowActivityEditor(true)}>
-                {activityProfile.preset ? 'Изменить сферу' : 'Указать сферу'}
-              </AppButton>
-            </div>
-          </LabeledContainer>
-        )}
-        {showActivityEditor && canEditActivity && (
-          <ActivityProfileDialog profile={activityProfile} onDismiss={() => setShowActivityEditor(false)} />
-        )}
-        <ComboBox
-          label="Как называть основную работу"
-          help={fieldHelp['settings.terminology']}
-          items={PRIMARY_ENTITY_TERMINOLOGY_OPTIONS}
-          value={customSettings?.primaryEntityTerminology ?? 'auto'}
-          onChange={(value) =>
-            saveSiteSettingsPatch({
-              custom: {
-                primaryEntityTerminology: value,
-              },
-            })
-          }
-          fullWidth
-          noMargin
-        />
-        <MutedText className="text-gray-500">
-          Сейча в кабинете: «{workItemTerms.pluralCapitalized}». Авторежим
-          использует выбранную в мастере сферу работы.
-        </MutedText>
-        <ComboBox
-          label={`Форма создания и редактирования ${workItemTerms.genitive}`}
-          help={fieldHelp['settings.eventForm']}
-          items={EVENT_FORM_VARIANT_OPTIONS}
-          value={customSettings?.eventFormVariant === 'classic' ? 'classic' : 'compact'}
-          onChange={(value) =>
-            saveSiteSettingsPatch({ custom: { eventFormVariant: value } })
-          }
-          fullWidth
-          noMargin
-        />
-        <ComboBox
-          label="Часовой пояс"
-          help={fieldHelp['settings.timeZone']}
-          items={TIME_ZONE_OPTIONS}
-          value={siteSettingsState?.timeZone ?? 'Asia/Krasnoyarsk'}
-          onChange={(value) => saveSiteSettingsPatch({ timeZone: value })}
-          fullWidth
-          noMargin
-        />
-        <InputDuration
-          label={`Стандартная длительность ${workItemTerms.genitive}`}
-          help={fieldHelp['settings.defaultDuration']}
-          min={15}
-          max={1440}
-          value={defaultEventDuration}
-          onChange={setDefaultEventDuration}
-          noMargin
-        />
-        <LabeledContainer label="Типы клиентов" noMargin>
-          <div className="flex items-center justify-between gap-3">
-            <MutedText>Общий список типов клиентов организации</MutedText>
-            <IconActionButton icon={faPencilAlt} variant="warning" title="Редактировать типы клиентов" onClick={() => modals.settings.clientTypes()} />
+          <CatalogHeading>Быстрый доступ</CatalogHeading>
+          <div className={css.group}>
+            <CatalogRow
+              name="Мои услуги"
+              description="Цены и группы"
+              icon="work"
+              href="/cabinet/services"
+            />
+            <CatalogRow
+              name="Списки"
+              description="Типы клиентов, города и события"
+              icon="listing"
+              href="/cabinet/lists"
+            />
           </div>
-        </LabeledContainer>
-        <LabeledContainer label="Передача заказов коллеге" noMargin>
-          <div className="flex flex-col gap-2">
+          <LabeledContainer label="Начало работы" noMargin>
+            <div className="flex w-full flex-col gap-3">
+              <MutedText className="text-gray-500">
+                Обновите основные данные или попробуйте работу с заявкой на
+                учебном примере.
+              </MutedText>
+              <div className="flex flex-wrap gap-2">
+                <AppButton
+                  variant="secondary"
+                  className="min-h-11 cursor-pointer"
+                  onClick={() => modals.user?.firstRunWizard?.()}
+                >
+                  Открыть мастер настройки
+                </AppButton>
+                <AppButton
+                  variant="secondary"
+                  className="min-h-11 cursor-pointer"
+                  onClick={() => modals.user?.firstRunTour?.()}
+                >
+                  Первые шаги в Ведело
+                </AppButton>
+              </div>
+            </div>
+          </LabeledContainer>
+        </>
+      )}
+      {selection.key === 'style' && (
+        <>
+          <div className={css.box}>
             <IconCheckBox
-              checked={
-                customSettings?.[SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY] === true
-              }
-              onClick={() =>
-                saveSiteSettingsPatch({
-                  custom: {
-                    [SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY]:
-                      customSettings?.[SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY] !==
-                      true,
-                  },
-                })
-              }
-              label="Иногда передаю заказ коллеге"
+              label="Темная тема"
+              checked={darkTheme}
+              onClick={() => {
+                const nextValue = !darkTheme
+                setDarkTheme(nextValue)
+                localStorage.setItem('theme', nextValue ? 'dark' : 'light')
+                document.body.classList.toggle('theme-dark', nextValue)
+              }}
               checkedIconColor={checkBoxColors.checked}
               uncheckedIconColor={checkBoxColors.unchecked}
+              noMargin
             />
-            <MutedText className="text-gray-500">
-              Если включено, в редакторе заявки появятся поля «Передано коллеге»
-              и выбор коллеги. Если выключено, эти поля скрыты и новые карточки
-              ведутся как ваши собственные заказы.
-            </MutedText>
           </div>
-        </LabeledContainer>
-        <LabeledContainer label="Начало работы" noMargin>
-          <div className="flex w-full flex-col gap-3">
-            <MutedText className="text-gray-500">
-              Обновите основные данные или попробуйте работу с заявкой на
-              учебном примере.
-            </MutedText>
-            <div className="flex flex-wrap gap-2">
-              <AppButton
-                variant="secondary"
-                className="min-h-11 cursor-pointer"
-                onClick={() => modals.user?.firstRunWizard?.()}
-              >
-                Открыть мастер настройки
-              </AppButton>
-              <AppButton
-                variant="secondary"
-                className="min-h-11 cursor-pointer"
-                onClick={() => modals.user?.firstRunTour?.()}
-              >
-                Первые шаги в Ведело
-              </AppButton>
-            </div>
+          <CatalogHeading>Карточки</CatalogHeading>
+          <div className={css.group}>
+            <CatalogRow
+              icon="people"
+              name="Клиенты"
+              description="Посмотреть оформление карточек"
+              href="/cabinet/clients"
+            />
+            <CatalogRow
+              icon="help"
+              name="Обучение"
+              description="Как работать в кабинете"
+              href="/cabinet/learning"
+            />
           </div>
-        </LabeledContainer>
-      </div>
-    </div>
+        </>
+      )}
+      {selection.key === 'sync' && (
+        <>
+          <div className={css.group}>
+            <CatalogRow
+              icon="sync"
+              name="Режим"
+              description={
+                serverSyncDisabled
+                  ? 'Данные остаются в этом браузере'
+                  : 'Изменения отправляются на сервер'
+              }
+            />
+            <CatalogRow
+              icon="clock"
+              name="Ожидают отправки"
+              badge={queuedChangesCount}
+            />
+          </div>
+          {loggedUserActiveRole?.dev && (
+            <LabeledContainer label="Конфиденциальность" noMargin>
+              <div className="flex w-full flex-col gap-3">
+                <IconCheckBox
+                  label="Отключить синхронизацию с сервером"
+                  checked={serverSyncDisabled}
+                  onClick={async () => {
+                    const nextValue = !serverSyncDisabled
+                    writeServerSyncDisabledToStorage(nextValue)
+                    const patch = {
+                      custom: {
+                        ...(siteSettingsState?.custom ?? {}),
+                        disableServerSync: nextValue,
+                      },
+                    }
+                    if (nextValue) {
+                      setSiteSettings(
+                        mergeSiteSettingsPatch(siteSettingsState, patch)
+                      )
+                      return
+                    }
+                    await saveSiteSettingsPatch(patch, true)
+                  }}
+                  checkedIconColor={checkBoxColors.checked}
+                  uncheckedIconColor={checkBoxColors.unchecked}
+                  noMargin
+                />
+                <MutedText className="text-gray-500">
+                  {serverSyncDisabled
+                    ? 'Серверная синхронизация отключена: изменения сохраняются только локально на этом устройстве.'
+                    : 'Серверная синхронизация включена: изменения сохраняются в облаке и доступны на других устройствах.'}
+                </MutedText>
+                {serverSyncDisabled ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <MutedText className="text-gray-500">
+                      Локальная очередь запросов: {queuedChangesCount}
+                    </MutedText>
+                    <button
+                      type="button"
+                      className="action-icon-button action-icon-button--warning flex h-9 cursor-pointer items-center justify-center rounded px-3 text-xs font-semibold"
+                      onClick={() => {
+                        clearServerSyncQueue()
+                      }}
+                    >
+                      Очистить очередь
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <MutedText className="text-gray-500">
+                      В очереди к синхронизации: {queuedChangesCount}
+                    </MutedText>
+                    <button
+                      type="button"
+                      className="action-icon-button action-icon-button--warning flex h-9 cursor-pointer items-center justify-center rounded px-3 text-xs font-semibold"
+                      onClick={() => {
+                        if (typeof window === 'undefined') return
+                        window.dispatchEvent(
+                          new CustomEvent(SERVER_SYNC_FLUSH_NOW_EVENT)
+                        )
+                      }}
+                      disabled={queuedChangesCount === 0}
+                    >
+                      Синхронизировать сейчас
+                    </button>
+                  </div>
+                )}
+              </div>
+            </LabeledContainer>
+          )}
+          <CatalogHeading>Копия данных</CatalogHeading>
+          <div className={css.group}>
+            <CatalogRow
+              icon="document"
+              name="Импорт и экспорт"
+              description="Загрузить или выгрузить таблицу"
+              href="/cabinet/import"
+            />
+            <CatalogRow
+              icon="link"
+              name="Интеграции"
+              href="/cabinet/integrations"
+            />
+          </div>
+        </>
+      )}
+    </CatalogWorkspace>
   )
 }
 

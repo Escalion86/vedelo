@@ -57,3 +57,16 @@ test('tenant/конфликт запрещает последующую запи
     assert.equal(refreshed,1)
   }
 })
+
+test('после частичного сохранения форма показывает завершённые шаги до ручных правок', async () => {
+  const progress = []
+  await assert.rejects(() => saveAiEventReview({
+    plan: { planId: 'plan', eventId: 'event' }, state: {},
+    baseline: { contractSum: 100 }, current: { contractSum: 200 },
+    request: async () => ({ conflict: true, completed: [1], error: 'Данные изменились' }),
+    onProgress: (completed) => progress.push(completed),
+    setEvent: () => assert.fail('Ручные правки пока не сохраняются'),
+    refresh: async () => {},
+  }), /Данные изменились/)
+  assert.deepEqual(progress, [[1]])
+})

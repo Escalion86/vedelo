@@ -30,7 +30,10 @@ const app = `
   createRoot(document.querySelector('main')).render(
     <Provider store={store}>
       <QueryClientProvider client={client}>
-        {isPlatform ? <BillingOperationsContent /> : <EventOzonPayments tenantId="${tenantId}" eventId="${eventId}" />}
+        {isPlatform ? <BillingOperationsContent /> : <div style={{maxWidth:620, margin:'auto', padding:16}}>
+          <EventOzonPayments tenantId="${tenantId}" eventId="${eventId}" canCreate defaultAmount={16000}
+            defaultEmail="qa@example.test" defaultServiceName="Фотосъёмка" />
+        </div>}
         <ModalsPortal />
       </QueryClientProvider>
     </Provider>
@@ -52,7 +55,7 @@ test('банковский возврат в администрировании 
   }
   const bundle = await esbuild.build({
     stdin: { contents: app, resolveDir: process.cwd(), loader: 'jsx' },
-    bundle: true, write: false, jsx: 'automatic', tsconfig: 'jsconfig.json',
+    bundle: true, write: false, outdir: 'memory', jsx: 'automatic', tsconfig: 'jsconfig.json',
     loader: { '.js': 'jsx' },
     define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
     plugins: [{ name: 'refund-test', setup(build) {
@@ -117,7 +120,8 @@ test('банковский возврат в администрировании 
 
       const open = async (scene) => {
         await page.goto(`https://vedelo.test/${scene}`)
-        await page.addScriptTag({ content: bundle.outputFiles[0].text })
+        await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text })
+        await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text })
         assert.equal(await page.title(), 'Возвраты Ведело')
       }
       const start = page.getByRole('button', { name: 'Вернуть платёж', exact: true })
@@ -128,6 +132,7 @@ test('банковский возврат в администрировании 
       const sync = page.getByRole('button', { name: 'Проверить возврат' })
 
       await open('operations')
+      await page.getByRole('button', { name: /Оплата тарифа/ }).click()
       await platformStart.click()
       await dialogTitle.waitFor()
       await page.getByText(/Точка вернёт 499,5 ₽/).waitFor()
@@ -150,8 +155,24 @@ test('банковский возврат в администрировании 
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 
       await open('event')
+      const capture = async scene => {
+        if (process.env.QA_SCREENSHOT_DIR) await page.screenshot({
+          animations: 'disabled',
+          path: path.join(process.env.QA_SCREENSHOT_DIR, `payment-${scene}-${width}-${dark ? 'dark' : 'light'}.png`),
+        })
+      }
+      await page.getByRole('button', { name: 'Создать ссылку на оплату' }).click()
+      assert.equal(await page.getByLabel('Email для чека').inputValue(), 'qa@example.test')
+      assert.ok(await page.locator('form').evaluate(form => form.scrollWidth <= form.clientWidth))
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await capture('link')
+      await page.getByRole('button', { name: 'Отмена', exact: true }).click()
+      await page.getByLabel('Email для чека').waitFor({ state: 'hidden' })
+      assert.deepEqual(crmCalls, [])
       await start.click()
       await page.getByText(/Ozon Банк вернёт 499,5 ₽/).waitFor()
+      await confirm.waitFor()
+      await capture('refund')
       await confirm.click()
       await page.getByText(/Возврат ожидает подтверждения банка/).waitFor()
       await dialogTitle.waitFor({ state: 'hidden' })

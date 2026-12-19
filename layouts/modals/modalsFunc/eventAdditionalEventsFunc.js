@@ -2,7 +2,10 @@ import { useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import { modalsFuncAtom } from '@state/atoms'
-import SurfaceCard from '@components/SurfaceCard'
+import Notice from '@components/Notice'
+import Icon from '@components/CabinetIcon'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import styles from './AdditionalEvent.module.css'
 import AppButton from '@components/AppButton'
 import { getAdditionalEventsDisplayGroups } from '@helpers/additionalEvents'
 import openEventAdditionalEventEditorModal from './eventAdditionalEventEditorModal'
@@ -15,6 +18,7 @@ import { useEventQuery } from '@helpers/useEventsQuery'
 const eventAdditionalEventsFunc = (eventId) => {
   const EventAdditionalEventsModal = () => {
     const { data: event } = useEventQuery(eventId)
+    const terms = useWorkItemTerminology()
     const itemsFunc = useAtomValue(itemsFuncAtom)
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const [pendingAdditionalEvent, setPendingAdditionalEvent] = useState(null)
@@ -147,16 +151,14 @@ const eventAdditionalEventsFunc = (eventId) => {
 
     if (!event?._id) {
       return (
-        <div className="py-4 text-sm text-center text-red-600">
-          Мероприятие не найдено
-        </div>
+        <Notice tone="error">{terms.labelCapitalized} {terms.mode === 'orders' ? 'не найден' : 'не найдено'}</Notice>
       )
     }
 
     return (
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-semibold text-gray-700">
+      <div className={styles.list}>
+        <div className={styles.line}>
+          <div className={styles.label}>
             Всего:{' '}
             {additionalEvents.length +
               (pendingAdditionalEvent?.type === 'create' ? 1 : 0)}
@@ -164,26 +166,22 @@ const eventAdditionalEventsFunc = (eventId) => {
           <AppButton
             variant="secondary"
             size="sm"
-            className="rounded"
+            className={styles.create}
             onClick={handleCreateAdditionalEvent}
           >
-            Создать задачу
+            <Icon name="add" size={17} />Создать задачу
           </AppButton>
         </div>
         {pendingAdditionalEvent?.type === 'create' ? (
           <AdditionalEventCardSkeleton />
         ) : null}
         {additionalEvents.length === 0 && !pendingAdditionalEvent ? (
-          <SurfaceCard className="text-sm text-gray-500">
-            Задач пока нет
-          </SurfaceCard>
+          <p className={styles.empty}>Задач пока нет</p>
         ) : additionalEvents.length > 0 ? (
           <div className="flex flex-col gap-3">
             {additionalEventGroups.map((group) => (
               <section key={group.key} className="flex flex-col gap-2">
-                <div className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
-                  {group.label}
-                </div>
+                <h3 data-tone={group.key}>{group.label}</h3>
                 {group.items.map((item) => {
                   const originalIndex = item.originalIndex
 
@@ -214,7 +212,8 @@ const eventAdditionalEventsFunc = (eventId) => {
   }
 
   return {
-    title: 'Задачи/События',
+    title: 'Задачи и события',
+    contentClassName: 'cabinet-task-detail',
     confirmButtonName: 'Закрыть',
     onConfirm: true,
     showDecline: false,

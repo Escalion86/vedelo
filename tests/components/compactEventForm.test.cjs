@@ -16,6 +16,7 @@ const { createRoot } = require('react-dom/client')
 const cache = new Map()
 const empty = []
 const futureDate = new Date(Date.now() + 2 * 86_400_000).toISOString()
+const legacyUser = { role: 'user', createdAt: '2026-12-14T16:59:59.999Z' }
 let user = { role: 'dev' }
 let compactProps
 let saved = []
@@ -24,6 +25,7 @@ let transactionEventId
 let transactionProps
 let renderTransactions = false
 let renderCompact = false
+let allowDocuments = true
 let eventFromQuery
 let eventPending = false
 let transactions = empty
@@ -50,7 +52,7 @@ const mocks = {
   '@helpers/useEntityQueries': { useServicesQuery: () => servicesQuery },
   '@helpers/useTransactionsQuery': { useTransactionsQuery: () => ({ data: transactions }), useEventTransactionsQuery: () => ({}), useDeleteTransactionMutation: () => ({}) },
   '@helpers/useSnackbar': () => ({ error: noop, success: noop }),
-  '@helpers/tariffAccess': { getUserTariffAccess: () => ({ allowDocuments: true }) },
+  '@helpers/tariffAccess': { getUserTariffAccess: () => ({ allowDocuments }) },
   '@helpers/firstRunWizard.mjs': { shouldShowColleagueTransferControls: () => true },
   '@helpers/documentTemplates': { normalizeDocumentTemplatesFromSettings: () => empty },
   '@helpers/generateContractTemplate': { getContractTemplateVariablesMap: () => ({}) },
@@ -63,7 +65,7 @@ const mocks = {
   '@components/AiFieldHighlight': ({ children, className }) => React.createElement('section', { 'data-ai-field-highlight': true, className }, children),
   '@components/IconCheckBox': ({ label }) => React.createElement('button', { title: label }, label),
   '@components/ValuePicker/EventStatusPicker': ({ label = 'Статус мероприятия' }) => React.createElement('section', { 'data-status-label': label }, label),
-  '@components/Textarea': ({ label, value, onChange }) => React.createElement('textarea', { 'aria-label': label, value, onChange: (e) => onChange(e.target.value) }),
+  '@components/Textarea': ({ label, ariaLabel, value, onChange, maxLength }) => React.createElement('textarea', { 'aria-label': ariaLabel ?? label, value, maxLength, onChange: (e) => onChange(e.target.value) }),
   '@fortawesome/react-fontawesome': { FontAwesomeIcon: () => null },
   '@helpers/CRUD': { postData: noop },
 }
@@ -157,8 +159,20 @@ test('compact form is the default for every role without a modal switch', async 
     )
   }
 })
-test('classic form follows the saved organization setting', async (t) => {
-  user = { role: 'user' }
+test('new accounts and unknown registration dates use compact even with a cached classic setting', async (t) => {
+  settings.custom = { eventFormVariant: 'classic' }
+  t.after(() => { settings.custom = {}; eventFromQuery = null })
+  for (const createdAt of ['2026-12-14T17:00:00.000Z', '2026-12-16T00:00:00Z', undefined, 'invalid']) {
+    user = { role: 'dev', createdAt }
+    for (const id of [null, 'existing']) {
+      eventFromQuery = id ? { _id: id, status: 'draft', clientId: 'client' } : null
+      const { el } = await mount(t, modalHarness(eventFunc(id, false, 'draft').Children))
+      assert.ok(el.querySelector('[data-compact]'))
+    }
+  }
+})
+test('classic form follows the saved organization setting for users registered before the cutoff', async (t) => {
+  user = legacyUser
   settings.custom = { eventFormVariant: 'classic' }
   const { el } = await mount(t, modalHarness(eventFunc(null, false, 'draft', { initialEvent: { description: 'Договорённость из звонка', eventType: 'Праздник' } }).Children))
   assert.equal(el.querySelector('[data-compact]'), null)
@@ -172,8 +186,29 @@ test('classic form follows the saved organization setting', async (t) => {
   )
   settings.custom = {}
 })
+test('Обе формы объясняют недоступность документов и используют выбранное название заказа', async (t) => {
+  const previous = { user, custom: settings.custom, renderCompact, allowDocuments }
+  t.after(() => {
+    user = previous.user
+    settings.custom = previous.custom
+    renderCompact = previous.renderCompact
+    allowDocuments = previous.allowDocuments
+  })
+  user = legacyUser
+  allowDocuments = false
+  renderCompact = true
+  for (const eventFormVariant of ['classic', 'compact']) {
+    settings.custom = { eventFormVariant, primaryEntityTerminology: 'orders' }
+    const { el } = await mount(t, modalHarness(eventFunc(null, false, 'draft').Children))
+    assert.match(el.textContent, /Файлы и документы недоступны на текущем тарифе/)
+    assert.doesNotMatch(el.textContent, /Статус мероприятия|после завершения мероприятия|Документов: 0/)
+    if (eventFormVariant === 'classic') assert.match(el.textContent, /Статус заказа/)
+    else assert.match(el.querySelector('.compact-event-form').textContent, /Недоступно на текущем тарифе/)
+  }
+})
+
 test('classic draft saves without dates while other required fields and statuses stay protected', async (t) => {
-  user = { role: 'user' }; saved = []
+  user = legacyUser; saved = []
   settings.custom = { eventFormVariant: 'classic' }
   t.after(() => { settings.custom = {} })
   for (const [status, initialEvent, shouldSave] of [
@@ -194,23 +229,28 @@ test('classic draft saves without dates while other required fields and statuses
 })
 
 test('cancellation requires a nonblank reason, trims it and clears it for other statuses in both editors', async (t) => {
+  user = legacyUser
   saved = []
   t.after(() => { settings.custom = {} })
   for (const eventFormVariant of ['compact', 'classic']) {
     settings.custom = { eventFormVariant }
-    for (const [status, cancelReason, expected] of [
+    for (const [status, cancelReason, expected, eventDate = futureDate] of [
       ['canceled', '', null],
       ['canceled', '   ', null],
       ['canceled', '  Передумал  ', 'Передумал'],
+      ['canceled', '  Передумал  ', 'Передумал', null],
+      ['canceled', '  ', null, null],
+      ['active', '', null, null],
       ['active', 'Прежняя причина', ''],
     ]) {
       const before = saved.length
       const { el } = await mount(t, modalHarness(eventFunc(null, false, status, {
-        initialEvent: { clientId: 'client', eventDate: futureDate, cancelReason },
+        initialEvent: { clientId: 'client', eventDate, cancelReason },
       }).Children))
       await React.act(async () => el.querySelector('[data-save]').click())
       assert.equal(saved.length, before + Number(expected !== null))
       if (expected !== null) assert.equal(saved.at(-1).cancelReason, expected)
+      if (expected !== null && !eventDate) assert.equal(saved.at(-1).eventDate, null)
     }
   }
 })
@@ -250,6 +290,24 @@ test('a newly selected past date waits for confirmation and shows the year', asy
   assert.match(renderToStaticMarkup(confirmation.text), /Дата начала 15\.10\.2025 уже прошла/)
   await React.act(async () => confirmation.onConfirm())
   assert.equal(saved.length, 1)
+})
+
+test('календарь заполняет дату новой заявки без импорта и подсветки ИИ', async (t) => {
+  const initialEventDate = '2099-12-30T12:15:00.000Z'
+  await mount(t, modalHarness(eventFunc(null, false, 'draft', { initialEventDate }).Children))
+  assert.equal(compactProps.eventDate, initialEventDate)
+  assert.equal(compactProps.isNew, true)
+  assert.equal(compactProps.aiHighlightedFields.size, 0)
+})
+
+test('свободный интервал календаря заполняет обе даты нового заказа', async (t) => {
+  const initialEventDate = '2099-12-30T12:15:00.000Z'
+  const initialDateEnd = '2099-12-30T13:45:00.000Z'
+  await mount(t, modalHarness(eventFunc(null, false, 'active', { initialEventDate, initialDateEnd }).Children))
+  assert.equal(compactProps.eventDate, initialEventDate)
+  assert.equal(compactProps.dateEnd, initialDateEnd)
+  assert.equal(compactProps.isDraft, false)
+  assert.equal(compactProps.aiHighlightedFields.size, 0)
 })
 
 test('an unchanged past calendar day and today save without a warning', async (t) => {
@@ -343,6 +401,13 @@ test('unknown date action is a secondary button shown only for a draft with a st
     isDraft: false,
   })))
   assert.equal(el.textContent.includes('Дата пока неизвестна'), false)
+  await React.act(async () => root.render(React.createElement(Compact, {
+    ...props, isDraft: false, status: 'canceled', eventDate: '2026-10-17T18:00:00',
+  })))
+  const clearCanceled = [...el.querySelectorAll('button')]
+    .find((item) => item.textContent.includes('Убрать даты'))
+  await React.act(async () => clearCanceled.click())
+  assert.equal(cleared, 2)
 })
 
 test('finance shortcut opens only the finance section', async (t) => {
@@ -359,6 +424,80 @@ test('date shortcut opens dates without changing the saved status', async (t) =>
   const openSections = [...el.querySelectorAll('details')].filter((section) => section.open)
   assert.equal(openSections.length, 1)
   assert.match(openSections[0].textContent, /Дата и время/)
+})
+
+test('Обе формы сохраняют важную заметку отдельно от комментария и не теряют ввод при обновлении заказа', async (t) => {
+  const previous = { user, custom: settings.custom, renderCompact, saved, eventFromQuery, eventPending }
+  t.after(() => {
+    settings.custom = previous.custom
+    ;({ user, renderCompact, saved, eventFromQuery, eventPending } = previous)
+  })
+  const type = async (field, text) => React.act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+    setter.call(field, text)
+    field.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  const formData = { _id: 'note', status: 'draft', clientId: 'client', description: 'Комментарий клиента' }
+  const note = el => el.querySelector('textarea[aria-label="Важно"]')
+  const add = el => [...el.querySelectorAll('button')].find(button => button.textContent === 'Добавить важное')
+  user = legacyUser
+  renderCompact = true
+  saved = []
+  for (const eventFormVariant of ['compact', 'classic']) {
+    settings.custom = { eventFormVariant }
+    let dirty
+    eventFromQuery = formData
+    const Editor = modalHarness(eventFunc('note').Children, {
+      setOnShowOnCloseConfirmDialog: value => { dirty = value },
+    })
+    const { el, root } = await mount(t, Editor)
+    assert.equal(dirty, false)
+    assert.equal(note(el), null)
+    assert.equal(add(el).closest('details'), null)
+    await React.act(async () => add(el).click())
+    assert.equal(dirty, false)
+    assert.equal(document.activeElement, note(el))
+    assert.equal(note(el).maxLength, 500)
+    await type(note(el), '  Запасной вход\nКод 12  ')
+    assert.equal(dirty, true)
+    eventFromQuery = { ...formData, importantNote: 'Старая заметка с сервера' }
+    await React.act(async () => root.render(React.createElement(Editor)))
+    assert.equal(note(el).value, '  Запасной вход\nКод 12  ')
+    await React.act(async () => el.querySelector('[data-save]').click())
+    assert.equal(saved.at(-1).importantNote, 'Запасной вход\nКод 12')
+    assert.equal(saved.at(-1).description, formData.description)
+
+    eventPending = true
+    eventFromQuery = undefined
+    const slow = await mount(t, Editor)
+    assert.equal(add(slow.el), undefined)
+    eventFromQuery = saved.at(-1)
+    eventPending = false
+    await React.act(async () => slow.root.render(React.createElement(Editor)))
+    assert.equal(note(slow.el).value, eventFromQuery.importantNote)
+    assert.equal(note(slow.el).closest('details'), null)
+    await type(slow.el.querySelector('textarea[aria-label="Комментарий"]'), 'Только комментарий')
+    await React.act(async () => slow.el.querySelector('[data-save]').click())
+    assert.equal(saved.at(-1).importantNote, 'Запасной вход\nКод 12')
+    assert.equal(saved.at(-1).description, 'Только комментарий')
+    await React.act(async () => slow.el.querySelector('[aria-label="Убрать важное"]').click())
+    assert.equal(note(slow.el), null)
+    assert.equal(document.activeElement, add(slow.el))
+    await React.act(async () => slow.el.querySelector('[data-save]').click())
+    assert.equal(saved.at(-1).importantNote, '')
+
+    eventFromQuery = null
+    const created = await mount(t, modalHarness(eventFunc(null, false, 'draft', {
+      initialEvent: { clientId: 'client', description: 'Обычный комментарий' },
+    }).Children))
+    await React.act(async () => add(created.el).click())
+    await type(note(created.el), 'я'.repeat(500))
+    await React.act(async () => created.el.querySelector('[data-save]').click())
+    assert.equal(saved.at(-1).importantNote, 'я'.repeat(500))
+    eventFromQuery = { ...formData, importantNote: 'Встречать у входа' }
+    const copied = await mount(t, modalHarness(eventFunc('note', true).Children))
+    assert.equal(note(copied.el).value, eventFromQuery.importantNote)
+  }
 })
 
 test('editor waits for an uncached past request before initializing fields', async (t) => {
@@ -451,7 +590,7 @@ test('transactions use a labeled field with the add action and cards inside', as
     const field = filledEl.querySelector('[data-labeled-container="Транзакции"]')
     assert.ok(field)
     assert.ok(field.querySelector('[title="Добавить транзакцию"]'))
-    assert.match(field.textContent.replace(/\s/g, ''), /5000руб\./)
+    assert.match(field.textContent.replace(/\s/g, ''), /5000₽/)
   } finally {
     renderTransactions = false; eventFromQuery = undefined; transactions = empty
   }
@@ -478,10 +617,10 @@ test('выход после распределения не повторяет �
       const { el, root } = await mount(t, Harness)
       await React.act(async () => el.querySelector('[title="Добавить транзакцию"]').click())
       const payment = split
-        ? { type: 'income', amount: 800, allocations: [
+        ? { _id: 'split-payment', type: 'income', amount: 800, allocations: [
             { eventId: 'existing', amount: 500 }, { eventId: 'other', amount: 300 },
           ] }
-        : { type: 'income', amount: 500, eventId: 'existing' }
+        : { _id: 'payment', type: 'income', amount: 500, eventId: 'existing' }
       transactionProps.onPaymentSaved(payment)
       transactions = [payment]
       await React.act(async () => root.render(React.createElement(Harness)))
@@ -557,7 +696,7 @@ test('transaction form applies passed deposit category and amount', async (t) =>
     (button) => button.textContent === 'Задаток'
   )
   assert.ok(depositButton)
-  assert.match(depositButton.className, /border-emerald-500/)
+  assert.equal(depositButton.getAttribute('aria-pressed'), 'true')
 })
 
 test('finance controls and transactions have distinct vertical spacing', async (t) => {
@@ -609,7 +748,7 @@ test('saved draft keeps its status when confirmation is cancelled and updates be
 })
 
 test('classic editor also offers draft transaction with confirmation', async (t) => {
-  user = { role: 'user' }; saved = []; confirmation = null; transactionEventId = null
+  user = legacyUser; saved = []; confirmation = null; transactionEventId = null
   settings.custom = { eventFormVariant: 'classic', primaryEntityTerminology: 'orders' }
   eventFromQuery = {
     _id: 'classic', status: 'draft', clientId: 'client',
@@ -654,9 +793,19 @@ test('selected service chips belong to the services section and remove the chose
   assert.equal(removed, 'service-1')
 })
 
+test('тип работы и услуги видны в разных строках заголовка', async (t) => {
+  const { el } = await mount(t, Compact, {
+    ...compactBase, eventType: 'Банкет', services: [{ _id: 'svc', title: 'Ведущий' }], servicesIds: ['svc'],
+  })
+  const summary = el.querySelector('[aria-label="Убрать услугу «Ведущий»"]').closest('details').querySelector('summary')
+  assert.equal(summary.querySelector('span > span:first-child').textContent, 'Банкет')
+  assert.equal(summary.querySelector('span > span:last-child').textContent, 'Ведущий')
+})
+
 test('comment lives in other details while client validation opens contacts only', async (t) => {
   const props = {
     ...compactBase,
+    isNew: false,
     fields: {
       description: React.createElement('textarea', { 'aria-label': 'Комментарий' }),
       contacts: React.createElement('div', { 'data-contacts': true }, 'Прочие контакты'),
@@ -669,12 +818,49 @@ test('comment lives in other details while client validation opens contacts only
   assert.match(details.querySelector('summary').textContent, /Другие детали/)
   const section = el.querySelector('[data-contacts]').closest('details')
   assert.ok(section.querySelector('summary').textContent.includes('Клиент и прочие контакты'))
-  assert.equal(section.open, false)
+  assert.equal(section.open, true)
+  section.open = false
   assert.equal(section.querySelector('textarea'), null)
   assert.equal(section.querySelector('[data-documents]'), null)
   await React.act(async () => root.render(React.createElement(Compact, { ...props, errors: { clientId: 'Выберите клиента' }, validationAttempt: 1 })))
   assert.equal(section.open, true)
   assert.equal(details.open, false)
+})
+
+test('новая заявка открывает контакты, дела доступны отдельно и показывают ближайшее', async (t) => {
+  const { el } = await mount(t, Compact, {
+    ...compactBase,
+    isNew: true,
+    isDraft: true,
+    fields: {
+      client: React.createElement('span', { 'data-main': true }),
+      contacts: React.createElement('span', { 'data-extra': true }),
+      reminders: React.createElement('span', { 'data-tasks': true }),
+    },
+    additionalEvents: [
+      { title: 'Выполнено', done: true, date: '2026-01-01' },
+      { title: 'Перезвонить', date: '2026-01-03' },
+      { title: 'Уточнить адрес', date: '2026-01-02' },
+    ],
+  })
+  const contacts = el.querySelector('[data-main]').closest('details')
+  assert.ok(contacts.open)
+  assert.equal(el.querySelector('[data-extra]').closest('details'), contacts)
+  const tasks = el.querySelector('[data-tasks]').closest('details')
+  assert.notEqual(tasks, contacts)
+  assert.match(tasks.querySelector('summary').textContent, /Задачи и события.*Уточнить адрес.*Ещё 1/)
+  assert.match(el.textContent, /можно сохранить без даты/)
+})
+
+test('незаполненная причина отмены раскрывает раздел статуса', async (t) => {
+  const { el } = await mount(t, Compact, {
+    ...compactBase,
+    status: 'canceled',
+    fields: { status: React.createElement('input', { 'aria-label': 'Причина отмены' }) },
+    errors: { cancelReason: 'Укажите причину отмены' },
+    validationAttempt: 1,
+  })
+  assert.ok(el.querySelector('[aria-label="Причина отмены"]').closest('details').open)
 })
 
 test('загрузка и повторный запрос каталога сохраняют выбранные услуги и правки в форме', async (t) => {

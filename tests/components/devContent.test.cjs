@@ -98,7 +98,17 @@ test('Календарь, очистка импорта, экспорт и ге�
     'Генерация тестовых данных',
   ])
     assert.ok(text.includes(label), label)
-  assert.equal(document.querySelectorAll('.ui-surface-card').length, 1)
+  const sections = document.querySelectorAll('.cabinet-settings section.cabinet-preferences')
+  const titles = [
+    'Google Calendar',
+    'Проверка данных',
+    'Генерация тестовых данных',
+    'Прежние заявки',
+  ]
+  assert.equal(sections.length, titles.length)
+  titles.forEach((title, index) => {
+    assert.ok(sections[index].textContent.includes(title), title)
+  })
   assert.equal(
     document
       .querySelector('button[role="checkbox"]')

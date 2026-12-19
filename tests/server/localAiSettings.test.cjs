@@ -27,6 +27,7 @@ async function fixture({ context = requester, owner = ownerUser, initial = saved
   const platform = { aiBilling: { markupCoefficient: 1.5 } }
   const writes = []
   const reads = []
+  const reservations = [], settlements = []
   const query = (value) => ({
     select: () => query(value),
     lean: async () => value && structuredClone(value),
@@ -61,8 +62,11 @@ async function fixture({ context = requester, owner = ownerUser, initial = saved
       failPlatformAiUsage: async () => {},
       isAiBalanceError: () => false,
       normalizeAiMarkupCoefficient: (value) => Number(value ?? 1.5),
-      reservePlatformAiUsage: async () => ({ id: 'test-reservation' }),
-      settlePlatformAiUsage: async () => {},
+      reservePlatformAiUsage: async input => {
+        reservations.push(input)
+        return { id: 'test-reservation' }
+      },
+      settlePlatformAiUsage: async (reservation, usage) => { settlements.push({ reservation, usage }) },
     },
     '@server/dbConnect': async () => {},
     '@server/getRequestContext': async () => context,
@@ -77,7 +81,7 @@ async function fixture({ context = requester, owner = ownerUser, initial = saved
   const settings = load('app/api/ai/settings/route.js')
   const site = load('app/api/site/route.js')
   return {
-    doc, reads, writes, settings, load,
+    doc, reads, writes, settings, load, reservations, settlements,
     patch: (body) => settings.PATCH(request('ai/settings', 'PATCH', body)),
     probe: (body) => load('app/api/ai/local-test/route.js').POST(request('ai/local-test', 'POST', body)),
     siteGet: () => site.GET(),
@@ -158,6 +162,7 @@ test('Fu02 processes voice input only on the developer node and platform selecti
   const env = {
     AITUNNEL_KEY: 'test-platform-key',
     AITUNNEL_TRANSCRIPTION_MODEL: 'whisper-1',
+    AITUNNEL_VOICE_TRANSCRIPTION_MODEL: '',
     AI_TRANSCRIPTION_API_URL: cloudEndpoint,
     LOCAL_AI_TRANSCRIPTION_MODEL: 'gigaam',
   }
@@ -238,9 +243,104 @@ test('Fu02 processes voice input only on the developer node and platform selecti
   const cloud = await submit('events/voice-transcript')
   assert.equal(cloud.status, 200)
   assert.deepEqual(await cloud.json(), {
-    success: true, transcript: 'Свадьба в субботу', provider: 'artistcrm', model: 'whisper-1',
+    success: true, transcript: 'Свадьба в субботу', provider: 'artistcrm', model: 'gpt-transcribe',
   })
   assert.deepEqual(destinations, [...Array(4).fill(localEndpoint), cloudEndpoint])
+})
+
+test('голосовые команды Web и Android используют модель AITunnel отдельно от звонков', async (t) => {
+  const { load, reservations, settlements } = await fixture({ initial: { aiAnalysisProvider: 'artistcrm' } })
+  const endpoint = 'https://api.aitunnel.ru/v1/audio/transcriptions'
+  const env = {
+    AITUNNEL_KEY: 'test-platform-key', AI_TRANSCRIPTION_API_URL: endpoint,
+    AITUNNEL_TRANSCRIPTION_MODEL: 'whisper-1', AITUNNEL_VOICE_TRANSCRIPTION_MODEL: '',
+    AITUNNEL_CALL_TRANSCRIPTION_MODEL: '',
+  }
+  for (const [key, value] of Object.entries(env)) {
+    const saved = process.env[key]
+    process.env[key] = value
+    t.after(() => {
+      if (saved === undefined) delete process.env[key]
+      else process.env[key] = saved
+    })
+  }
+  const text = 'Две транзакции к мероприятию. Доход 20 тысяч, расход 4 тысячи.'
+  const audio = new Blob(['synthetic'], { type: 'audio/webm' })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === 'https://example.test/recording.mp3')
+      return new Response('synthetic', { headers: { 'Content-Type': 'audio/mpeg' } })
+    calls.push({ url, options })
+    return Response.json({ text, usage: { cost_rub: 0.1, seconds: 5 } })
+  })
+  const submit = async path => {
+    const form = new FormData()
+    form.set('audio', audio, 'voice.webm')
+    form.set('model', 'untrusted-model')
+    const response = await load('app/api/' + path + '/route.js').POST(
+      new Request('http://vedelo.test/api/' + path, { method: 'POST', body: form }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  for (const path of ['events/voice-transcript', 'mobile/v1/events/voice-transcript']) {
+    assert.deepEqual(await submit(path), { success: true, transcript: text, provider: 'artistcrm', model: 'gpt-transcribe' })
+    const { url, options } = calls.at(-1)
+    assert.equal(url, endpoint)
+    assert.equal(options.headers.Authorization, 'Bearer test-platform-key')
+    assert.equal(options.body.get('model'), 'gpt-transcribe')
+    assert.deepEqual(options.body.getAll('languages[]'), ['ru'])
+    assert.equal(options.body.has('language'), false)
+    assert.equal(options.body.get('response_format'), 'json')
+    assert.match(options.body.get('prompt'), /рублях/)
+    for (const term of ['транзакция', 'доход', 'расход'])
+      assert.ok(options.body.getAll('keywords[]').includes(term))
+    assert.equal(reservations.at(-1).tenantId, ownerId)
+    assert.equal(reservations.at(-1).feature, 'voice_transcription')
+    assert.equal(reservations.at(-1).model, 'gpt-transcribe')
+    assert.equal(settlements.at(-1).usage.cost_rub, 0.1)
+  }
+  const settings = await load('server/aiSettings.js').getTenantAiSettings(ownerId, { user: ownerUser })
+  const { transcribeAudioBlob, transcribeCallRecording } = load('server/callTranscription.js')
+  await transcribeAudioBlob(audio, 'call.webm', settings)
+  const recording = calls.at(-1).options.body
+  assert.equal(recording.get('model'), 'gpt-transcribe')
+  assert.deepEqual(recording.getAll('languages[]'), ['ru'])
+  assert.equal(recording.has('language'), false)
+  assert.match(recording.get('prompt'), /Телефонный разговор/)
+  assert.ok(recording.getAll('keywords[]').includes('задаток'))
+  assert.equal(reservations.at(-1).model, 'gpt-transcribe')
+  assert.equal(reservations.at(-1).feature, 'call_transcription')
+  await transcribeAudioBlob(audio, 'fragment.wav', settings, { live: true, feature: 'call_transcription' })
+  assert.equal(calls.at(-1).options.body.get('model'), 'whisper-1')
+  assert.equal(calls.at(-1).options.body.has('prompt'), false)
+  assert.equal(reservations.at(-1).feature, 'call_transcription')
+  process.env.AITUNNEL_VOICE_TRANSCRIPTION_MODEL = 'whisper-1'
+  assert.equal((await submit('events/voice-transcript')).model, 'whisper-1')
+  assert.equal(calls.at(-1).options.body.get('language'), 'ru')
+  assert.equal(calls.at(-1).options.body.has('languages[]'), false)
+  const result = await transcribeCallRecording('https://example.test/recording.mp3', settings, {
+    feature: 'call_transcription', includeProvider: true, groupId: 'call:test',
+  })
+  assert.equal(result.model, 'gpt-transcribe')
+  assert.equal(calls.at(-1).options.body.get('file').name, 'recording.mp3')
+  assert.equal(reservations.at(-1).groupId, 'call:test')
+  process.env.AITUNNEL_CALL_TRANSCRIPTION_MODEL = 'custom-stt'
+  await transcribeAudioBlob(audio, 'call.webm', settings)
+  assert.equal(calls.at(-1).options.body.get('model'), 'custom-stt')
+  assert.equal(calls.length, 7)
+  assert.equal(reservations.length, calls.length)
+  assert.equal(settlements.length, calls.length)
+})
+
+test('без организации или доступа к ИИ голос не отправляется провайдеру', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected network') })
+  for (const [options, status] of [[{ context: { tenantId: null } }, 401], [{ allowAi: false }, 403]]) {
+    const { load, reservations } = await fixture(options)
+    const response = await load('app/api/events/voice-transcript/route.js').POST(request('events/voice-transcript', 'POST'))
+    assert.equal(response.status, status)
+    assert.equal(reservations.length, 0)
+  }
+  assert.equal(fetch.mock.callCount(), 0)
 })
 
 test('PATCH отклоняет адреса вне loopback, неподходящий таймаут и чужой tenant', async () => {

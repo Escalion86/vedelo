@@ -2,7 +2,7 @@ import { getEventCardFinance } from '../../features/events/eventCard'
 import { getEventDetailFinance } from '../../features/events/eventDetail'
 import { isWaitingForDeposit, receivedDeposit } from './deposits'
 import { buildEventPaymentControl, summarizeTransactions } from './finance'
-import { eventTransactionsFor, groupTransactionsByEvent, toKopecks, validateAllocationPayment } from './transactionAllocations'
+import { eventTransactionsFor, groupTransactionsByEvent, suggestAllocation, toKopecks, validateAllocationPayment } from './transactionAllocations'
 import type { Event, Transaction } from './types'
 
 const transfer: Transaction = {
@@ -27,6 +27,20 @@ it('учитывает перевод один раз и показывает п
   expect(getEventDetailFinance(second, [transfer])).toMatchObject({ paid: 749.75, depositPaid: 0, remaining: 0 })
   expect(summarizeTransactions([transfer])).toEqual({ income: 1000, expense: 0, obligation: 0 })
   expect(transfer.eventId).toBeNull()
+})
+
+it('подсказка учитывает возврат, но не гасит долг обещанием или чаевыми', () => {
+  const event: Event = { ...first, contractSum: 100, waitDeposit: false }
+  const paid: Transaction = { ...transfer, allocations: undefined, eventId: event._id, category: 'deposit', amount: 70 }
+  const rows: Transaction[] = [
+    paid,
+    { ...paid, _id: 'refund', amount: 20, type: 'expense', category: 'refund' },
+    { ...paid, _id: 'tips', amount: 10, category: 'tips' },
+    { ...paid, _id: 'plan', amount: 50, category: 'final_payment', paymentMethod: 'obligation' },
+  ]
+  expect(suggestAllocation(event, rows)).toMatchObject({ amount: '50', category: 'final_payment' })
+  expect(suggestAllocation({ ...event, waitDeposit: true, depositExpectedAmount: 80 }, rows))
+    .toMatchObject({ amount: '30', category: 'deposit' })
 })
 
 it('снимает ожидание задатка только по соответствующей части', () => {

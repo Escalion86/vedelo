@@ -76,6 +76,7 @@ export type Event = {
   clientId?: string | null
   eventType?: string
   description?: string
+  importantNote?: string
   eventDate?: string | null
   dateEnd?: string | null
   status: 'draft' | 'active' | 'canceled' | 'closed'
@@ -171,6 +172,8 @@ export type Transaction = {
   eventId?: string | null
   allocations?: TransactionAllocation[]
   clientId?: string | null
+  partyClientId?: string | null
+  customPurpose?: string
   amount: number
   type: 'income' | 'expense'
   category?: string

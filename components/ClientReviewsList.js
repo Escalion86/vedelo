@@ -13,6 +13,7 @@ export default function ClientReviewsList({
   unread = false,
   compact = false,
   filters = {},
+  renderPage,
 }) {
   const [page, setPage] = useState(0)
   const query = useClientReviews({
@@ -32,6 +33,7 @@ export default function ClientReviewsList({
       </Notice>
     )
   if (compact && !query.data.total) return null
+  if (renderPage) return renderPage({ data: query.data, page, setPage })
   return (
     <section
       className="space-y-3"

@@ -5,6 +5,7 @@ import ServiceGroups from '@models/ServiceGroups'
 import Services from '@models/Services'
 import Transactions from '@models/Transactions'
 import { hasAllocations } from '@helpers/transactionAllocations.mjs'
+import { withEventImportantNote } from '@helpers/eventImportantNote.mjs'
 import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 import { prepareResourceCreation } from '@server/idempotentResourceCreation'
@@ -271,7 +272,7 @@ const applyOperation = async ({ req, context, operation }) => {
         Number(current.syncVersion || 1) !== Number(operation.baseVersion)
       ) {
         const conflicts = findConflictingFields({
-          current,
+          current: operation.entityType === 'events' ? withEventImportantNote(current) : current,
           patch: operation.payload,
           baseValues: operation.baseValues,
         })

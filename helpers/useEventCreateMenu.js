@@ -6,6 +6,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import MicIcon from '@mui/icons-material/Mic'
 import NoteAddIcon from '@mui/icons-material/NoteAdd'
 import TaskAltIcon from '@mui/icons-material/TaskAlt'
+import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline'
+import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline'
+import EventAvailableIcon from '@mui/icons-material/EventAvailable'
 import EventIcon from '@mui/icons-material/Event'
 import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera'
@@ -24,7 +27,12 @@ import { queryKeys } from '@helpers/queryKeys'
  * отдельное создание из фотографии.
  * Используется в списке мероприятий, нижней навигации и карточке клиента.
  */
-const useEventCreateMenu = (initialClient = null, onContinue) => {
+const useEventCreateMenu = (
+  initialClient = null,
+  onContinue,
+  includePayments = false,
+  calendarDay
+) => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const loggedUser = useAtomValue(loggedUserAtom)
   const tariffs = useAtomValue(tariffsAtom)
@@ -32,9 +40,17 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
   const queryClient = useQueryClient()
   const [photoDraftOpen, setPhotoDraftOpen] = useState(false)
   const clientId = initialClient?._id
+  const initialEventDate = useMemo(() => {
+    if (!calendarDay || !/^\d{4}-\d{2}-\d{2}$/.test(calendarDay))
+      return undefined
+    const date = new Date(calendarDay + 'T10:00:00')
+    return Number.isNaN(date.valueOf()) ? undefined : date.toISOString()
+  }, [calendarDay])
 
   const allowVoiceDraft = useMemo(
-    () => Boolean(getUserTariffAccess(loggedUser, tariffs)?.allowAi) && !resolveServerSyncDisabled(siteSettings),
+    () =>
+      Boolean(getUserTariffAccess(loggedUser, tariffs)?.allowAi) &&
+      !resolveServerSyncDisabled(siteSettings),
     [loggedUser, tariffs, siteSettings]
   )
 
@@ -44,15 +60,24 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
     onContinue?.()
     if (clientId) {
       modalsFunc.event?.create?.('draft', { initialClient })
+    } else if (initialEventDate) {
+      modalsFunc.event?.create?.('draft', { initialEventDate })
     } else {
       modalsFunc.event?.create?.('draft')
     }
-  }, [modalsFunc, clientId, initialClient, onContinue])
+  }, [modalsFunc, clientId, initialClient, onContinue, initialEventDate])
 
-  const handleCreateWithAi = useCallback((mode) => {
-    onContinue?.()
-    modalsFunc.event?.aiEdit?.(null, mode, clientId ? { initialClient } : { unified: true })
-  }, [modalsFunc, clientId, initialClient, onContinue])
+  const handleCreateWithAi = useCallback(
+    (mode) => {
+      onContinue?.()
+      modalsFunc.event?.aiEdit?.(
+        null,
+        mode,
+        clientId ? { initialClient } : { unified: true }
+      )
+    },
+    [modalsFunc, clientId, initialClient, onContinue]
+  )
 
   const handleCreateByPhoto = useCallback(() => setPhotoDraftOpen(true), [])
 
@@ -87,7 +112,9 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
           status: fields?.status || 'draft',
           description: fields?.description || sourceText,
         },
-        aiFilledFields: clientId ? aiFilledFields.filter((field) => field !== 'clientId') : aiFilledFields,
+        aiFilledFields: clientId
+          ? aiFilledFields.filter((field) => field !== 'clientId')
+          : aiFilledFields,
         aiWarnings,
         initialClient: clientId ? initialClient : client,
       })
@@ -100,22 +127,64 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
     const result = [
       {
         key: 'request',
-        label: 'Форма',
+        label: 'Заявка',
         icon: <NoteAddIcon fontSize="small" />,
         onClick: handleCreateRequest,
       },
+      {
+        key: 'confirmed-work',
+        icon: <EventAvailableIcon fontSize="small" />,
+        onClick: () => {
+          onContinue?.()
+          modalsFunc.event.create(
+            'active',
+            clientId
+              ? { initialClient }
+              : initialEventDate
+                ? { initialEventDate }
+                : {}
+          )
+        },
+      },
     ]
+    if (includePayments && !clientId && modalsFunc.transaction?.add) {
+      for (const [type, label, Icon] of [
+        ['income', 'Доход', AddCircleOutlineIcon],
+        ['expense', 'Расход', RemoveCircleOutlineIcon],
+      ]) {
+        result.push({
+          group: 'money',
+          key: type,
+          label,
+          icon: <Icon fontSize="small" />,
+          onClick: () => {
+            onContinue?.()
+            modalsFunc.transaction.add(null, { initialValues: { type } })
+          },
+        })
+      }
+    }
     if (allowVoiceDraft) {
       result.push({
         key: 'voice',
-        label: clientId ? 'Голосом' : 'Создать/Ред. голосом', usesAi: true,
+        label: clientId ? 'Голосом' : 'Создать/Ред. голосом',
+        usesAi: true,
         icon: <MicIcon fontSize="small" />,
         onClick: () => handleCreateWithAi('voice'),
       })
-      result.push({ key: 'photo', label: 'Из фотографии', usesAi: true, icon: <PhotoCameraIcon fontSize="small" />, onClick: handleCreateByPhoto })
+      result.push({
+        key: 'photo',
+        label: 'Из фотографии',
+        usesAi: true,
+        icon: <PhotoCameraIcon fontSize="small" />,
+        onClick: handleCreateByPhoto,
+      })
       result.push({
         key: 'text',
-        label: clientId ? 'Свободным текстом' : 'Создать/Ред. свободным текстом', usesAi: true,
+        label: clientId
+          ? 'Свободным текстом'
+          : 'Создать/Ред. свободным текстом',
+        usesAi: true,
         icon: <TextSnippetIcon fontSize="small" />,
         onClick: () => handleCreateWithAi('text'),
       })
@@ -131,7 +200,11 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
         icon: <Icon fontSize="small" />,
         onClick: () => {
           onContinue?.()
-          openPersonalItem(modalsFunc, { kind, initialClient })
+          openPersonalItem(modalsFunc, {
+            kind,
+            initialClient,
+            initialStartAt: initialEventDate,
+          })
         },
       })
     }
@@ -143,16 +216,29 @@ const useEventCreateMenu = (initialClient = null, onContinue) => {
     createDisabled,
     allowVoiceDraft,
     handleCreateRequest,
+    initialEventDate,
+    includePayments,
     clientId,
     handleCreateWithAi,
     handleCreateByPhoto,
   ])
 
-  const draftModals = photoDraftOpen && allowVoiceDraft
-    ? <PhotoDraftModal open useSelectedClient={Boolean(clientId)} onClose={() => setPhotoDraftOpen(false)} onDraft={handleTextDraft} />
-    : null
+  const draftModals =
+    photoDraftOpen && allowVoiceDraft ? (
+      <PhotoDraftModal
+        open
+        useSelectedClient={Boolean(clientId)}
+        onClose={() => setPhotoDraftOpen(false)}
+        onDraft={handleTextDraft}
+      />
+    ) : null
 
-  return { items, draftModals, createDisabled, createRequest: handleCreateRequest }
+  return {
+    items,
+    draftModals,
+    createDisabled,
+    createRequest: handleCreateRequest,
+  }
 }
 
 export default useEventCreateMenu

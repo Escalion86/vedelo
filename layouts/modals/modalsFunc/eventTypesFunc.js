@@ -3,6 +3,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { modalsFuncAtom } from '@state/atoms'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
+import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 import eventsAtom from '@state/atoms/eventsAtom'
 import IconActionButton from '@components/IconActionButton'
 import AddIconButton from '@components/AddIconButton'
@@ -55,7 +56,7 @@ export const EventTypesModal = ({ closeModal, setOnConfirmFunc, setOnShowOnClose
         window.dispatchEvent(new CustomEvent('vedelo:event-types-renamed', { detail: plan.renames }))
       }
       await Promise.all(['events', 'event', 'clientRelations', 'statistics', 'type-usage'].map(key => cache.invalidateQueries({ queryKey: [key] })))
-      snackbar.success('Типы событий сохранены')
+      snackbar.success('Список типов сохранён')
       closeModal()
     } catch (cause) { setError(cause.message || 'Не удалось сохранить список') }
     finally { locked.current = false; setBusy(false) }
@@ -66,7 +67,7 @@ export const EventTypesModal = ({ closeModal, setOnConfirmFunc, setOnShowOnClose
     setOnConfirmFunc(handleSave)
   }, [source, changed, busy, handleSave, setDisableConfirm, setOnConfirmFunc, setOnShowOnCloseConfirmDialog])
   const edit = (index = -1) => modals.add(listItemNameFunc({
-    title: index < 0 ? 'Добавить тип события' : 'Изменить название типа события',
+    title: index < 0 ? 'Добавить тип' : 'Изменить название типа',
     initialName: rows[index]?.name || '',
     maxLength: 200,
     onSave: name => {
@@ -77,10 +78,10 @@ export const EventTypesModal = ({ closeModal, setOnConfirmFunc, setOnShowOnClose
   }))
   const disabled = busy || !source || Boolean(source.pending)
   return <div className="flex min-w-0 flex-col gap-3 p-3">
-    <div className="flex items-center justify-between gap-3"><MutedText>Переименование применяется к сохранённым карточкам после нажатия «Сохранить».</MutedText><AddIconButton title="Добавить тип события" disabled={disabled} onClick={() => edit()} /></div>
+    <div className="flex items-center justify-between gap-3"><MutedText>Переименование применяется к сохранённым карточкам после нажатия «Сохранить».</MutedText><AddIconButton title="Добавить тип" disabled={disabled} onClick={() => edit()} /></div>
     {source?.pending ? <Notice tone="warning">Предыдущее изменение не завершено. Нажмите «Сохранить», чтобы продолжить.</Notice> : null}
     {error || query.error ? <Notice tone="error" role="alert">{error || query.error.message}{query.error ? <button className="ml-2 cursor-pointer underline" onClick={() => query.refetch()}>Повторить загрузку</button> : null}</Notice> : null}
-    {query.isPending ? <Notice>Загрузка типов событий…</Notice> : null}
+    {query.isPending ? <Notice>Загружаем список типов…</Notice> : null}
     <div className="divide-y divide-gray-200 rounded border border-gray-200">
       {rows.map((row, index) => <div key={row.original || row.name} className="flex min-w-0 items-center justify-between gap-3 p-3">
         <div className="min-w-0 flex-1"><div className="break-words text-sm font-medium text-gray-800">{row.name}</div><MutedText>Использований: {row.original ? (source?.usage[row.original] || 0) + (source?.pending && row.original !== row.name ? (source?.usage[row.name] || 0) : 0) : 0}</MutedText></div>
@@ -94,6 +95,6 @@ export const EventTypesModal = ({ closeModal, setOnConfirmFunc, setOnShowOnClose
   </div>
 }
 
-export default function eventTypesFunc() {
-  return { title: 'Список: Типы события', confirmButtonName: 'Сохранить', Children: EventTypesModal }
+export default function eventTypesFunc(terms = resolveWorkItemTerminology()) {
+  return { title: `Типы ${terms.pluralGenitive}`, confirmButtonName: 'Сохранить', Children: EventTypesModal }
 }

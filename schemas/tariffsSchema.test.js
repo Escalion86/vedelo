@@ -14,7 +14,7 @@ const TariffsSchemaTest =
 
 test('сроки оплаты по умолчанию открыты, выбранные сроки сохраняются по возрастанию', async () => {
   const legacy = TariffsSchemaTest.hydrate({ title: 'Базовый', price: 250 })
-  assert.deepEqual([...legacy.allowedMonths], [1, 6, 12])
+  assert.deepEqual([...legacy.allowedMonths], [1, 3, 6, 12])
   const paid = new TariffsSchemaTest({ title: 'Профи', price: 500, allowedMonths: [12, 6] })
   await paid.validate()
   assert.deepEqual([...paid.allowedMonths], [6, 12])
@@ -24,7 +24,7 @@ test('сроки оплаты по умолчанию открыты, выбра
 })
 
 test('схема отклоняет несуществующие, дублирующиеся и пустые сроки оплаты', async () => {
-  for (const allowedMonths of [[], [3], [6, 6], [1, '6'], 6, null, [true], { $in: [1] }]) {
+  for (const allowedMonths of [[], [4], [6, 6], [1, '6'], 6, null, [true], { $in: [1] }]) {
     const paid = new TariffsSchemaTest({ title: 'Профи', price: 500, allowedMonths })
     await assert.rejects(paid.validate(), /allowedMonths/)
   }

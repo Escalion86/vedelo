@@ -427,6 +427,36 @@ test(
       assert.equal((await request('DELETE', { id })).status, 200)
       assert.equal((await request('POST', { body })).status, 410)
     })
+    await t.test('контакт платежа связан с работой и доступен только в том же кабинете', async () => {
+      const eventId = objectId()
+      await Events.collection.insertOne({
+        _id: eventId, tenantId, status: 'active', clientId,
+        otherContacts: [{ clientId: anotherClient }, { clientId: foreignClient }],
+      })
+      const body = {
+        eventId: String(eventId), partyClientId: String(anotherClient),
+        type: 'income', amount: 1250, category: 'other', customPurpose: 'Аренда',
+        comment: 'Зал', paymentMethod: 'cash',
+      }
+      const rejected = await request('POST', { body: { ...body, partyClientId: String(foreignClient) } })
+      assert.equal(rejected.status, 400)
+      assert.equal((await request('POST', { body, tenant: otherTenantId })).status, 404)
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId }), 0)
+      const saved = await request('POST', { body })
+      assert.equal(saved.status, 201)
+      assert.equal(saved.data.clientId, String(clientId))
+      assert.equal(saved.data.partyClientId, String(anotherClient))
+      const id = saved.data._id
+      assert.equal((await request('PUT', { id, body: { partyClientId: String(foreignClient) } })).status, 400)
+      const edited = await request('PUT', { id, body: { amount: 1200 } })
+      assert.equal(edited.data.partyClientId, String(anotherClient))
+      assert.equal(edited.data.customPurpose, 'Аренда')
+      assert.equal(edited.data.comment, 'Зал')
+      const unlinked = await request('PUT', { id, body: { eventId: null, category: 'deposit' } })
+      assert.equal(unlinked.data.partyClientId, null)
+      assert.equal(unlinked.data.customPurpose, '')
+      assert.equal((await request('DELETE', { id })).status, 200)
+    })
     await t.test('closing after an allocated payment', testPaymentClosures)
   }
 )

@@ -22,7 +22,6 @@ export const scopedSettings = (settings: MobileSettings, scope: SettingsScope): 
   ...(scope === 'clientTypes' ? { clientTypes: settings.clientTypes, clientTypesVersion: settings.clientTypesVersion } : scope === 'lists' ? {
     towns: settings.towns || [], defaultTown: settings.defaultTown || '', custom: { eventTypes: settings.custom?.eventTypes || [] },
   } : scope === 'workspace' ? { timeZone: settings.timeZone, custom: {
-    eventFormVariant: settings.custom?.eventFormVariant,
     defaultEventDurationMinutes: settings.custom?.defaultEventDurationMinutes,
     showColleagueTransferFields: settings.custom?.showColleagueTransferFields,
   } } : { custom: {

@@ -1,0 +1,346 @@
+.page {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(10px, 1.5vw, 22px);
+  color: var(--cabinet-ink);
+}
+
+.pageInner {
+  max-width: 1280px;
+  margin-inline: auto;
+}
+
+.overview,
+.tasks {
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--cabinet-ink);
+}
+
+.overview {
+  padding-bottom: 12px;
+}
+
+.toolbar,
+.heading,
+.taskHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.toolbar {
+  margin-bottom: 8px;
+}
+
+.date {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.date::first-letter {
+  text-transform: uppercase;
+}
+
+.link {
+  min-height: 40px;
+  color: var(--cabinet-accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.panes {
+  display: grid;
+  gap: 16px;
+}
+
+.column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.heading {
+  display: none;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+
+.switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  background: var(--cabinet-paper);
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 16px;
+}
+
+.switcher button {
+  min-height: 42px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cabinet-muted);
+  cursor: pointer;
+}
+
+.switcher button[aria-pressed='true'] {
+  color: var(--cabinet-ink);
+  background: var(--cabinet-surface);
+  box-shadow: var(--surface-card-shadow);
+}
+
+.column[data-active='false'] {
+  display: none;
+}
+
+@container (min-width: 960px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: clamp(16px, 2cqi, 28px);
+  }
+  .column[data-active='false'],
+  .heading {
+    display: flex;
+  }
+  .switcher {
+    display: none;
+  }
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.summary button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  gap: 6px;
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 14px;
+  padding: 6px 11px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.25;
+  background: var(--cabinet-surface);
+  color: var(--cabinet-ink);
+  cursor: pointer;
+}
+
+.summary strong {
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary button[data-tone='overdue'] {
+  background: var(--cabinet-danger-soft);
+  color: var(--cabinet-danger);
+  border-color: transparent;
+}
+
+.summary button[data-tone='today'] {
+  background: var(--cabinet-selected);
+  color: var(--cabinet-accent);
+  border-color: transparent;
+}
+
+.summary button:is(:hover, :focus-visible) {
+  border-color: currentColor;
+}
+
+.summary button:focus-visible,
+.link:focus-visible,
+.switcher button:focus-visible,
+.tasks button:focus-visible {
+  outline: 2px solid var(--cabinet-accent);
+  outline-offset: 2px;
+}
+
+.overview .column :global(.attention-section),
+.overview .column :global(.attention-layer),
+.tasks .groupList :global(.attention-section) {
+  padding: clamp(10px, 1.6cqi, 16px);
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--cabinet-surface) 55%, var(--cabinet-paper));
+  scroll-margin-block: 12px;
+  min-width: 0;
+}
+
+.overview .column :global(.attention-layer-card),
+.tasks .groupList :global(.attention-layer-card),
+.tasks .groupList :global(.additional-event-list-card) {
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 14px;
+  background: var(--cabinet-surface);
+  min-width: 0;
+}
+
+.overview .column > :global(.attention-section) > div:first-child > :global(.card-title),
+.overview .column > :global(.attention-layer) > div:first-child > :global(.card-title),
+.overview .column :global(.task-group-title),
+.tasks .groupList :global(.task-group-title) {
+  color: var(--cabinet-ink);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -.015em;
+  overflow-wrap: anywhere;
+}
+
+.overview .column :global(.task-group-title)[data-tone='overdue'],
+.tasks .groupList :global(.task-group-title)[data-tone='overdue'] {
+  color: var(--cabinet-danger);
+}
+
+.overview .column :global(.task-group-title)[data-tone='today'],
+.tasks .groupList :global(.task-group-title)[data-tone='today'] {
+  color: var(--cabinet-accent);
+}
+
+.overview .column :global(.task-group-title)[data-tone='tomorrow'],
+.tasks .groupList :global(.task-group-title)[data-tone='tomorrow'] {
+  color: var(--cabinet-info);
+}
+
+.overview .column :global(.task-group-title)[data-tone='completed'],
+.tasks .groupList :global(.task-group-title)[data-tone='completed'] {
+  color: var(--cabinet-success);
+}
+
+.tasks {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.taskHeader,
+.groupList {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.taskHeader {
+  position: relative;
+  padding: 4px;
+}
+
+.taskHeader .summary {
+  margin: 0;
+}
+
+.taskHeader > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.groupList {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 72px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr));
+  gap: 10px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 8px;
+  margin-bottom: 3px;
+  color: var(--cabinet-muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.time {
+  color: var(--cabinet-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  font-size: 14px;
+}
+
+.tasks :global(.attention-section--overdue) .time,
+.overview :global(.attention-section--overdue) .time {
+  color: var(--cabinet-danger);
+}
+
+.tasks :global(.attention-section--completed) .time {
+  color: var(--cabinet-success);
+}
+
+@container (max-width: 560px) {
+  .taskHeader {
+    gap: 8px;
+  }
+
+  .taskHeader .summary {
+    display: grid;
+    grid-auto-flow: column;
+    gap: 4px;
+  }
+
+  .taskHeader .summary button {
+    min-width: 0;
+    flex-direction: column;
+    gap: 1px;
+    padding: 6px 3px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .taskHeader :global(.filter-control) {
+    position: relative;
+    min-width: 44px;
+    width: 44px;
+    height: 48px;
+    padding: 0;
+  }
+
+  .taskHeader :global(.filter-control) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .taskHeader[data-filters]::after {
+    content: attr(data-filters);
+    position: absolute;
+    right: 2px;
+    top: 0;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    text-align: center;
+    font-size: 12px;
+    color: var(--cabinet-ink);
+    background: var(--cabinet-selected);
+    pointer-events: none;
+  }
+}

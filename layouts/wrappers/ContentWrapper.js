@@ -1,27 +1,16 @@
 import SideBar from '@layouts/SideBar'
 
-const ContentWrapper = ({ children, page }) => {
-  return (
-    <div
-      className="relative flex h-full max-h-full min-h-0 max-w-[100vw]"
-      style={{
-        gridArea: 'content',
-        // gridTemplateRows: 'auto',
-        // gridTemplateColumns: 'auto 1fr',
-        // gridTemplateAreas: `
-        //   'sidebar child'
-        // `,
-      }}
+const ContentWrapper = ({ children, page, calendar, selectedDate }) => (
+  <>
+    <SideBar page={page} calendar={calendar} selectedDate={selectedDate} />
+    <main
+      className="cabinet-canvas flex min-h-0 min-w-0 flex-col"
+      data-section={calendar ? 'calendar' : page}
+      style={{ gridArea: 'content' }}
     >
-      <SideBar page={page} />
-      <div
-        className="cabinet-canvas flex min-w-0 max-w-[100vw] flex-1 flex-col"
-        // style={{ gridArea: 'child' }}
-      >
-        {children}
-      </div>
-    </div>
-  )
-}
+      {children}
+    </main>
+  </>
+)
 
 export default ContentWrapper

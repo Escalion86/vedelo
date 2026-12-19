@@ -25,6 +25,7 @@ const Clients = mongoose.model(
 test.before(async () => {
   const { load } = await createLoader({
     '@server/dbConnect': async () => {},
+    '@server/callCoachAccess': { hasCallCoachAccess: async () => false },
     '@server/personalCalendarSync': {
       personalCalendarJob: async () => null,
       schedulePersonalCalendarSync: () => {},

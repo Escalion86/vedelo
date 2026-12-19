@@ -9,6 +9,10 @@ import { EventFinanceSection } from './EventFinanceSection'
 import { FinanceRelationPicker } from '../finance/FinanceRelationPicker'
 
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon', FontAwesome5: 'Icon' }))
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
+  useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
+}))
 
 describe.each(['light', 'dark'] as const)('Подсказки настоящего редактора: %s', (mode) => {
   it('справка не меняет общий черновик, статусы, выбор клиента или финансовые действия', () => {
@@ -37,10 +41,15 @@ describe.each(['light', 'dark'] as const)('Подсказки настоящег
       ['Сумма задатка', 'event.depositAmount'], ['Дата ожидания задатка', 'event.depositDueAt'], ['По договору', 'event.byContract'],
     ] as const
     for (const [label, key] of checks) {
+      if (key === 'event.contactRole') {
+        fireEvent.press(screen.getByTestId('event-other-contact-0-menu'))
+        fireEvent.press(screen.getByText('Редактировать'))
+      }
       fireEvent.press(screen.getByRole('button', { name: `Подсказка: ${label}` }))
       expect(screen.getByText(getFieldHelp(key))).toBeTruthy()
       fireEvent.press(screen.getByRole('button', { name: 'Закрыть подсказку' }))
       expect(screen.queryByText(getFieldHelp(key))).toBeNull()
+      if (key === 'event.contactRole') fireEvent.press(screen.getByText('Отмена'))
     }
     expect(screen.getByTestId('event-contract-sum').props.value).toBe('25000')
     expect(action).not.toHaveBeenCalled()

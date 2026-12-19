@@ -1,5 +1,11 @@
 'use client'
 
+import ListFiltersMenu from '@components/ListFiltersMenu'
+import useCabinetPlan from '@helpers/useCabinetPlan'
+import RegistrationOfferSummary from '@components/RegistrationOfferSummary'
+import PromoCodeRedeem from '@components/PromoCodeRedeem'
+import { ServiceRow, ServiceWorkspace } from './CabinetServices'
+import styles from './CabinetServices.module.css'
 import fieldHelp from '@helpers/fieldHelp.json'
 import FieldHelp from '@components/FieldHelp'
 
@@ -83,6 +89,8 @@ const getOperationIcon = (kind, direction) => {
   return direction === 'out' ? faArrowUp : faArrowDown
 }
 
+const operationSign = row => getStatusInfo(row.status).tone !== 'succeeded' ? '' : row.direction === 'out' ? '−' : '+'
+
 const PaymentRow = ({
   item,
   userId,
@@ -107,10 +115,10 @@ const PaymentRow = ({
             className={cn(
               'flex h-10 w-10 shrink-0 items-center justify-center rounded-full border',
               isMuted
-                ? 'border-gray-300 bg-gray-100 text-gray-500'
+                ? 'border-transparent bg-(--cabinet-paper) text-(--cabinet-muted)'
                 : item.direction === 'out'
-                  ? 'border-red-200 bg-red-50 text-[var(--tx-expense)]'
-                  : 'border-emerald-200 bg-emerald-50 text-[var(--tx-income)]'
+                  ? 'border-transparent bg-(--cabinet-danger-soft) text-(--cabinet-danger)'
+                  : 'border-transparent bg-(--cabinet-success-soft) text-(--cabinet-success)'
             )}
             aria-hidden="true"
           >
@@ -201,6 +209,13 @@ const BillingHistoryContent = ({
   const [showCharge, setShowCharge] = useState(false)
   const [busy, setBusy] = useState(false)
   const [category, setCategory] = useState('all')
+  const [selectedId, setSelectedId] = useState(null)
+  const [promo, setPromo] = useState(false)
+  const changeCategory = value => {
+    setSelectedId(null)
+    setPromo(false)
+    setCategory(value)
+  }
   const filters = useMemo(
     () => ({ category, limit: 30, userId }),
     [category, userId]
@@ -211,14 +226,14 @@ const BillingHistoryContent = ({
     [query.data?.pages]
   )
   const account = query.data?.pages?.[0]?.data?.account
-  const fallbackUser = accountUser || loggedUser
-  const balance = account?.balance ?? fallbackUser?.balance ?? 0
-  const tariffId = account?.tariffId || fallbackUser?.tariffId
-  const currentTariff = tariffs.find(
-    (tariff) => String(tariff?._id) === String(tariffId)
-  )
-  const tariffActiveUntil =
-    account?.tariffActiveUntil ?? fallbackUser?.tariffActiveUntil
+  const fallbackUser = accountUser || (userId ? null : loggedUser)
+  // После отмены подписки сервер явно возвращает пустые тариф и срок.
+  const owner = { ...fallbackUser, ...account }
+  const balance = owner.balance ?? 0
+  const plan = useCabinetPlan(owner, tariffs)
+  const planCaption = plan.until
+    ? (plan.expired ? 'Срок истёк ' : 'Активен до ') + formatDate(plan.until, dateFormatter)
+    : null
 
   const refreshHistory = () =>
     Promise.all([
@@ -273,6 +288,89 @@ const BillingHistoryContent = ({
     }
   }
 
+  // Встроенную историю администратора оставляем со всеми служебными действиями.
+  if (!embedded && !historyOnly && !userId) {
+    const active = items.find(row => row.id === selectedId)
+    const current = active || items[0]
+    const openTopUp = () => modalsFunc.user?.topupInfo(loggedUser?._id)
+    const detail = current && <>
+      <h2 className={styles.title}>{current.title}</h2>
+      <p className={styles.note}>{formatDate(current.occurredAt)}</p>
+      <div className={styles.between}>
+        <strong className={styles.amount}>{operationSign(current)}{formatMoney(current.amount)}</strong>
+        <span className={styles.chip}>{getStatusInfo(current.status).label}</span>
+      </div>
+      {(current.details || current.sourceTitle || current.methodTitle) && <dl className={styles.data}>
+        {current.details && <div><dt>Назначение</dt><dd>{current.details}</dd></div>}
+        {current.sourceTitle && <div><dt>Источник</dt><dd>{current.sourceTitle}</dd></div>}
+        {current.methodTitle && <div><dt>Способ оплаты</dt><dd>{current.methodTitle}</dd></div>}
+      </dl>}
+      <PaymentReceiptControl item={current} userId={userId} canEdit={false} />
+      <div className={styles.bar}>
+        {current.management?.syncProvider === 'ozon-pay' && <AppButton
+          variant="secondary" disabled={busy} onClick={() => syncPayment(current)}>Проверить платёж</AppButton>}
+        {current.kind === 'tariff' && <AppButton variant="secondary"
+          onClick={() => router.push('/cabinet/tariff-select')}>Тарифы</AppButton>}
+        {current.kind === 'referral_bonus' && <AppButton variant="secondary"
+          onClick={() => router.push('/cabinet/referrals')}>Приглашения</AppButton>}
+        {current.kind === 'topup' && current.status === 'succeeded' && <AppButton variant="secondary" onClick={openTopUp}>Пополнить ещё</AppButton>}
+      </div>
+    </>
+    return <ServiceWorkspace opened={Boolean(active || promo)} paneKey={promo ? 'promo' : current?.id}
+      onClose={() => { setSelectedId(null); setPromo(false) }} backLabel="К операциям"
+      list={<>
+        <div className={styles.between}>
+          <div>
+            <div className={styles.bar}>Текущий баланс<FieldHelp text={fieldHelp['billing.history']} label="Баланс и платежи" /></div>
+            <strong className={styles.amount}>{formatMoney(balance)}</strong>
+          </div>
+          <AppButton onClick={openTopUp} disabled={!loggedUser?._id}>Пополнить</AppButton>
+        </div>
+        <div className={styles.menu}>
+      <ServiceRow icon="medal" title={plan.trial ? plan.title : owner.tariffId ? 'Тариф «' + plan.title + '»' : 'Выбрать тариф'}
+        caption={plan.offer ? plan.term : planCaption || 'Условия и срок подписки'}
+            onClick={() => router.push('/cabinet/tariff-select')} />
+          <ServiceRow icon="gift" title="Промокод" selected={promo} onClick={() => setPromo(true)} />
+        </div>
+        <RegistrationOfferSummary plan={plan} context="billing" />
+        <div className={styles.between}>
+          <h2 className={styles.heading}>Операции</h2>
+          <ListFiltersMenu label="Фильтры истории операций" active={category !== 'all'} count={Number(category !== 'all')}
+            onReset={() => changeCategory('all')}>
+            <ComboBox label="Категория операции" items={CATEGORY_OPTIONS.map(({value, label}) => ({value, name: label}))}
+              value={category} onChange={value => changeCategory(value || 'all')} fullWidth noMargin />
+          </ListFiltersMenu>
+        </div>
+        {category !== 'all' && <AppButton variant="secondary" size="sm" onClick={() => changeCategory('all')}>
+          {CATEGORY_OPTIONS.find(option => option.value === category)?.label} · Сбросить
+        </AppButton>}
+        {query.isLoading ? <LoadingSpinner size="sm" text="Загружаем операции…" /> : query.isError ?
+          <Notice tone="error" role="alert">
+            {query.error?.message || 'Не удалось загрузить историю операций'}
+            <AppButton variant="secondary" size="sm" onClick={() => query.refetch()}>Повторить</AppButton>
+          </Notice>
+        : items.length ? <div className={styles.menu}>{items.map(row => {
+          const status = getStatusInfo(row.status)
+          const outgoing = row.direction === 'out'
+          const icon = ['bonus', 'referral_bonus'].includes(row.kind) ? 'gift' : row.kind === 'tariff' ? 'credit'
+            : row.kind === 'refund' ? 'history' : outgoing ? 'cashout' : 'cashin'
+          return <ServiceRow icon={icon} key={row.id} title={row.title}
+            caption={[formatDate(row.occurredAt), status.tone !== 'succeeded' && status.label].filter(Boolean).join(' · ')}
+            value={operationSign(row) + formatMoney(row.amount)}
+            tone={status.tone !== 'succeeded' ? 'quiet' : outgoing ? 'alert' : 'ok'}
+            selected={!promo && row.id === current?.id} onClick={() => { setSelectedId(row.id); setPromo(false) }} />
+      })}</div> : <EmptyState bordered={false} className={styles.menu} title="Операций пока нет" hint={category === 'all'
+          ? 'Здесь появятся оплаты тарифов, пополнения и бонусы.' : 'В выбранной категории операций пока нет.'} />}
+        {query.hasNextPage && <AppButton variant="secondary" disabled={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>
+          {query.isFetchingNextPage ? 'Загрузка…' : 'Показать более ранние'}
+        </AppButton>}
+      </>}>
+      {!promo && detail}
+      <div hidden={!promo && Boolean(detail)}>
+        <PromoCodeRedeem />
+      </div>
+    </ServiceWorkspace>
+  }
   return (
     <div
       className={cn(
@@ -296,7 +394,7 @@ const BillingHistoryContent = ({
               </h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 <SectionCard className="flex items-center gap-3 p-4">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[var(--ui-primary)]">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-(--cabinet-selected) text-(--cabinet-accent)">
                     <FontAwesomeIcon icon={faWallet} className="h-5 w-5" />
                   </div>
                   <div>
@@ -314,12 +412,10 @@ const BillingHistoryContent = ({
                       Текущий тариф
                     </div>
                     <div className="mt-0.5 truncate text-lg font-semibold text-gray-900">
-                      {currentTariff?.title || 'Не выбран'}
+                {plan.title}
                     </div>
                     <div className="text-xs text-gray-500">
-                      {tariffActiveUntil
-                        ? `Активен до ${formatDate(tariffActiveUntil, dateFormatter)}`
-                        : 'Без установленной даты окончания'}
+                {planCaption || 'Без установленной даты окончания'}
                     </div>
                   </div>
                   {!userId ? (

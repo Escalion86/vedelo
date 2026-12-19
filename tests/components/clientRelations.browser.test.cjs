@@ -25,7 +25,7 @@ const contents = `
     const events = useEventActions();
     useEffect(()=>{
       store.set(modalsFuncAtom, {
-        client:{events:()=>setModal('works'), transactions:()=>setModal('transactions')},
+        client:{events:()=>setModal('works'), transactions:()=>setModal('transactions'),history:id=>window.clientHistory=id},
         event:{create(){}}, add:props=>{window.personalClient=props.childrenProps.initialClient?._id},
       });
     },[]);
@@ -68,7 +68,11 @@ test('client card counts actual money, shows additional contacts and recovers re
       const page = await harness.browser.newPage({ viewport: { width, height: 900 } })
       const errors = []
       page.on('pageerror', (error) => errors.push(error.message))
-      const client = { _id: 'client', firstName: 'Тестовый клиент' }
+      const client = {
+        _id: 'client', firstName: 'Тестовый клиент', phone: 79000000000,
+        legalName: 'Условный пример', inn: '0000000000',
+        significantDates: [{title: 'Годовщина', date:'2026-03-16', comment:'Согласовать открытку'}],
+      }
       const upcoming = new Date(Date.now() + 86400000).toISOString()
       const events = [
         { _id: 'other', clientId: 'another', otherContacts: [{ clientId: 'client' }], status: 'active', eventDate: upcoming, eventType: 'Работа с допконтактом' },
@@ -109,12 +113,18 @@ test('client card counts actual money, shows additional contacts and recovers re
         await page.goto(harness.origin)
         await page.evaluate((value) => document.body.classList.toggle('theme-dark', value), dark)
         await page.getByText('Не удалось загрузить работы и транзакции').waitFor()
-        assert.match(await page.locator('.client-view-kpi-income').innerText(), /—/)
+        assert.match(await page.getByRole('button', { name: /Доходы/ }).locator('span').filter({ hasText: 'Доходы' }).innerText(), /—/)
         await page.getByRole('button', { name: 'Повторить' }).click()
         await page.getByText('Обязательства к получению или оплате · 500 ₽').waitFor()
         await page.getByText('Работа с допконтактом · 1 оплат').waitFor()
-        assert.match(await page.locator('.client-view-kpi-income').innerText(), /300 ₽/)
-        assert.match(await page.locator('.client-view-kpi-expense').innerText(), /100 ₽/)
+        assert.match(await page.getByRole('button', { name: /Доходы/ }).locator('span').filter({ hasText: 'Доходы' }).innerText(), /300 ₽/)
+        assert.match(await page.getByRole('button', { name: /Расходы/ }).locator('span').filter({ hasText: 'Расходы' }).innerText(), /100 ₽/)
+        await page.getByText('Годовщина').click()
+        await page.getByText('Согласовать открытку').waitFor()
+        await page.getByText('Реквизиты', {exact: true}).click()
+        await page.getByText('ИНН: 0000000000').waitFor()
+        await page.getByRole('button', {name:'История изменений'}).click()
+        assert.equal(await page.evaluate(() => window.clientHistory), 'client')
         await page.getByRole('button', { name: 'Посмотреть все' }).click()
         const detail = page.getByRole('region', { name: 'Детализация клиента' })
         await detail.getByText('Работа с допконтактом · 1 оплат').waitFor()
@@ -127,10 +137,10 @@ test('client card counts actual money, shows additional contacts and recovers re
         await menu.getByRole('menuitem', { name: 'Задачи', exact: true }).click()
         assert.equal(await page.evaluate(() => window.personalClient), 'client')
         await menu.waitFor({ state: 'detached' })
-        await page.getByRole('button', { name: 'Показать', exact: true }).click()
+        await page.getByRole('button', { name: dark ? 'Операции' : /Доходы/ }).click()
         await detail.getByText('Оплата связанной работы · По связанной работе').waitFor()
         await page.getByRole('button', { name: 'Учесть оплату' }).click()
-        await page.locator('.client-view-kpi-income').getByText('800 ₽').waitFor()
+        await page.getByRole('button', { name: /Доходы/ }).locator('span').filter({ hasText: 'Доходы' }).getByText('800 ₽').waitFor()
         assert.equal(await page.getByText('Обязательства к получению или оплате', { exact: false }).count(), 0)
         waitingForUpdatedRelations = new Promise((resolve) => { releaseRelations = resolve })
         await page.getByRole('button', { name: 'Убрать дополнительный контакт' }).click()

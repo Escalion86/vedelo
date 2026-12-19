@@ -47,12 +47,6 @@ const townsFunc = () => {
       return townsChanged || defaultTownChanged
     }, [defaultTown, normalizedTowns, siteSettings?.defaultTown, siteSettings?.towns])
 
-    useEffect(() => {
-      if (isChanged) return
-      setTowns(normalizeTowns(siteSettings?.towns ?? []))
-      setDefaultTown(siteSettings?.defaultTown ?? '')
-    }, [isChanged, siteSettings?.defaultTown, siteSettings?.towns])
-
     const handleAddTown = () => {
       const newTown = window.prompt('Новый город')
       const trimmedTown = newTown?.trim()
@@ -106,14 +100,15 @@ const townsFunc = () => {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-gray-300 text-transparent transition hover:border-emerald-500 hover:text-emerald-500"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--cabinet-divider) hover:bg-(--cabinet-selected)"
+                  aria-pressed={isDefault}
               onClick={() => setDefaultTown(town)}
               title="Сделать городом по умолчанию"
             >
               {isDefault && (
                 <FontAwesomeIcon
                   icon={faCheck}
-                  className="h-3 w-3 text-emerald-600"
+                  className="h-3 w-3 text-(--cabinet-success)"
                 />
               )}
             </button>
@@ -121,11 +116,11 @@ const townsFunc = () => {
           </div>
           <div className="flex items-center gap-2">
             {isDefault && (
-              <span className="text-xs text-emerald-600">По умолчанию</span>
+              <span className="text-xs text-(--cabinet-success)">По умолчанию</span>
             )}
             <button
               type="button"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-red-200 text-red-500 transition hover:bg-red-50"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-(--cabinet-danger) transition hover:bg-(--cabinet-danger-soft)"
               onClick={() => handleDeleteTown(town)}
               title="Удалить город"
             >

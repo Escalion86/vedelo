@@ -1,5 +1,8 @@
 import { canSelectTariff } from '@helpers/personalTariffs.mjs'
+import { buildUpcomingCompletionQuery } from '@helpers/eventScopeQueries.mjs'
+import { loadPastEventsPage } from '@server/pastEventsPage.mjs'
 import Events from '@models/Events'
+import { withEventImportantNote } from '@helpers/eventImportantNote.mjs'
 import SiteSettings from '@models/SiteSettings'
 import Clients from '@models/Clients'
 import Transactions from '@models/Transactions'
@@ -15,6 +18,7 @@ import mongoose from 'mongoose'
 import { applyUserEventStats } from '@helpers/userEventStats'
 import { sanitizeTelegramSiteSettings } from '@server/telegramBusiness'
 import { sanitizeLocalAiSiteSettings } from '@helpers/siteSettingsCustom.mjs'
+import { filterEventFormSetting } from '@helpers/eventFormVariant.mjs'
 
 let tenantBackfillApplied = false
 
@@ -96,7 +100,6 @@ const ensureLegacyTenantBackfill = async (tenantObjectId) => {
   ])
 }
 
-const PAST_EVENTS_INITIAL_LIMIT = 120
 const USER_LIST_PAGES = new Set(['users', 'profile', 'questionnaire', 'dev'])
 const EVENTS_PAYLOAD_PAGES = new Set([
   'attention',
@@ -153,36 +156,6 @@ const SERVICES_PAYLOAD_PAGES = new Set([
   'dev',
 ])
 
-const buildPastCompletionQuery = (cutoffDate) => ({
-  $or: [
-    { dateEnd: { $lt: cutoffDate } },
-    {
-      $and: [
-        { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-        { eventDate: { $lt: cutoffDate } },
-      ],
-    },
-  ],
-})
-
-const buildUpcomingCompletionQuery = (nowDate) => ({
-  $or: [
-    { dateEnd: { $gte: nowDate } },
-    {
-      $and: [
-        { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-        { eventDate: { $gte: nowDate } },
-      ],
-    },
-    {
-      $and: [
-        { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-        { $or: [{ eventDate: null }, { eventDate: { $exists: false } }] },
-      ],
-    },
-  ],
-})
-
 const buildEventsPayload = async (tenantId, page) => {
   if (!EVENTS_PAYLOAD_PAGES.has(page)) {
     return {
@@ -200,32 +173,11 @@ const buildEventsPayload = async (tenantId, page) => {
   const now = new Date()
 
   if (page === 'eventsPast') {
-    const pastBaseQuery = {
+    const { data: events, meta: paging } = await loadPastEventsPage(Events, {
       tenantId,
-      ...buildPastCompletionQuery(now),
-    }
-    const [totalCount, rows] = await Promise.all([
-      Events.countDocuments(pastBaseQuery),
-      Events.find(pastBaseQuery)
-        .sort({ dateEnd: -1, eventDate: -1, createdAt: -1 })
-        .limit(PAST_EVENTS_INITIAL_LIMIT + 1)
-        .lean(),
-    ])
-    const hasMore = rows.length > PAST_EVENTS_INITIAL_LIMIT
-    const items = hasMore ? rows.slice(0, PAST_EVENTS_INITIAL_LIMIT) : rows
-    const lastItem = items[items.length - 1]
-    return {
-      events: items,
-      paging: {
-        scope: 'past',
-        hasMore,
-        nextBefore: lastItem?.dateEnd || lastItem?.eventDate
-          ? new Date(lastItem.dateEnd ?? lastItem.eventDate).toISOString()
-          : null,
-        limit: PAST_EVENTS_INITIAL_LIMIT,
-        totalCount,
-      },
-    }
+      now,
+    })
+    return { events, paging }
   }
 
   if (page === 'eventsUpcoming' || page === 'attention') {
@@ -394,10 +346,15 @@ const fetchProps = async (user, page = 'eventsUpcoming') => {
     const fetchResult = {
       loggedUser: JSON.parse(JSON.stringify(safeLoggedUser)),
       clients: JSON.parse(JSON.stringify(clients)),
-      events: JSON.parse(JSON.stringify(eventsPayload.events)),
+      events: JSON.parse(JSON.stringify(eventsPayload.events.map(withEventImportantNote))),
       eventsPaging: JSON.parse(JSON.stringify(eventsPayload.paging)),
       siteSettings: JSON.parse(
-        JSON.stringify(sanitizeLocalAiSiteSettings(sanitizeTelegramSiteSettings(siteSettings ?? {})))
+        JSON.stringify(
+          filterEventFormSetting(
+            safeLoggedUser,
+            sanitizeLocalAiSiteSettings(sanitizeTelegramSiteSettings(siteSettings ?? {}))
+          )
+        )
       ),
       transactions: JSON.parse(JSON.stringify(transactions ?? [])),
       transactionsComplete:

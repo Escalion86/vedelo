@@ -105,6 +105,8 @@ test('keeps a blocked status disabled and exposes the reason', async (t) => {
     root.render(
       React.createElement(EventStatusPicker, {
         status: 'active',
+        label: '',
+        activeDescription: 'Мероприятие подтверждено',
         disabledValues: ['closed'],
         disabledReasons: { closed: reason },
       })
@@ -118,6 +120,9 @@ test('keeps a blocked status disabled and exposes the reason', async (t) => {
   const closedButton = [...container.querySelectorAll('[role="radio"]')].find(
     (button) => button.textContent.includes('Закрыто')
   )
+  assert.equal(container.querySelector('[role="radiogroup"]').getAttribute('aria-label'), 'Статус')
+  assert.match(container.textContent, /Мероприятие подтверждено/)
+  assert.doesNotMatch(container.textContent, /Заказ подтверждён/)
   assert.equal(closedButton.disabled, true)
   assert.equal(closedButton.title, reason)
   assert.equal(closedButton.getAttribute('aria-label'), `Закрыто. ${reason}`)

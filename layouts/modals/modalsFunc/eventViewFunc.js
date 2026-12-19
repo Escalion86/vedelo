@@ -1,28 +1,31 @@
 import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
 import { transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import CardButtons from '@components/CardButtons'
+import CabinetIcon from '@components/CabinetIcon'
+import ImportantNote from '@components/ImportantNote'
+import styles from './RecordDetails.module.css'
 import EventCalendarSyncIndicator from '@components/EventCalendarSyncIndicator'
 import AppButton from '@components/AppButton'
 import Chip from '@components/Chips/Chip'
 import cn from 'classnames'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
-import { faCopy } from '@fortawesome/free-solid-svg-icons/faCopy'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { resolveEventFormVariant } from '@helpers/eventFormVariant.mjs'
+import receiveDepositFunc from './receiveDepositFunc'
 import ImageGallery from '@components/ImageGallery'
 import Notice from '@components/Notice'
-import SurfaceCard from '@components/SurfaceCard'
 import EventClientReview from '@components/EventClientReview'
+import { paymentSummary } from '@helpers/paymentSummary.mjs'
 import EventOzonPayments from '@components/EventOzonPayments'
 import EventPublishedProposals from '@components/EventPublishedProposals'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { canUseProposalBuilder } from '@helpers/proposalAccess'
-import TextLine from '@components/TextLine'
 import formatAddress from '@helpers/formatAddress'
 import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
 import { formatMoney } from '@helpers/formatMoney'
 import { formatPhoneWithPlus } from '@helpers/phoneUi'
+import formatRecordPhone from '../../cards/RecordPhone'
 import getGoogleCalendarLinkFromText from '@helpers/getGoogleCalendarLinkFromText'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { getEventTransferDisplay } from '@helpers/eventTransferDisplay'
@@ -46,9 +49,7 @@ import { useEventQuery } from '@helpers/useEventsQuery'
 import useEventCalendarSync from '@helpers/useEventCalendarSync'
 import { useEventTransactionsQuery } from '@helpers/useTransactionsQuery'
 import {
-  getCloseBlockedByObligationsMessage,
   getTransactionDateLabel,
-  hasObligationPaymentMethod,
   OBLIGATION_PAYMENT_METHOD,
 } from '@helpers/transactionObligation'
 import AdditionalEventCard, {
@@ -64,7 +65,7 @@ const EVENT_STATUS_META = Object.freeze({
     className: 'event-view-status event-view-status--draft',
   },
   active: {
-    label: 'Подтверждено',
+    label: 'В работе',
     className: 'event-view-status event-view-status--active',
   },
   canceled: {
@@ -106,179 +107,313 @@ const formatTransactionDate = (value) => {
   })
 }
 
-const FinanceMetric = ({ label, value, valueClassName = 'text-gray-900' }) => (
-  <div className="event-view-kpi min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-2">
-    <div className="text-[11px] text-gray-500">{label}</div>
-    <div className={`break-words text-base font-semibold ${valueClassName}`}>
-      {value}
-    </div>
+const FinanceMetric = ({ label, value, tone, highlight }) => (
+  <div data-finance-metric="" className={styles.metric}>
+    <span>{label}</span>{' '}
+    <strong data-tone={tone} data-highlight={highlight || undefined}>
+      {formatMoney(value)}
+    </strong>
   </div>
 )
 
-const EventFinanceSection = ({ event, transactions, terms, tenantId, receiptEmail, receiptServiceName }) => {
-  const summary = useMemo(() => {
-    const sortedTransactions = [...transactions].sort(
-      (a, b) =>
-        new Date(b?.date ?? 0).getTime() - new Date(a?.date ?? 0).getTime()
-    )
-    const actualTransactions = sortedTransactions.filter(
-      (item) => item?.paymentMethod !== OBLIGATION_PAYMENT_METHOD
-    )
-    const income = actualTransactions
-      .filter((item) => item?.type === 'income')
-      .reduce((total, item) => total + getTransactionAmount(item), 0)
-    const expense = actualTransactions
-      .filter((item) => item?.type === 'expense')
-      .reduce((total, item) => total + getTransactionAmount(item), 0)
-    const rawContractSum = Number(event?.contractSum ?? 0)
-    const contractSum = Number.isFinite(rawContractSum) ? rawContractSum : 0
+const amountTone = (value) =>
+  value > 0 ? 'income' : value < 0 ? 'expense' : undefined
 
-    return {
-      contractSum,
-      income,
-      expense,
-      profit: income - expense,
-      paymentLeft: Math.round((contractSum - income) * 100) / 100,
-      sortedTransactions,
-    }
-  }, [event?.contractSum, transactions])
-
-  const amountDue = summary.paymentLeft
-  const paymentStatus =
-    summary.contractSum <= 0
-      ? 'Договорная сумма не указана'
-      : summary.paymentLeft > 0
-        ? `Осталось получить ${formatMoney(summary.paymentLeft)}`
-        : summary.paymentLeft < 0
-          ? `Переплата ${formatMoney(Math.abs(summary.paymentLeft))}`
-          : 'Оплачено полностью'
-
+function OperationRow({ transaction }) {
+  const income = transaction.type === 'income'
+  const planned = transaction.paymentMethod === OBLIGATION_PAYMENT_METHOD
+  const category =
+    transaction.customPurpose?.trim() ||
+    TRANSACTION_CATEGORY_NAMES.get(
+      normalizeTransactionCategory(transaction.category)
+    ) ||
+    transaction.category ||
+    'Без категории'
+  const method =
+    TRANSACTION_PAYMENT_METHOD_NAMES.get(transaction.paymentMethod) ||
+    transaction.paymentMethod
   return (
-    <SectionBlock title="Финансы">
-      <div className="grid grid-cols-2 gap-2 tablet:grid-cols-4">
-        <FinanceMetric
-          label="Договорная сумма"
-          value={
-            summary.contractSum > 0 ? formatMoney(summary.contractSum) : '—'
-          }
+    <li
+      className={styles.operation}
+      data-tone={planned ? 'planned' : income ? 'income' : 'expense'}
+    >
+      <span className={styles.operationIcon}>
+        <CabinetIcon
+          name={planned ? 'clock' : income ? 'cashin' : 'cashout'}
+          size={17}
         />
-        <FinanceMetric
-          label="Получено"
-          value={formatMoney(summary.income)}
-          valueClassName="text-emerald-700"
-        />
-        <FinanceMetric
-          label="Расходы"
-          value={formatMoney(summary.expense)}
-          valueClassName="text-red-700"
-        />
-        <FinanceMetric
-          label="Итог"
-          value={formatMoney(summary.profit)}
-          valueClassName={
-            summary.profit > 0
-              ? 'text-emerald-700'
-              : summary.profit < 0
-                ? 'text-red-700'
-                : 'text-gray-900'
-          }
-        />
+      </span>
+      <div className={styles.operationMain}>
+        <div>
+          <strong>{category}</strong>
+          <b>
+            {income ? '+' : '−'}
+            {formatMoney(getTransactionAmount(transaction))}
+          </b>
+        </div>
+        <small>
+          {planned && <em>Обязательство · </em>}
+          <span className="sr-only">
+            {getTransactionDateLabel(transaction.paymentMethod)}{' '}
+          </span>
+          {formatTransactionDate(transaction.date)}
+          {!planned && method ? ' · ' + method : ''}
+        </small>
+        {transaction.allocatedFromAmount != null && (
+          <small>
+            Доля из платежа на {formatMoney(transaction.allocatedFromAmount)}
+          </small>
+        )}
+        {transaction.comment && <p>{transaction.comment}</p>}
       </div>
+    </li>
+  )
+}
 
-      <Notice
-        tone={
-          summary.contractSum <= 0
-            ? 'neutral'
-            : summary.paymentLeft > 0
-              ? 'warning'
-              : 'success'
-        }
-        className="mt-2 font-semibold"
-      >
-        {paymentStatus}
-      </Notice>
-
-      {event.status !== 'draft' ? (
+const EventFinanceSection = ({
+  event,
+  terms,
+  transactions,
+  tenantId,
+  receiptEmail,
+  receiptServiceName,
+}) => {
+  const [expanded, setExpanded] = useState(false)
+  const summary = useMemo(
+    () => paymentSummary(transactions, event),
+    [event, transactions]
+  )
+  const operations = useMemo(
+    () =>
+      [...transactions].sort(
+        (a, b) =>
+          new Date(b?.date ?? 0).getTime() - new Date(a?.date ?? 0).getTime()
+      ),
+    [transactions]
+  )
+  const modalsFunc = useAtomValue(modalsFuncAtom)
+  const active = event.status === 'active'
+  const settled = event.status === 'closed' || event.status === 'canceled'
+  const hasContract = summary.contractSum > 0
+  const overpaid = hasContract && summary.overpaid > 0
+  const received = settled ? summary.income : summary.paid
+  const amountDue = summary.remaining
+  const progress = Math.min(summary.contractSum, Math.max(0, summary.paid))
+  const showBar = hasContract && !settled
+  const largeAmounts = [
+    summary.contractSum,
+    received,
+    settled ? summary.expense : overpaid ? summary.overpaid : amountDue,
+  ].some((value) => formatMoney(value).length > 9)
+  const showDeposit = active && summary.depositPending
+  const due = event.depositDueAt && new Date(event.depositDueAt)
+  return (
+    <SectionBlock
+      title="Финансы"
+      action={
+        active &&
+        modalsFunc.transaction?.add && (
+          <button
+            type="button"
+            className={styles.edit}
+            onClick={() =>
+              modalsFunc.transaction.add(event._id, {
+                contractSum: summary.contractSum,
+              })
+            }
+          >
+            <CabinetIcon name="add" size={16} /> Оплата
+          </button>
+        )
+      }
+    >
+      <div className={styles.cash}>
+        <button
+          type="button"
+          className={styles.balanceButton}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span
+            className={styles.balances}
+            data-long={largeAmounts || undefined}
+          >
+            <span>
+              Стоимость
+              <strong>
+                {hasContract ? formatMoney(summary.contractSum) : '—'}
+              </strong>
+            </span>
+            <span>
+              Получено
+              <strong data-tone={amountTone(received)}>
+                {formatMoney(received)}
+              </strong>
+            </span>
+            <span>
+              {settled ? 'Расходы' : overpaid ? 'Переплата' : 'Осталось'}
+              <strong>
+                {settled
+                  ? formatMoney(summary.expense)
+                  : hasContract
+                    ? formatMoney(overpaid ? summary.overpaid : amountDue)
+                    : '—'}
+              </strong>
+            </span>
+            <CabinetIcon size={16} name={expanded ? 'down' : 'next'} />
+          </span>
+          {showBar && (
+            <span
+              className={styles.progress}
+              role="progressbar"
+              aria-label="Оплата по договору"
+              aria-valuemin={0}
+              aria-valuemax={summary.contractSum}
+              aria-valuenow={progress}
+            >
+              <span
+                style={{ width: (progress / summary.contractSum) * 100 + '%' }}
+              />
+            </span>
+          )}
+          {(active || settled) && (
+            <span
+              className={styles.outcome}
+              data-finance-metric={settled ? '' : undefined}
+            >
+              <span>{active ? 'Ожидаемая прибыль' : 'Итог'}</span>{' '}
+              <strong
+                data-tone={amountTone(
+                  active ? summary.forecast : summary.profit
+                )}
+                data-highlight={settled || undefined}
+              >
+                {formatMoney(active ? summary.forecast : summary.profit)}
+              </strong>
+            </span>
+          )}
+          <span className="sr-only">
+            {expanded ? 'Свернуть' : 'Показать'} расчёт и операции
+          </span>
+        </button>
+        <div className={styles.cashDetail} hidden={!expanded}>
+          <div className={styles.breakdown}>
+            <FinanceMetric
+              label="Получено"
+              value={summary.income}
+              tone={amountTone(summary.income)}
+            />
+            <FinanceMetric
+              label="Расходы"
+              value={summary.expense}
+              tone={amountTone(-summary.expense)}
+            />
+            {!settled && (
+              <FinanceMetric
+                label="Итог"
+                value={summary.profit}
+                tone={amountTone(summary.profit)}
+              />
+            )}
+            {hasContract ? (
+              <>
+                <FinanceMetric
+                  label="По договору получено"
+                  value={summary.paid}
+                />
+                {!settled && (overpaid || amountDue > 0) && (
+                  <FinanceMetric
+                    label={overpaid ? 'Переплата' : 'Осталось получить'}
+                    value={overpaid ? summary.overpaid : amountDue}
+                  />
+                )}
+                {!settled && !amountDue && !overpaid && (
+                  <p className={styles.success}>Оплачено полностью</p>
+                )}
+              </>
+            ) : (
+              <p className={styles.muted}>Договорная сумма не указана</p>
+            )}
+            {settled && <p className={styles.muted}>Доплат не ожидается</p>}
+            {summary.hasObligations && (
+              <>
+                <FinanceMetric
+                  label="Получить по обязательствам"
+                  value={summary.promisedIncome}
+                />
+                <FinanceMetric
+                  label="Плановые расходы"
+                  value={summary.plannedExpense}
+                />
+                <p className={styles.muted}>
+                  Обязательства не входят в фактические доходы и расходы.
+                </p>
+              </>
+            )}
+            {active && (
+              <p className={styles.muted}>
+                Прогноз учитывает остаток по договору и плановые расходы.
+              </p>
+            )}
+          </div>
+          <h4>Операции ({operations.length})</h4>
+          {operations.length ? (
+            <ul>
+              {operations.map((transaction, index) => (
+                <OperationRow
+                  key={transaction._id || index}
+                  transaction={transaction}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className={styles.muted}>Операций пока нет</p>
+          )}
+        </div>
+      </div>
+      {summary.hasObligations && !settled && (
+        <Notice tone="warning" className="mt-2">
+          Чтобы закрыть {terms.accusative}, укажите фактические даты и способы
+          оплаты по обязательствам.
+        </Notice>
+      )}
+      {showDeposit && (
+        <div className={styles.deposit}>
+          <CabinetIcon name="clock" size={18} />
+          <div>
+            <strong>
+              Жду задаток
+              {summary.depositRemaining > 0 &&
+                ' ' + formatMoney(summary.depositRemaining)}
+            </strong>
+            <small>
+              {due && Number.isFinite(+due)
+                ? formatTransactionDate(due)
+                : 'Без срока'}
+            </small>
+          </div>
+          {modalsFunc.add && modalsFunc.transaction?.add && (
+            <button
+              className={styles.action}
+              type="button"
+              onClick={() => modalsFunc.add(receiveDepositFunc(event))}
+            >
+              Записать задаток
+            </button>
+          )}
+        </div>
+      )}
+      {event.status !== 'draft' && (
         <EventOzonPayments
           key={`${tenantId}:${event._id}`}
           tenantId={tenantId}
           eventId={event._id}
-          canCreate={event.status === 'active' || event.status === 'closed'}
+          canCreate={active || event.status === 'closed'}
           defaultAmount={amountDue > 0 ? amountDue : undefined}
           defaultEmail={receiptEmail}
           defaultServiceName={receiptServiceName}
         />
-      ) : null}
-
-      <div className="mt-3">
-        <div className="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
-          Операции ({summary.sortedTransactions.length})
-        </div>
-        {summary.sortedTransactions.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-gray-200 px-3 py-4 text-sm text-gray-500">
-            Транзакций по {terms.dative} нет
-          </div>
-        ) : (
-          <div className="divide-y divide-gray-100 overflow-hidden rounded-lg border border-gray-200 bg-white">
-            {summary.sortedTransactions.map((transaction, index) => {
-              const isIncome = transaction?.type === 'income'
-              const isObligation =
-                transaction?.paymentMethod === OBLIGATION_PAYMENT_METHOD
-              const categoryName =
-                TRANSACTION_CATEGORY_NAMES.get(normalizeTransactionCategory(transaction?.category)) ||
-                transaction?.category ||
-                'Без категории'
-              const paymentMethodName =
-                TRANSACTION_PAYMENT_METHOD_NAMES.get(
-                  transaction?.paymentMethod
-                ) || transaction?.paymentMethod
-
-              return (
-                <div
-                  key={transaction?._id ?? `${transaction?.date}-${index}`}
-                  className="flex flex-col gap-1 px-3 py-3 tablet:flex-row tablet:items-start tablet:justify-between tablet:gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span
-                        className={`font-semibold ${
-                          isIncome ? 'text-emerald-700' : 'text-red-700'
-                        }`}
-                      >
-                        {isIncome ? '+' : '−'}
-                        {formatMoney(getTransactionAmount(transaction))}
-                      </span>
-                      <span className="text-sm text-gray-700">
-                        {categoryName}
-                        {transaction.allocatedFromAmount != null && (
-                          <> · из платежа на {formatMoney(transaction.allocatedFromAmount)}</>
-                        )}
-                      </span>
-                      {isObligation ? (
-                        <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                          Обязательство
-                        </span>
-                      ) : null}
-                    </div>
-                    {transaction?.comment ? (
-                      <div className="mt-1 break-words text-sm text-gray-600">
-                        {transaction.comment}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="shrink-0 text-xs text-gray-500 tablet:text-right">
-                    <div>
-                      {getTransactionDateLabel(transaction?.paymentMethod)}:{' '}
-                      {formatTransactionDate(transaction?.date)}
-                    </div>
-                    {paymentMethodName ? <div>{paymentMethodName}</div> : null}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
+      )}
     </SectionBlock>
   )
 }
@@ -304,42 +439,38 @@ const getClientContactItems = (client) => {
 
 const ClientContactLines = ({ client }) =>
   getClientContactItems(client).map((item) => (
-    <div
-      key={item.key}
-      className="flex min-h-6 items-center gap-1 text-xs text-gray-600"
-    >
+    <div key={item.key} className={styles.contactValue}>
       <span className="min-w-0 break-all">
         {item.label}: {item.value}
       </span>
       {item.canCopy ? (
         <button
           type="button"
-          className="flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded text-gray-500 transition hover:bg-gray-200 hover:text-gray-800 focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)]/40 focus-visible:outline-none"
+          className={styles.copy}
           onClick={(event) => {
             event.stopPropagation()
             if (!navigator.clipboard) return
             navigator.clipboard.writeText(item.value).catch(() => {})
           }}
-          onKeyDown={(event) => event.stopPropagation()}
           title="Скопировать номер телефона"
           aria-label={`Скопировать номер телефона ${item.value}`}
         >
-          <FontAwesomeIcon icon={faCopy} className="h-3.5 w-3.5" />
+          <CabinetIcon name="copy" size={16} />
         </button>
       ) : null}
     </div>
   ))
 
 const SectionBlock = ({ title, action, children }) => (
-  <SurfaceCard>
+  <section className={styles.section}>
     {title ? (
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="card-muted text-xs font-semibold tracking-wide uppercase">{title}</h3>
+      <div className={styles.sectionTop}>
+        <h3>{title}</h3>
         {action}
       </div>
     ) : null}
     {children}
-  </SurfaceCard>
+  </section>
 )
 
 const CardButtonsComponent = ({ event, calendarLink, onCalendarSyncRetry }) => (
@@ -355,17 +486,46 @@ const CardButtonsComponent = ({ event, calendarLink, onCalendarSyncRetry }) => (
   />
 )
 
+function EventActions({ event, calendarLink, retry, terms }) {
+  const modals = useAtomValue(modalsFuncAtom)
+  const status = EVENT_STATUS_META[event.status] || EVENT_STATUS_META.active
+  return (
+    <>
+      <button
+        type="button"
+        className={cn(styles.status, status.className)}
+        disabled={!modals.event?.statusEdit}
+        aria-haspopup="dialog"
+        aria-label={`Изменить статус · ${status.label}`}
+        onClick={() => modals.event.statusEdit(event._id)}
+      >
+        {status.label}
+        {modals.event?.statusEdit && <CabinetIcon name="down" size={14} />}
+      </button>
+      <span className={styles.space} />
+      {event.status !== 'closed' && modals.event?.edit && (
+        <button
+          type="button"
+          className={styles.edit}
+          aria-label={`Редактировать ${terms.accusative}`}
+          onClick={() => modals.event.edit(event._id)}
+        >
+          <CabinetIcon name="edit" size={18} />
+          <span>Изменить</span>
+        </button>
+      )}
+      <CardButtonsComponent
+        event={event}
+        calendarLink={calendarLink}
+        onCalendarSyncRetry={retry}
+      />
+    </>
+  )
+}
+
 const eventViewFunc = (eventId, options = {}) => {
   const configTerms = resolveWorkItemTerminology(options.siteSettings)
-  const EventViewModal = ({
-    closeModal,
-    setOnConfirmFunc,
-    setOnDeclineFunc,
-    setOnShowOnCloseConfirmDialog,
-    setDisableConfirm,
-    setDisableDecline,
-    setTopLeftComponent,
-  }) => {
+  const EventViewModal = ({ embedded = false, setTopLeftComponent }) => {
     const { data: event, isPending, isError } = useEventQuery(eventId)
     const calendarSync = useEventCalendarSync(event)
     const retryCalendarSync = calendarSync.retry
@@ -381,7 +541,10 @@ const eventViewFunc = (eventId, options = {}) => {
     const { data: clients = [] } = useClientsQuery()
     const siteSettings = useAtomValue(siteSettingsAtom)
     const { services, servicesStatus } = useEventServices(siteSettings)
-    const terms = resolveWorkItemTerminology(siteSettings)
+    const terms = useMemo(
+      () => resolveWorkItemTerminology(siteSettings),
+      [siteSettings]
+    )
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const itemsFunc = useAtomValue(itemsFuncAtom)
     const [pendingAdditionalEventIndex, setPendingAdditionalEventIndex] =
@@ -396,9 +559,6 @@ const eventViewFunc = (eventId, options = {}) => {
       () => getAdditionalEventsDisplayGroups(additionalEvents),
       [additionalEvents]
     )
-    const statusMeta =
-      EVENT_STATUS_META[event?.status] || EVENT_STATUS_META.active
-
     const calendarLink = useMemo(() => {
       return getGoogleCalendarLinkFromText(event?.description)
     }, [event?.description])
@@ -452,11 +612,8 @@ const eventViewFunc = (eventId, options = {}) => {
       [event?._id, transactions]
     )
     // У старой заявки после импорта уже могут быть сохранённые операции.
-    const showFinances = event?.status !== 'draft' || eventTransactions?.length !== 0
-    const hasObligations = useMemo(
-      () => hasObligationPaymentMethod(eventTransactions),
-      [eventTransactions]
-    )
+    const showFinances =
+      event?.status !== 'draft' || eventTransactions?.length !== 0
 
     const displayAddress = useMemo(() => {
       const address = event?.address
@@ -519,13 +676,18 @@ const eventViewFunc = (eventId, options = {}) => {
       })
     }
 
-    const addAdditionalEvent = () => openEventAdditionalEventEditorModal({
-      modalsFunc,
-      onConfirm: async (task) => {
-        const latest = queryClient.getQueryData(queryKeys.event(event._id)) ?? event
-        await updateAdditionalEvents([...(latest.additionalEvents ?? []), task])
-      },
-    })
+    const addAdditionalEvent = () =>
+      openEventAdditionalEventEditorModal({
+        modalsFunc,
+        onConfirm: async (task) => {
+          const latest =
+            queryClient.getQueryData(queryKeys.event(event._id)) ?? event
+          await updateAdditionalEvents([
+            ...(latest.additionalEvents ?? []),
+            task,
+          ])
+        },
+      })
 
     const toggleAdditionalEventDone = async (index) => {
       const sourceItems = Array.isArray(event?.additionalEvents)
@@ -585,25 +747,6 @@ const eventViewFunc = (eventId, options = {}) => {
       })
     }
 
-    const openClientView = (client) => {
-      if (!client?._id) return
-      modalsFunc.client?.view(client._id)
-    }
-
-    const getClientCardProps = (client) => {
-      if (!client?._id) return {}
-      return {
-        role: 'button',
-        tabIndex: 0,
-        onClick: () => openClientView(client),
-        onKeyDown: (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return
-          event.preventDefault()
-          openClientView(client)
-        },
-      }
-    }
-
     useEffect(() => {
       if (setTopLeftComponent) {
         if (!event?._id) {
@@ -611,14 +754,15 @@ const eventViewFunc = (eventId, options = {}) => {
           return
         }
         setTopLeftComponent(() => (
-          <CardButtonsComponent
+          <EventActions
             event={event}
             calendarLink={calendarLink}
-            onCalendarSyncRetry={retryCalendarSync}
+            retry={retryCalendarSync}
+            terms={terms}
           />
         ))
       }
-    }, [event, calendarLink, retryCalendarSync, setTopLeftComponent])
+    }, [event, calendarLink, retryCalendarSync, setTopLeftComponent, terms])
 
     if (!event && eventId && isPending)
       return <Notice tone="neutral">Загружаем {terms.accusative}…</Notice>
@@ -632,328 +776,437 @@ const eventViewFunc = (eventId, options = {}) => {
         </Notice>
       )
 
+    const start = event.eventDate ? new Date(event.eventDate) : null
+    const end = event.dateEnd ? new Date(event.dateEnd) : null
+    const simpleDate =
+      start &&
+      Number.isFinite(start.getTime()) &&
+      (!end || start.toDateString() === end.toDateString())
+    const timeLabel = (date) =>
+      date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    const editable =
+      event.status !== 'closed' && Boolean(modalsFunc.event?.edit)
+    const editSection = (name) =>
+      modalsFunc.event.edit(eventId, {
+        initialTab:
+          resolveEventFormVariant(loggedUser, siteSettings) === 'classic'
+            ? 'Финансы и Документы'
+            : name,
+      })
+    const canPropose = canUseProposalBuilder(
+      getUserTariffAccess(loggedUser, tariffs)
+    )
+    const contactRows = [
+      {
+        client: mainClient,
+        label: getPersonFullName(mainClient, { fallback: 'Не указан' }),
+        comment: 'Клиент',
+      },
+      ...(transferDisplay.isTransferred
+        ? [
+            {
+              client: transferDisplay.colleague,
+              label: transferDisplay.colleagueName || 'Не указан',
+              comment: 'Передано коллеге',
+            },
+          ]
+        : []),
+      ...otherContacts,
+    ]
+
     return (
-      <div className="flex flex-col gap-y-3">
-        {event.importedFromFile ? <Notice tone={event.fileImportChecked ? 'neutral' : 'warning'}>
-          <p>{event.fileImportChecked ? 'Импорт из файла проверен' : 'Импорт из файла не проверен'}</p>
-          <details className="mt-2 text-sm"><summary className="cursor-pointer">Источник: {event.fileImportName || 'файл'}</summary><pre className="mt-2 whitespace-pre-wrap break-words text-xs">{event.fileImportSource}</pre></details>
-        </Notice> : null}
-        <ImageGallery images={event?.images} />
-        <div className="flex flex-1 flex-col">
-          <div className="flex w-full max-w-full flex-1 flex-col gap-y-3 px-2 py-2">
-            <div className="flex w-full items-center gap-x-1">
-              {tagItems.length > 0 && (
-                <div className={cn('flex flex-wrap gap-2', 'flex-1')}>
-                  {tagItems.map((tag) => (
-                    <Chip key={tag.value} text={tag.value} color={tag.color} />
-                  ))}
-                </div>
-              )}
-              {!setTopLeftComponent && (
-                <div className="flex flex-1 justify-end">
-                  <CardButtonsComponent
-                    event={event}
-                    calendarLink={calendarLink}
-                    onCalendarSyncRetry={retryCalendarSync}
-                  />
-                </div>
-              )}
-            </div>
-            <SectionBlock>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex-1">
-                  <div className="tablet:text-2xl text-left text-lg font-bold break-words text-gray-900">
-                    {formatAddress(displayAddress, terms.labelCapitalized)}
-                  </div>
-                  <div className="mt-1 text-xs text-gray-500">
-                    Создано:{' '}
-                    {formatEventDateRange(
-                      event?.requestCreatedAt ?? event?.createdAt,
-                      null
-                    )}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <EventCalendarSyncIndicator {...calendarSync} />
-                  <div
-                    className={`rounded-full border px-2 py-1 text-xs font-semibold ${statusMeta.className}`}
-                  >
-                    {statusMeta.label}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 text-sm">
-                <div className="event-view-kpi rounded-lg border border-gray-200 bg-gray-50 p-2">
-                  <div className="text-[11px] text-gray-500">Дата и время</div>
-                  <div className="font-semibold text-gray-900">
-                    {formatEventDateRange(event?.eventDate, event?.dateEnd)}
-                  </div>
-                </div>
-              </div>
-            </SectionBlock>
-
-            {event?.description ? (
-              <SectionBlock title="Комментарий">
-                <div
-                  className="textarea ql w-full max-w-full list-disc overflow-hidden"
-                  dangerouslySetInnerHTML={{
-                    __html: sanitizeHtml(event?.description),
-                  }}
-                />
-              </SectionBlock>
-            ) : null}
-
-            {hasObligations ? (
-              <SectionBlock title="Предупреждение">
-                <Notice tone="warning" role="alert" className="p-3">
-                  {getCloseBlockedByObligationsMessage()}
-                </Notice>
-              </SectionBlock>
-            ) : null}
-
-            {showFinances && (
-              eventTransactions ? (
-                <EventFinanceSection
-                  event={event}
-                  transactions={eventTransactions}
-                  terms={terms}
-                  tenantId={loggedUser?.tenantId || loggedUser?._id}
-                  receiptEmail={mainClient?.email}
-                  receiptServiceName={serviceTitles.length === 1 ? serviceTitles[0] : undefined}
-                />
-              ) : (
-                <SectionBlock title="Финансы">
-                  {transactionsError ? (
-                    <Notice tone="error" role="alert" className="space-y-2">
-                      <p>Не удалось загрузить транзакции</p>
-                      <AppButton
-                        variant="secondary"
-                        size="sm"
-                        disabled={transactionsFetching}
-                        onClick={() => refetchTransactions()}
-                      >
-                        Повторить
-                      </AppButton>
-                    </Notice>
-                  ) : (
-                    <Notice role="status">Загружаем транзакции…</Notice>
-                  )}
-                </SectionBlock>
-              )
-            )}
-
-            <SectionBlock title="Подробности">
-              <TextLine label="ID">{event?._id}</TextLine>
-              {event?.address && (
-                <div className="flex flex-wrap items-center gap-x-1 leading-5">
-                  <span className="font-bold">Адрес:</span>
-                  <span className="break-words">
-                    {formatAddress(displayAddress, '[не указан]')}
-                  </span>
-                  {navigationAddress && (
-                    <span className="inline-flex items-center gap-1">
-                      <a
-                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center"
-                        data-tip="Открыть адрес в 2ГИС"
-                        aria-label="Открыть адрес в 2ГИС"
-                        href={`https://2gis.ru/search/${navigationAddress}`}
-                      >
-                        <Image
-                          className="h-6 w-6 object-contain"
-                          src="/img/navigators/2gis.webp"
-                          alt=""
-                          width={24}
-                          height={24}
-                        />
-                      </a>
-                      <a
-                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center"
-                        data-tip="Открыть адрес в Яндекс Навигаторе"
-                        aria-label="Открыть адрес в Яндекс Навигаторе"
-                        href={`yandexnavi://map_search?text=${navigationAddress}`}
-                      >
-                        <Image
-                          className="h-6 w-6 object-contain"
-                          src="/img/navigators/yandex.webp"
-                          alt=""
-                          width={24}
-                          height={24}
-                        />
-                      </a>
-                    </span>
-                  )}
-                </div>
-              )}
-              {event?.servicesIds?.length > 0 && servicesStatus}
-              {serviceTitles.length > 0 && (
-                <TextLine label="Услуги">{serviceTitles.join(', ')}</TextLine>
-              )}
-            </SectionBlock>
-
-            {(mainClient ||
-              transferDisplay.isTransferred ||
-              otherContacts.length > 0) && (
-              <SectionBlock title="Контакты">
-                {mainClient ? (
-                  <div
-                    {...getClientCardProps(mainClient)}
-                    className="event-view-kpi hover:border-general focus:ring-general/30 cursor-pointer rounded-lg border border-gray-200 bg-gray-50 p-2 transition hover:bg-white hover:shadow-sm focus:ring-2 focus:outline-none"
-                  >
-                    <div className="text-sm font-semibold text-gray-800">
-                      Клиент:{' '}
-                      {getPersonFullName(mainClient, {
-                        fallback: 'Не указан',
-                      })}
-                    </div>
-                    <ClientContactLines client={mainClient} />
-                    <div
-                      className="mt-1"
-                      onClick={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => event.stopPropagation()}
-                    >
-                      <ContactsIconsButtons
-                        user={mainClient}
-                        showChat
-                        compactButtons
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <TextLine label="Клиент">Не указан</TextLine>
-                )}
-                {transferDisplay.isTransferred ? (
-                  <div
-                    {...getClientCardProps(transferDisplay.colleague)}
-                    className={cn(
-                      'event-view-kpi focus:ring-general/30 mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 transition focus:ring-2 focus:outline-none',
-                      transferDisplay.colleague
-                        ? 'hover:border-general cursor-pointer hover:bg-white hover:shadow-sm'
-                        : ''
-                    )}
-                  >
-                    <div className="text-sm font-semibold text-amber-900">
-                      Передано коллеге:{' '}
-                      {transferDisplay.colleagueName || 'не указан'}
-                    </div>
-                    {transferDisplay.colleague ? (
-                      <ClientContactLines client={transferDisplay.colleague} />
-                    ) : null}
-                    {transferDisplay.colleague ? (
-                      <div
-                        className="mt-1"
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => event.stopPropagation()}
-                      >
-                        <ContactsIconsButtons
-                          user={transferDisplay.colleague}
-                          showChat
-                          compactButtons
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                {otherContacts.length > 0 && (
-                  <div className="mt-2">
-                    <div className="mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
-                      Доп. контакты
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {otherContacts.map((contact, index) => (
-                        <div
-                          key={`${contact.label}-${index}`}
-                          {...getClientCardProps(contact.client)}
-                          className={cn(
-                            'event-view-kpi focus:ring-general/30 rounded-lg border border-gray-200 bg-gray-50 p-2 transition focus:ring-2 focus:outline-none',
-                            contact.client
-                              ? 'hover:border-general cursor-pointer hover:bg-white hover:shadow-sm'
-                              : ''
-                          )}
-                        >
-                          <div className="text-sm font-semibold text-gray-800">
-                            {contact.label}
-                          </div>
-                          {contact.comment ? (
-                            <div className="mb-1 text-xs text-gray-600">
-                              {contact.comment}
-                            </div>
-                          ) : null}
-                          {contact.client ? (
-                            <ClientContactLines client={contact.client} />
-                          ) : null}
-                          {contact.client && (
-                            <div
-                              className="mt-1"
-                              onClick={(event) => event.stopPropagation()}
-                              onKeyDown={(event) => event.stopPropagation()}
-                            >
-                              <ContactsIconsButtons
-                                user={contact.client}
-                                showChat
-                                compactButtons
-                              />
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </SectionBlock>
-            )}
-
-            {canUseProposalBuilder(getUserTariffAccess(loggedUser, tariffs)) ? (
-              <EventPublishedProposals eventId={event._id} />
-            ) : null}
-
-            <EventClientReview event={event} />
-
-              <SectionBlock title="Задачи/События" action={
-                <AppButton variant="secondary" size="sm" onClick={addAdditionalEvent}>Добавить задачу</AppButton>
-              }>
-                {!additionalEventGroups.length ? <p className="card-muted text-sm">Задач пока нет.</p> : null}
-                <div className="flex flex-col gap-3">
-                  {additionalEventGroups.map((group) => (
-                    <section key={group.key} className="flex flex-col gap-2">
-                      <h4 className="card-muted task-group-title text-xs font-semibold tracking-wide uppercase" data-tone={group.key}>
-                        {group.label}
-                      </h4>
-                      <div className="tablet:grid-cols-2 laptop:grid-cols-3 grid grid-cols-1 gap-2">
-                        {group.items.map((item) => {
-                          const originalIndex = item.originalIndex
-                          return pendingAdditionalEventIndex ===
-                            originalIndex ? (
-                            <AdditionalEventCardSkeleton
-                              key={`additional-event-view-${originalIndex}-pending`}
-                            />
-                          ) : (
-                            <AdditionalEventCard
-                              key={`additional-event-view-${originalIndex}`}
-                              item={item}
-                              index={originalIndex}
-                              onOpen={() =>
-                                openAdditionalEventView(originalIndex)
-                              }
-                              onOpenEvent={() => modalsFunc.event?.view(event?._id)}
-                              onToggleDone={toggleAdditionalEventDone}
-                              onEdit={editAdditionalEvent}
-                              onDelete={confirmDeleteAdditionalEvent}
-                            />
-                          )
-                        })}
-                      </div>
-                    </section>
-                  ))}
-                </div>
-              </SectionBlock>
+      <div className={cn(styles.view, embedded && styles.embedded)}>
+        {(embedded || !setTopLeftComponent) && (
+          <div className={styles.bar}>
+            <span>{terms.labelCapitalized}</span>
+            <EventActions
+              event={event}
+              calendarLink={calendarLink}
+              retry={retryCalendarSync}
+              terms={terms}
+            />
           </div>
+        )}
+        <ImportantNote text={event?.importantNote} />
+        {event.importedFromFile ? (
+          <Notice tone={event.fileImportChecked ? 'neutral' : 'warning'}>
+            <p>
+              {event.fileImportChecked
+                ? 'Импорт из файла проверен'
+                : 'Импорт из файла не проверен'}
+            </p>
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer">
+                Источник: {event.fileImportName || 'файл'}
+              </summary>
+              <pre className="mt-2 text-xs break-words whitespace-pre-wrap">
+                {event.fileImportSource}
+              </pre>
+            </details>
+          </Notice>
+        ) : null}
+        <section className={styles.summary}>
+          <div className="flex items-center justify-between gap-2">
+            <h2>{event.eventType?.trim() || terms.labelCapitalized}</h2>
+            <EventCalendarSyncIndicator {...calendarSync} />
+          </div>
+          <div className={styles.services}>
+            {serviceTitles.map((title, index) => (
+              <span key={index}>{title}</span>
+            ))}
+            {event.servicesIds?.length ? servicesStatus : 'Услуги не указаны'}
+          </div>
+          <div className={styles.when}>
+            {simpleDate ? (
+              <div className={styles.day}>
+                <span>
+                  {start.toLocaleDateString('ru-RU', { weekday: 'short' })}{' '}
+                  <b>{start.getDate()}</b>
+                </span>
+                <span>
+                  {start
+                    .toLocaleDateString('ru-RU', { month: 'short' })
+                    .replace('.', '')}
+                  {start.getFullYear() !== new Date().getFullYear() &&
+                    ` ${start.getFullYear()}`}
+                </span>
+              </div>
+            ) : (
+              <CabinetIcon name="date" size={23} />
+            )}
+            <div>
+              <strong>
+                {simpleDate
+                  ? [timeLabel(start), end && timeLabel(end)]
+                      .filter(Boolean)
+                      .join(' – ')
+                  : event.eventDate
+                    ? formatEventDateRange(event.eventDate, event.dateEnd)
+                    : end
+                      ? `До ${formatEventDateRange(event.dateEnd)}`
+                      : 'Дата не назначена'}
+              </strong>
+              <small className={styles.address}>
+                <CabinetIcon name="pin" size={15} />
+                {formatAddress(displayAddress, 'Место не указано')}
+              </small>
+            </div>
+            {navigationAddress && (
+              <a
+                aria-label="Открыть в 2ГИС"
+                href={`https://2gis.ru/search/${navigationAddress}`}
+                className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl text-[var(--cabinet-accent)]"
+              >
+                <CabinetIcon name="next" size={17} />
+              </a>
+            )}
+          </div>
+          {tagItems.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-2">
+              {tagItems.map((tag) => (
+                <Chip key={tag.value} text={tag.value} color={tag.color} />
+              ))}
+            </div>
+          )}
+          {event.status === 'canceled' && event.cancelReason && (
+            <p className={styles.muted}>
+              Причина отмены · {event.cancelReason}
+            </p>
+          )}
+        </section>
+
+        <SectionBlock
+          title="Клиент и контакты"
+          action={
+            editable && (
+              <button
+                type="button"
+                className={styles.edit}
+                onClick={() =>
+                  modalsFunc.event.edit(eventId, {
+                    initialTab: 'Клиент и Контакты',
+                  })
+                }
+              >
+                <CabinetIcon name="add" size={16} /> Контакт
+              </button>
+            )
+          }
+        >
+          <div className={styles.rows}>
+            {contactRows.map(({ client, label, comment }, index) => {
+              const Identity = client?._id ? 'button' : 'div'
+              const secondary = [
+                comment || 'Дополнительный контакт',
+                formatRecordPhone(client?.phone),
+              ].filter(Boolean)
+              const initials = label
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((part) => part[0])
+                .join('')
+                .toLocaleUpperCase('ru')
+              return (
+                <div
+                  key={`${client?._id || 'contact'}-${index}`}
+                  className={styles.person}
+                >
+                  <Identity
+                    className={styles.identityLine}
+                    {...(client?._id && {
+                      type: 'button',
+                      onClick: () => modalsFunc.client?.view?.(client._id),
+                    })}
+                  >
+                    <span className={styles.avatar} aria-hidden="true">
+                      {client ? initials : '•'}
+                    </span>
+                    <span>
+                      <strong>{label}</strong>
+                      {secondary.map((line, i) => (
+                        <small key={i}>{line}</small>
+                      ))}
+                    </span>
+                  </Identity>
+                  {client && (
+                    <ContactsIconsButtons
+                      cabinetIcons
+                      className={styles.contactButtons}
+                      user={client}
+                      showChat
+                      compactButtons
+                    />
+                  )}
+                  {client && getClientContactItems(client).length > 0 && (
+                    <details className={styles.channels}>
+                      <summary
+                        aria-label={`Все способы связи с клиентом ${label}`}
+                        title="Все способы связи"
+                      >
+                        <CabinetIcon name="down" size={16} />
+                      </summary>
+                      <ClientContactLines client={client} />
+                    </details>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </SectionBlock>
+        {showFinances &&
+          (eventTransactions ? (
+            <EventFinanceSection
+              event={event}
+              terms={terms}
+              transactions={eventTransactions}
+              tenantId={loggedUser?.tenantId || loggedUser?._id}
+              receiptEmail={mainClient?.email}
+              receiptServiceName={
+                serviceTitles.length === 1 ? serviceTitles[0] : undefined
+              }
+            />
+          ) : (
+            <SectionBlock title="Финансы">
+              {transactionsError ? (
+                <Notice tone="error" role="alert" className="space-y-2">
+                  <p>Не удалось загрузить транзакции</p>
+                  <AppButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={transactionsFetching}
+                    onClick={() => refetchTransactions()}
+                  >
+                    Повторить
+                  </AppButton>
+                </Notice>
+              ) : (
+                <Notice role="status">Загружаем транзакции…</Notice>
+              )}
+            </SectionBlock>
+          ))}
+
+        <SectionBlock
+          title={
+            <>
+              Задачи и события{' '}
+              <span className={styles.count}>
+                {additionalEvents.filter((item) => item && !item.done).length}
+              </span>
+            </>
+          }
+          action={
+            <button
+              type="button"
+              className={styles.edit}
+              onClick={addAdditionalEvent}
+              aria-label="Добавить задачу"
+            >
+              <CabinetIcon name="add" size={16} />
+              Добавить
+            </button>
+          }
+        >
+          {!additionalEventGroups.length && (
+            <p className={styles.muted}>Задач пока нет</p>
+          )}
+          <div className={styles.taskGroups}>
+            {additionalEventGroups.map((group) => {
+              const completed = group.key === 'completed'
+              const Group = completed ? 'details' : 'section'
+              const Heading = completed ? 'summary' : 'h4'
+              return (
+                <Group key={group.key}>
+                  <Heading className={styles.taskGroup} data-tone={group.key}>
+                    {group.label}
+                    {completed && ' · ' + group.items.length}
+                  </Heading>
+                  <div className={styles.tasks}>
+                    {group.items.map((item) => {
+                      const originalIndex = item.originalIndex
+                      return pendingAdditionalEventIndex === originalIndex ? (
+                        <AdditionalEventCardSkeleton
+                          key={`additional-event-view-${originalIndex}-pending`}
+                        />
+                      ) : (
+                        <AdditionalEventCard
+                          key={`additional-event-view-${originalIndex}`}
+                          item={item}
+                          index={originalIndex}
+                          onOpen={() => openAdditionalEventView(originalIndex)}
+                          onOpenEvent={() => modalsFunc.event?.view(event?._id)}
+                          onToggleDone={toggleAdditionalEventDone}
+                          onEdit={editAdditionalEvent}
+                          onDelete={confirmDeleteAdditionalEvent}
+                        />
+                      )
+                    })}
+                  </div>
+                </Group>
+              )
+            })}
+          </div>
+        </SectionBlock>
+        {event?.description ? (
+          <SectionBlock title="Комментарий">
+            <div
+              className={cn('textarea ql', styles.note)}
+              dangerouslySetInnerHTML={{
+                __html: sanitizeHtml(event?.description),
+              }}
+            />
+          </SectionBlock>
+        ) : null}
+        <ImageGallery images={event?.images} />
+        <div className={styles.resources}>
+          {editable && (
+            <button
+              type="button"
+              onClick={() => editSection('Файлы и документы')}
+            >
+              <CabinetIcon name="attachment" size={18} />
+              Файлы и документы
+              <CabinetIcon name="next" size={16} />
+            </button>
+          )}
+          {editable && canPropose && (
+            <button
+              type="button"
+              onClick={() => editSection('Коммерческие предложения')}
+            >
+              <CabinetIcon name="document" size={18} />
+              Коммерческие предложения
+              <CabinetIcon name="next" size={16} />
+            </button>
+          )}
+          {modalsFunc.event?.history && (
+            <button
+              type="button"
+              onClick={() => modalsFunc.event.history(event._id)}
+            >
+              <CabinetIcon name="history" size={18} />
+              История изменений
+              <CabinetIcon name="next" size={16} />
+            </button>
+          )}
+          <details>
+            <summary>
+              <CabinetIcon name="note" size={18} />
+              Подробности
+              <CabinetIcon name="next" size={16} />
+            </summary>
+            <dl className={styles.facts}>
+              <div>
+                <dt>Создано</dt>
+                <dd>
+                  {formatEventDateRange(
+                    event.requestCreatedAt ?? event.createdAt,
+                    null
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>ID</dt>
+                <dd>{event._id}</dd>
+              </div>
+              {serviceTitles.length > 0 && (
+                <div>
+                  <dt>Услуги</dt>
+                  <dd>{serviceTitles.join(', ')}</dd>
+                </div>
+              )}
+              {event.address && (
+                <div>
+                  <dt>Адрес</dt>
+                  <dd>
+                    {formatAddress(displayAddress, '[не указан]')}
+                    {navigationAddress && (
+                      <span className="inline-flex items-center gap-1">
+                        <a
+                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center"
+                          data-tip="Открыть адрес в 2ГИС"
+                          aria-label="Открыть адрес в 2ГИС"
+                          href={`https://2gis.ru/search/${navigationAddress}`}
+                        >
+                          <Image
+                            className="h-6 w-6 object-contain"
+                            src="/img/navigators/2gis.webp"
+                            alt=""
+                            width={24}
+                            height={24}
+                          />
+                        </a>
+                        <a
+                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center"
+                          data-tip="Открыть адрес в Яндекс Навигаторе"
+                          aria-label="Открыть адрес в Яндекс Навигаторе"
+                          href={`yandexnavi://map_search?text=${navigationAddress}`}
+                        >
+                          <Image
+                            className="h-6 w-6 object-contain"
+                            src="/img/navigators/yandex.webp"
+                            alt=""
+                            width={24}
+                            height={24}
+                          />
+                        </a>
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </details>
         </div>
+        {canPropose && <EventPublishedProposals eventId={event._id} />}
+        <EventClientReview event={event} />
       </div>
     )
   }
 
   return {
     title: configTerms.labelCapitalized,
+    headerActionsPlacement: 'inline',
+    closeButtonShow: false,
     Children: EventViewModal,
   }
 }

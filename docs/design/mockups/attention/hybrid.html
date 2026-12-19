@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Важное · Лента по срочности · Ведело</title>
+    <link rel="icon" href="../../../../public/brand/vedelo-mark.svg" />
+    <link rel="stylesheet" href="preview.css" />
+  </head>
+  <body class="hybrid">
+    <header class="tools">
+      <div class="brand">
+        <img alt="" src="../../../../public/brand/vedelo-mark.svg" width="38" height="38" />
+        <div><strong>Ведело</strong><span>Лента по срочности</span></div>
+      </div>
+      <nav aria-label="Режим просмотра">
+        <button id="phones" aria-pressed="true">
+          <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>
+          Обе темы
+        </button>
+        <button id="desktop" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4M8 21h8"/></svg>
+          На компьютере
+        </button>
+      </nav>
+      <div class="controls">
+        <button id="theme" title="Тёмная тема" aria-label="Тёмная тема" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 0 1 11 3a9 9 0 1 0 9.9 10Z"/></svg>
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M19 5l-1 1M6 18l-1 1"/>
+          </svg>
+        </button>
+        <button id="reset" title="Вернуть исходные данные" aria-label="Вернуть исходные данные">
+          <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.5 7.3"/></svg>
+          <span>Сбросить</span>
+        </button>
+        <a href="index.html">Варианты</a>
+      </div>
+    </header>
+    <main>
+      <section>
+        <h2>Светлая тема</h2>
+        <iframe title="Важное · Лента по срочности" src="screen.html?d"></iframe>
+      </section>
+      <section>
+        <h2>Тёмная тема</h2>
+        <iframe title="Важное · Тёмная тема" src="screen.html?d"></iframe>
+      </section>
+    </main>
+    <dialog aria-labelledby="question">
+      <form method="dialog">
+        <h2 id="question">Вернуть исходные данные?</h2>
+        <p>Оба примера работают на тестовых данных. Все изменения в них исчезнут.</p>
+        <div class="controls">
+          <button autofocus>Отмена</button>
+          <button class="ok" value="reset">Сбросить</button>
+        </div>
+      </form>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const frames = [...document.querySelectorAll('iframe')]
+      const wide = matchMedia('(min-width: 900px)')
+      const confirmReset = document.querySelector('dialog')
+      let sideBySide = true
+      let night = false
+      function setTheme(frame) {
+        const dark = frame === frames[1] || (night && !document.body.classList.contains('pair'))
+        frame.contentWindow.postMessage({ dark }, '*')
+      }
+      function layout() {
+        const pair = wide.matches && sideBySide
+        document.body.classList.toggle('pair', pair)
+        document.body.classList.toggle('night', !pair && night)
+        $('phones').setAttribute('aria-pressed', pair)
+        $('desktop').setAttribute('aria-pressed', !pair)
+        $('theme').setAttribute('aria-pressed', night)
+        frames.forEach(setTheme)
+      }
+      frames.forEach((frame) => frame.addEventListener('load', () => setTheme(frame)))
+      $('phones').onclick = () => { sideBySide = true; layout() }
+      $('desktop').onclick = () => { sideBySide = false; layout() }
+      $('theme').onclick = () => { night = !night; layout() }
+      $('reset').onclick = () => { confirmReset.returnValue = ''; confirmReset.showModal() }
+      confirmReset.onclose = () => {
+        if (confirmReset.returnValue === 'reset')
+          frames.forEach((frame) => frame.contentWindow.postMessage({ reset: true }, '*'))
+      }
+      wide.addEventListener('change', layout)
+      layout()
+    </script>
+  </body>
+</html>

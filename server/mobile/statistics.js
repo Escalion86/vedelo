@@ -41,6 +41,7 @@ const serializeTransaction = (transaction = {}) => ({
   clientId: asId(transaction.clientId),
   amount: Number(transaction.amount || 0),
   type: transaction.type === 'expense' ? 'expense' : 'income',
+  paymentMethod: String(transaction.paymentMethod || ''),
   category: String(transaction.category || ''),
   date: asDate(transaction.date),
   comment: String(transaction.comment || ''),

@@ -42,10 +42,10 @@ export const CompactField = ({ label, help, error, loading = false, search = fal
 const createStyles = (palette: Palette) => StyleSheet.create({
   wrap: { gap: 4 },
   label: { fontFamily: typography.fontFamily, color: palette.text, fontSize: 12, fontWeight: '600' },
-  input: { fontFamily: typography.fontFamily, minHeight: 40, borderWidth: 2, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4, fontSize: 16,
+  input: { fontFamily: typography.fontFamily, minHeight: 48, borderWidth: 2, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4, fontSize: 16,
     color: palette.text, backgroundColor: palette.surface, borderColor: palette.border },
   focused: { borderColor: palette.primary },
-  invalid: { borderColor: palette.notice.danger.border },
+  invalid: { borderColor: palette.notice.danger.text },
   error: { fontFamily: typography.fontFamily, color: palette.notice.danger.text, fontSize: 12 },
   disabled: { opacity: 0.65 },
 })

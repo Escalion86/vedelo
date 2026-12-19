@@ -2,6 +2,7 @@ import React from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
 import { Alert } from 'react-native'
 import TransactionEditScreen from '../../../app/finance/edit/[id]'
+import { prepareAiRecordRoute } from '../events/aiRecordDraft'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 
 let mockParams: Record<string, unknown>
@@ -20,6 +21,7 @@ const mockPut = jest.fn()
 const mockPublish = jest.fn()
 let mockEpoch = 0
 let mockTerms = 'orders'
+let mockSupportsDetails = false
 let mockSyncListener: ((state: { status: string }) => void) | null = null
 let mockClients: any[] = []
 let mockEvents: any[] = []
@@ -58,6 +60,7 @@ jest.mock('../../shared/storage/cache', () => ({
 jest.mock('../../shared/storage/mutations', () => ({ saveLocalEntity: (...args: unknown[]) => mockSave(...args), deleteLocalEntity: (...args: unknown[]) => mockDelete(...args) }))
 jest.mock('../../shared/hooks/useWorkItemTerminology', () => ({ useWorkItemTerminology: () =>
   require('../../shared/domain/workItemTerminology').resolveMobileWorkItemTerminology({ custom: { primaryEntityTerminology: mockTerms } }) }))
+jest.mock('../../shared/hooks/useTransactionParticipants', () => ({ useTransactionParticipants: () => mockSupportsDetails }))
 
 const renderScreen = () => render(
   <ThemeProvider storage={null} forcedMode="light">
@@ -68,6 +71,7 @@ const renderScreen = () => render(
 beforeEach(() => {
   jest.clearAllMocks()
   mockTerms = 'orders'
+  mockSupportsDetails = false
   mockEpoch = 0
   mockOperation.mockResolvedValue({ entityType: 'transactions', status: 'pending', entityId: 'local-operation' })
   mockSync.mockResolvedValue({})
@@ -79,6 +83,51 @@ beforeEach(() => {
   mockTransactions = []
   mockClients = [{ _id: 'local-client', firstName: 'Анна' }]
   mockEvents = [{ _id: 'local-event', status: 'active', clientId: 'local-client', eventType: 'Съёмка' }]
+})
+
+it('из помощника заполняет расход без привязки и ждёт ручной проверки', async () => {
+  const date = '2026-12-18T12:20:00.000Z'
+  mockParams = prepareAiRecordRoute({ entity: 'transaction', fields: {
+    type: 'expense', amount: 4000, category: 'travel', paymentMethod: 'cash', comment: 'Транспорт', date, eventId: 'foreign',
+  } }).params
+  const screen = renderScreen()
+  await screen.findByTestId('transaction-amount')
+  expect(screen.getByTestId('transaction-comment').props.value).toBe('Транспорт')
+  expect(mockSave).not.toHaveBeenCalled()
+  fireEvent.changeText(screen.getByTestId('transaction-amount'), '4500')
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({
+    amount: 4500, type: 'expense', paymentMethod: 'cash', category: 'travel', date, eventId: null, clientId: null,
+  })
+})
+
+it('не позволяет открыть транзакцию после смены сессии', () => {
+  mockParams = prepareAiRecordRoute({ entity: 'transaction', fields: {
+    type: 'expense', amount: 4000, category: 'travel', paymentMethod: 'cash', date: '2026-12-18T12:20:00.000Z',
+  } }).params
+  mockEpoch++
+  const screen = renderScreen()
+  expect(screen.getByText(/Черновик недоступен/)).toBeTruthy()
+  expect(screen.queryByTestId('save-transaction')).toBeNull()
+  screen.unmount()
+})
+
+it('расход из меню создания и поиск активных работ с группировкой по дате', async () => {
+  mockParams = { id: 'new', initialType: 'expense' }
+  mockEvents.push({ _id: 'later', status: 'active', eventType: 'Концерт', eventDate: '2099-12-01T10:00:00Z' },
+    { _id: 'past', status: 'active', eventType: 'Мастер-класс', eventDate: '2020-12-01T10:00:00Z' },
+    { _id: 'closed', status: 'closed', eventType: 'Закрытый заказ' })
+  const screen = render(<TransactionEditScreen />)
+  await waitFor(() => expect(screen.getByTestId('transaction-event')).toBeTruthy())
+  expect(screen.getByText('Возврат клиенту')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('transaction-event'))
+  for (const title of ['Ближайшие', 'Прошедшие', 'Без даты']) expect(screen.getByRole('header', { name: title })).toBeTruthy()
+  expect(screen.queryByText('Закрытый заказ')).toBeNull()
+  fireEvent.changeText(screen.getByTestId('transaction-event-search'), 'мастер')
+  expect(screen.queryByText('Концерт')).toBeNull()
+  fireEvent.press(screen.getByText('Мастер-класс'))
+  expect(screen.getByText('Мастер-класс')).toBeTruthy()
 })
 
 it.each(['light', 'dark'] as const)('общий платёж с недоступными связями открывается только для чтения в теме %s', async mode => {
@@ -133,6 +182,151 @@ const setupPayment = (edit = false) => {
   } else mockParams = { id: 'new', eventId: 'first', returnTo: 'event' }
   return payment
 }
+
+const setupParties = (supported = true) => {
+  setupPayment()
+  mockSupportsDetails = supported
+  mockClients.push({ _id: 'extra', firstName: 'Ирина' })
+  mockEvents[0].otherContacts = [{ clientId: 'client' }, { clientId: 'extra', comment: 'Организатор' }, { clientId: 'extra' }]
+}
+
+it.each(['light', 'dark'] as const)('участник платежа сохраняется отдельно от клиента, назначение отдельно от комментария, тема %s', async mode => {
+  setupParties()
+  const screen = render(<ThemeProvider storage={null} forcedMode={mode}><TransactionEditScreen /></ThemeProvider>)
+  expect(await screen.findByText('Кто заплатил')).toBeTruthy()
+  expect(screen.getAllByRole('radio')).toHaveLength(2)
+  expect(screen.getByRole('radio', { name: /Анна/, checked: true })).toBeTruthy()
+  fireEvent.press(screen.getByRole('radio', { name: 'Ирина, Организатор' }))
+  fireEvent.press(screen.getByText('Расход'))
+  expect(screen.getByText('Кому заплатили')).toBeTruthy()
+  fireEvent.press(screen.getByText('Другое'))
+  expect(screen.getByTestId('transaction-custom-purpose').props.maxLength).toBe(80)
+  fireEvent.changeText(screen.getByTestId('transaction-amount'), '500')
+  fireEvent.changeText(screen.getByTestId('transaction-custom-purpose'), '  Аренда  ')
+  fireEvent.changeText(screen.getByTestId('transaction-comment'), 'Зал')
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({
+    clientId: 'client', eventId: 'first', partyClientId: 'extra', type: 'expense', category: 'other', customPurpose: 'Аренда', comment: 'Зал',
+  })
+})
+
+it('не отправляет неподдерживаемые поля и поясняет запись на основного клиента', async () => {
+  setupParties(false)
+  const screen = renderScreen()
+  expect(await screen.findByText(/Операция запишется на основного клиента/)).toBeTruthy()
+  expect(screen.queryByRole('radio')).toBeNull()
+  fireEvent.press(screen.getByText('Другое'))
+  expect(screen.queryByTestId('transaction-custom-purpose')).toBeNull()
+  fireEvent.changeText(screen.getByTestId('transaction-amount'), '50')
+  fireEvent.changeText(screen.getByTestId('transaction-comment'), 'Доставка')
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  const { values } = mockSave.mock.calls[0][0]
+  expect(values).toMatchObject({ eventId: 'first', clientId: 'client', comment: 'Доставка' })
+  expect(values).not.toHaveProperty('partyClientId')
+  expect(values).not.toHaveProperty('customPurpose')
+})
+
+it.each(['event', 'contact', 'pending'])('нельзя указать несинхронизированного участника или работу (%s)', async kind => {
+  setupParties()
+  if (kind === 'event') mockParams.eventId = mockEvents[0]._id = 'local-first'
+  if (kind === 'contact') mockClients[1]._id = mockEvents[0].otherContacts[1].clientId = 'local-extra'
+  if (kind === 'pending') mockClients[1].syncStatus = 'pending'
+  const screen = renderScreen()
+  expect(await screen.findByText(/сначала синхронизируйте заказ и клиентов/)).toBeTruthy()
+  expect(screen.getByRole('radio', { name: /Ирина/ })).toBeDisabled()
+  expect(screen.getByRole('radio', { name: /Анна/ })).toBeEnabled()
+})
+
+const setupHistorical = (supported = true) => {
+  setupParties(supported)
+  mockParams = { id: 'existing' }
+  mockGet.mockResolvedValue({
+    _id: 'existing', type: 'income', amount: 100, eventId: 'first', clientId: 'client', date: new Date().toISOString(),
+    category: 'other', customPurpose: 'Аренда', partyClientId: 'archived',
+  })
+}
+
+it('сохраняет удалённого из контактов участника при редактировании комментария', async () => {
+  setupHistorical()
+  const screen = renderScreen()
+  expect(await screen.findByRole('radio', { name: /Ранее указан в операции/, checked: true })).toBeTruthy()
+  fireEvent.changeText(screen.getByTestId('transaction-comment'), 'Дополнение')
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({ partyClientId: 'archived', customPurpose: 'Аренда', comment: 'Дополнение' })
+})
+
+it('показывает сохранённые значения без подтверждённой поддержки и блокирует перезапись', async () => {
+  setupHistorical(false)
+  const screen = renderScreen()
+  expect(await screen.findByText(/Чтобы не потерять данные/)).toBeTruthy()
+  expect(screen.getByText(/Кто заплатил · Сохранённый контакт/)).toBeTruthy()
+  expect(screen.getByTestId('transaction-custom-purpose').props.value).toBe('Аренда')
+  expect(screen.getByTestId('save-transaction')).toBeDisabled()
+  expect(mockSave).not.toHaveBeenCalled()
+})
+
+it('перед сбросом участника при смене работы просит подтверждение и явно очищает поля', async () => {
+  setupHistorical()
+  const screen = renderScreen()
+  fireEvent.press(await screen.findByTestId('transaction-event'))
+  fireEvent.press(screen.getByTestId('transaction-event-option-second'))
+  fireEvent.press(screen.getByText('Задаток'))
+  expect(screen.getByTestId('save-transaction')).toBeDisabled()
+  fireEvent.press(screen.getByRole('checkbox'))
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({ eventId: 'second', clientId: 'client', partyClientId: null, customPurpose: '' })
+})
+
+it('при распределении подтверждает удаление сохранённых данных и отправляет явный сброс', async () => {
+  setupHistorical()
+  const screen = renderScreen()
+  fireEvent.press(await screen.findByText('Распределить по нескольким заказам'))
+  expect(screen.queryByRole('radio')).toBeNull()
+  expect(screen.queryByTestId('transaction-custom-purpose')).toBeNull()
+  expect(screen.getByText(/назначение «Аренда» будет удалено/)).toBeTruthy()
+  fireEvent.changeText(screen.getByTestId('transaction-amount'), '30000')
+  fireEvent.press(screen.getByTestId('allocation-2-event'))
+  fireEvent.press(screen.getByTestId('allocation-2-event-option-second'))
+  expect(screen.getByTestId('save-transaction')).toBeDisabled()
+  fireEvent.press(screen.getByRole('checkbox'))
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({ eventId: null, clientId: 'client', partyClientId: null, customPurpose: '' })
+  expect(mockSave.mock.calls[0][0].values.allocations).toHaveLength(2)
+})
+
+it('операция с основным клиентом сохраняет прежний формат даже при поддержке новых полей', async () => {
+  setupParties()
+  const screen = renderScreen()
+  fireEvent.press(await screen.findByRole('radio', { name: /Ирина/ }))
+  fireEvent.press(screen.getByRole('radio', { name: /Анна/ }))
+  fireEvent.changeText(screen.getByTestId('transaction-amount'), '400')
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  const { values } = mockSave.mock.calls[0][0]
+  expect(values).not.toHaveProperty('partyClientId')
+  expect(values).not.toHaveProperty('customPurpose')
+})
+
+it('своё назначение работает без заказа, проверка длины не удаляет черновик', async () => {
+  mockSupportsDetails = true
+  mockParams = { id: 'new', initialType: 'expense' }
+  const screen = renderScreen()
+  fireEvent.changeText(await screen.findByTestId('transaction-amount'), '1200')
+  fireEvent.changeText(screen.getByTestId('transaction-custom-purpose'), 'Я'.repeat(81))
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  expect(screen.getByText(/до 80 символов/)).toBeTruthy()
+  expect(mockSave).not.toHaveBeenCalled()
+  fireEvent.changeText(screen.getByTestId('transaction-custom-purpose'), 'Я'.repeat(80))
+  fireEvent.press(screen.getByTestId('save-transaction'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({ eventId: null, clientId: null, customPurpose: 'Я'.repeat(80) })
+  expect(mockSave.mock.calls[0][0].values).not.toHaveProperty('partyClientId')
+})
 
 const setupClosing = (edit = true) => {
   const payment = setupPayment(edit)

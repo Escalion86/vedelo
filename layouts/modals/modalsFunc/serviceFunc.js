@@ -4,6 +4,7 @@ import ErrorsList from '@components/ErrorsList'
 import FormWrapper from '@components/FormWrapper'
 import Input from '@components/Input'
 import InputDuration from '@components/InputDuration'
+import ServicePriceInput from '@components/ServicePriceInput'
 import InputImages from '@components/InputImages'
 import RelationSelect from '@components/RelationSelect'
 import Textarea from '@components/Textarea'
@@ -17,7 +18,7 @@ import serviceSelector from '@state/selectors/serviceSelector'
 import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 
-const serviceFunc = (serviceId, clone = false, onSuccess) => {
+const serviceFunc = (serviceId, clone = false, onSuccess, initialGroupId) => {
   const ServiceModal = ({
     closeModal,
     setOnConfirmFunc,
@@ -45,7 +46,7 @@ const serviceFunc = (serviceId, clone = false, onSuccess) => {
       service?.price ?? DEFAULT_SERVICE.price ?? 0
     )
     const [groupId, setGroupId] = useState(
-      service?.groupId ?? DEFAULT_SERVICE.groupId ?? ''
+      service?.groupId ?? initialGroupId ?? DEFAULT_SERVICE.groupId ?? ''
     )
 
     const [errors, checkErrors, , removeError] = useErrors()
@@ -161,18 +162,14 @@ const serviceFunc = (serviceId, clone = false, onSuccess) => {
             }}
             min={0}
           />
-          <Input
+          <ServicePriceInput
             label="Цена"
             help={fieldHelp['service.price']}
-            type="number"
             value={price}
             onChange={(value) => {
               removeError('price')
               setPrice(value)
             }}
-            min={0}
-            step={100}
-            postfix="₽"
           />
         </FormWrapper>
         <ErrorsList errors={errors} />

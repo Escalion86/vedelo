@@ -3,6 +3,8 @@
 import { useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import AppButton from '@components/AppButton'
+import CabinetIcon from '@components/CabinetIcon'
+import styles from './PaymentPanels.module.css'
 import Notice from '@components/Notice'
 import { formatMoney } from '@helpers/formatMoney'
 import useSnackbar from '@helpers/useSnackbar'
@@ -71,7 +73,7 @@ export default function BankRefundControls({
   }
 
   return (
-    <div className="min-w-0 space-y-2">
+    <div className={styles.refund}>
       {statusInfo ? (
         <Notice tone={statusInfo.tone} role="status" className="text-sm">
           {statusInfo.label}{Number(amount) > 0 ? ` · ${formattedAmount}` : ''}
@@ -85,12 +87,12 @@ export default function BankRefundControls({
       {canSync ? (
         <AppButton size="sm" variant="secondary" className="min-h-10" disabled={Boolean(working) || disabled}
           aria-busy={working === 'sync'} onClick={() => run('sync')}>
-          {working === 'sync' ? 'Проверяем возврат…' : 'Проверить возврат'}
+          <CabinetIcon name="sync" size={16} />{working === 'sync' ? 'Проверяем возврат…' : 'Проверить возврат'}
         </AppButton>
       ) : canStart ? (
-        <AppButton size="sm" variant="danger" className="min-h-10" disabled={Boolean(working) || disabled}
+        <AppButton size="sm" variant="secondary" className={styles.returnMoney} disabled={Boolean(working) || disabled}
           aria-busy={working === 'start'} onClick={confirmRefund}>
-          {working === 'start' ? 'Оформляем возврат…' : status === 'failed' ? 'Повторить возврат' : 'Вернуть платёж'}
+          <CabinetIcon name="history" size={16} />{working === 'start' ? 'Оформляем возврат…' : status === 'failed' ? 'Повторить возврат' : 'Вернуть платёж'}
         </AppButton>
       ) : null}
     </div>

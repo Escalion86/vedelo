@@ -7,6 +7,8 @@ import Input from '@components/Input'
 import Textarea from '@components/Textarea'
 import ComboBox from '@components/ComboBox'
 import Notice from '@components/Notice'
+import { ExtraRow, useSplitView } from './CabinetExtraWorkspace'
+import s from './CabinetExtraWorkspace.module.css'
 import IconActionButton from '@components/IconActionButton'
 import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
 import { faTrashAlt } from '@fortawesome/free-solid-svg-icons/faTrashAlt'
@@ -43,6 +45,8 @@ export default function PromoCodesContent({ tariffs = [] }) {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const query = useQuery({ queryKey: ['admin-promo-codes'], queryFn: load })
   const [form, setForm] = useState(null)
+  const [choice, setChoice] = useState('')
+  const wide = useSplitView()
   const [original, setOriginal] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -81,6 +85,7 @@ export default function PromoCodesContent({ tariffs = [] }) {
           expiresAt: localDate(row.expiresAt),
         }
       : empty()
+    if (row) setChoice(row._id)
     setForm(next)
     setOriginal(JSON.stringify(next))
     setError('')
@@ -129,23 +134,108 @@ export default function PromoCodesContent({ tariffs = [] }) {
       setBusy(false)
     }
   }
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+  const selected = query.data?.find(row => row._id === choice) || query.data?.[0]
+  const state = row => !row.enabled ? 'Отключён' : new Date(row.expiresAt) <= new Date() ? 'Истёк' : 'Активен'
+  const tariff = row => tariffs.find(item => String(item._id) === String(row.tariffId))?.title || 'Тариф недоступен'
+  const pick = row => {
+    if (busy || (dirty && !window.confirm('Отменить несохранённые изменения промокода?'))) return
+    setForm(null)
+    setChoice(row._id)
+  }
+  const details = row => <article key={row._id} className={s.detail}>
+    <div className={s.toolbar}>
+      <div className={s.caption}><h2>{row.code}</h2><p>{state(row)}</p></div>
+            <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+              <IconActionButton
+                icon={faPencilAlt}
+                variant="warning"
+                title={`Редактировать ${row.code}`}
+                disabled={busy}
+                onClick={() => edit(row)}
+              />
+              {row.canDelete && (
+                <IconActionButton
+                  icon={faTrashAlt}
+                  variant="danger"
+                  title={`Удалить ${row.code}`}
+                  disabled={busy || form?._id === row._id}
+                  onClick={() =>
+                    modalsFunc.add({
+                      title: `Удаление ${row.code}`,
+                      declineButtonName: 'Отмена',
+                      closeButtonName: 'Отмена',
+                      closeButtonShow: true,
+                      Children: (props) => (
+                        <PromoCodeDelete
+                          {...props}
+                          row={row}
+                          onDelete={remove}
+                        />
+                      ),
+                    })
+                  }
+                />
+              )}
+            </div>
+    </div>
+    <dl className={s.info}>
+      <div><dt>Срок действия</dt><dd>{new Date(row.expiresAt).toLocaleString('ru-RU')}</dd></div>
+      {row.amount > 0 && <div><dt>Бонус</dt><dd>{row.amount.toLocaleString('ru-RU')} ₽</dd></div>}
+      {row.tariffId && <div><dt>Тариф</dt><dd>{tariff(row)}</dd></div>}
+      <div><dt>Активаций</dt><dd>{row.usageCount ?? 0}</dd></div>
+    </dl>
+    {row.comment && <p className="whitespace-pre-wrap">{row.comment}</p>}
+              <AppButton
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  modalsFunc.add({
+                    title: `Пользователи промокода ${row.code}`,
+                    declineButtonName: 'Закрыть',
+                    closeButtonShow: true,
+                    Children: () => <PromoCodeHistory code={row.code} />,
+                  })
+                }
+              >
+                Кто воспользовался
+              </AppButton>
+  </article>
+  return <div className={s.frame}>
+    <div className={s.grid + ' ' + s.admin}>
+      {(wide || !form) && <section className={s.catalog} aria-label="Список промокодов">
+        <div className={s.toolbar}>
+          <h2 className={s.label}>Промокоды · {query.data?.length ?? '—'}</h2>
+          {!form && <button className={s.primary} type="button" onClick={() => edit(null)}>Создать промокод</button>}
+        </div>
+        {query.isPending && <p role="status">Загрузка промокодов…</p>}
+        {query.error && (
+          <Notice tone="error" role="alert">
+            {query.error.message}
+            <AppButton variant="secondary" onClick={() => query.refetch()}>
+              Повторить
+            </AppButton>
+          </Notice>
+        )}
+        {query.data?.length === 0 && <p>Промокодов пока нет.</p>}
+        {wide && !!query.data?.length && <div className={s.list}>
+          {query.data.map(row => <ExtraRow key={row._id} title={row.code} icon="gift"
+            sub={[(row.amount > 0 && row.amount.toLocaleString('ru-RU') + ' ₽'), row.tariffId && tariff(row),
+              'до ' + new Date(row.expiresAt).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ')}
+            badge={state(row)} tone={state(row) === 'Активен' ? 'ok' : undefined}
+            selected={form ? form._id === row._id : selected === row} onClick={() => pick(row)} />)}
+        </div>}
+        {!wide && query.data?.map(details)}
         <Notice tone="info">
           Промокод одноразовый для каждого аккаунта. Можно начислить бонус,
           открыть доступ к скрытому тарифу или совместить оба предложения. Тариф
           пользователь подключает сам по его действующей цене.
         </Notice>
-        {!form && (
-          <div>
-            <AppButton onClick={() => edit(null)}>Создать промокод</AppButton>
-          </div>
-        )}
+      </section>}
+      {wide && !form && selected && details(selected)}
         {form && (
           <form
             onSubmit={save}
-            className="flex flex-col gap-3 rounded-xl border border-gray-300 p-4"
+            className={s.detail}
           >
             <h2 className="text-lg font-semibold">
               {form._id ? `Промокод ${form.code}` : 'Новый промокод'}
@@ -248,99 +338,6 @@ export default function PromoCodesContent({ tariffs = [] }) {
             </div>
           </form>
         )}
-        {query.isPending && <p role="status">Загрузка промокодов…</p>}
-        {query.error && (
-          <Notice tone="error" role="alert">
-            {query.error.message}
-            <AppButton variant="secondary" onClick={() => query.refetch()}>
-              Повторить
-            </AppButton>
-          </Notice>
-        )}
-        {query.data?.length === 0 && <p>Промокодов пока нет.</p>}
-        {query.data?.map((row) => (
-          <article
-            key={row._id}
-            className="flex items-start gap-3 rounded-xl border border-gray-300 p-4"
-          >
-            <div className="min-w-0 flex-1 break-words">
-              <h2 className="font-semibold">{row.code}</h2>
-              <p className="text-sm">
-                Пользователей, использовавших код: {row.usageCount ?? 0}
-              </p>
-              <AppButton
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  modalsFunc.add({
-                    title: `Пользователи промокода ${row.code}`,
-                    declineButtonName: 'Закрыть',
-                    closeButtonShow: true,
-                    Children: () => <PromoCodeHistory code={row.code} />,
-                  })
-                }
-              >
-                Кто воспользовался
-              </AppButton>
-              <p className="text-sm">
-                {!row.enabled
-                  ? 'Отключён'
-                  : new Date(row.expiresAt) <= new Date()
-                    ? 'Истёк'
-                    : 'Активен'}{' '}
-                · до {new Date(row.expiresAt).toLocaleString('ru-RU')}
-              </p>
-              {row.amount > 0 && (
-                <p>Бонус: {row.amount.toLocaleString('ru-RU')} ₽</p>
-              )}
-              {row.tariffId && (
-                <p>
-                  Доступ к тарифу:{' '}
-                  {tariffs.find((t) => String(t._id) === String(row.tariffId))
-                    ?.title || 'Тариф недоступен'}
-                </p>
-              )}
-              {row.comment && (
-                <p className="mt-2 text-sm whitespace-pre-wrap text-gray-600">
-                  {row.comment}
-                </p>
-              )}
-            </div>
-            <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-              <IconActionButton
-                icon={faPencilAlt}
-                variant="warning"
-                title={`Редактировать ${row.code}`}
-                disabled={busy}
-                onClick={() => edit(row)}
-              />
-              {row.canDelete && (
-                <IconActionButton
-                  icon={faTrashAlt}
-                  variant="danger"
-                  title={`Удалить ${row.code}`}
-                  disabled={busy || form?._id === row._id}
-                  onClick={() =>
-                    modalsFunc.add({
-                      title: `Удаление ${row.code}`,
-                      declineButtonName: 'Отмена',
-                      closeButtonName: 'Отмена',
-                      closeButtonShow: true,
-                      Children: (props) => (
-                        <PromoCodeDelete
-                          {...props}
-                          row={row}
-                          onDelete={remove}
-                        />
-                      ),
-                    })
-                  }
-                />
-              )}
-            </div>
-          </article>
-        ))}
-      </div>
     </div>
-  )
+  </div>
 }

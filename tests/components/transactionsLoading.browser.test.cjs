@@ -11,13 +11,18 @@ let browser, html
 
 const mocks = {
   'next/image': 'export default ()=>null;',
-  '@state/atoms': `import {atom} from 'jotai';export const modalsFuncAtom=atom({transaction:{add(){},edit(...args){window.openTransactionEditor(...args)}}});`,
+  '@state/atoms': `import {atom} from 'jotai';export const modalsFuncAtom=atom({
+    custom:props=>window.showModal(props),
+    confirm:props=>window.confirmation=props.title,
+    event:{view:id=>window.openedEvent=id},
+    transaction:{add(eventId,props){window.openTransactionEditor(eventId,null,props)},edit(...args){window.openTransactionEditor(...args)}}});`,
   '@components/ClientPicker': 'export default ()=>null;',
   '@components/EventPicker': 'export default ()=>null;',
   '@components/DateTimePicker': 'export default ()=>null;',
+  '@layouts/cards/EventCard': 'export default ({event})=><div>{event.eventType}</div>;',
   '@state/storeHelpers': 'export const setAtomValue=()=>{};',
-  '@helpers/useClientsQuery': 'const data=[];export const useClientsQuery=()=>({data});export const useClientRelationsQuery=()=>({data:{events:window.transactionProps.events||[],transactions:window.transactionProps.transactions||[]}});',
-  '@helpers/useEventsQuery': 'const data={data:[]};export const useEventsQuery=()=>({data});export const useEventQuery=()=>({});export const useEventActions=()=>({});',
+  '@helpers/useClientsQuery': 'const data=[];export const useClientsQuery=()=>({data:window.transactionProps.clients||data});export const useClientRelationsQuery=()=>({data:{events:window.transactionProps.events||[],transactions:window.transactionProps.transactions||[]}});',
+  '@helpers/useEventsQuery': 'const data={data:[]};export const useEventsQuery=()=>({data:window.transactionProps.eventPayload||data});export const useEventQuery=()=>({});export const useEventActions=()=>({});',
   '@helpers/useEntityQueries': 'const data=[];export const useServiceGroupsQuery=()=>({data});',
 }
 
@@ -43,10 +48,11 @@ const entry = `
     const [editor,setEditor]=useState(null);
     const loading=useAtomValue(isSiteLoadingAtom);
     hydrate(props);
+    window.showModal=setEditor;
     window.hydrateAgain=patch=>setProps({...defaults,...patch});
     window.openTransactionEditor=(eventId,transactionId,options)=>setEditor(transactionFunc({eventId,transactionId,...options}));
     return loading?null:<main className="cabinet-canvas" style={{height:'100dvh'}}>
-      {editor?<section aria-label={editor.title}><editor.Children closeModal={noop} setOnConfirmFunc={noop} setOnShowOnCloseConfirmDialog={noop} setDisableConfirm={noop}/></section>:<TransactionsContent onHeaderCountChange={saveCount}/>}
+      {editor?<section aria-label={editor.title}><editor.Children closeModal={()=>setEditor(null)} setOnConfirmFunc={noop} setOnShowOnCloseConfirmDialog={noop} setDisableConfirm={noop}/></section>:<TransactionsContent onHeaderCountChange={saveCount}/>}
     </main>;
   }
   createRoot(document.getElementById('root')).render(<QueryClientProvider client={queryClient}><App/></QueryClientProvider>);
@@ -230,6 +236,16 @@ test('тип, период и связь транзакций доступны �
       const period = page.getByRole('button', { name: /^Период:/ })
       const linked = page.getByRole('button', { name: 'Связанные', exact: true })
       await waitCount(page, 4)
+      const ledger = page.getByRole('list').filter({ has: page.locator('.transaction-card-shell') })
+      const rows = ledger.getByRole('listitem')
+      await rows.nth(3).waitFor()
+      assert.deepEqual(
+        await rows.evaluateAll(items => items.map(item => [
+          item.getAttribute('aria-posinset'), item.getAttribute('aria-setsize'),
+        ])),
+        [['1', '4'], ['2', '4'], ['3', '4'], ['4', '4']]
+      )
+      assert.equal(await ledger.getByRole('heading', { level: 2 }).count(), 2)
       assert.equal(await filters.getAttribute('aria-expanded'), 'false')
       assert.equal(await type.count() + await period.count() + await linked.count(), 0)
       await filters.press('Enter')
@@ -243,6 +259,7 @@ test('тип, период и связь транзакций доступны �
       }))
       await type.selectOption('income')
       await waitCount(page, 2)
+      assert.equal(await rows.first().getAttribute('aria-setsize'), '2')
       await linked.click()
       await waitCount(page, 1)
       await period.click()
@@ -320,8 +337,82 @@ test('финансы сохраняют полный кэш при частич�
 
   assert.deepEqual(await page.evaluate(() => window.readCaches().legacy), [])
   await page.getByText('Новая оплата завтра', { exact: true }).click()
+  await page.getByRole('button', { name: 'Изменить операцию', exact: true }).click()
   const editor = page.getByRole('region', { name: 'Редактирование транзакции' })
   await editor.waitFor()
   assert.equal(await editor.getByPlaceholder('Комментарий').inputValue(), newTomorrow.comment)
   assert.equal(await editor.getByPlaceholder('Сумма').inputValue(), String(newTomorrow.amount))
+})
+
+test('операции за период, связанный заказ, действия и вид формы на низком экране', { skip: !browserEnabled }, async (t) => {
+  const events = [
+    { _id: 'work', status: 'active', eventType: 'Свадьба', eventDate: '2026-10-24T11:00:00+07:00', contractSum: 55000, clientId: 'one' },
+    { _id: 'next', status: 'draft', eventType: 'Юбилей', eventDate: '2026-10-25T13:00:00+07:00', contractSum: 60000,
+      waitDeposit: true, depositExpectedAmount: 12000, depositDueAt: '2026-10-16T13:00:00+07:00', clientId: 'two' },
+  ]
+  const clients = [{ _id: 'one', firstName: 'Анна', secondName: 'Петрова' }, { _id: 'two', firstName: 'Ирина' }]
+  const transactions = [
+    { ...transaction('payment', '09', 'Подтверждена предоплата'), category: 'deposit', amount: 15000, clientId: 'one', eventId: 'work', paymentMethod: 'transfer' },
+    { ...transaction('travel', '09', 'Такси'), amount: 3500, type: 'expense' },
+    { ...transaction('expenses', '08', 'Аренда'), amount: 2000, type: 'expense', eventId: 'next' },
+    { ...transaction('tips', '08', 'Чаевые'), amount: 1200, clientId: 'two', eventId: 'next' },
+    { ...transaction('income', '07', 'Предоплата'), amount: 22000, clientId: 'two', paymentMethod: 'transfer' },
+    { ...transaction('refund', '07', 'Возврат'), amount: 1800, type: 'expense' },
+    { ...transaction('promise', '06', 'Аренда оборудования'), amount: 10000, type: 'expense', paymentMethod: 'obligation' },
+    { ...transaction('older', '06', 'Ранее'), category: 'deposit', amount: 10000, clientId: 'one', eventId: 'work', date: '2026-09-16T15:00:00+07:00' },
+  ]
+  for (const width of [320, 390, 1365]) for (const dark of [false, true]) {
+    const page = await openPage(t, {
+      width, dark, props: { clients, eventPayload: { data: events }, transactions, transactionsComplete: true },
+      reply: route => route.fulfill(response(transactions)),
+    })
+    await waitCount(page, 7)
+    const totals = page.getByRole('region', { name: 'Итоги за выбранный период' })
+    assert.match(await totals.innerText(), /30\s900 ₽/)
+    assert.match(await totals.innerText(), /12\s000 ₽/)
+    const day = page.getByRole('heading', { name: /Сегодня/ })
+    assert.match(await day.innerText(), /11\s500 ₽/)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    if (process.env.PERIOD_QA_DIR) {
+      await page.screenshot({path: path.join(process.env.PERIOD_QA_DIR, 'ledger-' + width + (dark ? '-dark' : '-light') + '.png')})
+    }
+    await page.getByRole('button', { name: 'Предыдущий период' }).click()
+    await waitCount(page, 1)
+    await page.getByRole('button', { name: 'Следующий период' }).click()
+    await waitCount(page, 7)
+    const book = page.getByRole('region', { name: 'Операции по дате' })
+    await book.getByRole('button', { name: /Свадьба/ }).click()
+    const detail = width >= 900 ? page.getByRole('complementary', { name: 'Подробности операции' })
+      : page.getByRole('region', { name: 'Операция' })
+    assert.match(await detail.innerText(), /30\s000 ₽/)
+    assert.match(await detail.innerText(), /25\s000 ₽/)
+    if (width < 900) {
+      assert.match(await detail.innerText(), /Дата операции/)
+      assert.match(await detail.innerText(), /Способ оплаты/)
+      assert.ok(await detail.getByRole('button', {name:'Изменить операцию'}).isVisible())
+      if (process.env.QA_SCREENSHOT_DIR) await page.screenshot({
+        path: path.join(process.env.QA_SCREENSHOT_DIR, `payment-details-${width}-${dark ? 'dark' : 'light'}.png`),
+      })
+    }
+    await detail.getByRole('button', { name: 'Открыть', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.openedEvent), 'work')
+    if (width >= 900) {
+      await book.getByRole('button', { name: /Такси/ }).click()
+      assert.match(await detail.innerText(), /Такси/)
+      await page.getByRole('button', { name: 'Записать расход' }).click()
+      await page.setViewportSize({ width: 320, height: 600 })
+      const purpose = page.getByRole('button', { name: /^Назначение/ })
+      const method = page.getByRole('button', { name: /^Способ оплаты/ })
+      await purpose.click()
+      assert.equal(await purpose.getAttribute('aria-expanded'), 'true')
+      await method.click()
+      assert.equal(await purpose.getAttribute('aria-expanded'), 'false')
+      assert.equal(await method.getAttribute('aria-expanded'), 'true')
+      await page.getByRole('group', { name: 'Способ оплаты' }).getByRole('button').first().click()
+      assert.equal(await method.getAttribute('aria-expanded'), 'false')
+    } else {
+      await detail.getByRole('button', { name: 'Удалить операцию' }).click()
+      assert.equal(await page.evaluate(() => window.confirmation), 'Удаление транзакции')
+    }
+  }
 })

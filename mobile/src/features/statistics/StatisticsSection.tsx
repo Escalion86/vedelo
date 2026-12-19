@@ -2,6 +2,8 @@ import { typography } from '../../shared/ui/theme'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native'
 import { router, useFocusEffect } from 'expo-router'
+import { useAuth } from '../../shared/auth/AuthProvider'
+import { withStatisticsMethods } from './statisticsMethods'
 import { api } from '../../shared/api/client'
 import { Button, CompactField, EmptyState, FilterControl, Notice, SectionTitle, Surface } from '../../shared/ui/components'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
@@ -25,7 +27,11 @@ export function StatisticsSection() {
   const [town, setTown] = useState(''); const [townDraft, setTownDraft] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const query = JSON.stringify([chosenYear === undefined ? 'default' : chosenYear, town, includeRequests])
-  const read = useCallback(async (signal: AbortSignal) => readStatistics(await api.get(statisticsPath(allFilters), { signal }), allFilters), [])
+  const tenantId = useAuth().user?.tenantId
+  const read = useCallback(async (signal: AbortSignal) => {
+    const data = readStatistics(await api.get(statisticsPath(allFilters), { signal }), allFilters)
+    return withStatisticsMethods(data, tenantId, () => api.get('/mobile/v1/transactions', { signal }))
+  }, [tenantId])
   const session = useSectionData(query, read)
   const years = useMemo(() => session.data ? statisticsYears(session.data) : [], [session.data])
   const year = chosenYear === undefined ? (years.includes(currentYear) ? currentYear : years[0] ?? null) : chosenYear
@@ -35,7 +41,7 @@ export function StatisticsSection() {
   const [notice, setNotice] = useState<{ key: string; message: string } | null>(null)
   useFocusEffect(useCallback(() => { setExporting(exportLock.current); setNotice(null) }, [session.key]))
   const data = selection?.data
-  const analytics = data ? calculateStatistics(data, undefined, selection?.chartCountEvents) : null
+  const analytics = useMemo(() => data ? calculateStatistics(data, undefined, selection?.chartCountEvents) : null, [data, selection])
   const exportCsv = async () => {
     const epoch = session.token()
     if (!data || session.loading || session.error || exportLock.current || !session.current(epoch)) return
@@ -62,16 +68,40 @@ export function StatisticsSection() {
     {session.error ? <Notice tone="danger" message={session.error} /> : null}
     {data && analytics ? <>
       {!data.events.length && !data.transactions.length ? <EmptyState title="За выбранный период данных нет" description="Выберите другой год, статус или город." /> : null}
-      <Surface variant="kpi"><Text style={styles.meta}>{terms.pluralCapitalized}: {data.events.length} · Транзакции: {analytics.transactionCount}</Text><SectionTitle help={getFieldHelp('statistics.profitMargin')}>Финансовый результат</SectionTitle><Text testID="statistics-net" style={styles.total}>{money(analytics.net)}</Text><Text style={styles.income}>Доходы: {money(analytics.income)}</Text><Text style={styles.expense}>Расходы: {money(analytics.expense)}</Text><Text style={styles.text}>Маржа: {analytics.margin.toFixed(1)}%</Text><Text style={styles.meta}>Остатки к оплате: {money(analytics.paymentLeft)}</Text><Text style={styles.meta}>Налоги: {money(analytics.taxes)} · Комиссии: {money(analytics.commissions)}</Text></Surface>
-      <Surface variant="kpi"><Text style={styles.meta}>Получено по предстоящим {terms.pluralDative || terms.plural}</Text><Text testID="statistics-received-upcoming" style={styles.income}>{money(analytics.depositPaid)}</Text><Text style={styles.meta}>Сумма положительных доходов по выбранным заявкам и предстоящим работам. Обязательства также могут входить в сумму.</Text></Surface>
-      <MonthlyProfitChart months={analytics.months} data={data} finance={analytics.eventFinance} />
+      <Surface variant="kpi">
+        <View style={styles.wrap}>
+          <View style={styles.flex}>
+            <Text style={styles.meta}>Финансовый результат</Text>
+            <Text testID="statistics-net" style={styles.total}>{money(analytics.net)}</Text>
+          </View>
+          <HelpLabel style={styles.margin} label={`Маржа: ${analytics.margin.toFixed(1)}%`} help={getFieldHelp('statistics.profitMargin')} />
+        </View>
+        <Text style={styles.forecast}>Прогноз прибыли: {money(analytics.forecast)}</Text>
+        <View style={styles.wrap}>
+          <Text style={styles.income}>Доходы: {money(analytics.income)}</Text>
+          <Text style={styles.expense}>Расходы: {money(analytics.expense)}</Text>
+        </View>
+      </Surface>
+
+      <MonthlyProfitChart key={year ?? 'all'} months={analytics.months} data={data} finance={analytics.eventFinance} />
+      <Surface variant="kpi">
+        <Text style={styles.meta}>{terms.pluralCapitalized}: {data.events.length} · Транзакции: {analytics.transactionCount}</Text>
+        <Text style={styles.text}>Остатки к оплате: {money(analytics.paymentLeft)}</Text>
+        <Text style={styles.meta}>Налоги: {money(analytics.taxes)} · Комиссии: {money(analytics.commissions)}</Text>
+        <Text style={styles.meta}>Получено по предстоящим {terms.pluralDative || terms.plural}</Text>
+        <Text testID="statistics-received-upcoming" style={styles.income}>{money(analytics.depositPaid)}</Text>
+        <Text style={styles.meta}>Оплата по договорам за вычетом возвратов. Чаевые, вознаграждения и обещанные платежи сюда не входят.</Text>
+      </Surface>
       {analytics.topExpenses.length ? <Surface><SectionTitle>Основные расходы</SectionTitle>{analytics.topExpenses.map((item) => <View key={item.category} style={styles.row}><Text style={styles.grow}>{categoryLabel(item.category)}</Text><Text style={styles.text}>{money(item.amount)}</Text></View>)}</Surface> : null}
       {analytics.topEvents.length ? <Surface><SectionTitle>Самые прибыльные {terms.plural}</SectionTitle>{analytics.topEvents.map(({ event, profit }) => <Pressable key={event._id} accessibilityRole="button" accessibilityLabel={`Открыть: ${event.description || event.eventType || terms.label}`} style={styles.row} onPress={() => { if (/^[a-f\d]{24}$/i.test(event._id)) router.push(`/events/${event._id}` as never) }}><View style={styles.flex}><Text style={styles.text}>{event.description || event.eventType || terms.labelCapitalized}</Text><Text style={styles.meta}>{event.eventDate ? new Date(event.eventDate).toLocaleDateString('ru-RU') : 'Дата не указана'}</Text></View><Text style={profit >= 0 ? styles.income : styles.expense}>{money(profit)}</Text></Pressable>)}</Surface> : null}
-      <Notice testID="statistics-obligations" tone="info" message="Статистика получена для выбранных фильтров. Текущий учёт включает обязательства — обещанные расчёты, а не только фактически полученные и выплаченные деньги. Этот CSV содержит только выбранные данные." />
+      <Notice testID="statistics-obligations" tone="info" message={`Обязательства · получить ${money(analytics.promisedIncome)} · выплатить ${money(analytics.plannedExpense)}. В факт не входят. Обещанный платёж по договору уже учтён в остатке. Прогноз вычитает запланированные расходы.`} />
     </> : null}
     {notice?.key === session.key ? <Notice tone="danger" message={notice.message} /> : null}
     <Button title="Экспортировать CSV" onPress={exportCsv} loading={busy} disabled={!data || session.loading || Boolean(session.error)} />
     <Button title={session.error ? 'Повторить загрузку' : 'Обновить'} variant="secondary" onPress={session.load} loading={session.loading} disabled={busy} />
   </>
 }
-const createStyles = (p: Palette) => StyleSheet.create({ wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, minHeight: 48, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: p.border }, flex: { flex: 1, minWidth: 100 }, grow: { fontFamily: typography.fontFamily, flex: 1, color: p.text, fontSize: 14 }, text: { fontFamily: typography.fontFamily, color: p.text, fontSize: 14, lineHeight: 20 }, meta: { fontFamily: typography.fontFamily, color: p.cardMuted, fontSize: 12, lineHeight: 18 }, total: { fontFamily: typography.fontFamily, color: p.text, fontSize: 28, fontWeight: '700' }, income: { fontFamily: typography.fontFamily, color: p.notice.success.text, fontSize: 14, fontWeight: '600' }, expense: { fontFamily: typography.fontFamily, color: p.notice.danger.text, fontSize: 14, fontWeight: '600' } })
+const createStyles = (p: Palette) => StyleSheet.create({
+  margin: { fontFamily: typography.fontFamily, color: p.cardMuted, fontSize: 14, fontWeight: '600' },
+  forecast: { fontFamily: typography.fontFamily, color: p.generalText, fontSize: 16, fontWeight: '600' },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, minHeight: 48, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: p.border }, flex: { flex: 1, minWidth: 100 }, grow: { fontFamily: typography.fontFamily, flex: 1, color: p.text, fontSize: 14 }, text: { fontFamily: typography.fontFamily, color: p.text, fontSize: 14, lineHeight: 20 }, meta: { fontFamily: typography.fontFamily, color: p.cardMuted, fontSize: 12, lineHeight: 18 }, total: { fontFamily: typography.fontFamily, color: p.text, fontSize: 28, fontWeight: '700' }, income: { fontFamily: typography.fontFamily, color: p.notice.success.text, fontSize: 14, fontWeight: '600' }, expense: { fontFamily: typography.fontFamily, color: p.notice.danger.text, fontSize: 14, fontWeight: '600' } })

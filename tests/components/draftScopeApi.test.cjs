@@ -19,6 +19,7 @@ test('draft scope returns only session tenant drafts including past dates and re
     { _id: 'foreign', tenantId: 'tenant-b', status: 'draft' },
   ]
   const mocks = {
+    '@helpers/eventImportantNote.mjs': require('../../helpers/eventImportantNote.mjs'),
     'next/server': {
       NextResponse: {
         json: (body, options) => ({ body, status: options.status }),

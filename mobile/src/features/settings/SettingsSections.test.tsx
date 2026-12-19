@@ -21,6 +21,7 @@ let mockCache: MobileSettings[]
 let mockPrevented: boolean
 let mockOnRemove: (event: any) => void
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon' }))
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
 jest.mock('expo-router', () => ({ useNavigation: () => ({ dispatch: mockDispatch }) }))
 jest.mock('@react-navigation/native', () => ({ usePreventRemove: (prevent: boolean, handler: (event: any) => void) => { mockPrevented = prevent; mockOnRemove = handler } }))
 jest.mock('../../shared/api/client', () => ({ api: { get: (...args: any[]) => mockGet(...args), put: (...args: any[]) => mockPut(...args) } }))
@@ -51,6 +52,30 @@ beforeEach(() => {
   mockCacheRead.mockImplementation(async () => mockCache)
   mockUpsert.mockImplementation(async (_kind: string, items: MobileSettings[]) => { mockCache = items })
 })
+it('настройки организации игнорируют старый вид формы и сохраняют только изменённые поля', async () => {
+  mockServer.syncVersion = 12
+  mockPut.mockImplementation(async () => {
+    mockServer = { ...mockServer, syncVersion: 13, custom: {
+      ...mockServer.custom, defaultEventDurationMinutes: 90, showColleagueTransferFields: true,
+    } }
+    return { success: true, data: mockServer }
+  })
+  const screen = draw()
+  await settled(screen)
+  fireEvent.press(screen.getByText('Настройки организации'))
+  await waitFor(() => expect(screen.getByLabelText('Стандартная длительность, мин').props.editable).toBe(true))
+  expect(screen.queryByText(/^Форма:/)).toBeNull()
+  expect(screen.queryByLabelText('Подсказка: Форма')).toBeNull()
+  fireEvent.changeText(screen.getByLabelText('Стандартная длительность, мин'), '90')
+  fireEvent.press(screen.getByText('Передача коллеге: выключена'))
+  fireEvent.press(screen.getByText('Сохранить настройки организации'))
+  await screen.findByText('Изменения подтверждены сервером')
+  expect(mockPut).toHaveBeenCalledWith('/mobile/v1/settings/workspace', {
+    syncVersion: 12, defaultEventDurationMinutes: 90, showColleagueTransferFields: true,
+  })
+  expect(mockCache[0].custom).toMatchObject({ unknownSetting: 'keep', defaultEventDurationMinutes: 90, showColleagueTransferFields: true })
+})
+
 it.each(['light', 'dark'] as const)('W: %s, selected/disabled, compact поля и resolver', async (mode) => {
   const screen = draw(true, mode)
   await settled(screen, true)

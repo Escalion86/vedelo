@@ -23,6 +23,7 @@ test('event API accepts missing/cleared type and preserves tenant isolation', as
     findByIdAndUpdate: async (_id, update) => { stored = { ...stored, ...update }; return doc(stored) },
   }
   const mocks = {
+    '@helpers/eventImportantNote.mjs': require('../../helpers/eventImportantNote.mjs'),
     'next/server': { NextResponse: { json: (body, options) => ({ body, status: options.status }) } },
     '@models/Events': Events,
     '@server/documentPaymentLinks': { validateDocumentPaymentLinks: async () => true },

@@ -1,0 +1,25 @@
+h1.title {
+  margin: 0;
+  font-size: 31px;
+  font-weight: 600;
+  line-height: 1.16;
+  letter-spacing: -0.042em;
+}
+
+@media (min-width: 688px) and (max-width: 1099px) {
+  h1.title {
+    font-size: 26px;
+  }
+}
+
+@media (max-width: 687px) {
+  h1.title {
+    font-size: clamp(22px, 7vw, 28px);
+  }
+}
+
+@media (max-width: 365px) {
+  h1.title {
+    font-size: 21px;
+  }
+}

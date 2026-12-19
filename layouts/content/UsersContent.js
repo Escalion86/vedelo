@@ -1,16 +1,13 @@
 'use client'
 
 import { useId, useMemo, useState } from 'react'
-import ContentHeader from '@components/ContentHeader'
+import s from './CabinetExtraWorkspace.module.css'
 import AddIconButton from '@components/AddIconButton'
 import EmptyState from '@components/EmptyState'
-import HeaderActions from '@components/HeaderActions'
-import Input from '@components/Input'
 import MutedText from '@components/MutedText'
 import NativeSelect from '@components/NativeSelect'
 import FiltersButton from '@components/FiltersButton'
 import AppButton from '@components/AppButton'
-import SectionCard from '@components/SectionCard'
 import UsersList from '@layouts/lists/UsersList'
 import { modalsFuncAtom } from '@state/atoms'
 import { useAtomValue } from 'jotai'
@@ -172,12 +169,11 @@ const UsersContent = () => {
   }, [knownTariffIds, search, sortMode, sourceFilter, tariffFilter, users])
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain pb-2">
-      <ContentHeader>
-        <HeaderActions
-          className="flex-wrap gap-2"
-          left={
-            <div className="flex flex-wrap items-center gap-2">
+    <div className={s.frame + ' ' + s.userFrame}>
+      <div className={s.actions}>
+        <h2 className={s.label}>Аккаунты</h2><span className={s.badge}>{filteredUsers.length}</span>
+        <input type="search" aria-label="Поиск пользователя" value={search}
+          placeholder="Введите имя, телефон или контакт" onChange={event => setSearch(event.target.value)} />
               <FiltersButton
                 active={activeCount > 0}
                 count={activeCount}
@@ -195,10 +191,6 @@ const UsersContent = () => {
                   Сбросить
                 </AppButton>
               ) : null}
-            </div>
-          }
-          right={
-            <>
               <MutedText>Всего: {users.length}</MutedText>
               <AddIconButton
                 onClick={() => modalsFunc.user?.add()}
@@ -207,20 +199,7 @@ const UsersContent = () => {
                 size="sm"
                 variant="neutral"
               />
-            </>
-          }
-        />
-      </ContentHeader>
-      <div className="shrink-0 space-y-2 p-2">
-        <div>
-          <Input
-            label="Поиск пользователя"
-            value={search}
-            onChange={setSearch}
-            placeholder="Введите имя, телефон или контакт"
-            noMargin
-          />
-        </div>
+      </div>
         <div id={filtersId} hidden={!filtersOpen}>
           {filtersOpen ? (
             <div className="tablet:grid-cols-3 grid gap-2">
@@ -288,10 +267,9 @@ const UsersContent = () => {
             </div>
           ) : null}
         </div>
-      </div>
       {sourceStats.length > 0 ? (
-        <div className="shrink-0 px-2 pb-2">
-          <details className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+        <div className="shrink-0">
+          <details className="overflow-hidden rounded-lg border border-gray-200 bg-(--cabinet-surface) shadow-sm">
             <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm font-semibold text-gray-800">
               <span>Статистика привлечения</span>
               <span className="text-xs font-medium text-gray-500">
@@ -303,7 +281,7 @@ const UsersContent = () => {
                 {funnelSteps.map(([label, key]) => (
                   <div
                     key={key}
-                    className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm"
+                    className="rounded-xl bg-(--cabinet-paper) p-3"
                   >
                     <div className="input-label text-xs font-semibold">
                       {label}
@@ -322,9 +300,9 @@ const UsersContent = () => {
                   </div>
                 ))}
               </div>
-              <div className="max-h-64 overflow-auto rounded-lg border border-gray-200 bg-white">
+              <div className="max-h-64 overflow-auto rounded-lg border border-gray-200 bg-(--cabinet-surface)">
                 <table className="w-full min-w-[720px] text-left text-xs">
-                  <thead className="sticky top-0 z-10 bg-gray-50 text-gray-600">
+                  <thead className="sticky top-0 z-10 bg-(--cabinet-paper) text-gray-600">
                     <tr>
                       <th className="px-3 py-2">Источник</th>
                       {funnelSteps.map(([label, key]) => (
@@ -359,13 +337,8 @@ const UsersContent = () => {
           </details>
         </div>
       ) : null}
-      <SectionCard className="min-h-[360px] flex-1 shrink-0 overflow-hidden">
-        {filteredUsers.length > 0 ? (
-          <UsersList users={filteredUsers} />
-        ) : (
-          <EmptyState text="Пользователи не найдены" bordered={false} />
-        )}
-      </SectionCard>
+      {filteredUsers.length > 0 ? <UsersList users={filteredUsers} tariffs={tariffs} split /> :
+        <EmptyState text="Пользователи не найдены" bordered={false} />}
     </div>
   )
 }

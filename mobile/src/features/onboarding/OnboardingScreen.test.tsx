@@ -35,7 +35,7 @@ describe.each(['light', 'dark'] as const)('%s: мастер первого за�
     const screen = setup(theme), palette = theme === 'dark' ? darkPalette : lightPalette
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mobile/v1/onboarding'))
     expect(screen.getByRole('progressbar').props.accessibilityValue.now).toBe(1)
-    expect(StyleSheet.flatten(screen.getByTestId('onboarding-first-name').props.style)).toMatchObject({ minHeight: 40, color: palette.text })
+    expect(StyleSheet.flatten(screen.getByTestId('onboarding-first-name').props.style)).toMatchObject({ minHeight: 48, color: palette.text })
     fireEvent.changeText(screen.getByTestId('onboarding-first-name'), 'Пётр')
     fireEvent.changeText(screen.getByLabelText('WhatsApp'), '79990000000'); fireEvent.changeText(screen.getByLabelText('Telegram'), 'mockname')
     next(screen); expect(screen.getByText('Город и время')).toBeTruthy(); expect(screen.getByLabelText('Основной город').props.value).toBe('Москва')

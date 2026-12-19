@@ -7,6 +7,7 @@ import { useCachedEntities } from '../../shared/hooks/useCachedEntities'
 import { Button, EmptyState, Notice, StatusChip, Surface } from '../../shared/ui/components'
 import { useTheme, useThemeStyles } from '../../shared/ui/ThemeProvider'
 import type { Palette } from '../../shared/ui/theme'
+import { SwipeCard } from '../../shared/ui/SwipeCard'
 import { serviceCatalog } from './serviceUi'
 
 export const ServicesSection = () => {
@@ -44,7 +45,11 @@ export const ServicesSection = () => {
 const ServiceRow = ({ service }: { service: Service }) => {
   const styles = useThemeStyles(createStyles)
   const images = (service as Service & { images?: string[] }).images
-  return <Pressable accessibilityRole="button" accessibilityLabel={`Редактировать услугу ${service.title || 'Без названия'}`} onPress={() => router.push(`/services/edit/${service._id}` as never)} style={({ pressed }) => [styles.service, pressed && styles.pressed]}>
+  const edit = () => router.push(`/services/edit/${service._id}` as never)
+  const confirmDelete = () => router.push({ pathname: '/services/edit/[id]', params: { id: service._id, confirmDelete: '1' } } as never)
+  const busy = service.syncStatus === 'syncing'
+  return <SwipeCard id={`service-${service._id}`} edit={busy ? undefined : edit} right={busy ? undefined : confirmDelete}>
+  <Pressable accessibilityRole="button" accessibilityLabel={`Редактировать услугу ${service.title || 'Без названия'}`} onPress={edit} style={({ pressed }) => [styles.service, pressed && styles.pressed]}>
     {images?.[0] ? <Image source={{ uri: images[0] }} accessibilityLabel="Изображение услуги" style={styles.image} /> : null}
     <View style={styles.grow}>
       <Text style={styles.title}>{service.title || 'Без названия'}</Text>
@@ -53,9 +58,10 @@ const ServiceRow = ({ service }: { service: Service }) => {
       {service.syncStatus && service.syncStatus !== 'synced' ? <StatusChip label={service.syncStatus === 'pending' ? 'В очереди' : 'Ошибка синхронизации'} tone="warning" /> : null}
     </View>
   </Pressable>
+  </SwipeCard>
 }
 const createStyles = (palette: Palette) => StyleSheet.create({
-  grow: { flex: 1, minWidth: 0 }, card: { borderRadius: 8, padding: 12 }, header: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  grow: { flex: 1, minWidth: 0 }, card: { borderRadius: 14, padding: 12 }, header: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
   service: { minHeight: 64, flexDirection: 'row', gap: 12, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.border },
   title: { color: palette.cardTitle, fontSize: 15.2, fontWeight: '600', flexShrink: 1 }, muted: { color: palette.cardMuted, fontSize: 13.12, lineHeight: 18 },
   meta: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 4 }, price: { color: palette.text, fontSize: 13.12, fontWeight: '600', flexShrink: 1 },

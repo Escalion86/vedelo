@@ -195,6 +195,150 @@ test('Google Tasks beta: persistence, provider lifecycle and access', { timeout:
       assert.equal((await linkFor(refused)).pendingCreate, false)
       forbiddenInsert = false; await sync(refused); assert.ok((await linkFor(refused)).remoteId)
     })
+    await t.test('queued cancellation continues cleanup while a lost Tasks insert is still unconfirmed', async () => {
+      const event = await make()
+      loseInsert = true
+      await sync(event)
+      const original = await linkFor(event)
+      assert.equal(original.pendingCreate, true)
+      const delayed = [...remote.task.values()].find((task) => task.notes.includes(`[vedelo:${original.marker}]`))
+      assert.ok(delayed)
+      remote.task.delete(delayed.id)
+      const count = seq
+
+      const legacyId = 'legacy-after-lost-insert'
+      remote.event.set(legacyId, { id: legacyId })
+      event.additionalEvents.push({ title: 'Встреча', googleSyncMode: 'event', googleCalendarEventId: legacyId })
+      const previousEvent = event.toObject()
+      await Events.updateOne({ _id: event._id, tenantId }, { $set: { status: 'canceled', additionalEvents: [] } })
+      const queued = await sync(event, { previousEvent, requestOptions: { retry: false } })
+      assert.deepEqual(queued.errors, [])
+      assert.equal(remote.event.has(legacyId), false)
+      const readLink = () => Links.findOne({ tenantId, userId: user._id, _id: original._id }).lean()
+      const pending = await readLink()
+      assert.equal(pending.pendingCreate, true)
+      assert.equal(pending.marker, original.marker)
+      assert.equal(pending.error, 'unknown_create')
+      assert.deepEqual((await sync(event)).errors, [
+        { id: String(original._id), eventId: String(event._id), error: 'unknown_create' },
+      ])
+
+      remote.task.set(delayed.id, delayed)
+      assert.deepEqual((await sync(event)).errors, [])
+      assert.equal(remote.task.has(delayed.id), false)
+      assert.equal(seq, count)
+      const resolved = await readLink()
+      assert.equal(resolved.pendingCreate, false)
+      assert.equal(resolved.remoteId, '')
+      assert.equal(resolved.error, '')
+    })
+    const removedTask = async () => {
+      const event = await make()
+      const item = event.additionalEvents[0].toObject()
+      const key = { tenantId, userId: user._id, eventId: event._id, taskId: item._id }
+      const marker = require('node:crypto').randomBytes(16).toString('hex')
+      const seed = { ...key, kind: 'task', containerId: 'original-list', marker, pendingCreate: true, error: 'unknown_create' }
+      await Links.create(seed)
+      const setItems = (additionalEvents) => Events.updateOne({ tenantId, _id: event._id }, { $set: { status: 'canceled', additionalEvents } })
+      await setItems([])
+      const read = () => Links.findOne(key).lean()
+      const age = () => Links.updateOne(key, { $set: { missingSince: new Date(Date.now() - 61000) } })
+      const assertPending = async () => {
+        const link = await read()
+        assert.equal(link.pendingCreate, true)
+        assert.equal(link.marker, marker)
+        assert.equal(link.remoteId, '')
+      }
+      return { event, item, seed, setItems, read, age, assertPending }
+    }
+    await t.test('only two complete scans a minute apart settle a missing removed task, scoped to owner and tenant', async () => {
+      const queued = { requestOptions: { retry: false } }
+      for (const [first, second] of [[queued, {}], [{}, queued]]) {
+        const { event, seed, read, age, assertPending } = await removedTask()
+        const foreign = [{ ...seed, tenantId: otherTenant }, { ...seed, userId: otherTenant }]
+        await Links.create(foreign)
+        const count = seq
+        await sync(event, first)
+        const firstCheck = (await read()).missingSince
+        assert.ok(firstCheck instanceof Date)
+        await sync(event, second)
+        await assertPending()
+        assert.deepEqual((await read()).missingSince, firstCheck)
+        await age()
+        assert.deepEqual((await sync(event, second)).errors, [])
+        const resolved = await read()
+        assert.equal(resolved.pendingCreate, false)
+        assert.equal(resolved.error, '')
+        assert.equal(resolved.missingSince, null)
+        assert.equal(seq, count)
+        for (const other of foreign) assert.ok(await Links.exists(other))
+      }
+    })
+    await t.test('a confirmed empty Google list ends recovery without any further provider operations', async (t) => {
+      const { event, read, age } = await removedTask()
+      let searches = 0
+      t.mock.method(tasks.tasks, 'list', async () => {
+        searches++
+        return { data: { kind: 'tasks#tasks' } }
+      })
+      const start = calls.length
+      await sync(event)
+      await age()
+      await sync(event)
+      await sync(event)
+      assert.equal(searches, 2)
+      assert.deepEqual(calls.slice(start), [])
+      assert.equal((await read()).pendingCreate, false)
+    })
+    await t.test('an existing task keeps the pending marker even if canceled or excluded from sync', async () => {
+      for (const googleSyncMode of ['task', 'none']) {
+        const { event, item, setItems, age, read, assertPending } = await removedTask()
+        await age()
+        await setItems([{ ...item, googleSyncMode }])
+        await sync(event)
+        await assertPending()
+        assert.equal((await read()).missingSince, null)
+      }
+    })
+    for (const [scenario, expected] of [
+      ['truncated', 'unknown_create'], ['malformed', 'unknown_create'],
+      ['unavailable', 'google_sync_failed'], ['duplicates', 'ambiguous_create'],
+    ]) {
+      await t.test(`Tasks listing cannot settle a removed task: ${scenario}`, async (t) => {
+        const { event, seed, age, read, assertPending } = await removedTask()
+        await age()
+        const pages = []
+        t.mock.method(tasks.tasks, 'list', async (params) => {
+          pages.push(params)
+          if (scenario === 'malformed' && params.pageToken) return { data: {} }
+          if (scenario === 'unavailable' && params.pageToken) throw Object.assign(Error('unavailable'), { code: 503 })
+          const items = scenario === 'duplicates' ? [{ id: String(pages.length), notes: `[vedelo:${seed.marker}]` }] : []
+          const nextPageToken = pages.length === 1 || (scenario === 'truncated' && pages.length <= 5) ? String(pages.length) : undefined
+          return { data: { items, nextPageToken } }
+        })
+        const start = calls.length
+        await sync(event)
+        assert.equal(pages.length, scenario === 'truncated' ? 5 : 2)
+        assert.ok(pages.every((p) => p.tasklist === seed.containerId && p.showCompleted && p.showHidden))
+        assert.deepEqual(calls.slice(start), [])
+        await assertPending()
+        const pending = await read()
+        assert.equal(pending.error, expected)
+        assert.equal(pending.missingSince, null)
+      })
+    }
+    await t.test('a local task restored during the final scan keeps its recovery marker', async (t) => {
+      const { event, item, setItems, age, read, assertPending } = await removedTask()
+      await age()
+      t.mock.method(tasks.tasks, 'list', async () => {
+        await setItems([item])
+        return { data: { items: [] } }
+      })
+      await sync(event)
+      assert.ok(await Events.exists({ tenantId, _id: event._id, 'additionalEvents._id': item._id }))
+      await assertPending()
+      assert.equal((await read()).error, 'local_conflict')
+    })
     await t.test('remote deletion is suppressed until explicit restoration', async () => {
       const event = await make(); await sync(event); const link = await linkFor(event)
       remote.task.delete(link.remoteId); await sync(event)

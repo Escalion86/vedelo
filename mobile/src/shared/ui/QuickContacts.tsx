@@ -68,6 +68,7 @@ function VisibleActionsSheet({ title, visible, onClose, children }: SheetProps) 
     {visible ? <View style={styles.modal}>
       <Pressable accessible={false} testID="quick-actions-outside" style={StyleSheet.absoluteFill} onPress={onClose} />
       <View accessibilityViewIsModal style={[styles.sheet, { marginTop: insets.top + 16, paddingBottom: insets.bottom + 12 }]}>
+        <View style={styles.grip} />
         <View style={styles.heading}><Text accessibilityRole="header" style={styles.title}>{title}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Закрыть" onPress={onClose} style={styles.button}><Text style={styles.close}>×</Text></Pressable></View>
         <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
@@ -85,10 +86,13 @@ export function QuickContacts({ client, maxVisible, availableWidth }: { client?:
   const saving = useRef(false)
   const [override, setOverride] = useState<{ source: Client; patch: Partial<Client> } | null>(null)
   const actions = getQuickContactActions(client && override?.source === client ? { ...client, ...override.patch } : client)
-  // 32dp PWA tile inside a non-overlapping 40dp native touch target.
-  const capacity = Math.max(1, Math.floor(Math.min(availableWidth ?? width - 32, availableWidth == null ? containerWidth ?? Infinity : Infinity) / 40))
+  // 32dp PWA tile inside a non-overlapping 48dp native touch target.
+  const capacity = Math.max(1, Math.floor(Math.min(availableWidth ?? width - 32, availableWidth == null ? containerWidth ?? Infinity : Infinity) / 48))
   const visibleCount = Math.max(0, Math.min(maxVisible ?? actions.length, actions.length > capacity ? capacity - 1 : capacity))
   const preferred = (action: ContactAction) => Boolean(client?.preferredContactChannel && client.preferredContactChannel === (action.provider || action.channel))
+  // Keep the preferred channel on the card even when only a few buttons fit.
+  const priority = actions.findIndex(preferred)
+  if (priority >= visibleCount && visibleCount > 0) actions.splice(visibleCount - 1, 0, ...actions.splice(priority, 1))
   const label = (action: ContactAction) => `${action.label}${action.trial ? ' — попробовать по телефону' : ''}${client?.preferredContactChannel && client.preferredContactChannel === (action.provider || action.channel) ? ' — приоритетный канал связи' : ''}`
   const color = (action: ContactAction) => action.channel === 'avito' ? palette.primary : action.trial ? action.provider === 'max' ? palette.contacts.trialBadge : palette.contacts.trial : palette.contacts[action.provider || action.channel || 'phone']
   const open = async (action: ContactAction) => {
@@ -156,11 +160,12 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   actionContent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   contacts: { flexDirection: 'row', flexShrink: 0, alignItems: 'center' },
   fullWidth: { width: '100%', justifyContent: 'flex-end' },
-  button: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  button: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   contactFace: { width: 32, height: 32, borderWidth: 1, borderRadius: 8, borderColor: palette.contactButton.border, backgroundColor: palette.contactButton.background, alignItems: 'center', justifyContent: 'center', shadowColor: '#171714', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3, elevation: 1 },
   preferred: { borderBottomWidth: 3, borderBottomColor: palette.primary },
-  pressed: { backgroundColor: palette.rowPressed }, modal: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
-  sheet: { maxHeight: '85%', backgroundColor: palette.canvas, borderColor: palette.border, borderWidth: 1, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingHorizontal: 16 },
+  pressed: { backgroundColor: palette.rowPressed }, modal: { flex: 1, justifyContent: 'flex-end', backgroundColor: palette.overlayBackdrop },
+  sheet: { maxHeight: '85%', backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16 },
+  grip: { backgroundColor: palette.border, height: 4, width: 36, borderRadius: 2, alignSelf: 'center', marginTop: 10 },
   heading: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }, title: { fontFamily: typography.fontFamily, flex: 1, color: palette.text, fontSize: 18, fontWeight: '600' },
   close: { fontFamily: typography.fontFamily, color: palette.text, fontSize: 24 }, action: { minHeight: 48, justifyContent: 'center', paddingVertical: 12 }, actionText: { fontFamily: typography.fontFamily, color: palette.text, fontSize: 16, flexShrink: 1 },
 })

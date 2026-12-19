@@ -7,10 +7,15 @@ import { faMoon } from '@fortawesome/free-solid-svg-icons/faMoon'
 import ComboBox from '@components/ComboBox'
 import Input from '@components/Input'
 import InputDuration from '@components/InputDuration'
+import ServicePriceInput from '@components/ServicePriceInput'
 import InputImages from '@components/InputImages'
 import PhoneInput from '@components/PhoneInput'
 import Textarea from '@components/Textarea'
 import Notice from '@components/Notice'
+import CabinetIcon from '@components/CabinetIcon'
+import RegistrationOfferSummary from '@components/RegistrationOfferSummary'
+import useCabinetPlan from '@helpers/useCabinetPlan'
+import styles from './userOnboarding.module.css'
 import ActivityProfileFields from '@components/ActivityProfileFields'
 import { FirstRunTourModal } from './firstRunTourFunc'
 import { postData } from '@helpers/CRUD'
@@ -59,11 +64,12 @@ const titles = [
   'Чем вы занимаетесь?',
   'Что у вас заказывают?',
 ]
+const sections = ['Профиль', 'Город и время', 'Сфера деятельности', 'Услуги']
 const descriptions = [
-  'Укажите фамилию и имя, отчество.',
-  'Проверьте город и время, чтобы напоминания приходили вовремя.',
-  'По сфере деятельности предложим название для вашей работы, шаблоны договоров и стартовую услугу. Ответ также используется в статистике по видам деятельности.',
-  'Достаточно одной услуги. Стоимость и подробности можно уточнить позже.',
+  'Укажите имя и фамилию. Отчество можно добавить по желанию.',
+  'Проверьте город и часовой пояс. От них зависит время напоминаний.',
+  'Подберём первую услугу и шаблоны договоров.',
+  'Для начала хватит одной услуги. Цену и длительность можно указать позже.',
 ]
 
 const detectTimeZone = () => {
@@ -84,8 +90,10 @@ export const FirstRunWizardModal = ({
   setOnCloseButtonFunc,
 }) => {
   const [user, setUser] = useAtom(loggedUserAtom)
+  const plan = useCabinetPlan(user)
   const [settings, setSettings] = useAtom(siteSettingsAtom)
   const isRepeatRun = useRef(settings?.custom?.firstRunWizardCompleted === true)
+  const wizardRef = useRef(null)
   const closeRef = useRef(closeModal)
   useEffect(() => {
     closeRef.current = closeModal
@@ -116,7 +124,6 @@ export const FirstRunWizardModal = ({
 
   useEffect(() => {
     // Тема модалки должна совпадать с уже установленным классом body.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTheme(document.body.classList.contains('theme-dark') ? 'dark' : 'light')
   }, [])
 
@@ -134,7 +141,9 @@ export const FirstRunWizardModal = ({
     !user?.impersonation?.active
   )
   const [timeZone, setTimeZone] = useState(() =>
-    settings?.custom?.timeZoneConfirmed ? settings.timeZone : detectTimeZone()
+    (settings?.custom?.timeZoneConfirmed || isRepeatRun.current) && settings?.timeZone
+      ? settings.timeZone
+      : detectTimeZone()
   )
   const timeZoneOptions = TIME_ZONE_OPTIONS.some(
     (item) => item.value === timeZone
@@ -147,19 +156,61 @@ export const FirstRunWizardModal = ({
   const [error, setError] = useState('')
   const lock = useRef(false)
   useEffect(() => {
-    setCloseButtonShow?.(isRepeatRun.current)
+    setCloseButtonShow?.(isRepeatRun.current && phase === 'setup')
     if (isRepeatRun.current) {
       setOnCloseButtonFunc?.(() => {
         if (!lock.current) closeRef.current()
       })
     }
-  }, [setCloseButtonShow, setOnCloseButtonFunc])
+  }, [phase, setCloseButtonShow, setOnCloseButtonFunc])
   const confirmRef = useRef(null)
   const settingsRef = useRef(settings)
   useEffect(() => {
     settingsRef.current = settings
   }, [settings])
   const step = FIRST_RUN_STEPS[stepIndex]
+
+  // На телефоне клавиатура может уменьшить только видимую часть страницы,
+  // оставив высоту 100dvh без изменений. Прокручивается только тело мастера.
+  useEffect(() => {
+    const body = wizardRef.current?.closest('.cabinet-dialog-body')
+    const dialog = body?.closest('.cabinet-dialog')
+    const viewport = window.visualViewport
+    if (!dialog || !viewport) return
+    const reset = () => {
+      dialog.style.removeProperty('--wizard-height')
+      dialog.style.removeProperty('--wizard-offset')
+    }
+    const resize = () => {
+      if (viewport.scale !== 1 || viewport.height >= window.innerHeight) {
+        reset()
+        return
+      }
+      dialog.style.setProperty('--wizard-height', viewport.height + 'px')
+      dialog.style.setProperty('--wizard-offset', viewport.offsetTop + 'px')
+      const focused = document.activeElement
+      if (!body.contains(focused) || !focused.matches('input,textarea,select')) return
+      const field = focused.getBoundingClientRect()
+      const area = body.getBoundingClientRect()
+      if (field.bottom > area.bottom) body.scrollTop += field.bottom - area.bottom + 8
+      else if (field.top < area.top) body.scrollTop -= area.top - field.top + 8
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    viewport.addEventListener('scroll', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      viewport.removeEventListener('scroll', resize)
+      reset()
+    }
+  }, [phase])
+
+  useEffect(() => {
+    const body = wizardRef.current?.closest('.cabinet-dialog-body')
+    if (!body) return
+    body.scrollTop = 0
+    wizardRef.current.focus({ preventScroll: true })
+  }, [step, phase])
 
   useEffect(() => {
     if (
@@ -170,7 +221,6 @@ export const FirstRunWizardModal = ({
     )
       return
     // Создаём редактируемый снимок после загрузки услуг; UUID не создаются в render.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDrafts(
       (services.length > 0
         ? []
@@ -239,7 +289,11 @@ export const FirstRunWizardModal = ({
         })
         if (!saved?._id)
           throw new Error('Не удалось сохранить профиль. Повторите попытку.')
-        setUser(saved)
+        // Сохранение может вернуть только поля профиля. Условия тарифа не
+        // отправляем на сервер и не теряем при переходе к следующему шагу.
+        setUser((current) =>
+          current?._id === saved._id ? { ...current, ...saved } : current
+        )
       }
       if (step === 'environment') {
         const city = town.trim()
@@ -312,13 +366,7 @@ export const FirstRunWizardModal = ({
     }
   }
   useEffect(() => {
-    confirmRef.current =
-      phase === 'setup'
-        ? saveStep
-        : () => {
-            setError('')
-            setPhase('tour')
-          }
+    confirmRef.current = phase === 'setup' ? saveStep : leave
   })
 
   useEffect(() => {
@@ -336,11 +384,9 @@ export const FirstRunWizardModal = ({
     )
     setConfirmButtonName(
       phase === 'choice'
-        ? 'Показать на примере'
+        ? 'Перейти в кабинет'
         : stepIndex === 3
-          ? hasExistingServices
-            ? 'Пропустить и завершить'
-            : 'Сохранить и продолжить'
+          ? 'Завершить настройку'
           : 'Далее'
     )
     setDisableConfirm(
@@ -367,22 +413,30 @@ export const FirstRunWizardModal = ({
   if (phase === 'tour') return <FirstRunTourModal closeModal={closeModal} />
   if (phase === 'choice')
     return (
-      <div className="first-run flex flex-col gap-4">
-        <p>
-          Посмотрите на одной заявке, как не забыть о клиенте и вовремя получить
-          задаток.
+      <div className={`first-run first-run-setup ${styles.wizard}`}
+        ref={wizardRef} tabIndex={-1} role="group" aria-label="Настройка завершена">
+        <p className={styles.saved}>
+          <CabinetIcon name="check" size={18} />
+          Настройки сохранены
         </p>
-        <p className="first-run-muted text-sm">
-          Знакомство можно пропустить и открыть позже в настройках.
-        </p>
-        <button
-          className="first-run-link self-start"
-          type="button"
-          disabled={busy}
-          onClick={leave}
-        >
-          Перейти в кабинет
-        </button>
+        {plan.offer && (
+          <div className={styles.access}>
+            <RegistrationOfferSummary plan={plan} context="finish" />
+            <p>Условия доступны в меню «Тариф и баланс».</p>
+          </div>
+        )}
+        <section className={styles.lesson}>
+          <h2>Как принять первую заявку</h2>
+          <p>На учебном примере вы назначите контакт и отметите задаток. В кабинете учебные записи не появятся.</p>
+          <button type="button" disabled={busy} onClick={() => {
+            setError('')
+            setPhase('tour')
+          }}>
+            Показать на примере
+            <CabinetIcon name="next" size={16} />
+          </button>
+          <small>Пример можно открыть позже в разделе «Обучение».</small>
+        </section>
         {error && (
           <Notice tone="error" role="alert">
             {error}{' '}
@@ -401,15 +455,18 @@ export const FirstRunWizardModal = ({
       </div>
     )
   return (
-    <div className="first-run flex min-w-0 flex-col gap-4">
-      <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="first-run-muted">
-          Настройка · {stepIndex + 1} из 4
+    <div className={`first-run first-run-setup ${styles.wizard}`}
+      ref={wizardRef} tabIndex={-1} role="group" aria-label={titles[stepIndex]}>
+      <div className={styles.progress}>
+        <div className={styles.track} aria-hidden="true">
+          {FIRST_RUN_STEPS.map((id, i) => <span key={id} data-active={i <= stepIndex} />)}
+        </div>
+        <span aria-live="polite">
+          Шаг {stepIndex + 1} из {FIRST_RUN_STEPS.length} · {sections[stepIndex]}
         </span>
         {stepIndex > 0 && (
           <button
             type="button"
-            className="first-run-link"
             disabled={busy}
             onClick={() => {
               setStepIndex((value) => value - 1)
@@ -421,12 +478,18 @@ export const FirstRunWizardModal = ({
           </button>
         )}
       </div>
-      <p className="text-sm">{descriptions[stepIndex]}</p>
-      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+      {step === 'profile' && !isRepeatRun.current && (
+        <RegistrationOfferSummary plan={plan} context="profile" />
+      )}
+      {!(step === 'services' && hasExistingServices) && (
+        <p className={styles.description}>{descriptions[stepIndex]}</p>
+      )}
+      <fieldset disabled={busy} className={styles.fields}>
         {step === 'profile' && (
           <>
             <Input
               label="ФИО"
+              placeholder="Например, Анна Иванова"
               value={fullName}
               onChange={setFullName}
               required
@@ -436,8 +499,8 @@ export const FirstRunWizardModal = ({
               error={attempted && !fullName.trim() ? 'Укажите ФИО' : null}
               showErrorText
             />
-            <details>
-              <summary className="first-run-link">Добавить подробности</summary>
+            <details className={styles.more}>
+              <summary>Фото и контакты <CabinetIcon name="down" size={17} /></summary>
               <div className="mt-3 flex flex-col gap-3">
                 <InputImages
                   label="Фото профиля"
@@ -474,9 +537,34 @@ export const FirstRunWizardModal = ({
         )}
         {step === 'environment' && (
           <>
-            <div role="group" aria-label="Тема оформления">
-              <p className="mb-2 text-sm font-semibold">Тема оформления</p>
-              <div className="flex flex-wrap gap-2">
+            <Input
+              label="Основной город"
+              value={town}
+              onChange={changeTown}
+              required
+              fullWidth
+              noMargin
+              error={attempted && !town.trim() ? 'Укажите город' : null}
+              showErrorText
+            />
+            {isDetected && (
+              <p className={styles.detected}>
+                Город определён автоматически. Его можно изменить.
+              </p>
+            )}
+            <ComboBox
+              label="Часовой пояс"
+              items={timeZoneOptions}
+              value={timeZone}
+              onChange={setTimeZone}
+              required
+              fullWidth
+              noMargin
+              error={attempted && !timeZone ? 'Выберите часовой пояс' : null}
+            />
+            <div role="group" aria-label="Тема оформления" className={styles.theme}>
+              <p>Тема оформления</p>
+              <div>
                 {[
                   { value: 'light', label: 'Светлая', icon: faSun },
                   { value: 'dark', label: 'Тёмная', icon: faMoon },
@@ -484,7 +572,6 @@ export const FirstRunWizardModal = ({
                   <button
                     key={item.value}
                     type="button"
-                    className="first-run-option first-run-theme-option"
                     aria-pressed={theme === item.value}
                     onClick={() => changeTheme(item.value)}
                   >
@@ -498,38 +585,11 @@ export const FirstRunWizardModal = ({
                 ))}
               </div>
             </div>
-            <Input
-              label="Основной город"
-              className="max-w-72"
-              value={town}
-              onChange={changeTown}
-              required
-              fullWidth
-              noMargin
-              error={attempted && !town.trim() ? 'Укажите город' : null}
-              showErrorText
-            />
-            {isDetected && (
-              <p className="first-run-muted text-sm">
-                Город определён автоматически. Исправьте, если он указан
-                неточно.
-              </p>
-            )}
-            <ComboBox
-              label="Часовой пояс"
-              className="max-w-72"
-              items={timeZoneOptions}
-              value={timeZone}
-              onChange={setTimeZone}
-              required
-              fullWidth
-              noMargin
-              error={attempted && !timeZone ? 'Выберите часовой пояс' : null}
-            />
           </>
         )}
         {step === 'specialization' && (
           <ActivityProfileFields
+            compact
             value={activity}
             attempted={attempted}
             onChange={(next) => {
@@ -559,13 +619,12 @@ export const FirstRunWizardModal = ({
             )}
             {hasExistingServices && drafts !== null && (
               <Notice tone="info">
-                У вас уже есть {getNounServices(services.length)}. Создавать
-                новую не требуется — пропустите этот шаг и завершите настройку.
+                У вас уже есть {getNounServices(services.length)}. Можно завершить настройку.
               </Notice>
             )}
             {drafts?.map((draft, index) => (
               <section
-                className="first-run-card flex flex-col gap-3"
+                className={styles.service}
                 key={draft.draftKey}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -604,21 +663,17 @@ export const FirstRunWizardModal = ({
                       : null
                   }
                 />
-                <details>
-                  <summary className="first-run-link">
-                    Цена и подробности
+                <details className={styles.more}>
+                  <summary>
+                    Цена и подробности <CabinetIcon name="down" size={17} />
                   </summary>
                   <div className="mt-3 flex flex-col gap-3">
-                    <Input
+                    <ServicePriceInput
                       label="Цена"
                       value={draft.price}
                       onChange={(value) =>
                         updateDraft(draft.draftKey, 'price', value)
                       }
-                      type="number"
-                      min={0}
-                      postfix="₽"
-                      className="w-fit max-w-full"
                       noMargin
                     />
                     <InputDuration
@@ -630,6 +685,9 @@ export const FirstRunWizardModal = ({
                       min={0}
                       noMargin
                     />
+                    {index === 0 && (
+                      <p className={styles.hint}>Удерживайте стрелку для повтора.</p>
+                    )}
                     <Textarea
                       label="Описание"
                       value={draft.description ?? ''}
@@ -646,7 +704,7 @@ export const FirstRunWizardModal = ({
             {drafts !== null && !hasExistingServices && (
               <button
                 type="button"
-                className="first-run-link self-start"
+                className={styles.add}
                 onClick={() =>
                   setDrafts((prev) => [
                     ...prev,
@@ -660,7 +718,7 @@ export const FirstRunWizardModal = ({
                   ])
                 }
               >
-                Добавить ещё услугу
+                <CabinetIcon name="plus" size={17} /> Добавить ещё услугу
               </button>
             )}
             {attempted && !valid && (

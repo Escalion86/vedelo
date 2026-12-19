@@ -95,6 +95,7 @@ export async function handleAiPhotoDraft(request) {
     if (sourceText.length > 12000) return fail(422, 'Текста на фото слишком много. Снимите отдельный фрагмент заметки.')
     const response = await processEventAiDraft({
       text: sourceText, tenantId, userId: String(user._id), strict: true,
+      purpose: 'photo',
       skipClientResolution: body?.skipClientResolution === true, aiSettings: settings,
     })
     const payload = await response.json()

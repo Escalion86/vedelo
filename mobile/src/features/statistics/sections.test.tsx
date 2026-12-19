@@ -23,7 +23,7 @@ jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
 jest.mock('./exportCsv', () => ({ shareStatisticsCsv: jest.fn() }))
 const draw = (kind: 'statistics' | 'referrals' = 'statistics', mode: 'light' | 'dark' = 'light') => <ThemeProvider forcedMode={mode} storage={null}>{kind === 'statistics' ? <StatisticsSection /> : <ReferralsSection />}</ThemeProvider>
 function deferred() { let resolve!: (value: any) => void; let reject!: (value: any) => void; const promise = new Promise<any>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
-const statistics = (path: string, amount = 123) => { const query = new URL(`https://local.example${path}`).searchParams; return { success: true, data: { events: [], clients: [], transactions: amount ? [{ _id: 'tx-1', clientId: null, eventId: null, amount, type: 'income', category: '', date: null, comment: 'Кириллица; "внутри"\nновая строка' }] : [], filters: { year: query.has('year') ? Number(query.get('year')) : null, town: query.get('town') || '', status: query.get('status') || 'all' } } } }
+const statistics = (path: string, amount = 123) => { const query = new URL(`https://local.example${path}`).searchParams; return { success: true, data: { events: [], clients: [], transactions: amount ? [{ _id: 'tx-1', clientId: null, eventId: null, amount, type: 'income', paymentMethod: 'cash', category: '', date: null, comment: 'Кириллица; "внутри"\nновая строка' }] : [], filters: { year: query.has('year') ? Number(query.get('year')) : null, town: query.get('town') || '', status: query.get('status') || 'all' } } } }
 const referralData = (name = 'Анна') => ({ success: true, data: { referralsCount: 1, rewardsCount: 2, rewardsTotal: 50, referrals: [{ user: { _id: 'c'.repeat(24), firstName: name, secondName: 'Фамилия '.repeat(15), thirdName: '', registrationType: '', createdAt: '2026-10-01T00:00:00Z' }, rewardsCount: 2, rewardsTotal: 50, lastRewardAt: '2026-10-02T00:00:00Z' }] } })
 beforeEach(() => { jest.resetAllMocks(); global.fetch=jest.fn().mockResolvedValue({ok:true,headers:{get:()=> 'image/png'},arrayBuffer:async()=>new Uint8Array([137,80,78,71,13,10,26,10]).buffer}); mockFocus = true; mockUser = { _id: 'a'.repeat(24), tenantId: 'tenant-a', role: 'dev' }; mockGet.mockImplementation(async (path: string) => path.includes('/referrals') ? referralData() : statistics(path)); (Clipboard.setStringAsync as jest.Mock).mockResolvedValue(true); (shareStatisticsCsv as jest.Mock).mockResolvedValue(undefined) })
 it.each(['light', 'dark'] as const)('статистика %s с financial hierarchy/terms, подтверждённые данные для CSV', async (mode) => {
@@ -32,34 +32,46 @@ it.each(['light', 'dark'] as const)('статистика %s с financial hierar
   expect(screen.getByText('Доходы: 123 ₽')).toBeTruthy(); expect(screen.getByText(/Заказы: 0/)).toBeTruthy()
   fireEvent.press(screen.getByText('Экспортировать CSV')); await waitFor(() => expect(shareStatisticsCsv).toHaveBeenCalledTimes(1)); expect((shareStatisticsCsv as jest.Mock).mock.calls[0][0]).toContain('\ufeffТип;ID;')
 })
-it.each(['light', 'dark'] as const)('статистика %s: заявки добавляются к работам, отменённые суммы не попадают в CSV', async mode => {
+it.each(['light', 'dark'] as const)('статистика %s: заявки добавляются к работам, проведённые суммы по отменам остаются в CSV', async mode => {
   const work = (id: string, status: string) => ({ _id: id, clientId: null, status, eventType: '', description: id, eventDate: '2020-06-01T12:00:00Z', dateEnd: null, contractSum: 1000, address: { town: 'Город', street: '', house: '' } })
   mockGet.mockImplementation(async (path: string) => ({ success: true, data: {
     ...statistics(path, 0).data,
     events: [work('confirmed', 'active'), work('request', 'draft'), work('canceled', 'canceled')],
-    transactions: [100, 200, 300].map((amount, index) => ({ _id: `money-${index}`, eventId: ['confirmed', 'request', 'canceled'][index], clientId: null, amount, type: 'income', category: '', date: '2019-01-01T12:00:00Z', comment: '' })),
+    transactions: [100, 200, 300].map((amount, index) => ({ _id: `money-${index}`, eventId: ['confirmed', 'request', 'canceled'][index], clientId: null, amount, type: 'income', paymentMethod: 'cash', category: '', date: '2019-01-01T12:00:00Z', comment: '' })),
   } }))
   const screen = render(draw('statistics', mode))
-  await screen.findByText('Доходы: 100 ₽')
+  await screen.findByText('Доходы: 400 ₽')
   expect(mockGet.mock.calls.every(([path]) => path === '/mobile/v1/statistics?status=all')).toBe(true)
   fireEvent.press(screen.getByText(/^Фильтры:/))
   expect(screen.getByText('2020')).toBeTruthy()
   fireEvent.press(screen.getByText('Учитывать заявки'))
-  await screen.findByText('Доходы: 300 ₽')
+  await screen.findByText('Доходы: 600 ₽')
+  expect(screen.getByRole('tab', { name: 'Январь–июнь' }).props.accessibilityState.selected).toBe(true)
+  fireEvent.press(screen.getByText('Июль–декабрь'))
+  expect(screen.queryByTestId('statistics-month-2020-06')).toBeNull()
+  expect(screen.getByText('дек')).toBeTruthy()
+  fireEvent.press(screen.getByText('Январь–июнь'))
   fireEvent.press(screen.getByTestId('statistics-month-2020-06'))
+  expect(screen.getByText(/^Ожидаемая прибыль:/)).toBeTruthy()
+  fireEvent.press(screen.getByRole('tab', { name: 'Оплаты' }))
+  expect(screen.getByTestId('statistics-received-2020-06')).toBeTruthy()
+  expect(screen.getByTestId('statistics-month-received')).toHaveTextContent(/^Получено:/)
+  expect(screen.getByTestId('statistics-month-2020-06').props.accessibilityState.selected).toBe(true)
+  fireEvent.press(screen.getByRole('tab', { name: 'Прибыль' }))
+  expect(screen.getByTestId('statistics-profit-2020-06')).toBeTruthy()
   fireEvent.press(screen.getByText('Открыть статистику за месяц'))
-  expect(screen.getByText('Выручка: 300 ₽')).toBeTruthy()
+  expect(screen.getByText('Выручка: 600 ₽')).toBeTruthy()
   expect(screen.getByText(/^Доход · 100 ₽/)).toBeTruthy()
   expect(screen.getByText(/^Доход · 200 ₽/)).toBeTruthy()
-  expect(screen.queryByText(/^Доход · 300 ₽/)).toBeNull()
+  expect(screen.getByText(/^Доход · 300 ₽/)).toBeTruthy()
   fireEvent.press(screen.getByLabelText('Закрыть'))
   fireEvent.press(screen.getByText('Экспортировать CSV'))
   await waitFor(() => expect(shareStatisticsCsv).toHaveBeenCalledTimes(1))
   const csv = (shareStatisticsCsv as jest.Mock).mock.calls[0][0]
   expect(csv).toContain('confirmed')
   expect(csv).toContain('request')
-  expect(csv).not.toContain('canceled')
-  expect(csv).not.toContain('money-2')
+  expect(csv).toContain('canceled')
+  expect(csv).toContain('money-2')
 })
 it.each(['statistics', 'referrals'] as const)('%s не рисует нули до ответа, 403 и invalid/success:false имеют retry', async (kind) => {
   const pending = deferred(); mockGet.mockReturnValueOnce(pending.promise)

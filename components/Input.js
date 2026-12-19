@@ -1,6 +1,3 @@
-import { faArrowDown } from '@fortawesome/free-solid-svg-icons/faArrowDown'
-import { faArrowUp } from '@fortawesome/free-solid-svg-icons/faArrowUp'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import cn from 'classnames'
 import { forwardRef } from 'react'
 import { MaskedInput } from '@thaborach/react-text-mask'
@@ -13,6 +10,8 @@ import {
 import copyToClipboard from '@helpers/copyToClipboard'
 import InputWrapper from './InputWrapper'
 import ClipboardActionButton from './ClipboardActionButton'
+import NumberStepButton from './NumberStepButton'
+import stepper from './NumberStepper.module.css'
 
 const toPhoneValue = (digits) => {
   if (!digits) return null
@@ -64,7 +63,9 @@ const Input = forwardRef(
       noMargin = false,
       smallMargin = false,
       showArrows = true,
+      repeatStep,
       autoComplete,
+      inputMode,
       maxLength,
       dataList,
       copyPasteButtons = false,
@@ -114,7 +115,14 @@ const Input = forwardRef(
             ? 5
             : 1
         : 1)
+    const numeric = type === 'number'
+    const arrows = numeric && showArrows && !disabled
+    const numericLabel = ariaLabel || (typeof label === 'string' ? label : '')
+    const numericValue = Number(String(value ?? '').replace(',', '.'))
+    const atMin = typeof min === 'number' && numericValue <= min
+    const atMax = typeof max === 'number' && numericValue >= max
     const changeNumberByStep = (direction) => {
+      if (disabled || (direction > 0 ? atMax : atMin)) return
       const nextValue = adjustNumberByStep(value, {
         step: resolvedStep,
         direction,
@@ -125,9 +133,20 @@ const Input = forwardRef(
       onChange(isDecimalNumber ? String(nextValue) : nextValue)
     }
 
-    // Определяем цвета для стрелочек в зависимости от темы
-    const arrowTextColor = 'text-general'
-    const arrowHoverColor = 'hover:text-success'
+    const stepButton = (up) => {
+      const stepLabel = Number(resolvedStep).toLocaleString('ru-RU')
+      const unit = typeof postfix === 'string' ? ' ' + postfix : ''
+      const action = up ? 'Увеличить' : 'Уменьшить'
+      return (
+        <NumberStepButton
+          direction={up ? 'up' : 'down'}
+          label={`${action} на ${stepLabel}${unit}${numericLabel ? ' · ' + numericLabel : ''}`}
+          disabled={up ? atMax : atMin}
+          repeat={repeatStep ?? (postfix === '₽' && Number(resolvedStep) >= 100)}
+          onStep={() => changeNumberByStep(up ? 1 : -1)}
+        />
+      )
+    }
 
     return (
       <InputWrapper
@@ -143,7 +162,9 @@ const Input = forwardRef(
         error={error}
         showErrorText={showErrorText}
         paddingY={paddingY}
-        paddingX={paddingX}
+        paddingX={arrows ? false : paddingX}
+        wrapperClassName={arrows ? stepper.number : undefined}
+        postfixClassName={arrows ? stepper.unit : undefined}
         postfix={postfix}
         prefix={prefixValue}
         ref={ref}
@@ -162,19 +183,7 @@ const Input = forwardRef(
             : undefined
         }
       >
-        {showArrows && type === 'number' && !disabled && (
-          <div
-            className={cn(
-              'px-1 duration-300',
-              typeof min === 'number' && value <= min
-                ? 'text-disabled cursor-not-allowed'
-                : `${arrowTextColor} ${arrowHoverColor} cursor-pointer`
-            )}
-            onClick={() => changeNumberByStep(-1)}
-          >
-            <FontAwesomeIcon icon={faArrowDown} className="h-4 min-h-4 w-4" />
-          </div>
-        )}
+        {arrows && stepButton(false)}
 
         {isPhone ? (
           <MaskedInput
@@ -215,10 +224,10 @@ const Input = forwardRef(
           />
         ) : (
           <input
-            aria-label={ariaLabel}
+            aria-label={ariaLabel ?? (numeric && numericLabel ? numericLabel : undefined)}
             type={isDecimalNumber ? 'text' : type}
-            inputMode={isDecimalNumber ? 'decimal' : undefined}
-            step={stepOnArrowKeys ? undefined : resolvedStep}
+            inputMode={isDecimalNumber ? 'decimal' : numeric ? 'numeric' : inputMode}
+            step={numeric && (arrows || stepOnArrowKeys) ? 'any' : resolvedStep}
             className={cn(
               'h-7 flex-1 bg-transparent px-1 text-black focus:outline-none',
               type === 'number'
@@ -244,7 +253,7 @@ const Input = forwardRef(
             }
             defaultValue={defaultValue}
             onKeyDown={
-              type === 'number' && stepOnArrowKeys
+              numeric && (arrows || stepOnArrowKeys)
                 ? (event) => {
                     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
                       event.preventDefault()
@@ -339,19 +348,7 @@ const Input = forwardRef(
             />
           </div>
         )}
-        {showArrows && type === 'number' && !disabled && (
-          <div
-            className={cn(
-              'px-1 duration-300',
-              typeof max === 'number' && value >= max
-                ? 'text-disabled cursor-not-allowed'
-                : `${arrowTextColor} ${arrowHoverColor} cursor-pointer`
-            )}
-            onClick={() => changeNumberByStep(1)}
-          >
-            <FontAwesomeIcon icon={faArrowUp} className="h-4 min-h-4 w-4" />
-          </div>
-        )}
+        {arrows && stepButton(true)}
       </InputWrapper>
     )
   }

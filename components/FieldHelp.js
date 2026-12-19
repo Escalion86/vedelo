@@ -23,17 +23,21 @@ export default function FieldHelp({ text, label = 'поле' }) {
           disableTouchListener
           disableInteractive={false}
           PopperProps={{
+            modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }],
             sx: {
               '& .MuiTooltip-tooltip': {
                 maxWidth: 'min(360px, calc(100vw - 32px))',
                 fontSize: 13,
                 lineHeight: 1.5,
                 padding: '10px 12px',
-                backgroundColor: '#27272a',
-                color: '#ffffff',
-                border: '1px solid #52525b',
+                backgroundColor: 'var(--cabinet-paper)',
+                color: 'var(--cabinet-ink)',
+                border: '1px solid var(--cabinet-divider)',
+                borderRadius: '12px',
+                boxShadow: 'var(--surface-card-hover-shadow)',
+                overflowWrap: 'anywhere',
               },
-              '& .MuiTooltip-arrow': { color: '#27272a' },
+              '& .MuiTooltip-arrow': { color: 'var(--cabinet-paper)' },
             },
           }}
         >
@@ -41,7 +45,7 @@ export default function FieldHelp({ text, label = 'поле' }) {
             type="button"
             aria-label={`Подсказка: ${label}`}
             aria-expanded={open}
-            className="text-general absolute top-1/2 left-0 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+            className="text-(--cabinet-accent) absolute top-1/2 left-0 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
             onClick={(event) => {
               event.preventDefault()
               event.stopPropagation()

@@ -9,6 +9,7 @@ import { getFieldHelp } from '../../shared/domain/fieldHelp'
 import type { Client, Service } from '../../shared/domain/types'
 import type { EventDraft } from '../../shared/domain/eventForm'
 import { EventGeneralSection, GeneralChoice } from './EventGeneralSection'
+import { ImportantNoteEditor } from './EventImportantNote'
 import { EventContactsSection, type EventContactsSectionProps } from './EventContactsSection'
 import { EventFinanceSection, type EventFinanceSectionProps } from './EventFinanceSection'
 import { CompactEventSection } from './CompactEventSection'
@@ -57,6 +58,10 @@ export function CompactEventForm(props: CompactEventFormProps) {
   const statusLabel = { draft: 'Заявка', active: 'Подтверждено', closed: 'Закрыто', canceled: 'Отменено' }[v.status]
   const address = formatEventAddress({ town: v.town, street: v.street, house: v.house, entrance: v.entrance, floor: v.floor, flat: v.flat, comment: v.addressComment })
   return <Surface style={styles.form}>
+    <ImportantNoteEditor value={v.importantNote} onChange={importantNote => {
+      onManualEdit(['importantNote'])
+      props.onChange({ ...draft, values: { ...v, importantNote } })
+    }} />
     {section('client', 'account-outline', 'Клиент и прочие контакты', clientSummary(draft, clients),
       <EventContactsSection {...common} {...props.contacts} clients={clients} group="contacts" />)}
     {section('services', 'playlist-plus', `Услуги и тип ${props.genitive}`, [v.eventType, selectedServices.map(service => service.title).join(', ')].filter(Boolean).join(' · ') || 'Не выбрано', <>

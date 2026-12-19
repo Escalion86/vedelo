@@ -14,13 +14,14 @@ import { spacing, typography, type Palette } from '../../shared/ui/theme'
 import { SingleDateCalendar } from '../../shared/ui/SingleDateCalendar'
 import { CompactAction } from '../attention/AttentionPresentation'
 import { ClientPickerField, EventClientPicker } from '../events/ClientPickerField'
+import { checkAiDraft, unavailableAiDraft, useAiRecordDraft } from '../events/aiRecordDraft'
 import { usePersonalItems, usePersonalMutation } from './usePersonalItems'
 
 const reminders = [[0, 'В срок'], [15, 'За 15 минут'], [60, 'За час'], [1440, 'За день']] as const
 const back = () => router.canGoBack() ? router.back() : router.replace('/(tabs)/tasks')
 
 export default function PersonalEditor() {
-  const { id, kind } = useLocalSearchParams<{ id: string; kind?: string }>()
+  const { id, kind, aiRecord } = useLocalSearchParams<{ id: string; kind?: string; aiRecord?: string }>()
   const { user } = useAuth()
   const items = usePersonalItems()
   const [checking, setChecking] = useState(false)
@@ -44,24 +45,27 @@ export default function PersonalEditor() {
     <Button title="Назад" variant="secondary" onPress={back} />
   </Screen>
   return <EditorForm key={user.tenantId + ':' + user._id + ':' + id}
-    initial={item} kind={item?.kind || (kind === 'event' ? 'event' : 'task')} />
+    initial={item} aiRecord={id === 'new' ? aiRecord : undefined} fallbackKind={kind === 'event' ? 'event' : 'task'} />
 }
 
-function EditorForm({ initial, kind }: { initial?: PersonalItem; kind: PersonalValues['kind'] }) {
+function EditorForm({ initial, aiRecord, fallbackKind }: { initial?: PersonalItem; aiRecord?: string; fallbackKind: PersonalValues['kind'] }) {
   // Retain the snapshot that initialized these fields. A pull during editing
   // must not silently change the version against which the user saves.
   const [base] = useState(initial)
-  const [title, setTitle] = useState(base?.title || '')
-  const [description, setDescription] = useState(base?.description || '')
+  const record = useAiRecordDraft(aiRecord, 'personalItem')
+  const source = base ?? record.fields
+  const kind = source?.kind ?? fallbackKind
+  const [title, setTitle] = useState(source?.title || '')
+  const [description, setDescription] = useState(source?.description || '')
   const [clientId, setClient] = useState(base?.clientId || '')
   const [picker, setPicker] = useState(false)
   const [zone] = useState(() => base?.timeZone || deviceZone())
-  const [start, setStart] = useState(() => personalDateInput(base?.startAt || null, zone))
-  const [end, setEnd] = useState(() => personalDateInput(base?.endAt || null, zone))
-  const [reminder, setReminder] = useState(() => personalDateInput(base?.remindAt || null, zone))
+  const [start, setStart] = useState(() => personalDateInput(source?.startAt || null, zone))
+  const [end, setEnd] = useState(() => personalDateInput(source?.endAt || null, zone))
+  const [reminder, setReminder] = useState(() => personalDateInput(source?.remindAt || null, zone))
   const [mode, setMode] = useState<number | 'none' | 'fixed'>(() => {
-    if (!base?.remindAt) return 'none'
-    const minutes = base.startAt ? (Date.parse(base.startAt) - Date.parse(base.remindAt)) / 60000 : -1
+    if (!source?.remindAt) return 'none'
+    const minutes = source.startAt ? (Date.parse(source.startAt) - Date.parse(source.remindAt)) / 60000 : -1
     return reminders.some(([offset]) => offset === minutes) ? minutes : 'fixed'
   })
   const [done, setDone] = useState(base?.status === 'completed')
@@ -73,10 +77,11 @@ function EditorForm({ initial, kind }: { initial?: PersonalItem; kind: PersonalV
   const disabled = busy || !!remote?.deletedAt
   const save = async (action?: 'delete' | 'useServer') => {
     const saved = await commit(base, () => {
+      if (!record.current()) throw new Error(unavailableAiDraft)
       if (action) return action
-      const startAt = personalDateIso(start, zone, base?.startAt)
-      const endAt = personalDateIso(end, zone, base?.endAt)
-      const remindAt = mode === 'none' ? null : mode === 'fixed' ? personalDateIso(reminder, zone, base?.remindAt)
+      const startAt = personalDateIso(start, zone, source?.startAt)
+      const endAt = personalDateIso(end, zone, source?.endAt)
+      const remindAt = mode === 'none' ? null : mode === 'fixed' ? personalDateIso(reminder, zone, source?.remindAt)
         : shiftedTime(startAt, -mode * 60000)
       if (mode !== 'none' && !remindAt) throw new Error('Укажите время напоминания.')
       return { title, description, kind, startAt, endAt, remindAt, timeZone: zone, clientId: clientId || null,
@@ -93,9 +98,11 @@ function EditorForm({ initial, kind }: { initial?: PersonalItem; kind: PersonalV
   const option = (value: typeof mode, label: string) =>
     <Button key={value} title={label} disabled={disabled} accessibilityState={{ selected: mode === value }}
       variant={mode === value ? 'primary' : 'secondary'} onPress={() => setMode(value)} />
+  if (!record.current()) return <Screen><Notice tone="danger" message={unavailableAiDraft} /><Button title="Назад" onPress={back} /></Screen>
   return <Screen keyboardShouldPersistTaps="handled">
     <PageHeader title={personalLabel(kind)} subtitle="Видно только вам"
       action={<CompactAction title="Отмена" disabled={busy} onPress={back} />} />
+    {record.fields ? <Notice message={checkAiDraft} /> : null}
     {conflict ? <Surface>
       <Notice tone="warning" message={remote?.deletedAt ? 'Запись удалена на сервере.' : conflict.message} />
       {remote && !remote.deletedAt ? <>

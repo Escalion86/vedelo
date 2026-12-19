@@ -1,9 +1,12 @@
 'use client'
 
+import { useEffect, useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
-import { additionalEventsOverdueCountAtom } from '@state/selectors/additionalEventsOverdueCountAtom'
+import { needsDepositCheck, overdueTaskCount } from './agendaDue.mjs'
+import { useEventsQuery } from './useEventsQuery'
+import { useTransactionsQuery } from './useTransactionsQuery'
 import { apiJson } from './apiClient'
 import { queryKeys } from './queryKeys'
 
@@ -39,13 +42,66 @@ export const usePersonalItems = (enabled = true) => {
   })
 }
 
-export const useOverdueTaskCount = (enabled) => {
-  const linked = useAtomValue(additionalEventsOverdueCountAtom)
-  const { data, dataUpdatedAt } = usePersonalItems(enabled)
-  const overdue = data?.filter((item) =>
-    item.status === 'open' && Date.parse(item.startAt ?? item.remindAt) < dataUpdatedAt
+// При переходе между разделами SSR может заполнить ключи all лишь частью записей.
+// Отдельный ключ защищает полную выборку, общий префикс сохраняет обновления после мутаций.
+const useAgendaOptions = (key, enabled) => {
+  const [, tenant, owner] = usePersonalKey()
+  return useMemo(() => {
+    // Сохранение работы обновляет сразу несколько списков по префиксу ['events'].
+    const belongs = row => !row.tenantId || String(row.tenantId) === String(tenant)
+    return {
+      queryKey: key({ scope: 'agenda', tenant, owner }),
+      enabled: enabled && Boolean(tenant && owner),
+      staleTime: 60_000,
+      refetchOnWindowFocus: true,
+      refetchOnReconnect: true,
+      select: key === queryKeys.events
+        ? payload => ({ ...payload, data: payload.data.filter(belongs) })
+        : rows => rows.filter(belongs),
+    }
+  }, [key, tenant, owner, enabled])
+}
+
+export const useAgendaEvents = (enabled = true) =>
+  useEventsQuery(useAgendaOptions(queryKeys.events, enabled))
+
+export const useAgendaTransactions = (enabled = true) =>
+  useTransactionsQuery(undefined, useAgendaOptions(queryKeys.transactions, enabled))
+
+export const useAgendaNow = (enabled = true) => {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    if (!enabled) return
+    let timer
+    const tick = () => {
+      clearTimeout(timer)
+      setNow(new Date())
+      // Пересчитываем просрочку одновременно на экране и в меню при смене минуты.
+      timer = setTimeout(tick, 60_001 - Date.now() % 60_000)
+    }
+    tick()
+    window.addEventListener('focus', tick)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', tick)
+    }
+  }, [enabled])
+  return now
+}
+
+const empty = []
+export const useOverdueTaskCount = (enabled = true) => {
+  const now = useAgendaNow(enabled)
+  const { data: personal = empty } = usePersonalItems(enabled)
+  const { data: payload } = useAgendaEvents(enabled)
+  const events = payload?.data ?? empty
+  const checkDeposits = useMemo(() => enabled && needsDepositCheck(events, now), [enabled, events, now])
+  const operations = useAgendaTransactions(checkDeposits)
+  const transactions = checkDeposits && operations.isSuccess ? operations.data : null
+  return useMemo(
+    () => enabled ? overdueTaskCount(personal, events, transactions, now) : 0,
+    [enabled, personal, events, transactions, now]
   )
-  return linked + (overdue?.length ?? 0)
 }
 
 export const personalError = (error) => {

@@ -2,8 +2,9 @@ import type { Client } from '../../shared/domain/types'
 import { formatPhoneForDisplay } from '../../shared/format/phone'
 
 export const clientDisplayName = (client?: Client) =>
-  [client?.firstName, client?.secondName, client?.thirdName].filter(Boolean).join(' ') ||
+  [client?.firstName, client?.secondName, client?.thirdName].map(part => part?.trim()).filter(Boolean).join(' ') ||
   formatPhoneForDisplay(client?.phone) ||
+  client?.email?.trim() ||
   'Клиент'
 
 const digits = (value?: string | number | null) => String(value || '').replace(/\D/g, '')

@@ -60,13 +60,14 @@ const createLoader = (cssChunks) => {
             atom === 'settings'
               ? { defaultTown: 'Красноярск' }
               : atom === 'modals'
-                ? { event: {} }
+              ? { event: { edit() {}, statusEdit() {} } }
                 : atom === 'services'
                   ? []
                   : false,
         }
       if (id === '@state/atoms') return { modalsFuncAtom: 'modals' }
       if (id.endsWith('/siteSettingsAtom')) return defaultModule('settings')
+      if (id.endsWith('/loggedUserAtom')) return defaultModule('user')
       if (id.endsWith('/servicesAtom')) return defaultModule('services')
       if (id.endsWith('/loadingAtom') || id.endsWith('/errorAtom'))
         return defaultModule(() => false)

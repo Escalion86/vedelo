@@ -35,7 +35,7 @@ const Textarea = ({
       fullWidth={fullWidth}
     >
       <textarea
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? (typeof label === 'string' ? label : undefined)}
         className={cn('flex-1 px-1 text-black outline-none', inputClassName)}
         rows={rows}
         value={value}

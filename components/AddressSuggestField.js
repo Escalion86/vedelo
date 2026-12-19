@@ -106,7 +106,6 @@ const AddressSuggestField = ({
   useEffect(() => {
     const value = query.trim()
     // Состояние нового запроса и синхронный cache hit должны сменяться вместе.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSuggestions([])
     setSuggestFailed(false)
     setLoading(false)
@@ -224,6 +223,7 @@ const AddressSuggestField = ({
 
   const handleKeyDown = (event) => {
     if (event.key === 'Escape') {
+      if (isOpen) event.stopPropagation()
       setIsOpen(false)
       return
     }

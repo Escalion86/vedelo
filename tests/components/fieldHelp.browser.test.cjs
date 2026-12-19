@@ -44,7 +44,7 @@ test('Подсказки настоящих форм и вложенных мо�
         <Compact fields={{description:<Textarea label="Комментарий" help={help['event.description']}/>,contacts:<Contacts/>}} errors={{}} additionalEvents={[]} otherContacts={[]} documents={[]} services={[]} servicesIds={[]} status="draft" statusLabel="Заявка" isNew onSelectClient={()=>window.actions++}/>
       </main><section aria-label="Каталог подсказок" style={{padding:16}}>{Object.entries(help).map(([key,text])=><div key={key}><span>{key}</span><FieldHelp label={key} text={text}/></div>)}</section><ModalsPortal/></Provider>}
       createRoot(document.getElementById('root')).render(<App/>);
-    ` }, bundle: true, write: false, platform: 'browser', jsx: 'automatic', loader: { '.js': 'jsx' },
+    ` }, bundle: true, write: false, outdir: 'qa', platform: 'browser', jsx: 'automatic', loader: { '.js': 'jsx' },
     define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
     plugins: [{ name: 'aliases', setup(build) {
       build.onResolve({filter:/^(@state\/atoms$|next\/navigation$)/}, a=>({path:a.path,namespace:'context'}))
@@ -52,8 +52,10 @@ test('Подсказки настоящих форм и вложенных мо�
       build.onResolve({filter:/^@(state|layouts|components|helpers)\//},a=>({path:path.resolve(a.path.slice(1)+(path.extname(a.path)?'':'.js'))}))
     }}],
   })
-  const css=(await require('postcss')([require('@tailwindcss/postcss')()]).process(await fs.readFile('app/globals.css','utf8'),{from:path.resolve('app/globals.css')})).css
-  const html=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text.replaceAll('</script','<\\/script')}</script></body></html>`
+  const moduleCss = bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text).join('\n')
+  const script = bundle.outputFiles.find(file => file.path.endsWith('.js')).text
+  const css=(await require('postcss')([require('@tailwindcss/postcss')()]).process(await fs.readFile('app/globals.css','utf8'),{from:path.resolve('app/globals.css')})).css + moduleCss
+  const html=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${script.replaceAll('</script','<\\/script')}</script></body></html>`
   const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'text/html'});res.end(html)})
   await new Promise(r=>server.listen(0,'127.0.0.1',r))
   const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined})
@@ -86,6 +88,7 @@ test('Подсказки настоящих форм и вложенных мо�
       await sectionHelp.click()
       await page.getByRole('tooltip').waitFor();assert.equal(await section.getAttribute('open'),null)
       await page.getByRole('button',{name:'Подсказка: Дата и время',exact:true}).first().press('Escape')
+      await page.getByRole('tooltip').waitFor({state:'hidden'})
       await section.locator('summary').click()
       assert.notEqual(await section.getAttribute('open'),null)
       const openedHelp=await sectionHelp.boundingBox()
@@ -96,7 +99,14 @@ test('Подсказки настоящих форм и вложенных мо�
         const wrapper=trigger.locator('xpath=ancestor::div[details][1]')
         if(await wrapper.count()){
           const helpRect=await trigger.boundingBox()
-          const arrowRect=await wrapper.locator('.compact-event-chevron').boundingBox()
+          assert.ok(helpRect && helpRect.x >= 0 && helpRect.x + helpRect.width <= width)
+          const summary=wrapper.locator(':scope > details > summary')
+          if(!await summary.isVisible()){
+            // В новой заявке контакты раскрыты сразу и не имеют видимой стрелки.
+            assert.ok(await summary.evaluate(el => Boolean(el.closest('.compact-client-block[data-inline]'))))
+            continue
+          }
+          const arrowRect=await summary.locator('.compact-event-chevron').boundingBox()
           assert.ok(helpRect.x+helpRect.width<=arrowRect.x,'Порядок значков во всех разделах формы')
         }
       }
@@ -105,7 +115,7 @@ test('Подсказки настоящих форм и вложенных мо�
       const catalog=JSON.parse(await fs.readFile('helpers/fieldHelp.json','utf8'))
       for(const [key,text] of (process.env.FIELD_HELP_SKIP_CATALOG ? [] : Object.entries(catalog))){
         const trigger=page.getByRole('button',{name:`Подсказка: ${key}`,exact:true})
-        await trigger.click();const tip=page.getByRole('tooltip');await tip.waitFor()
+        await trigger.click();const tip=page.getByRole('tooltip',{name:text,exact:true});await tip.waitFor()
         assert.equal(await tip.textContent(),text,key)
         const box=await tip.boundingBox();assert.ok(box.x>=0 && box.x+box.width<=width,key)
         await trigger.press('Escape');await tip.waitFor({state:'hidden'})
@@ -116,8 +126,9 @@ test('Подсказки настоящих форм и вложенных мо�
       await page.getByRole('button',{name:'Открыть вложенное окно'}).click()
       await page.getByRole('textbox',{name:'Имя клиента'}).fill('Черновик клиента')
       const nestedHelp=page.getByRole('button',{name:'Подсказка: Имя клиента',exact:true})
-      await nestedHelp.click();await page.getByRole('tooltip').waitFor()
-      await nestedHelp.press('Escape');await page.getByRole('tooltip').waitFor({state:'hidden'})
+      const nestedTip=page.getByRole('tooltip',{name:catalog['event.client'],exact:true})
+      await nestedHelp.click();await nestedTip.waitFor()
+      await nestedHelp.press('Escape');await nestedTip.waitFor({state:'hidden'})
       assert.equal(await page.getByRole('textbox',{name:'Имя клиента'}).inputValue(),'Черновик клиента')
       assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflow),'hidden')
       await page.evaluate(()=>window.closeTop())
@@ -130,9 +141,10 @@ test('Подсказки настоящих форм и вложенных мо�
       await reviews.waitFor();const checked=await reviews.getAttribute('aria-checked')
       assert.equal(await page.locator('button button').count(),0)
       const reviewsHelp=page.getByRole('button',{name:'Подсказка: Отзывы клиентов'})
-      await reviewsHelp.click();await page.getByRole('tooltip').waitFor()
+      const reviewsTip=page.getByRole('tooltip',{name:catalog['admin.tariffReviews'],exact:true})
+      await reviewsHelp.click();await reviewsTip.waitFor()
       assert.equal(await reviews.getAttribute('aria-checked'),checked)
-      await reviewsHelp.press('Escape');await page.getByRole('tooltip').waitFor({state:'hidden'})
+      await reviewsHelp.press('Escape');await reviewsTip.waitFor({state:'hidden'})
       await page.evaluate(()=>window.closeTop());await reviews.waitFor({state:'detached'})
       assert.equal(await page.evaluate(()=>window.actions),0)
       assert.deepEqual(errors,[])

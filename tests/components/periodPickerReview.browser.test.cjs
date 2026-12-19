@@ -37,6 +37,23 @@ test('Одобренное поле совпадает с InputWrapper по ра
     })
     assert.deepEqual(geometry.field, geometry.reference)
     assert.equal(geometry.field.border, '2px')
+    const filter = await page.evaluate(() => {
+      const wrapper = document.querySelector('[data-reference]').parentElement
+      wrapper.classList.add('filter-menu')
+      const props = el => {
+        const s = getComputedStyle(el)
+        return [s.borderTopWidth, s.borderTopColor, s.borderRadius, s.backgroundColor]
+      }
+      const result = {
+        field: props(wrapper.querySelector('[aria-haspopup="dialog"]')),
+        reference: props(wrapper.querySelector('[data-reference] > div:last-child')),
+      }
+      wrapper.classList.remove('filter-menu')
+      return result
+    })
+    assert.deepEqual(filter.field, filter.reference)
+    assert.equal(filter.field[0], '1px')
+    assert.equal(filter.field[2], '11px')
     metrics.push({ theme, ...geometry })
   }
   await fs.writeFile(path.join(artifactDir, 'review-computed-styles.json'), JSON.stringify(metrics, null, 2))

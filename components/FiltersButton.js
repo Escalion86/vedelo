@@ -1,6 +1,6 @@
 import { forwardRef } from 'react'
 import cn from 'classnames'
-import FilterAltIcon from '@mui/icons-material/FilterAlt'
+import CabinetIcon from './CabinetIcon'
 
 const FiltersButton = forwardRef(
   ({ active = false, count = 0, className, ...props }, ref) => (
@@ -15,7 +15,7 @@ const FiltersButton = forwardRef(
         className
       )}
     >
-      <FilterAltIcon fontSize="small" />
+      <CabinetIcon name="settings" />
       <span className="truncate">Фильтры{count > 0 ? ` (${count})` : ''}</span>
     </button>
   )

@@ -1,19 +1,49 @@
 import Tooltip from '@components/Tooltip'
-import { faTimes } from '@fortawesome/free-solid-svg-icons'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import ModalButtons from '@layouts/modals/ModalButtons'
 import modalsAtom from '@state/atoms/modalsAtom'
 import { modalsFuncAtom } from '@state/atoms'
 import cn from 'classnames'
 import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
+
+const focusTargets = 'a[href],button,input,select,textarea,summary,[contenteditable="true"],[tabindex]'
+
+const isVisible = (node) =>
+  !node.closest('[inert],[hidden]') &&
+  node.getClientRects().length > 0 &&
+  window.getComputedStyle(node).visibility !== 'hidden'
+
+// Меню и календари могут отрисовываться отдельным порталом в body.
+const hasPopup = (dialog) =>
+  Array.from(document.querySelectorAll(
+    '[role="menu"],[role="listbox"],[role="dialog"]:not(.cabinet-dialog),.MuiModal-root'
+  )).some(node => node !== dialog && !node.contains(dialog) && isVisible(node))
+
+const trapTab = (event, dialog) => {
+  const items = Array.from(dialog.querySelectorAll(focusTargets)).filter(
+    node => node.tabIndex >= 0 && !node.matches(':disabled') && isVisible(node)
+  )
+  const first = items[0]
+  const last = items.at(-1)
+  if (!first || event.target === dialog || event.target === document.body ||
+      event.target === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    const next = (event.shiftKey ? last : first) || dialog
+    next.focus()
+  }
+}
 
 const Modal = ({
   Children,
   childrenProps,
   id,
+  active = true,
+  dismissRef,
+  entry,
+  compactConfirm = false,
+  focusDecline = false,
   // onClose = () => {},
   // onDelete = null,
   // twoCols = false,
@@ -87,6 +117,7 @@ const Modal = ({
     useState(bottomLeftComponent)
   const contentRef = useRef(null)
   const confirmLockRef = useRef(false)
+  const closingRef = useRef(false)
 
   const setOnConfirmFuncSafe = useCallback(
     (value) => {
@@ -117,13 +148,15 @@ const Modal = ({
   )
 
   const closeModal = useCallback(() => {
+    if (closingRef.current) return
+    closingRef.current = true
     onClose && typeof onClose === 'function' && onClose()
     setClose(true)
-    setTimeout(
-      () => setModals((modals) => modals.filter((modal) => modal.id !== id)),
-      200
-    )
-  }, [id, onClose, setModals])
+    if (id == null) return
+    setTimeout(() => {
+      setModals((modals) => modals.filter(modal => entry ? modal !== entry : modal.id !== id))
+    }, 200)
+  }, [id, entry, onClose, setModals])
 
   const router = useRouter()
 
@@ -178,7 +211,7 @@ const Modal = ({
       handler,
       { closeImmediately = false, closeAfterSuccess = false } = {}
     ) => {
-      if (confirmLockRef.current) return
+      if (confirmLockRef.current || closingRef.current) return
 
       confirmLockRef.current = true
       setConfirmPending(true)
@@ -263,36 +296,96 @@ const Modal = ({
   const onCrossClick = crossActsAsDecline
     ? onDeclineClick || onCloseButtonClick
     : onCloseButtonClick
+  const inlineHeader = headerActionsPlacement === 'inline'
+  const dialogRef = useRef(null)
+  const lastFocus = useRef(null)
+  // Запоминаем точку входа до монтирования дочерних полей с autoFocus.
+  const [opener] = useState(() => typeof document !== 'undefined' ? document.activeElement : null)
+  const canDismiss = active && crossShow && !disableDecline && !confirmPending && !close
+  const dismiss = () => {
+    if (canDismiss && !closingRef.current && !confirmLockRef.current) onCrossClick()
+  }
 
-  // const closeFunc = () => {
-  //   setRendered(false)
-  //   setTimeout(() => {
-  //     onClose()
-  //   }, 200)
-  // }
-  // const onCloseWithDelay = () => {
-  //   if (formChanged && modals) {
-  //     modals.openConfirmModal(
-  //       'Отмена изменений',
-  //       'Вы уверены что хотите закрыть окно без сохранения изменений?',
-  //       closeFunc
-  //     )
-  //   } else closeFunc()
-  // }
+  useLayoutEffect(() => {
+    if (!dismissRef) return
+    dismissRef.current = () => {
+      if (hasPopup(dialogRef.current)) {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+        return
+      }
+      dismiss()
+    }
+    return () => { dismissRef.current = null }
+  })
 
-  // useEffect(() => {
-  //   setTimeout(() => {
-  //     setRendered(true)
-  //   }, 10)
-  // }, [])
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!active || !dialog) return
+    // Удаление активной строки или блокировка «Сохранить» сбрасывают
+    // фокус в body. В этом случае событие не дойдёт до самого диалога.
+    const handleLostFocus = (event) => {
+      if (event.target !== document.body || event.defaultPrevented ||
+          event.isComposing || !['Tab', 'Escape'].includes(event.key) || hasPopup(dialog)) return
+      if (event.key === 'Tab') trapTab(event, dialog)
+      else if (!event.repeat) {
+        event.preventDefault()
+        dismiss()
+      }
+    }
+    document.addEventListener('keydown', handleLostFocus)
+    return () => document.removeEventListener('keydown', handleLostFocus)
+  })
 
-  if (frameless) return close ? null : <Children {...childrenProps} closeModal={closeModal} />
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!active || !dialog || dialog.contains(document.activeElement)) return
+    const saved = lastFocus.current
+    const target = saved?.isConnected && !saved.matches(':disabled') && isVisible(saved)
+      ? saved
+      : dialog.querySelector('.cabinet-record-back,.cabinet-dialog-close')
+    const initial = target || dialog
+    initial.focus({ preventScroll: true })
+  }, [active])
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    return () => {
+      // Даём React снять inert с родителя и завершить одновременное
+      // удаление редактора и подтверждения выхода.
+      queueMicrotask(() => {
+        if (dialog?.isConnected || !opener?.isConnected || opener.closest('[inert]')) return
+        if (document.activeElement === document.body) opener.focus?.({ preventScroll: true })
+      })
+    }
+  }, [opener])
+
+  const handleKeys = (event) => {
+    const dialog = event.currentTarget
+    if (!active || event.defaultPrevented || event.nativeEvent.isComposing ||
+        !dialog.contains(event.target) || !['Tab', 'Escape'].includes(event.key)) return
+    if (event.key === 'Escape') {
+      if (hasPopup(dialog)) return
+      event.stopPropagation()
+      event.preventDefault()
+      if (!event.repeat) dismiss()
+    } else {
+      trapTab(event, dialog)
+    }
+  }
+
+  if (frameless)
+    return close ? null : (
+      <Children {...childrenProps} closeModal={closeModal} />
+    )
 
   return (
     <motion.div
+      inert={!active}
       className={
         cn(
-          'bg-opacity-80 tablet:items-center fixed inset-0 z-50 flex w-full justify-center overflow-y-auto overscroll-y-contain bg-gray-800 duration-200',
+          'cabinet-overlay tablet:items-center fixed inset-0 z-50 flex w-full justify-center overflow-y-auto overscroll-y-contain duration-200',
           subModalText ? 'tablet:pb-5 tablet:pt-10 py-0' : 'tablet:py-5 py-0'
         )
         //  + (rendered ? ' opacity-100' : ' opacity-0')
@@ -300,17 +393,33 @@ const Modal = ({
       initial={{ opacity: 0 }}
       animate={{ opacity: close ? 0 : 1 }}
       transition={{ duration: 0.1 }}
-      onMouseDown={
-        crossShow && !confirmPending
-          ? onDeclineClick || onCloseButtonClick
-          : undefined
-      }
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget || event.button !== 0 || !canDismiss) return
+        if (hasPopup(dialogRef.current)) return
+        event.preventDefault()
+        dismiss()
+      }}
     >
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        tabIndex={-1}
+        aria-modal={active}
+        aria-describedby={compactConfirm && text ? 'cabinet-message-' + id : undefined}
+        aria-labelledby={titleState ? 'cabinet-modal-' + id : undefined}
+        aria-label={!titleState ? 'Диалог' : undefined}
         className={
           cn(
-            'laptop:w-9/12 border-primary tablet:my-auto tablet:h-auto tablet:min-h-0 tablet:max-h-[calc(100dvh-2.5rem)] tablet:w-[95%] tablet:min-w-156 tablet:rounded-lg tablet:pb-2 tablet:overflow-visible relative flex h-[100dvh] min-h-[100dvh] w-full min-w-0 flex-col overflow-hidden border-l bg-white pb-1 duration-300',
-            titleState ? 'pt-3' : 'pt-12'
+            'relative flex min-w-0 flex-col border-l border-primary bg-white pb-1 duration-300',
+            compactConfirm
+              ? 'mx-3 max-h-[calc(100dvh-3rem)] w-full max-w-md self-center overflow-y-auto rounded-[20px]'
+              : 'laptop:w-9/12 tablet:my-auto tablet:h-auto tablet:min-h-0 tablet:max-h-[calc(100dvh-2.5rem)] tablet:w-[95%] tablet:min-w-156 tablet:rounded-lg tablet:pb-2 tablet:overflow-visible h-[100dvh] min-h-[100dvh] w-full overflow-hidden',
+            'cabinet-dialog',
+            inlineHeader
+              ? 'cabinet-record-dialog'
+              : titleState
+                ? 'pt-3'
+                : 'pt-12'
           )
           // + (rendered ? '' : ' scale-50')
         }
@@ -319,6 +428,10 @@ const Modal = ({
         transition={{ duration: 0.1 }}
         // onClick={(e) => e?.stopPropagation()}
         onMouseDown={(e) => e?.stopPropagation()}
+        onFocusCapture={event => {
+          if (event.currentTarget.contains(event.target)) lastFocus.current = event.target
+        }}
+        onKeyDown={handleKeys}
       >
         {subModalText && (
           <div className="absolute -top-9 left-0 flex w-full justify-center">
@@ -327,7 +440,36 @@ const Modal = ({
             </div>
           </div>
         )}
-        {TopLeftComponentState && (
+        {inlineHeader && (
+          <div className="cabinet-record-heading">
+            {crossShow && (
+              <button
+                type="button"
+                className="cabinet-record-back"
+                aria-label="Закрыть окно"
+                onClick={dismiss}
+                disabled={!canDismiss}
+              >
+                <svg
+                  width="21"
+                  height="21"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M15 5l-7 7 7 7" />
+                </svg>
+              </button>
+            )}
+            <span id={'cabinet-modal-' + id}>{titleState}</span>
+            {TopLeftComponentState}
+          </div>
+        )}
+        {!inlineHeader && TopLeftComponentState && (
           <div
             className={cn(
               'absolute top-2 [&_.card-buttons-compact-trigger]:rounded-full',
@@ -337,34 +479,48 @@ const Modal = ({
             {TopLeftComponentState}
           </div>
         )}
-        {crossShow && (
+        {!inlineHeader && crossShow && (
           <Tooltip title="Закрыть">
-            <div className="absolute top-2 right-2">
-              <FontAwesomeIcon
-                className={cn(
-                  'h-8 w-8 transform text-black duration-200',
-                  confirmPending
-                    ? 'cursor-not-allowed opacity-40'
-                    : 'cursor-pointer hover:scale-110'
-                )}
-                icon={faTimes}
-                // size="1x"
-                onClick={confirmPending ? undefined : onCrossClick}
-              />
-            </div>
+            <button
+              type="button"
+              aria-label="Закрыть окно"
+              className="cabinet-dialog-close"
+              onClick={dismiss}
+              disabled={!canDismiss}
+            >
+              <svg
+                aria-hidden="true"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              >
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
           </Tooltip>
         )}
-        {titleState && (
+        {!inlineHeader && titleState && (
           <div
+            id={'cabinet-modal-' + id}
             className={cn(
-              'mx-12 mb-3 text-center text-lg leading-6 font-bold whitespace-pre-line',
-              headerActionsPlacement === 'right' && 'mr-24'
+              'cabinet-dialog-title whitespace-pre-line',
+              TopLeftComponentState &&
+                (headerActionsPlacement === 'right'
+                  ? 'with-actions-right'
+                  : 'with-actions-left')
             )}
           >
             {titleState}
           </div>
         )}
-        {text && <div className="tablet:px-3 mb-3 px-2 leading-4">{text}</div>}
+        {text && <div
+          id={'cabinet-message-' + id}
+          className="mb-3 px-[var(--form-inset)] text-[15px] leading-5 whitespace-pre-line [overflow-wrap:anywhere]"
+        >{text}</div>}
         {/* {editMode && onDelete && (
           <FontAwesomeIcon
             className="absolute w-5 h-5 text-red-700 duration-200 transform cursor-pointer top-4 left-4 hover:scale-110"
@@ -395,7 +551,7 @@ const Modal = ({
         <div
           ref={contentRef}
           className={cn(
-            'tablet:px-3 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2',
+            'cabinet-dialog-body tablet:px-3 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2',
             contentClassName
           )}
           onFocusCapture={handleContentFocusCapture}
@@ -435,6 +591,7 @@ const Modal = ({
           bottomLeftButton ||
           bottomLeftComponentState) && (
           <ModalButtons
+            focusDecline={focusDecline}
             closeButtonShow={
               onlyCloseButtonShowState ||
               (!onDeclineClick && closeButtonShowState)

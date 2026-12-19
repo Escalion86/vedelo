@@ -12,6 +12,7 @@ import type { VoiceDraftFields } from './voiceDraft'
 
 export type PhotoDraftFields = VoiceDraftFields & {
   servicesIds?: unknown; isByContract?: unknown; financeComment?: unknown
+  additionalEvents?: unknown
   address?: (NonNullable<VoiceDraftFields['address']> & { comment?: unknown }) | null
 }
 export type PhotoDraftMetadata = { sourceText: string; aiWarnings: string[]; aiFilledFields: string[] }

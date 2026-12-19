@@ -52,6 +52,11 @@ export default function PersonalTariffSettings({ preferences }) {
   )
   return (
     <div className="flex flex-col gap-3 border-t border-gray-200 pt-3">
+      {error ? (
+        <Notice tone="error" role="alert">
+          {error}
+        </Notice>
+      ) : null}
       <div className="font-semibold">Доступ к скрытым тарифам</div>
       <p className="text-sm">
         Изменения доступа сохраняются сразу. Разрешите только нужные тарифы.
@@ -62,7 +67,7 @@ export default function PersonalTariffSettings({ preferences }) {
         hidden.map((tariff) => (
           <label
             key={tariff._id}
-            className="flex min-h-10 cursor-pointer items-center gap-3"
+            className="cabinet-choice"
           >
             <input
               type="checkbox"
@@ -131,11 +136,6 @@ export default function PersonalTariffSettings({ preferences }) {
             тарифу.
           </p>
         </>
-      ) : null}
-      {error ? (
-        <Notice tone="error" role="alert">
-          {error}
-        </Notice>
       ) : null}
     </div>
   )

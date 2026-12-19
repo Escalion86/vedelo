@@ -18,8 +18,8 @@ export function statisticsYears(data: StatisticsPayload) {
   return [...years].sort((a, b) => b - a)
 }
 
-// Same selection as PWA useFilteredStatistics. Canceled work belongs only to
-// chart counters, drafts are opt-in, and linked money follows its work's date.
+// Отменённая работа сохраняет проведённые платежи и возвраты, но не
+// увеличивает число выполненных работ и остаток к получению.
 export function selectStatistics(data: StatisticsPayload, selection: Selection) {
   const { year, town, includeRequests } = selection
   const chartCountEvents = data.events.filter(event => {
@@ -28,7 +28,7 @@ export function selectStatistics(data: StatisticsPayload, selection: Selection) 
       (!town || event.address.town === town) &&
       (event.status !== 'draft' || includeRequests)
   })
-  const events = chartCountEvents.filter(event => event.status !== 'canceled')
+  const events = chartCountEvents
   const ids = new Set(events.map(event => event._id))
   const transactions = data.transactions.filter(transaction => transaction.eventId
     ? ids.has(transaction.eventId)

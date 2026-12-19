@@ -48,7 +48,7 @@ function ActionsMenu({ label, disabled, children }) {
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
-        className="card-menu-trigger text-general flex size-9 cursor-pointer items-center justify-center rounded disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
+        className="flex size-9 cursor-pointer items-center justify-center rounded-[10px] bg-(--cabinet-paper) text-(--cabinet-accent) hover:ring-1 hover:ring-inset hover:ring-(--cabinet-divider) focus-visible:outline-2 focus-visible:outline-(--cabinet-accent) disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
       >
         <FontAwesomeIcon icon={open ? faXmark : faEllipsisV} className="h-5 w-5" />
       </button>

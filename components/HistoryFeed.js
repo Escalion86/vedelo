@@ -67,9 +67,7 @@ const formatValue = (field, value) => {
   return String(value)
 }
 
-const HistoryRow = memo(({ item, onOpenItem }) => {
-  const [open, setOpen] = useState(false)
-  const terms = useWorkItemTerminology()
+const describeHistory = (item, terms) => {
   const isCreation = item.operation === 'create'
   const actionLabel = isCreation
     ? item.entityType === 'event'
@@ -79,6 +77,12 @@ const HistoryRow = memo(({ item, onOpenItem }) => {
   const entityLabel = item.entityType === 'event'
     ? item.entityLabel?.replace(/^Мероприятие(?=:|$)/, terms.labelCapitalized)
     : item.entityLabel
+  return { isCreation, actionLabel, entityLabel }
+}
+
+const HistoryRow = memo(({ item, onOpenItem }) => {
+  const [open, setOpen] = useState(false)
+  const { isCreation, actionLabel, entityLabel } = describeHistory(item, useWorkItemTerminology())
   return (
     <article className="history-row rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
       <button type="button" className="flex w-full cursor-pointer items-start gap-3 text-left" onClick={() => setOpen((value) => !value)}>
@@ -118,7 +122,7 @@ const HistoryRow = memo(({ item, onOpenItem }) => {
 })
 HistoryRow.displayName = 'HistoryRow'
 
-const HistoryFeed = ({ filters, onOpenItem, compact = false }) => {
+const HistoryFeed = ({ filters, onOpenItem, compact = false, renderItems }) => {
   const query = useHistoriesQuery(filters)
   const items = useMemo(
     () => query.data?.pages?.flatMap((page) => page?.data || []) || [],
@@ -127,6 +131,7 @@ const HistoryFeed = ({ filters, onOpenItem, compact = false }) => {
   if (query.isPending) return <LoadingSpinner />
   if (query.isError) return <Notice tone="error">Не удалось загрузить историю действий</Notice>
   if (items.length === 0) return <EmptyState text="История действий пока пуста" bordered={false} />
+  if (renderItems) return renderItems({ items, query, describeHistory, formatValue, formatDateTime, formatDay, sources: SOURCE_LABELS })
   return (
     <div className={`flex flex-col gap-2 ${compact ? '' : 'pb-4'}`}>
       {items.map((item, index) => {

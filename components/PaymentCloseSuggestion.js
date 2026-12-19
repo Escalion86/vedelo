@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import AppButton from '@components/AppButton'
+import styles from './PaymentPanels.module.css'
 import Notice from '@components/Notice'
 import { apiJson } from '@helpers/apiClient'
 import { useEventActions } from '@helpers/useEventsQuery'
@@ -82,7 +83,7 @@ export default function PaymentCloseSuggestion({
     : candidates.length === total ? 'Закрыть все' : 'Закрыть доступные'
 
   return (
-    <div className="flex flex-col gap-3 py-3">
+    <div className={styles.stack}>
       {isFetching ? (
         <p role="status">Проверяем, какие {terms.plural} можно закрыть…</p>
       ) : isError ? (
@@ -97,13 +98,13 @@ export default function PaymentCloseSuggestion({
         <p>Можно закрыть {candidates.length} из {total}. Проверьте список перед закрытием.</p>
       )}
       {!isFetching && !isError && (
-        <ul className="border-input divide-input divide-y border-y">
+        <ul className={styles.list}>
           {(failure?.failed ?? candidates).map((event) => (
-            <li className="break-words py-2" key={event._id}>
+            <li key={event._id}>
               <div className="font-medium">{event.title || terms.labelCapitalized}</div>
-              <div className="text-sm">
+              <div className={styles.caption}>
                 {Number.isFinite(Date.parse(event.eventDate)) && dateFormat.format(new Date(event.eventDate))}
-                {event === current && <span className="ml-2 font-semibold">{currentLabel}</span>}
+                {event === current && <span className={styles.badge}>{currentLabel}</span>}
               </div>
             </li>
           ))}

@@ -156,7 +156,10 @@ function fixture({ eventDate } = {}) {
       filters.push([name, filter])
       let value =
         name === 'Events'
-          ? { _id: eventId, tenantId: tenant, servicesIds: [], contractSum: 0, eventDate }
+          ? {
+              _id: eventId, tenantId: tenant, servicesIds: [], contractSum: 0, eventDate,
+              importantNote: 'Текст только для сотрудника',
+            }
           : name === 'ProposalTemplates'
             ? template
             : name === 'Proposals'
@@ -392,6 +395,7 @@ test('реальные routes: шаблон → КП → PATCH → GET → publi
   assert.equal(publicResult.body.data.artist.vk, 'id123')
   assert.equal(publicResult.body.data.artist.whatsapp, '79000000000')
   assert.equal(publicResult.body.data.artist.password, undefined)
+  assert.doesNotMatch(JSON.stringify(publicResult.body.data), /importantNote|Текст только для сотрудника/)
   const visible = getVisibleProposalBlocks(publicResult.body.data.blocks)
   assert.ok(!visible.some((block) => block.type === 'packagesIntro'))
   assert.match(visible.find((block) => block.type === 'packagesOutro').contentHtml, /После вариантов: Иван/)

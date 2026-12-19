@@ -62,7 +62,13 @@ test.before(async () => {
         }),
       }
     }
-    if (id === './FieldHelp') return () => null
+    if (id === './FieldHelp' || id === './CabinetIcon' || id === '@components/CabinetIcon') return () => null
+    if (id.endsWith('.module.css')) return {}
+    if (id === '@components/RegistrationOfferSummary') return compile('components/RegistrationOfferSummary.js', resolve)
+    if (id === '@helpers/useCabinetPlan') return compile('helpers/useCabinetPlan.js', resolve)
+    if (id === '@helpers/brand.mjs') return require('../../helpers/brand.mjs')
+    if (id === './tariffMonths.mjs' || id === './personalTariffs.mjs') return require('../../helpers/' + id.slice(2))
+    if (id === './tariffAccess' || id === './formatMoney') return compile('helpers/' + id.slice(2) + '.js')
     if (id === '@helpers/onboardingPresets.mjs') return presets
     if (id === '@helpers/workItemTerminology.mjs') return compile('helpers/workItemTerminology.mjs')
     if (id === '@components/CompactEventSection') return compile('components/CompactEventSection.js', resolve)
@@ -252,13 +258,66 @@ test('existing service makes service creation optional', async (t) => {
 
   assert.match(ui.container.textContent, /уже есть 1 услуга/i)
   assert.doesNotMatch(ui.container.textContent, /Добавить ещё услугу/)
-  assert.equal(ui.confirmButtonName(), 'Пропустить и завершить')
+  assert.equal(ui.confirmButtonName(), 'Завершить настройку')
 
   await ui.confirm()
 
   assert.equal(ui.savedServices.length, 0)
   assert.equal(ui.store.get(settingsAtom).custom.firstRunWizardCompleted, true)
   assert.equal(ui.title(), 'Всё готово к работе')
+})
+
+test('Бесплатный период виден при первом входе и на финише, подробности не раскрываются сами', async (t) => {
+  const ui = await setup(t)
+  const user = ui.store.get(userAtom)
+  const startedAt = new Date(Date.now() - 60000)
+  const endsAt = new Date(startedAt.getTime() + 7 * 86400000)
+  const registrationOffer = {
+    tariffId: 'pro', tariffTitle: 'Профи', startedAt, endsAt,
+    welcomeMessage: 'Добро пожаловать! '.repeat(100),
+    featureLabels: ['Документы', 'Календарь'],
+  }
+  await React.act(async () => ui.store.set(userAtom, {
+    ...user, tariffId: 'pro', registrationOffer,
+  }))
+  const summary = () => ui.container.querySelector('[aria-label="Пробный доступ"]')
+  assert.match(summary().textContent, /Профи/)
+  assert.doesNotMatch(summary().textContent, /Добро пожаловать|14 дней/)
+  assert.equal(summary().querySelector('time').dateTime, endsAt.toISOString())
+  for (let i = 0; i < 3; i++) {
+    await ui.confirm()
+    assert.equal(summary(), null)
+  }
+  await ui.confirm()
+  assert.equal(ui.confirmButtonName(), 'Перейти в кабинет')
+  const details = summary().querySelector('details')
+  assert.equal(details.open, false)
+  assert.match(details.textContent, /7 дней/)
+  assert.match(details.textContent, /Календарь/)
+  assert.match(details.textContent, /Добро пожаловать/)
+  await ui.confirm()
+  assert.equal(ui.closed(), true)
+  assert.equal(ui.store.get(settingsAtom).custom.firstRunTourResult, 'skipped')
+  assert.deepEqual(route, ['/cabinet/attention'])
+})
+
+test('Истёкший, оплаченный или заменённый тариф не обещает бесплатного доступа', async (t) => {
+  const ui = await setup(t)
+  const user = ui.store.get(userAtom)
+  const future = new Date(Date.now() + 86400000)
+  const offer = { tariffId: 'pro', startedAt: new Date(0), endsAt: future }
+  for (const patch of [
+    { registrationOffer: null },
+    { registrationOffer: { ...offer, endsAt: new Date(0) } },
+    { registrationOffer: { ...offer, endsAt: 'invalid' } },
+    { tariffId: 'other' },
+    { nextChargeAt: future },
+  ]) {
+    await React.act(async () => ui.store.set(userAtom, {
+      ...user, tariffId: 'pro', registrationOffer: offer, ...patch,
+    }))
+    assert.equal(ui.container.querySelector('[aria-label="Пробный доступ"]'), null)
+  }
 })
 
 test('profile errors and failed network never advance the step', async (t) => {
@@ -357,24 +416,25 @@ test('tour actions are local, support skip and complete without any fetch', asyn
   }
   await click('Перейти в кабинет')
   assert.deepEqual(results, ['skipped'])
-  assert.equal(container.querySelectorAll('.compact-event-section').length, 9)
+  assert.equal(container.querySelectorAll('.compact-event-section').length, 8)
   assert.equal(container.querySelectorAll('details[open]').length, 0)
-  container.querySelector('.compact-event-section--highlighted').open = true
   const highlightedTitle = () => container.querySelector('.compact-event-section--highlighted summary').textContent
-  assert.match(highlightedTitle(), /Клиент и прочие контакты/)
+  assert.ok(container.querySelector('.compact-client-block[data-inline] .first-run-action-target'))
+  assert.match(container.textContent, /Новая заявка/)
+  assert.match(container.textContent, /Тип и услуги/)
   const comment = [...container.querySelectorAll('label')].find(label => label.textContent === 'Комментарий')
   assert.match(comment.closest('details').querySelector('summary').textContent, /Другие детали/)
-  assert.match(container.textContent, /Клиент и прочие контакты/)
+  assert.doesNotMatch(container.textContent, /Стоимость и задаток|Задачи\/События|Клиент и прочие контакты/)
   assert.match(container.textContent, /Для новой заявки достаточно выбрать клиента/)
   const nextButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Посмотреть следующий шаг')
   assert.equal(nextButton.disabled, true)
-  assert.match(highlightedTitle(), /Клиент не выбран/)
+  assert.equal(inputs.get('Клиент').value, null)
   assert.deepEqual(inputs.get('Клиент').items, [{ value: 'anna', name: 'Анна · учебный клиент' }])
   await click('Посмотреть следующий шаг')
   assert.match(container.textContent, /Поступил запрос/)
   await React.act(() => inputs.get('Клиент').onChange('anna'))
   assert.equal(nextButton.disabled, false)
-  assert.match(highlightedTitle(), /Анна/)
+  assert.equal(inputs.get('Клиент').value, 'anna')
   const next = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Посмотреть следующий шаг')
   const performStep = async (action, title) => {
     assert.equal(next().disabled, true)
@@ -396,17 +456,17 @@ test('tour actions are local, support skip and complete without any fetch', asyn
     }
   }
   await click('Посмотреть следующий шаг')
-  await performStep('Связаться завтра в 12:00', /Задачи\/События/)
+  await performStep('Связаться завтра в 12:00', /Задачи и события/)
   await performStep('Подтвердить мероприятие', /Статус/)
   assert.equal(next().disabled, true)
   await React.act(() => inputs.get('Учебный задаток').onChange(0))
   const depositButton = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Ожидать задаток завтра')
   assert.equal(depositButton().disabled, true)
   await React.act(() => inputs.get('Учебный задаток').onChange(5000))
-  await performStep('Ожидать задаток завтра', /Стоимость и задаток/)
+  await performStep('Ожидать задаток завтра', /Финансы/)
   assert.equal(container.querySelector('[aria-label="Карточка учебной заявки"]'), null)
   assert.match(container.textContent, /5 из 6/)
-  await performStep('Отметить учебный задаток полученным', /Стоимость и задаток/)
+  await performStep('Отметить учебный задаток полученным', /Финансы/)
   assert.match(container.textContent, /6 из 6/)
   const preview = container.querySelector('[aria-label="Карточка учебной заявки"]')
   assert.ok(preview)
@@ -428,10 +488,10 @@ test('tour actions are local, support skip and complete without any fetch', asyn
   await click('← Назад')
   assert.equal([...container.querySelectorAll('button')].some((button) => button.textContent === '← Назад'), false)
   await click('Посмотреть следующий шаг')
-  await performStep('Связаться завтра в 12:00', /Задачи\/События/)
+  await performStep('Связаться завтра в 12:00', /Задачи и события/)
   await performStep('Подтвердить мероприятие', /Статус/)
-  await performStep('Ожидать задаток завтра', /Стоимость и задаток/)
-  await performStep('Отметить учебный задаток полученным', /Стоимость и задаток/)
+  await performStep('Ожидать задаток завтра', /Финансы/)
+  await performStep('Отметить учебный задаток полученным', /Финансы/)
   await click('Завершить обучение')
   assert.deepEqual(results, ['skipped', 'completed'])
 })

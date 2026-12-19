@@ -1,3 +1,4 @@
+import { paymentSummary } from './paymentSummary.generated'
 import type { Client, Event, Transaction, TransactionAllocation } from './types'
 
 export const hasAllocations = (transaction?: Record<string, unknown> | null) =>
@@ -50,18 +51,13 @@ export const toKopecks = (amount?: number | string | null) => {
 }
 
 export const suggestAllocation = (event?: Event, payments: Transaction[] = []): AllocationRow => {
-  const facts = payments.filter(item => item.type === 'income' && item.paymentMethod !== 'obligation')
-  const deposit = event?.waitDeposit && !facts.some(item =>
-    ['deposit', 'advance'].includes(item.category || '') && item.amount > 0)
-  const paid = facts.reduce((sum, item) =>
-    ['deposit', 'advance', 'final_payment', 'client_payment'].includes(item.category || '')
-      ? sum + (toKopecks(item.amount) ?? 0) : sum, 0)
-  const expected = deposit ? toKopecks(event?.depositExpectedAmount)
-    : Math.max(0, (toKopecks(event?.contractSum) ?? 0) - paid)
+  const summary = paymentSummary(payments, event ?? {})
+  const deposit = summary.depositPending && (!event?.contractSum || summary.remaining > 0)
+  const expected = deposit ? summary.depositRemaining : summary.remaining
   return {
     eventId: event?._id || '',
     category: deposit ? 'deposit' : 'final_payment',
-    amount: expected ? String(expected / 100) : '',
+    amount: expected ? String(expected) : '',
   }
 }
 

@@ -1,6 +1,8 @@
-import Input from '@components/Input'
-import AddIconButton from '@components/AddIconButton'
-import ClipboardActionButton from '@components/ClipboardActionButton'
+import CardListSearch from '@components/CardListSearch'
+import CabinetIcon from '@components/CabinetIcon'
+import formatRecordPhone from '../../cards/RecordPhone'
+import styles from './RecordDetails.module.css'
+import details from './ContactDetails.module.css'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
   formatPhoneWithPlus,
@@ -8,16 +10,19 @@ import {
   getPhoneDigits,
 } from '@helpers/phoneUi'
 import { modalsFuncAtom } from '@state/atoms'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useClientsQuery } from '@helpers/useClientsQuery'
 
 const clientSelectFunc = (onSelect, title = 'Выбор клиента', options = {}) => {
-  const { clientTypes } = options
+  const { clientTypes, excludeIds = [], returnClient = false } = options
+  const excluded = new Set(excludeIds.filter(Boolean).map(String))
   const ClientSelectModal = ({ closeModal }) => {
     const { data: clients = [] } = useClientsQuery()
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const [search, setSearch] = useState('')
+    const picked = useRef(false)
+    const [alreadySelected, setAlreadySelected] = useState(false)
 
     const handlePasteSearch = async () => {
       try {
@@ -30,6 +35,7 @@ const clientSelectFunc = (onSelect, title = 'Выбор клиента', options
 
     const filteredClients = clients
       .filter((client) => {
+        if (excluded.has(String(client._id))) return false
         if (Array.isArray(clientTypes) && clientTypes.length > 0) {
           if (!clientTypes.includes(client.clientType ?? 'none')) return false
         }
@@ -55,65 +61,83 @@ const clientSelectFunc = (onSelect, title = 'Выбор клиента', options
       .sort((a, b) => (a.firstName ?? '').localeCompare(b.firstName ?? ''))
 
     const onPick = (client) => {
-      onSelect && onSelect(client._id)
+      if (picked.current) return
+      if (excluded.has(String(client._id))) {
+        setAlreadySelected(true)
+        return
+      }
+      picked.current = true
+      onSelect?.(returnClient ? client : client._id)
       closeModal()
     }
 
-    const createClient = options.createClient ?? modalsFunc.client.add
-
+    const createClient = options.createClient ?? modalsFunc.client?.add
+    const addTitle = options.createClient
+      ? 'Создать нового коллегу'
+      : 'Создать нового клиента'
     return (
-      <div className="flex h-full flex-col gap-2">
-        <div className="flex items-end gap-2">
-          <Input
+      <div className={`${styles.view} h-full`}>
+        <div className={details.search}>
+          <CardListSearch
             label="Поиск клиента"
             value={search}
             onChange={setSearch}
             placeholder="Имя или телефон"
-            className="min-w-0 flex-1"
-            fullWidth
-            noMargin
-          />
-          <ClipboardActionButton
-            action="paste"
-            large
-            onClick={handlePasteSearch}
-            title="Вставить из буфера обмена"
-            ariaLabel="Вставить из буфера обмена в поиск клиента"
-          />
-          <AddIconButton
-            title={options.createClient ? 'Создать нового коллегу' : 'Создать нового клиента'}
-            onClick={() => createClient((created) => {
-              if (created?._id) onPick(created)
-            }, { initialPhone: getInitialClientPhone(search) })}
-          />
-        </div>
-        <div className="flex-1 overflow-auto rounded border border-gray-200">
-          {filteredClients.length === 0 ? (
-            <div className="p-3 text-sm text-gray-500">
-              Клиенты не найдены
-            </div>
-          ) : (
-            <div className="divide-y divide-gray-100">
-              {filteredClients.map((client) => (
-                <button
-                  key={client._id}
-                  className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-gray-50"
-                  onClick={() => onPick(client)}
-                >
-                  <div className="flex flex-col">
-                    <span className="font-semibold text-gray-900">
-                      {getPersonFullName(client, { fallback: '[Без имени]' })}
-                    </span>
-                    <span className="text-sm text-gray-600">
-                      {formatPhoneWithPlus(client.phone) ||
-                        'Телефон не указан'}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
+          >
+            <button
+              type="button"
+              onClick={handlePasteSearch}
+              title="Вставить из буфера обмена"
+              aria-label="Вставить из буфера обмена в поиск клиента"
+            >
+              <CabinetIcon name="paste" size={18} />
+            </button>
+          </CardListSearch>
+          {createClient && (
+            <button
+              type="button"
+              title={addTitle}
+              aria-label={addTitle}
+              onClick={() =>
+                createClient(
+                  (created) => {
+                    if (created?._id) onPick(created)
+                  },
+                  { initialPhone: getInitialClientPhone(search) }
+                )
+              }
+            >
+              <CabinetIcon name="add" size={21} />
+            </button>
           )}
         </div>
+        {alreadySelected && (
+          <p role="status" className={styles.muted}>Этот клиент уже выбран</p>
+        )}
+        {filteredClients.length === 0 ? (
+          <p className={styles.muted}>Клиенты не найдены</p>
+        ) : (
+          <div className={`${details.links} ${details.picker}`}>
+            {filteredClients.map((client) => (
+              <button
+                type="button"
+                key={client._id}
+                className={details.link}
+                onClick={() => onPick(client)}
+              >
+                <CabinetIcon name="user" size={19} />
+                <span>
+                  {getPersonFullName(client, { fallback: 'Без имени' })}
+                  <small>
+                    {formatRecordPhone(formatPhoneWithPlus(client.phone)) ||
+                      'Телефон не указан'}
+                  </small>
+                </span>
+                <CabinetIcon name="next" size={16} />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     )
   }

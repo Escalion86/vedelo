@@ -1,6 +1,6 @@
 import { typography } from '../../shared/ui/theme'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { router, useFocusEffect } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Client, Event, Service, Transaction } from '../../shared/domain/types'
@@ -29,7 +29,7 @@ import { performAttentionAction } from './actions'
 import { selectAttention, segments, segmentLabels, type AttentionItem } from './selectors'
 import { TaskCard } from './TaskCard'
 import { usePersonalItems } from '../tasks/usePersonalItems'
-import { withPersonalAttention } from '../tasks/selectors'
+import { rowDate, withPersonalAttention } from '../tasks/selectors'
 import { PersonalCard } from '../tasks/PersonalCard'
 import { clientDisplayName } from '../events/clientSearch'
 import { AttentionCard, AttentionSection, ClientDateRow, CompactAction, RequestCard, SummaryChip } from './AttentionPresentation'
@@ -56,6 +56,7 @@ export default function AttentionScreen() {
     return { ...counts, outbox }
   } })
   const [now, setNow] = useState(() => new Date())
+  const [showPlan, setShowPlan] = useState(false)
   const [busy, setBusy] = useState(false)
   const actionLock = useRef(false)
   const [actionError, setActionError] = useState('')
@@ -73,6 +74,14 @@ export default function AttentionScreen() {
   }, [])
   useEffect(() => { void queryClient.invalidateQueries({ queryKey: ['attention-sync-summary'] }) }, [sync, queryClient])
   const data = withPersonalAttention(selectAttention(events.data || [], transactions.data || [], clients.data || [], now), personal.data, now)
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+  const plan = showPlan ? [
+    ...data.upcoming.filter(event => Date.parse(event.eventDate || '') < tomorrowStart)
+      .map(event => ({ key: 'work:' + event._id, time: Date.parse(event.eventDate || ''), event })),
+    ...([...data.groups.overdue, ...data.groups.today]).map(item => ({ key: item.key, time: Date.parse(rowDate(item, true) || ''), item }))
+      .filter(row => row.time >= todayStart && row.time < tomorrowStart),
+  ].sort((a, b) => a.time - b.time) : []
   const queries = [events, transactions, clients, services, personal]
   const loading = queries.some((query) => query.isPending)
   const readError = queries.some((query) => query.isError)
@@ -135,9 +144,33 @@ export default function AttentionScreen() {
   return <Screen scroll={false} contentStyle={styles.screen}>
     <ScrollView ref={scroll} testID="attention-scroll" contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <PageHeader title="Важное" />
+      <View style={styles.tabs}>
+        {['Мои дела', 'План на день'].map((title, index) => {
+          const selected = showPlan === Boolean(index)
+          return <Pressable key={title} accessibilityRole="tab" accessibilityState={{ selected }}
+            onPress={() => setShowPlan(Boolean(index))} style={({ pressed }) => [styles.tab, selected && styles.selected, pressed && styles.pressed]}>
+            <Text style={[styles.tabLabel, selected && styles.selectedText]}>{title}</Text>
+          </Pressable>
+        })}
+      </View>
       {actionError ? <Notice tone="danger" message={actionError} /> : null}
       {readError ? <Surface><Notice tone="danger" message="Не удалось прочитать локальные данные обзора" /><CompactAction title="Повторить чтение" onPress={retryRead} /></Surface>
-        : loading ? <ActivityIndicator accessibilityLabel="Загрузка обзора" color={palette.primary} /> : <>
+        : loading ? <ActivityIndicator accessibilityLabel="Загрузка обзора" color={palette.primary} /> : showPlan ?
+        section('plan', now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' }), plan.length,
+          <OverviewList id="plan" items={plan} empty="На сегодня ничего не запланировано" render={row => {
+            if ('event' in row) {
+              const event = row.event
+              return <MobileEventCard key={row.key} event={event} testID={`day-work-${event._id}`}
+                proposalStatus={proposalStatuses.data?.[event._id]} client={clientsById.get(event.clientId || '')} clientsById={clientsById}
+                services={(services.data || []).filter(service => event.servicesIds?.includes(service._id))}
+                transactions={eventTransactionsFor(transactions.data || [], event._id)}
+                onPress={() => router.push(`/events/${event._id}` as never)} />
+            }
+            const { item } = row
+            if (item.kind !== 'personal') return <TaskCard key={item.key} item={item} segment={row.time < now.getTime() ? 'overdue' : 'today'} busy={busy} onAction={runAction} />
+            const client = clientsById.get(item.item.clientId || '')
+            return <PersonalCard key={item.key} item={item.item} client={client && clientDisplayName(client)} />
+          }} />) : <>
           {!events.data?.length && !personal.data.length ? <EmptyState title="Здесь пока нет работ" description="Создайте первую заявку — она сохранится и без сети."
             action={{ title: 'Новая заявка', onPress: () => router.push('/events/edit/new' as never) }} /> : null}
           {summary.length ? <ScrollView horizontal testID="attention-summary" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.summary} style={styles.summaryScroll}>
@@ -168,7 +201,7 @@ export default function AttentionScreen() {
           </>, { help: getFieldHelp('attention.withoutNextStep'), tone: 'today' })}
         </>}
       {syncSection}
-      {!readError && !loading ? <>
+      {!showPlan && !readError && !loading ? <>
         {section('upcoming', `${terms.pluralCapitalized} на 3 дня`, data.upcoming.length,
           <OverviewList id="upcoming" items={data.upcoming} empty={`На ближайшие 3 дня ${terms.pluralGenitive} нет`}
             render={(event) => <MobileEventCard key={event._id} event={event} testID={`attention-event-${event._id}`}
@@ -210,6 +243,11 @@ function OverviewList<T>({ id, items, empty, render, initialCount = 12, step }: 
 const createStyles = (palette: Palette) => StyleSheet.create({
   screen: { padding: 0, paddingBottom: 0 },
   content: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+  tabs: { flexDirection: 'row', borderRadius: 16, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, padding: 4, gap: 4 },
+  tab: { flex: 1, borderRadius: 12, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  selected: { backgroundColor: palette.rowSelected }, selectedText: { color: palette.selectionText },
+  tabLabel: { fontFamily: typography.fontFamily, fontSize: 15, fontWeight: '600', color: palette.cardMuted, textAlign: 'center' },
+  pressed: { opacity: 0.75 },
   summaryScroll: { flexGrow: 0, flexShrink: 0 }, summary: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   syncState: { gap: spacing.sm },
   stateTitle: { fontFamily: typography.fontFamily, color: palette.cardTitle, fontSize: 14, fontWeight: '600' },

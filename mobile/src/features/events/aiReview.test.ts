@@ -44,6 +44,13 @@ it('opening a plan only reads the server and persists the ordinary preview', asy
   expect(mockPost).not.toHaveBeenCalled(); expect(mockSave).not.toHaveBeenCalled()
   await discardAiReview(planId, current); expect(await readAiReview(planId)).toBeNull()
 })
+it('хранит сводку транзакций для восстановления предпросмотра, поддерживает прежний формат', async () => {
+  const transactionSummary = { count: 2, income: 20000, expense: 4000, net: 16000 }
+  mockRows.clear()
+  await openAiReview({ ...plan, transactionSummary }, current)
+  expect((await readAiReview(planId))?.plan.transactionSummary).toEqual(transactionSummary)
+  expect(aiPlanSchema.parse(plan).transactionSummary).toBeUndefined()
+})
 it('persists confirmation before apply; a lost response retries the same plan and frozen manual diff', async () => {
   mockPost.mockImplementationOnce(async () => {
     expect((await readAiReview(planId))?.attempt?.manualChanges).toEqual({ eventType: 'Ручное' })

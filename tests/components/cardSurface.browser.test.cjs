@@ -13,7 +13,10 @@ test(
   },
   async () => {
     const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
-    const browser = await chromium.launch({ headless: true })
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    })
     try {
       const html = await buildCardSurfaceHarness()
       for (const width of [390, 1365]) {
@@ -28,6 +31,7 @@ test(
             if (message.type() === 'error') errors.push(message.text())
           })
           await page.setContent(html)
+          await page.addStyleTag({ content: '* { transition: none !important }' })
           if (dark)
             await page.evaluate(() => document.body.classList.add('theme-dark'))
           const result = await page.evaluate(() => {
@@ -49,6 +53,7 @@ test(
                   bottomBorder: getComputedStyle(card).borderBottomWidth,
                   shadow: getComputedStyle(row).boxShadow,
                   cardBackground: getComputedStyle(card).backgroundColor,
+                  isEvent: card.classList.contains('event-card-shell'),
                 }
               }),
             }
@@ -69,6 +74,7 @@ test(
             bottomBorder,
             shadow,
             cardBackground,
+            isEvent,
           } of result.rows) {
             assert.ok(
               card.bottom <= row.bottom + 0.01,
@@ -77,7 +83,8 @@ test(
             assert.ok(card.top >= row.top - 0.01)
             assert.equal(bottomBorder, '1px')
             assert.notEqual(shadow, 'none')
-            if (!dark) assert.equal(cardBackground, 'rgb(255, 255, 255)')
+            if (isEvent) assert.equal(cardBackground, dark ? 'rgb(43, 41, 38)' : 'rgb(244, 241, 235)')
+            else if (!dark) assert.equal(cardBackground, 'rgb(255, 255, 255)')
           }
           const first = page.locator('.event-card-shell').first()
           await first.focus()

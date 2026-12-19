@@ -14,6 +14,7 @@ const { createRoot } = require('react-dom/client')
 
 let SwipeableCard
 let motionProps
+let dragStarts = 0
 
 test.before(async () => {
   await loadBindings()
@@ -36,6 +37,7 @@ test.before(async () => {
     }
     if (id === 'framer-motion') {
       return {
+        useDragControls: () => ({ start() { dragStarts += 1 } }),
         motion: {
           div: ({ children, className, onClickCapture, style, ...props }) => {
             motionProps = props
@@ -59,6 +61,37 @@ test.before(async () => {
 })
 
 test.after(() => dom.window.close())
+
+test('Свайп начинается с заголовка карточки и фона, кнопки связи работают отдельно', async () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  try {
+    await React.act(async () => root.render(React.createElement(
+      SwipeableCard,
+      { onSwipeLeft: () => {} },
+      React.createElement(
+        'div',
+        { role: 'group' },
+        React.createElement('button', { 'data-card-open': true }, 'Заголовок'),
+        React.createElement('button', null, 'Позвонить')
+      )
+    )))
+    const card = container.querySelector('[role="group"]')
+    const start = target => motionProps.onPointerDownCapture({
+      currentTarget: card.parentElement,
+      target,
+    })
+    dragStarts = 0
+    start(card.firstElementChild)
+    assert.equal(dragStarts, 1)
+    start(card.lastElementChild)
+    assert.equal(dragStarts, 1)
+    start(card)
+    assert.equal(dragStarts, 2)
+  } finally {
+    await React.act(async () => root.unmount())
+  }
+})
 
 test('swipe maps actions and preserves a tap with minor pointer jitter', async () => {
   const container = document.createElement('div')
@@ -95,12 +128,16 @@ test('swipe maps actions and preserves a tap with minor pointer jitter', async (
     })
 
     const card = container.querySelector('button')
+    const begin = () => {
+      motionProps.onPointerDownCapture({ target: card, currentTarget: card.parentElement })
+      motionProps.onDragStart()
+    }
     await React.act(async () => card.click())
     assert.equal(opens, 1)
 
-    motionProps.onDragStart()
-    motionProps.onDragEnd(null, {
-      offset: { x: -70 },
+    begin()
+    motionProps.onDragEnd({ type: 'pointerup' }, {
+      offset: { x: -70, y: 0 },
       velocity: { x: 0 },
     })
     await React.act(async () => {
@@ -111,9 +148,9 @@ test('swipe maps actions and preserves a tap with minor pointer jitter', async (
     assert.equal(deletes, 0)
     assert.equal(opens, 1)
 
-    motionProps.onDragStart()
-    motionProps.onDragEnd(null, {
-      offset: { x: 70 },
+    begin()
+    motionProps.onDragEnd({ type: 'pointerup' }, {
+      offset: { x: 70, y: 0 },
       velocity: { x: 0 },
     })
     await React.act(async () => {
@@ -124,23 +161,40 @@ test('swipe maps actions and preserves a tap with minor pointer jitter', async (
     assert.equal(deletes, 1)
     assert.equal(opens, 1)
 
-    motionProps.onDragEnd(null, {
-      offset: { x: 2 },
+    motionProps.onDragEnd({ type: 'pointerup' }, {
+      offset: { x: 2, y: 0 },
       velocity: { x: 0 },
     })
     await React.act(async () => card.click())
     assert.equal(opens, 2)
 
-    motionProps.onDragStart()
-    motionProps.onDragEnd(null, {
-      offset: { x: 20 },
+    begin()
+    motionProps.onDragEnd({ type: 'pointerup' }, {
+      offset: { x: 20, y: 0 },
       velocity: { x: 0 },
     })
     await React.act(async () => card.click())
     assert.equal(edits, 1)
     assert.equal(deletes, 1)
     assert.equal(opens, 2)
-    motionProps.onPointerDownCapture()
+    for (const [type, x, y] of [
+      ['pointercancel', -96, 0],
+      ['pointercancel', 96, 0],
+      ['pointerup', 63, 0],
+      ['pointerup', 80, 56],
+      ['pointerup', -82, 0], // Смена направления
+    ]) {
+      begin()
+      motionProps.onDrag(null, { offset: { x: 32, y: 0 } })
+      motionProps.onDragEnd({ type }, { offset: { x, y }, velocity: { x: 900 } })
+    }
+    begin()
+    window.dispatchEvent(new window.Event('blur'))
+    motionProps.onDragEnd({ type: 'pointerup' }, { offset: { x: 96, y: 0 } })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(edits, 1)
+    assert.equal(deletes, 1)
+    motionProps.onPointerDownCapture({ target: card, currentTarget: card.parentElement })
     await React.act(async () => card.click())
     assert.equal(opens, 3)
     assert.equal(motionProps.dragSnapToOrigin, 'x')
@@ -153,14 +207,9 @@ test('swipe maps actions and preserves a tap with minor pointer jitter', async (
 
 test('swipe content has an opaque background in both themes', () => {
   const css = readFileSync(path.resolve('app/globals.css'), 'utf8')
-  assert.match(
-    css,
-    /\.card-swipe-content\s*\{[^}]*background-color:\s*#ffffff/s
-  )
-  assert.match(
-    css,
-    /body\.theme-dark\s+\.card-swipe-content\s*\{[^}]*background-color:\s*#18130d/s
-  )
+  assert.match(css, /\.card-swipe-content\s*\{[^}]*background-color:\s*var\(--cabinet-surface\)/s)
+  assert.match(css, /--cabinet-surface:\s*#ffffff/)
+  assert.match(css, /body\.theme-dark(?:,\s*\.cabinet-example-dark)?\s*\{[^}]*--cabinet-surface:\s*#1d1c1a/s)
 })
 
 test('hover lift is applied outside the clipped swipe content', () => {

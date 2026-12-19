@@ -64,11 +64,10 @@ it('отказ Clipboard не теряет номер и не блокирует
 })
 
 const allChannels = { ...client, whatsapp: client.phone, viber: client.phone, telegram: '@anna', max: 'https://max.ru/u/anna', vk: 'anna', instagram: 'anna', email: 'anna@example.test', preferredContactChannel: 'vk' as const }
-it.each(['light', 'dark'] as const)('контакты %s: рамка PWA 32px, цель 40px, настоящие символы и приоритет', (mode) => {
+it.each(['light', 'dark'] as const)('контакты %s: рамка PWA 32px, цель 48dp, настоящие символы и приоритет', (mode) => {
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><QuickContacts client={allChannels} maxVisible={8} /></ThemeProvider>)
-  const expected = mode === 'light'
-    ? { backgroundColor: '#ffffff', borderColor: '#dedbd3' }
-    : { backgroundColor: '#1c1610', borderColor: 'rgba(201,168,106,0.32)' }
+  const theme = mode === 'light' ? lightPalette : darkPalette
+  const expected = { backgroundColor: theme.contactButton.background, borderColor: theme.contactButton.border }
   for (const [label, name, color] of [
     ['Позвонить', 'phone-alt', mode === 'light' ? '#15803d' : '#4ade80'],
     ['WhatsApp', 'whatsapp', '#16a34a'], ['Viber', 'viber', '#9333ea'],
@@ -76,7 +75,7 @@ it.each(['light', 'dark'] as const)('контакты %s: рамка PWA 32px, �
     ['ВКонтакте — приоритетный канал связи', 'vk', '#2563eb'], ['Электронная почта', 'envelope', '#f87171'],
   ]) {
     const button = screen.getByLabelText(label)
-    expect(button).toHaveStyle({ width: 40, height: 40 })
+    expect(button).toHaveStyle({ width: 48, height: 48 })
     expect(within(button).getByTestId('contact-button-face')).toHaveStyle({ width: 32, height: 32, borderWidth: 1, borderRadius: 8, ...expected })
     const icon = within(button).UNSAFE_getByType('BrandIcon' as any)
     expect(icon.props).toMatchObject({ name, color, size: 20 })
@@ -93,7 +92,7 @@ it.each([320, 390, 414])('адаптивный ряд %s: все восемь к
   const screen = render(<QuickContacts client={allChannels} />)
   const buttons = screen.getAllByRole('button')
   expect(buttons.length).toBeGreaterThan(4)
-  expect(buttons.length * 40).toBeLessThanOrEqual(width - 32)
+  expect(buttons.length * 48).toBeLessThanOrEqual(width - 32)
   const overflow = screen.queryByLabelText('Все способы связи')
   if (overflow) {
     expect(within(overflow).UNSAFE_getByType('Icon' as any).props.color).toBe(lightPalette.cardMuted)

@@ -35,6 +35,9 @@ export const hasEventFilters = (scope: EventsListScope, filters: EventFiltersSta
     statusFilterKeys(scope).some((status) => filters.statuses.includes(status) !== defaults.statuses.includes(status)))
 }
 const timestamp = (value?: string | null) => toLocalDate(value)?.getTime() ?? null
+const pastSortTimestamp = (event: Event) =>
+  timestamp(event.eventDate) ?? timestamp(event.dateEnd) ??
+  timestamp(event.requestCreatedAt) ?? timestamp(event.createdAt) ?? Number.NEGATIVE_INFINITY
 const endTimestamp = (event: Event) => {
   const value = event.dateEnd ?? event.eventDate
   const day = parseCalendarDateKey(value)
@@ -62,6 +65,9 @@ export const eventIncomingSource = (event: ListEvent) => {
     : eventPublicApiSource(event)
 }
 export const eventInScope = (event: Event, scope: EventsListScope, now: Date) => {
+  if (!event.eventDate && !event.dateEnd) {
+    return scope === (event.status === 'canceled' ? 'past' : 'upcoming')
+  }
   const end = endTimestamp(event)
   return end === null ? scope === 'upcoming' : scope === 'upcoming' ? end >= now.getTime() : end < now.getTime()
 }
@@ -83,8 +89,12 @@ export const selectEvents = (events: readonly ListEvent[], scope: EventsListScop
     if (scope === 'past' && filters.preset === 'unclosed' && !isPastUnclosed(event, now)) return false
     return allStatuses || filters.statuses.includes(eventFilterStatus(event, now))
   }).sort((a, b) => {
+    if (scope === 'past') {
+      const left = pastSortTimestamp(a), right = pastSortTimestamp(b)
+      if (left !== right) return right - left
+      return a._id === b._id ? 0 : a._id < b._id ? 1 : -1
+    }
     const left = timestamp(a.eventDate), right = timestamp(b.eventDate)
-    if (scope === 'past') return (right ?? 0) - (left ?? 0)
     const apiLeft = left === null && Boolean(eventIncomingSource(a))
     const apiRight = right === null && Boolean(eventIncomingSource(b))
     if (apiLeft !== apiRight) return apiLeft ? -1 : 1

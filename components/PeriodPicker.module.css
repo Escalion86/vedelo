@@ -25,14 +25,19 @@
   border-width: 2px;
   border-style: solid;
   border-radius: 4px;
-  color: var(--ui-secondary-text);
-  font-size: 14px;
+  color: var(--cabinet-ink);
+  font-size: 15px;
   text-align: left;
   cursor: pointer;
 }
-.trigger:hover:not(:disabled),
-.trigger[aria-expanded='true'] {
-  border-color: var(--ui-primary);
+:global(body) :global(:is(.cabinet-canvas,.cabinet-dialog,.filter-menu)) .trigger {
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 11px;
+  background: var(--cabinet-surface);
+}
+.row .trigger:hover:not(:disabled),
+.row .trigger[aria-expanded='true'] {
+  border-color: var(--cabinet-accent);
 }
 .trigger:focus-visible,
 .day:focus-visible {
@@ -53,14 +58,14 @@
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  color: var(--ui-primary);
+  color: var(--cabinet-accent);
 }
 .chevron {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
   margin-left: auto;
-  color: var(--ui-primary);
+  color: var(--cabinet-accent);
 }
 .trigger[aria-expanded='true'] .chevron {
   transform: rotate(180deg);
@@ -87,15 +92,16 @@
   width: min(390px, calc(100vw - 32px));
   max-width: none;
   max-height: calc(100dvh - 24px);
-  border: 1px solid var(--surface-card-border);
-  border-radius: 16px;
-  background: var(--surface-toolbar-bg);
-  color: var(--ui-secondary-text);
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 20px;
+  background: var(--cabinet-surface);
+  color: var(--cabinet-ink);
   box-shadow: var(--surface-card-hover-shadow);
   overflow: hidden;
 }
 .dialog::backdrop {
-  background: color-mix(in srgb, var(--ui-secondary-text) 40%, transparent);
+  background: var(--cabinet-backdrop);
+  backdrop-filter: blur(3px);
 }
 .shell {
   display: flex;
@@ -106,15 +112,16 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 12px;
-  border-bottom: 1px solid var(--surface-card-border);
+  padding: 12px 14px 10px 18px;
+  border-bottom: 1px solid var(--cabinet-divider);
   flex-shrink: 0;
 }
 .header h2 {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 16px;
+  font-size: 20px;
+  letter-spacing: -0.035em;
   font-weight: 600;
   outline: none;
 }
@@ -126,6 +133,11 @@
   flex-shrink: 0;
   display: grid;
   place-items: center;
+  color: var(--cabinet-ink);
+  border-radius: 50%;
+}
+.header .iconButton {
+  border: 1px solid var(--cabinet-divider);
 }
 .body {
   padding: 12px;
@@ -138,23 +150,32 @@
   flex-direction: column;
   gap: 2px;
 }
-.preset,
-.custom {
+.presets .preset,
+.presets .custom {
   min-height: 48px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   text-align: left;
   padding: 12px;
-  font-size: 14px;
-  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 510;
+  border-radius: 12px;
+  color: var(--cabinet-ink);
 }
-.preset[aria-pressed='true'] {
-  color: var(--ui-primary);
-  background: var(--ui-secondary-hover-bg);
+:global(body.theme-dark) .dialog .preset:not([aria-pressed='true']):not(:hover),
+:global(body.theme-dark) .dialog .iconButton {
+  color: var(--cabinet-ink);
+}
+.presets .preset[aria-pressed='true'] {
+  color: var(--cabinet-accent);
+  background: var(--cabinet-selected);
   font-weight: 600;
 }
-.custom {
+.presets .custom {
   margin-top: 6px;
-  border-top: 1px solid var(--surface-card-border);
-  border-radius: 0;
+  background: var(--cabinet-paper);
+  color: var(--cabinet-accent);
 }
 .nav {
   display: flex;
@@ -187,13 +208,13 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: var(--ui-secondary-text);
+  color: var(--cabinet-ink);
   font-size: 14px;
   cursor: pointer;
 }
 .day:hover:not(:disabled),
 .selected {
-  background: var(--ui-secondary-hover-bg);
+  background: var(--cabinet-selected);
 }
 .day[aria-current='date'] {
   border-color: var(--ui-primary);
@@ -236,8 +257,8 @@
   min-width: 0;
   width: 100%;
   background: transparent;
-  color: var(--ui-secondary-text);
-  font-size: 14px;
+  color: var(--cabinet-ink);
+  font-size: 16px;
   outline: none;
 }
 .error {
@@ -250,8 +271,8 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 12px;
-  border-top: 1px solid var(--surface-card-border);
-  background: var(--surface-toolbar-bg);
+  border-top: 1px solid var(--cabinet-divider);
+  background: var(--cabinet-surface);
   flex-shrink: 0;
 }
 .footer button {
@@ -286,10 +307,6 @@
   }
 }
 
-:global(body.theme-dark) .dialog {
-  background: var(--sidebar-bg);
-}
-
 .day.edge:hover:not(:disabled) {
   background: var(--ui-primary-hover);
   color: var(--ui-primary-text);
@@ -299,9 +316,7 @@
   border-color: var(--ui-primary);
 }
 
-/* Use the same secondary hover tokens inside the picker. This also keeps
-   computed colors in sRGB for the project's state-contrast gate. */
 .dialog button:global(.bg-transparent):hover:not(:disabled) {
-  background: var(--ui-secondary-hover-bg);
-  color: var(--ui-secondary-hover-text);
+  background: var(--cabinet-selected);
+  color: var(--cabinet-accent);
 }

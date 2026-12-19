@@ -29,7 +29,7 @@ jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
 jest.mock('./exportCsv', () => ({ shareStatisticsCsv: jest.fn() }))
 const draw = (kind: 'statistics' | 'referrals' = 'statistics', mode: 'light' | 'dark' = 'light') => <ThemeProvider forcedMode={mode} storage={null}>{kind === 'statistics' ? <StatisticsSection /> : <ReferralsSection />}</ThemeProvider>
 function deferred() { let resolve!: (value: any) => void; let reject!: (value: any) => void; const promise = new Promise<any>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
-const statistics = (path: string, amount = 123) => { const query = new URL(`https://local.example${path}`).searchParams; return { success: true, data: { events: [], clients: [], transactions: amount ? [{ _id: 'tx-1', clientId: null, eventId: null, amount, type: 'income', category: '', date: null, comment: 'Кириллица; "внутри"\nновая строка' }] : [], filters: { year: query.has('year') ? Number(query.get('year')) : null, town: query.get('town') || '', status: query.get('status') || 'all' } } } }
+const statistics = (path: string, amount = 123) => { const query = new URL(`https://local.example${path}`).searchParams; return { success: true, data: { events: [], clients: [], transactions: amount ? [{ _id: 'tx-1', clientId: null, eventId: null, amount, type: 'income', paymentMethod: 'cash', category: '', date: null, comment: 'Кириллица; "внутри"\nновая строка' }] : [], filters: { year: query.has('year') ? Number(query.get('year')) : null, town: query.get('town') || '', status: query.get('status') || 'all' } } } }
 const referralData = (name = 'Анна') => ({ success: true, data: { referralsCount: 1, rewardsCount: 2, rewardsTotal: 50, referrals: [{ user: { _id: 'c'.repeat(24), firstName: name, secondName: 'Фамилия '.repeat(15), thirdName: '', registrationType: '', createdAt: '2026-10-01T00:00:00Z' }, rewardsCount: 2, rewardsTotal: 50, lastRewardAt: '2026-10-02T00:00:00Z' }] } })
 beforeEach(() => { jest.resetAllMocks(); global.fetch=mockFetch; mockFetch.mockResolvedValue({ok:true,headers:{get:()=> 'image/png'},arrayBuffer:async()=>new Uint8Array([137,80,78,71,13,10,26,10]).buffer}); mockFocus = true; mockUser = { _id: 'a'.repeat(24), tenantId: 'tenant-a', role: 'dev' }; mockGet.mockImplementation(async (path: string) => path.includes('/referrals') ? referralData() : statistics(path)); (Clipboard.setStringAsync as jest.Mock).mockResolvedValue(true); (shareStatisticsCsv as jest.Mock).mockResolvedValue(undefined) })
 
@@ -61,7 +61,7 @@ it('история: сводка и сброс доступны после св�
 it.each(['light','dark'] as const)('статистика %s содержит месячный график и обе действующие подсказки',async mode=>{
  const screen=render(draw('statistics',mode)); await screen.findByTestId('statistics-net')
  expect(screen.getByText('Прибыль по месяцам')).toBeTruthy()
- expect(screen.getByText('Ожидаемая прибыль — текущая прибыль + недооплачено.')).toBeTruthy()
+ expect(screen.getByText('Прогноз = текущая прибыль + остаток договоров − запланированные расходы.')).toBeTruthy()
  fireEvent.press(screen.getByLabelText('Подсказка: Прибыль по месяцам')); expect(screen.getByTestId('field-help-panel')).toBeTruthy()
  fireEvent.press(screen.getByLabelText('Закрыть подсказку')); fireEvent.press(screen.getByLabelText('Подсказка: Ожидаемая прибыль'))
  expect(screen.getByTestId('field-help-panel')).toBeTruthy()

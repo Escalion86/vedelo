@@ -318,6 +318,48 @@ test(
     const { startHarness } = require('./periodPickerHarness.cjs')
     const harness = await startHarness(app, mocks)
     t.after(() => harness.close())
+    for (const [terms, label, date] of [
+      ['orders', 'Заказ', active.eventDate],
+      ['events', 'Мероприятие', null],
+    ]) {
+      await t.test(`Создание из карточки · ${label}, привязка и ширина окна`, async (t) => {
+        const page = await paymentPage(t, harness, 1365, !date, null, terms)
+        const work = { ...events[0], eventDate: date }
+        await page.route('**/api/events/first', (route) => reply(route, work))
+        await page.route('**/api/clients/client/relations', (route) =>
+          reply(route, { events: [work, events[1]], transactions: [] })
+        )
+        await page.getByRole('button', { name: 'Оплата заказа' }).click()
+        const dialog = page.getByRole('dialog')
+        const link = dialog.getByRole('group', { name: label, exact: true })
+        await link.getByText('Корпоратив').waitFor()
+        if (date) {
+          assert.equal(await link.locator('time').getAttribute('datetime'), new Date(date).toISOString())
+          assert.match(await link.locator('time').innerText(), /\d\d\.12\.2026.*\d\d:\d\d/)
+        } else await link.getByText('Без даты').waitFor()
+        assert.equal(await dialog.getByRole('button', {name: /Выбрать (заказ|мероприятие)/i}).count(), 0)
+        const checkWidth = async (rem) => {
+          // При переходе между формами меняется max-width оболочки.
+          await page.waitForFunction((rem) => {
+            const form = document.querySelector('.cabinet-dialog-body > div')
+            return form?.clientWidth === rem * parseFloat(getComputedStyle(document.documentElement).fontSize)
+          }, rem)
+          assert.ok(await dialog.evaluate((el) => {
+            const form = el.querySelector('.cabinet-dialog-body > div')
+            const inset = parseFloat(getComputedStyle(el).getPropertyValue('--form-inset'))
+            return el.clientWidth === form.clientWidth + 2 * inset
+          }))
+        }
+        await checkWidth(36)
+        await dialog.getByRole('button', { name: /Распределить по нескольким/ }).click()
+        await dialog.getByRole('combobox', { name: label + ' 1' }).waitFor()
+        assert.equal(await link.count(), 0)
+        await checkWidth(48)
+        await dialog.getByRole('button', { name: 'Отменить распределение' }).click()
+        await link.getByText('Корпоратив').waitFor()
+        await checkWidth(36)
+      })
+    }
     for (const width of [390, 1365])
       for (const dark of [false, true]) {
         await t.test(`${width} px, ${dark ? 'тёмная' : 'светлая'} тема`, async (t) => {

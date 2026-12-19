@@ -3,12 +3,11 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Button, Notice } from '../../shared/ui/components'
 import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { radius, spacing, typography, type Palette } from '../../shared/ui/theme'
-import { allowedTariffMonths, formatBillingDate, formatRubles, tariffTerms } from './format'
+import { allowedTariffMonths, formatBillingDate, formatRubles, formatTariffPeriod, tariffTerms } from './format'
 import type { MobileBilling, MobileTariff, TariffMonths, PurchaseQuote, TariffPeriodQuote } from './types'
 
-const period = (months: TariffMonths) => months === 1 ? '1 месяц' : `${months} месяцев`
 const cost = (months: TariffMonths, charge: number, discount?: number) =>
-  `За ${period(months)}${discount ? ` со скидкой ${discount}%` : ''} — ${formatRubles(charge)}`
+  `За ${formatTariffPeriod(months)}${discount ? ` со скидкой ${discount}%` : ''} — ${formatRubles(charge)}`
 
 type Props = {
   tariff: MobileTariff
@@ -30,7 +29,9 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
   const restricted = tariff.price > 0 && allowed.length < tariffTerms.length
   const monthly = allowed.includes(1)
   const upgrade = monthly ? tariff.upgrade : null
-  const choices = allowed.filter((months) => !paid || restricted || months > 1)
+  // Previous servers also disallow early monthly renewal for [1, 6, 12].
+  const blockedMonthlyRenewal = current && allowed.length > 1 && tariff.quotes?.[1]?.blockedReason
+  const choices = allowed.filter((months) => !paid || months > 1 || (restricted && !blockedMonthlyRenewal))
     .map((months) => {
       const option = tariff.quotes?.[months]
       return option?.months === months && option.quoteKey ? option : undefined
@@ -67,7 +68,7 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
   const upgradeDetails = 'Дата окончания подписки, скидки каждого периода и настройка автопродления сохранятся. Продлить новый тариф можно отдельно.'
   const buttonTitle = current && !renew ? 'Текущий тариф'
     : missing > 0 && !blocked ? `Пополнить на ${formatRubles(topUp)}`
-    : upgrade ? 'Повысить тариф' : renew ? `Продлить на ${period(months)}` : 'Выбрать тариф'
+    : upgrade ? 'Повысить тариф' : renew ? `Продлить на ${formatTariffPeriod(months)}` : 'Выбрать тариф'
 
   const confirm = () => {
     if (disabled || blocked || (missing > 0 && topUpDisabled)) return
@@ -105,9 +106,9 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
           const checked = value === months
           return (
             <Pressable key={value} accessibilityRole="radio"
-              accessibilityLabel={`${period(value)}${option.discountPercent ? `, скидка ${option.discountPercent}%` : ''}`}
+              accessibilityLabel={`${formatTariffPeriod(value)}${option.discountPercent ? `, скидка ${option.discountPercent}%` : ''}`}
               accessibilityState={{ checked, disabled }} disabled={disabled}
-              style={[styles.term, checked && styles.selected, disabled && styles.disabled]}
+              style={[styles.term, choices.length === 4 && styles.halfRow, checked && styles.selected, disabled && styles.disabled]}
               onPress={() => setSelected(value)}>
               <Text style={[styles.label, checked && styles.selectedText]}>{checked ? '✓ ' : ''}{value} мес.</Text>
               {option.discountPercent ? <Text style={styles.saving}>−{option.discountPercent}%</Text> : null}
@@ -145,6 +146,7 @@ export function TariffPurchase({ tariff, billing, disabled, topUpDisabled, onTop
 
 const createStyles = (palette: Palette) => StyleSheet.create({
   terms: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  halfRow: { flexBasis: '45%' },
   term: { flexGrow: 1, flexBasis: 76, minHeight: 52, borderRadius: radius.md, borderWidth: 1,
     borderColor: palette.border, justifyContent: 'center', alignItems: 'center', padding: spacing.xs },
   selected: { borderColor: palette.primary, backgroundColor: palette.rowSelected },

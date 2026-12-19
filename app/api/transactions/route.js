@@ -8,6 +8,7 @@ import { normalizeOptionalRelationId } from '@server/transactionsCore'
 import { OBLIGATION_PAYMENT_METHOD } from '@helpers/transactionObligation'
 import { recordActivityHistory } from '@server/activityHistory'
 import { normalizeTransactionCategory as normalizeCategory } from '@helpers/transactionCategory.mjs'
+import { transactionParticipant } from '@server/transactionParticipant.mjs'
 import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
 import { prepareAllocationChange } from '@server/transactionAllocations'
 import {
@@ -126,13 +127,21 @@ export const POST = withCreationErrors(async (req) => {
       ? body.paymentMethod
       : 'transfer'
 
+  const category = normalizeCategory(body.category)
+  const participant = await transactionParticipant({
+    tenantId, body, event, split, category, clients: Clients,
+  })
+  if (participant.error) return NextResponse.json(
+    { success: false, error: participant.error }, { status: participant.status }
+  )
   const draft = {
     tenantId,
     eventId,
     clientId,
     amount: Number(body.amount) || 0,
     type: body.type ?? 'expense',
-    category: normalizeCategory(body.category),
+    category,
+    ...participant.fields,
     date: body.date ? new Date(body.date) : new Date(),
     comment: body.comment ?? '',
     paymentMethod,

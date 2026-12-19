@@ -76,11 +76,12 @@ test('смена тарифа учитывает компенсацию и не�
   assert.equal(quote.current, false)
 })
 
-test('полгода и год считаются по календарю, включая високосный февраль', () => {
+test('предоплата считается по календарю, включая високосный февраль', () => {
+  assert.equal(addMonths(new Date(2023, 10, 30), 3).getDate(), 29)
   assert.equal(addMonths(new Date(2023, 7, 31), 6).getDate(), 29)
   assert.equal(addMonths(new Date(2024, 1, 29), 12).getDate(), 28)
   const params = { targetTariff: { _id: 'plan', price: 333.33 }, tariffDiscounts: { 6: 10, 12: 25 } }
-  for (const [months, total] of [[1, 333.33], [6, 1799.98], [12, 2999.97]]) {
+  for (const [months, total] of [[1, 333.33], [3, 999.99], [6, 1799.98], [12, 2999.97]]) {
     const quote = calculateTariffChangeQuote({ ...params, months, balance: total - 50 })
     assert.equal(quote.chargeAmount, total)
     assert.equal(quote.missingAmount, 50)

@@ -3,6 +3,7 @@ const { installReadiness, measureRender, measureEvents } = require('../../../__t
 import { act, fireEvent as nativeFireEvent, render as nativeRender, waitFor, within } from '@testing-library/react-native/pure'
 import { Alert, Keyboard } from 'react-native'
 import EventEditScreen from '../../../app/events/edit/[id]'
+import * as eventSaveFeedback from './eventSaveFeedback'
 import { resetPendingEventClient, setPendingEventClient } from '../../shared/domain/eventClientHandoff'
 import { clearSharedDraft, setSharedDraft } from '../../shared/native/shareDraft'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
@@ -79,12 +80,14 @@ jest.mock('./VoiceDraftSection', () => {
   return { VoiceDraftSection: ({ initialMode }: { initialMode: string }) => <Text>{`mode:${initialMode}`}</Text> }
 })
 
-it.each(['classic', 'compact'])('shared text is visible in the ordinary %s form and survives cache hydration', async variant => {
+it.each(['classic', 'compact'])('shared text opens in compact details and survives cache hydration with legacy setting %s', async variant => {
   mockSettings = [{ custom: { eventFormVariant: variant } }]
   mockParams = { id: 'new', initialStatus: 'draft', shareDraft: 'shared-input' }
   setSharedDraft({ id: 'shared-input', generation: 'share-test-session', text: 'Текст из другой программы', mode: 'manual' })
   const screen = render(<EventEditScreen />)
   const description = await screen.findByLabelText('Комментарий')
+  expect(screen.getByTestId('event-compact-details-toggle').props.accessibilityState.expanded).toBe(true)
+  expect(screen.queryByRole('tab')).toBeNull()
   expect(description.props.value).toBe('Текст из другой программы')
   expect(screen.queryByText('mode:manual')).toBeNull()
   await runFocus(); expect(screen.getByLabelText('Комментарий').props.value).toBe('Текст из другой программы')
@@ -107,7 +110,7 @@ beforeEach(() => {
   mockClients = [{ _id: 'client', firstName: 'Анна' }]
   mockTransactions = []
   mockServices = []
-  mockSettings = [{ custom: { eventFormVariant: 'classic' } }]
+  mockSettings = []
   mockTransactionsFail = false
   mockClientsFail = false
   mockParams = { id: 'new', clientId: 'client' }
@@ -126,10 +129,12 @@ it.each(['light', 'dark'] as const)('AI creation populates an editable ordinary 
   mockParams = { id: 'new', aiDraft: 'ai-create' }; mockCreateRead.mockResolvedValue(creationFixture())
   mockCreateSave.mockResolvedValue({ _id: 'created' })
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><EventEditScreen /></ThemeProvider>)
-  expect((await screen.findByLabelText('Комментарий')).props.value).toBe('Из запроса')
+  fireEvent.press(await screen.findByTestId('event-compact-details-toggle'))
+  expect(screen.getByLabelText('Комментарий').props.value).toBe('Из запроса')
   fireEvent.press(screen.getByText('Проверить нового клиента'))
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event', aiDraft: 'ai-create' } })
   expect(mockSave).not.toHaveBeenCalled(); expect(mockCreateSave).not.toHaveBeenCalled()
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   fireEvent.changeText(screen.getByTestId('event-type'), 'Исправлено до сохранения')
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/events/created'))
@@ -152,7 +157,7 @@ it('frozen creation can resume after a client ID remap without revalidating stal
 it('cancelling AI creation discards only the local review', async () => {
   mockParams = { id: 'new', aiDraft: 'ai-create' }; mockCreateRead.mockResolvedValue(creationFixture())
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-type')
+  await screen.findByTestId('event-compact-services')
   fireEvent.press(screen.getByTestId('cancel-event'))
   await waitFor(() => expect(mockCreateDiscard).toHaveBeenCalledWith('ai-create', expect.any(Function)))
   expect(mockCreateSave).not.toHaveBeenCalled(); expect(mockSave).not.toHaveBeenCalled()
@@ -161,7 +166,8 @@ it.each(['light', 'dark'] as const)('AI review opens the ordinary form and sends
   mockParams = { id: 'existing', aiPlan: 'ai-plan' }; mockAiRead.mockResolvedValue(reviewFixture())
   mockAiSave.mockResolvedValue({ _id: 'existing' })
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><EventEditScreen /></ThemeProvider>)
-  const input = await screen.findByTestId('event-type')
+  fireEvent.press(await screen.findByTestId('event-compact-services-toggle'))
+  const input = screen.getByTestId('event-type')
   expect(input.props.value).toBe('Предложение')
   expect(screen.getByTestId('ai-plan-summary')).toBeTruthy()
   expect(screen.queryByText('mode:manual')).toBeNull()
@@ -180,7 +186,8 @@ it('recovery restores the confirmed form and does not apply until an explicit sa
   mockAiRead.mockResolvedValue({ ...review, attempt: { operationId: 'stable', manualChanges: { eventType: 'Подтверждённая правка' }, draft } })
   const screen = render(<EventEditScreen />)
   await screen.findByText('Продолжить сохранение')
-  expect(screen.getByTestId('event-type', { includeHiddenElements: true }).props.value).toBe('Подтверждённая правка')
+  expect(screen.getByText('Подтверждённая правка', { includeHiddenElements: true })).toBeTruthy()
+  expect(screen.queryByTestId('event-compact-services-toggle')).toBeNull()
   expect(screen.getByText('Тип работы: Подтверждённая правка')).toBeTruthy()
   expect(mockAiSave).not.toHaveBeenCalled(); expect(mockSave).not.toHaveBeenCalled()
   expect(screen.getByText('Вернуться позже')).toBeTruthy()
@@ -202,8 +209,12 @@ it.each([
   mockParams = { id: 'new', clientId: 'client', initialStatus }
   const screen = render(<EventEditScreen />)
   await act(async () => undefined)
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   fireEvent.changeText(screen.getByTestId('event-type'), 'Тестовая работа')
-  if (expected === 'active') fireEvent.changeText(screen.getByLabelText('Начало'), '2099-10-15 12:00')
+  if (expected === 'active') {
+    fireEvent.press(screen.getByTestId('event-compact-dates-toggle'))
+    fireEvent.changeText(screen.getByLabelText('Начало'), '2099-10-15 12:00')
+  }
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   expect(mockSave.mock.calls[0][0]).toMatchObject({ entityType: 'events', values: { status: expected, eventType: 'Тестовая работа' } })
@@ -216,7 +227,9 @@ it('смена URL не перезаписывает статус и введё�
   const screen = render(<EventEditScreen />)
   await act(async () => undefined)
   expect(screen.getByText('Помощник ИИ')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   fireEvent.changeText(screen.getByTestId('event-type'), 'Введённая работа')
+  fireEvent.press(screen.getByTestId('event-compact-status-toggle'))
   fireEvent.press(screen.getByText('Заявка'))
   mockParams = { id: 'new', clientId: 'client', initialStatus: 'active', mode: 'voice' }
   screen.rerender(<EventEditScreen />)
@@ -231,7 +244,8 @@ it.each([['existing', undefined, 'closed'], ['new', 'existing', 'draft']])('URL 
   mockParams = { id, cloneId, initialStatus: 'active', mode: 'voice' }
   if (cloneId) mockGetEntity.mockResolvedValue({ _id: cloneId, status: 'closed', clientId: 'client', eventDate: '2099-10-15', description: 'Существующая работа' })
   const screen = render(<EventEditScreen />)
-  await screen.findByDisplayValue('Существующая работа')
+  fireEvent.press(await screen.findByTestId('event-compact-details-toggle'))
+  expect(screen.getByDisplayValue('Существующая работа')).toBeTruthy()
   if (cloneId) expect(screen.getByText('Помощник ИИ')).toBeTruthy()
   else { expect(screen.queryByText('mode:manual')).toBeNull(); expect(screen.getByText('Изменить с ИИ')).toBeTruthy() }
   fireEvent.press(screen.getByTestId('save-event'))
@@ -249,10 +263,9 @@ describe('предупреждение о прошедшей дате перед
 
   afterEach(() => alert.mockRestore())
 
-  it.each(['classic', 'compact'])('показывается после сохранения в форме %s и позволяет вернуться к дате', async variant => {
-    mockSettings = [{ custom: { eventFormVariant: variant } }]
+  it('показывается при сохранении и позволяет вернуться к дате', async () => {
     const screen = render(<EventEditScreen />)
-    if (variant === 'compact') fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
+    fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
     fireEvent.changeText(await screen.findByLabelText('Начало'), '2025-10-15 12:00')
     expect(alert).not.toHaveBeenCalled()
     fireEvent.press(screen.getByTestId('save-event'))
@@ -278,7 +291,8 @@ describe('предупреждение о прошедшей дате перед
     mockParams = { id: 'existing' }
     mockGetEntity.mockResolvedValue({ _id: 'existing', status: 'active', clientId: 'client', eventDate: '2025-10-10', dateEnd: '2099-10-20' })
     const screen = render(<EventEditScreen />)
-    fireEvent.changeText(await screen.findByLabelText('Окончание'), '2025-10-15 12:00')
+    fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
+    fireEvent.changeText(screen.getByLabelText('Окончание'), '2025-10-15 12:00')
     fireEvent.press(screen.getByTestId('save-event'))
     expect(alert.mock.calls[0].slice(0, 2)).toEqual([
       'Дата уже прошла', 'Дата окончания 15.10.2025 уже прошла. Проверьте день, месяц и год.',
@@ -293,7 +307,8 @@ describe('предупреждение о прошедшей дате перед
     mockParams = { id: 'existing' }
     mockGetEntity.mockResolvedValue({ _id: 'existing', status: 'active', clientId: 'client', eventDate: '2025-10-15', dateEnd: '2025-10-15' })
     const screen = render(<EventEditScreen />)
-    fireEvent.changeText(await screen.findByLabelText('Начало'), '2025-10-15 14:00')
+    fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
+    fireEvent.changeText(screen.getByLabelText('Начало'), '2025-10-15 14:00')
     fireEvent.press(screen.getByTestId('save-event'))
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
     expect(alert).not.toHaveBeenCalled()
@@ -308,7 +323,8 @@ describe('предупреждение о прошедшей дате перед
         changes: [{ field: 'eventDate', label: 'Начало', before: '2099-10-15', after: proposedDay }] }] } })
     mockAiSave.mockResolvedValue({ _id: 'existing' })
     const screen = render(<EventEditScreen />)
-    await screen.findByLabelText('Начало')
+    fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
+    expect(screen.getByLabelText('Начало')).toBeTruthy()
     fireEvent.press(screen.getByTestId('save-event'))
     expect(alert.mock.calls[0][1]).toContain('Дата начала 15.10.2025 уже прошла')
     expect(mockAiSave).not.toHaveBeenCalled()
@@ -326,19 +342,21 @@ it('legacy voice entry redirects to the unified assistant without saving', async
   expect(mockSave).not.toHaveBeenCalled()
 })
 
-it('общий draft переживает смену вкладок, клавиатуру, Back и ошибку сохранения', async () => {
+it('общий draft переживает сворачивание разделов, клавиатуру, Back и ошибку сохранения', async () => {
   mockSave.mockRejectedValueOnce(new Error('Очередь временно недоступна'))
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined)
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-type')
+  fireEvent.press(await screen.findByTestId('event-compact-services-toggle'))
   fireEvent.changeText(screen.getByTestId('event-type'), 'Новый заказ')
+  fireEvent.press(screen.getByTestId('event-compact-details-toggle'))
   fireEvent.changeText(screen.getByLabelText('Комментарий'), 'Сохранить текст')
-  fireEvent.press(screen.getByTestId('event-section-finance'))
+  fireEvent.press(screen.getByTestId('event-compact-finance-toggle'))
   fireEvent.changeText(screen.getByLabelText('Договорная сумма'), '17000')
-  fireEvent.press(screen.getByTestId('event-section-contacts'))
+  fireEvent.press(screen.getByTestId('event-compact-finance-toggle'))
+  fireEvent.press(screen.getByTestId('event-compact-tasks-toggle'))
   fireEvent.press(screen.getByText('Добавить задачу/событие'))
   fireEvent.changeText(screen.getByLabelText('Что сделать'), 'Перезвонить')
-  fireEvent.press(screen.getByTestId('event-section-general'))
+  fireEvent.press(screen.getByTestId('event-compact-tasks-toggle'))
   act(() => Keyboard.dismiss())
   expect(screen.getByDisplayValue('Новый заказ')).toBeTruthy()
   expect(mockSave).not.toHaveBeenCalled()
@@ -350,9 +368,9 @@ it('общий draft переживает смену вкладок, клави�
   fireEvent.press(screen.getByTestId('save-event'))
   await screen.findByText('Очередь временно недоступна')
   expect(screen.getByDisplayValue('Новый заказ')).toBeTruthy()
-  fireEvent.press(screen.getByTestId('event-section-finance'))
+  fireEvent.press(screen.getByTestId('event-compact-finance-toggle'))
   expect(screen.getByDisplayValue('17000')).toBeTruthy()
-  fireEvent.press(screen.getByTestId('event-section-contacts'))
+  fireEvent.press(screen.getByTestId('event-compact-tasks-toggle'))
   expect(screen.getByDisplayValue('Перезвонить')).toBeTruthy()
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockReplace).toHaveBeenCalled())
@@ -362,10 +380,40 @@ it('общий draft переживает смену вкладок, клави�
   alert.mockRestore()
 }, 10000)
 
-it('прямой переход в секцию и local ID сохраняют редактирование через outbox', async () => {
+it('добавление важного не создаёт задачу и сохраняет текст отдельным полем', async () => {
+  const screen = render(<EventEditScreen />)
+  fireEvent.press(await screen.findByLabelText('Добавить важное'))
+  const field = screen.getByLabelText('Важно')
+  expect(field.props.multiline).toBe(true)
+  expect(field.props.maxLength).toBe(500)
+  fireEvent.changeText(field, '  Вход через двор\nВзять микрофон  ')
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0]).toMatchObject({
+    entityType: 'events', values: { importantNote: 'Вход через двор\nВзять микрофон', description: '', additionalEvents: [] },
+  })
+})
+it('убирает важное у существующей заявки без изменения комментария', async () => {
+  mockParams = { id: 'existing' }
+  mockGetEntity.mockResolvedValue({
+    _id: 'existing', status: 'draft', clientId: 'client', description: '<p>Комментарий</p>', importantNote: 'Вход через двор',
+  })
+  const screen = render(<EventEditScreen />)
+  expect((await screen.findByLabelText('Важно')).props.value).toBe('Вход через двор')
+  fireEvent.press(screen.getByLabelText('Очистить важное'))
+  expect(screen.queryByTestId('event-important-input')).toBeNull()
+  expect(screen.getByLabelText('Добавить важное')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toEqual({ importantNote: '' })
+})
+it('старая настройка classic не меняет компактный редактор и переход к финансам локальной работы', async () => {
+  mockSettings = [{ custom: { eventFormVariant: 'classic' } }]
   mockParams = { id: 'local-event', section: 'finance' }
   const screen = render(<EventEditScreen />)
   await screen.findByLabelText('Договорная сумма')
+  expect(screen.getByTestId('event-compact-finance-toggle').props.accessibilityState.expanded).toBe(true)
+  expect(screen.queryByRole('tab')).toBeNull()
   fireEvent.changeText(screen.getByLabelText('Договорная сумма'), '200')
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalled())
@@ -381,36 +429,48 @@ it('ошибка загрузки существующей работы не р�
   expect(mockSave).not.toHaveBeenCalled()
 })
 
-it('ALIGN: отмена прошедшей заявки требует причину и явное сохранение', async () => {
+it.each(['2026-09-01', null])('отмена заявки с датой %s требует причину и не подменяет дату', async eventDate => {
   mockParams = { id: 'past-draft', decision: 'canceled' }
-  mockGetEntity.mockResolvedValue({ _id: 'past-draft', status: 'draft', clientId: 'client', eventDate: '2026-09-01' })
+  mockGetEntity.mockResolvedValue({ _id: 'past-draft', status: 'draft', clientId: 'client', eventDate, requestCreatedAt: '2026-04-02' })
   const screen = render(<EventEditScreen />)
   await screen.findByLabelText('Причина отмены')
+  expect(Boolean(screen.queryByText(/После сохранения ищите заявку/))).toBe(!eventDate)
   expect(mockSave).not.toHaveBeenCalled()
   fireEvent.press(screen.getByTestId('save-event'))
   expect(mockSave).not.toHaveBeenCalled()
+  expect(screen.getByText('Укажите причину отмены')).toBeTruthy()
   fireEvent.changeText(screen.getByLabelText('Причина отмены'), 'Клиент отменил')
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   expect(mockSave.mock.calls[0][0]).toMatchObject({ entityId: 'past-draft', values: { status: 'canceled', cancelReason: 'Клиент отменил' } })
+  expect(mockSave.mock.calls[0][0].values).not.toHaveProperty('eventDate')
+  expect(mockSave.mock.calls[0][0].values).not.toHaveProperty('dateEnd')
 })
 
-it('ALIGN: Дата пока неизвестна очищает обе даты только у заявки', async () => {
+it('очистка обеих дат доступна для заявки и отменённой работы', async () => {
   const screen = render(<EventEditScreen />)
-  await screen.findByLabelText('Начало')
+  fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
   fireEvent.changeText(screen.getByLabelText('Начало'), '2026-10-15 12:00')
   fireEvent.changeText(screen.getByLabelText('Окончание'), '2026-10-15 14:00')
-  fireEvent.press(screen.getByText('Дата пока неизвестна'))
+  fireEvent.press(screen.getByRole('button', { name: 'Дата пока неизвестна' }))
   expect(screen.getByLabelText('Начало').props.value).toBe('')
   expect(screen.getByLabelText('Окончание').props.value).toBe('')
+  fireEvent.changeText(screen.getByLabelText('Начало'), '2099-10-15 12:00')
+  fireEvent.press(screen.getByTestId('event-compact-status-toggle'))
   fireEvent.press(screen.getByText('Подтверждено'))
-  expect(screen.queryByText('Дата пока неизвестна')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Дата пока неизвестна' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Убрать даты' })).toBeNull()
+  fireEvent.press(screen.getByText('Отменено'))
+  expect(screen.getByLabelText('Начало').props.value).toBe('2099-10-15 12:00')
+  fireEvent.press(screen.getByRole('button', { name: 'Убрать даты' }))
+  expect(screen.getByLabelText('Начало').props.value).toBe('')
+  expect(screen.getByLabelText('Окончание').props.value).toBe('')
 })
 
 it('применяет длительность организации и сохраняет интервал при уточнении времени начала', async () => {
-  mockSettings = [{ custom: { eventFormVariant: 'classic', defaultEventDurationMinutes: 90 } }]
+  mockSettings = [{ custom: { defaultEventDurationMinutes: 90 } }]
   const screen = render(<EventEditScreen />)
-  await screen.findByLabelText('Начало')
+  fireEvent.press(await screen.findByTestId('event-compact-dates-toggle'))
   fireEvent.changeText(screen.getByLabelText('Начало'), '2026-10-15')
   expect(screen.getByLabelText('Окончание').props.value).toBe('2026-10-15 01:30')
   fireEvent.changeText(screen.getByLabelText('Начало'), '2026-10-15 1')
@@ -419,14 +479,14 @@ it('применяет длительность организации и сох
 })
 
 it('позднее уточнение адреса не отменяет ручную правку улицы', async () => {
-  mockSettings = [{ custom: { eventFormVariant: 'classic' } }]
   const address = { town: 'Город', street: 'Ленина', house: '1', latitude: '', longitude: '' }
   let finishRefinement!: (response: unknown) => void
   mockAddressPost.mockImplementation((_path, input) => input.mode === 'select'
     ? new Promise(resolve => { finishRefinement = resolve })
     : Promise.resolve({ success: true, data: { suggestions: [{ label: 'Город, Ленина, 1', address }] } }))
   const screen = render(<EventEditScreen />)
-  fireEvent.changeText(await screen.findByLabelText('Поиск адреса'), 'Ленина')
+  fireEvent.press(await screen.findByTestId('event-compact-location-toggle'))
+  fireEvent.changeText(screen.getByLabelText('Поиск адреса'), 'Ленина')
   fireEvent.press(await screen.findByText('Город, Ленина, 1'))
   expect(screen.getByLabelText('Улица').props.value).toBe('Ленина')
   fireEvent.changeText(screen.getByLabelText('Улица'), 'Мира')
@@ -443,7 +503,7 @@ it('H: ошибка транзакций не блокирует форму и �
   setPendingEventClient('local-created')
   await runFocus()
   expect(screen.getByTestId('event-main-client-value').props.children).toBe('Новый клиент')
-  fireEvent.press(screen.getByTestId('event-section-finance'))
+  fireEvent.press(screen.getByTestId('event-compact-finance-toggle'))
   expect(screen.getByText('Не удалось прочитать транзакции. Факт и обязательства недоступны.')).toBeTruthy()
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
@@ -457,12 +517,12 @@ it('H: ошибка обновления клиентов не выдаётся 
   mockClientsFail = true
   setPendingEventClient('local-created')
   await runFocus()
-  expect(screen.getByText('Не удалось обновить клиентов. Вернитесь к вкладке, чтобы повторить загрузку.')).toBeTruthy()
+  expect(screen.getByText('Не удалось обновить клиентов. Вернитесь на этот экран, чтобы повторить загрузку.')).toBeTruthy()
   mockClientsFail = false
   mockClients.push({ _id: 'local-created', firstName: 'Созданный клиент' })
   await runFocus()
   expect(screen.getByTestId('event-main-client-value').props.children).toBe('Созданный клиент')
-  fireEvent.press(screen.getByTestId('event-section-finance'))
+  fireEvent.press(screen.getByTestId('event-compact-finance-toggle'))
   expect(screen.queryByText('Не удалось прочитать транзакции. Факт и обязательства недоступны.')).toBeNull()
 })
 
@@ -481,10 +541,50 @@ it('P: клиент выбирается поиском, а создание о�
   fireEvent.press(screen.getByTestId('event-main-client-select'))
   fireEvent.changeText(screen.getByTestId('event-main-client-search'), 'борис')
   fireEvent.press(screen.getByTestId('event-main-client-option-boris'))
-  expect(screen.getByText('Борис')).toBeTruthy()
+  expect(screen.getByTestId('event-main-client-value').props.children).toBe('Борис')
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   expect(mockSave.mock.calls[0][0].values.clientId).toBe('boris')
+})
+
+it('после создания дополнительного клиента открывает роль и оставляет основного клиента на месте', async () => {
+  mockParams = { id: 'new', section: 'contacts', clientId: 'client' }
+  const screen = render(<EventEditScreen />)
+  fireEvent.press(await screen.findByText('Дополнительный контакт'))
+  expect(screen.queryByTestId('event-new-contact-option-client')).toBeNull()
+  fireEvent.press(screen.getByTestId('event-new-contact-create'))
+  expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({
+    pathname: '/clients/edit/[id]', params: { id: 'new', returnTo: 'event' },
+  }))
+  expect(screen.queryByLabelText('Поиск клиента')).toBeNull()
+  setPendingEventClient('local-created')
+  mockClients = [...mockClients, { _id: 'local-created', firstName: 'Виктория' }]
+  await runFocus()
+  expect(screen.getByTestId('event-main-client-value').props.children).toBe('Анна')
+  expect(screen.queryByTestId('event-other-contact-0')).toBeNull()
+  expect(screen.getByText('Виктория')).toBeTruthy()
+  fireEvent.changeText(screen.getByLabelText('Кем является'), '  Бухгалтер  ')
+  fireEvent.press(screen.getByTestId('event-new-contact-confirm'))
+  expect(screen.getByText('Бухгалтер')).toBeTruthy()
+  expect(screen.queryByLabelText('Кем является')).toBeNull()
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({
+    clientId: 'client', otherContacts: [{ clientId: 'local-created', comment: 'Бухгалтер' }],
+  })
+})
+
+it('отмена создания дополнительного клиента возвращает выбор и не добавляет пустую связь', async () => {
+  mockParams = { id: 'new', section: 'contacts', clientId: 'client' }
+  const screen = render(<EventEditScreen />)
+  fireEvent.press(await screen.findByText('Дополнительный контакт'))
+  fireEvent.press(screen.getByTestId('event-new-contact-create'))
+  await runFocus()
+  fireEvent.press(await screen.findByLabelText('Закрыть выбор клиента'))
+  expect(screen.getByTestId('event-main-client-value').props.children).toBe('Анна')
+  fireEvent.press(screen.getByTestId('save-event'))
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
+  expect(mockSave.mock.calls[0][0].values).toMatchObject({ clientId: 'client', otherContacts: [] })
 })
 
 it('P: созданный в клиентском редакторе клиент выбирается при возврате', async () => {
@@ -494,7 +594,7 @@ it('P: созданный в клиентском редакторе клиен�
   setPendingEventClient('new-client')
   mockClients = [{ _id: 'client', firstName: 'Анна' }, { _id: 'new-client', firstName: 'Галина' }]
   await runFocus()
-  await waitFor(() => expect(screen.getByText('Галина')).toBeTruthy())
+  await waitFor(() => expect(screen.getByTestId('event-main-client-value').props.children).toBe('Галина'))
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   expect(mockSave.mock.calls[0][0].values.clientId).toBe('new-client')
@@ -605,7 +705,8 @@ it('Q: переход к документам и возврат сохраняю
   const screen = render(<EventEditScreen />)
   await screen.findByText('Документов: 1')
   fireEvent.changeText(screen.getByLabelText('Договорная сумма'), '900')
-  fireEvent.press(screen.getByText('Файлы и документы'))
+  fireEvent.press(screen.getByTestId('event-compact-documents-toggle'))
+  fireEvent.press(within(screen.getByTestId('event-compact-documents')).getAllByText('Файлы и документы')[1])
   expect(mockPush).toHaveBeenCalledWith('/events/local-event/documents')
   mockGetEntity.mockResolvedValue({ ...sourceEvent, documents: [], documentFiles: [] })
   await runFocus()
@@ -623,8 +724,9 @@ it('Q: новая работа требует явного сохранения 
   mockParams = { id: 'new', clientId: 'client', section: 'finance' }
   const screen = render(<EventEditScreen />)
   await screen.findByText('Сначала сохраните заявку — после этого появятся связанные транзакции.')
+  fireEvent.press(screen.getByTestId('event-compact-documents-toggle'))
   expect(screen.getByText('Файлы и документы доступны после сохранения заявки.')).toBeTruthy()
-  fireEvent.press(screen.getByText('Файлы и документы'))
+  fireEvent.press(within(screen.getByTestId('event-compact-documents')).getAllByText('Файлы и документы')[1])
   expect(mockPush).not.toHaveBeenCalled()
   fireEvent.press(screen.getByText('Добавить транзакцию'))
   expect(mockPush).not.toHaveBeenCalled()
@@ -634,7 +736,7 @@ it('Q: повторное сохранение блокируется, пока 
   let resolveSave: (value: unknown) => void = () => undefined
   mockSave.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve }))
   const screen = render(<EventEditScreen />)
-  await screen.findByTestId('event-section-finance')
+  await screen.findByTestId('event-compact-finance-toggle')
   fireEvent.press(screen.getByTestId('save-event'))
   fireEvent.press(screen.getByTestId('save-event'))
   expect(mockSave).toHaveBeenCalledTimes(1)
@@ -646,6 +748,7 @@ it('photo applies fields into actual editor without automatic save', async () =>
   const screen = render(<EventEditScreen />)
   await screen.findByText('mode:photo')
   await act(async () => { await mockPhotoApply(mockPhotoFields) })
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   expect(screen.getByDisplayValue('Фото-заказ')).toBeTruthy()
   expect(mockSave).not.toHaveBeenCalled()
   fireEvent.press(screen.getByTestId('save-event'))
@@ -658,6 +761,7 @@ it('photo cannot import a foreign client into editor/cache', async () => {
   await screen.findByText('mode:photo')
   mockClientGet.mockRejectedValueOnce(new Error('Клиент не найден'))
   await act(async () => { await expect(mockPhotoApply({ clientId: 'foreign-b', eventType: 'Чужая работа' })).rejects.toThrow('Клиент не найден') })
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   expect(screen.queryByDisplayValue('Чужая работа')).toBeNull()
   expect(mockSave).not.toHaveBeenCalled()
 })
@@ -671,6 +775,7 @@ it('photo rechecks and caches a newly recognized client before applying', async 
   await act(async () => { await mockPhotoApply({ eventType: 'Фото нового клиента', clientId: 'new-client' }) })
   expect(mockClientGet).toHaveBeenCalledWith('/mobile/v1/clients/new-client')
   expect(mockUpsert).toHaveBeenCalledWith('clients', [client])
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   expect(screen.getByDisplayValue('Фото нового клиента')).toBeTruthy()
   expect(mockSave).not.toHaveBeenCalled()
 })
@@ -758,7 +863,7 @@ it.each([
   { mode: 'light', showTransfer: false, summary: 'Комментарий, дата заявки' },
   { mode: 'dark', showTransfer: true, summary: 'Комментарий, дата заявки, передача коллеге' },
 ] as const)('комментарий доступен только в других деталях и сохраняется после ручной правки, $mode', async ({ mode, showTransfer, summary }) => {
-  mockSettings = [{ custom: { eventFormVariant: 'compact', showColleagueTransferFields: showTransfer } }]
+  mockSettings = [{ custom: { showColleagueTransferFields: showTransfer } }]
   mockParams = { id: 'new', mode: 'photo', clientId: 'client' }
   const screen = render(<ThemeProvider storage={null} forcedMode={mode}><EventEditScreen /></ThemeProvider>)
   await screen.findByText('mode:photo')
@@ -804,6 +909,7 @@ it('A: фото сохраняет источник, предупреждени�
 })
 
 it('A: ошибка перечитывания точного объекта сохраняет ввод и повтор использует тот же local ID', async () => {
+  const feedback = jest.spyOn(eventSaveFeedback, 'rememberEventSave')
   mockSettings = []
   mockReadbackFail = true
   const screen = render(<EventEditScreen />)
@@ -814,10 +920,14 @@ it('A: ошибка перечитывания точного объекта с�
   await screen.findByText('Ошибка перечитывания')
   expect(screen.getByDisplayValue('Не терять')).toBeTruthy()
   expect(mockReplace).not.toHaveBeenCalled()
+  expect(feedback).not.toHaveBeenCalled()
   mockReadbackFail = false
   fireEvent.press(screen.getByTestId('save-event'))
   await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/events/local-event'))
   expect(mockSave.mock.calls[1][0].entityId).toBe('local-event')
+  expect(feedback).toHaveBeenCalledTimes(1)
+  expect(feedback).toHaveBeenCalledWith(expect.anything(), 'local-event', 'local-event')
+  feedback.mockRestore()
 })
 
 it('A: медленный защищённый GET при фото не стирает несвязанную ручную правку', async () => {
@@ -828,9 +938,11 @@ it('A: медленный защищённый GET при фото не стир
   await screen.findByText('mode:photo')
   let pending: Promise<void> = Promise.resolve()
   await act(async () => { pending = mockPhotoApply({ eventType: 'Фото', clientId: 'new-client' }) })
+  fireEvent.press(screen.getByTestId('event-compact-details-toggle'))
   fireEvent.changeText(screen.getByLabelText('Комментарий'), 'Введено во время GET')
   await act(async () => { resolveClient({ data: { _id: 'new-client', firstName: 'Борис' } }); await pending })
   expect(screen.getByDisplayValue('Введено во время GET')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('event-compact-services-toggle'))
   expect(screen.getByDisplayValue('Фото')).toBeTruthy()
 })
 

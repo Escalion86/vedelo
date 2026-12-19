@@ -30,6 +30,7 @@ async function fixture() {
     },
   }
   const mocks = {
+    '@helpers/eventImportantNote.mjs': require('../../helpers/eventImportantNote.mjs'),
     '@server/documentPaymentLinks': { validateDocumentPaymentLinks: async (items) => !(items || []).some((item) => item.transactionId) },
     'next/server': {
       NextResponse: {

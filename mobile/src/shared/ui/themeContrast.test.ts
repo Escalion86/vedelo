@@ -54,11 +54,11 @@ it.each([lightPalette, darkPalette])('$mode: плюс FAB имеет контр�
   const text = palette.mode === 'dark' ? palette.onPrimary : palette.fabForeground
   expect(contrast(text, palette.fabBackground, rgba(palette.canvas))).toBeGreaterThanOrEqual(3)
 })
-it('фиксирует реальные прежние неудачные пары', () => {
+it('проверяет метаданные выбора и навигацию, отслеживает прежние ограничения брендовых пар', () => {
   const p = lightPalette, base = rgba(p.surface)
   expect(contrast(p.primary, p.rowSelected, base)).toBeLessThan(4.5)
-  expect(contrast(p.cardMuted, p.rowSelected, base)).toBeLessThan(4.5)
-  expect(contrast(p.navigationText, p.navigationBackground, base)).toBeLessThan(4.5)
+  expect(contrast(p.cardMuted, p.rowSelected, base)).toBeGreaterThanOrEqual(4.5)
+  expect(contrast(p.navigationText, p.navigationBackground, base)).toBeGreaterThanOrEqual(4.5)
   expect(contrast(p.transactionExpenseText, p.transactionExpense, base)).toBeLessThan(4.5)
   expect(contrast(p.contacts.onBadge, p.contacts.trial, base)).toBeLessThan(4.5)
 })

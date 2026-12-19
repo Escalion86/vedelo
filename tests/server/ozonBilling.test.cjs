@@ -118,7 +118,7 @@ test('Биллинг Ozon проверяет владельца, сверяет 
     await t.test('сервер берёт цену доступного тарифа и восстанавливает потерянный ответ', async () => {
       const forbidden = await create(request('create', { purpose: 'tariff', tariffId: String(privateTariff._id) }))
       const semiannual = await Tariffs.create({ title: 'Только полгода', price: 400, allowedMonths: [6] })
-      for (const months of [undefined, 1, 12]) {
+      for (const months of [undefined, 1, 3, 12]) {
         const invalid = await create(request('create', {
           purpose: 'tariff', tariffId: String(semiannual._id), months, idempotenceKey: randomUUID(),
         }))
@@ -244,6 +244,25 @@ test('Биллинг Ozon проверяет владельца, сверяет 
       assert.equal(+extension.startsAt, +billing.account.tariffActiveUntil)
       assert.equal(+account.nextChargeAt, +extension.endsAt)
       assert.equal(await Payments.countDocuments({ tenantId, userId: author._id, type: 'charge' }), 2)
+    })
+    await t.test('продление на три месяца без настройки скидки добавляется после годового', async () => {
+      const billing = await loader.load('server/mobile/billingStore.js').loadMobileBilling({ userId: author._id, tenantId })
+      const plan = billing.tariffs.find((t) => t._id === String(tariff._id))
+      const quote = plan.quotes[3]
+      assert.equal(quote.discountPercent, 0)
+      const payment = await issue({
+        purpose: 'tariff', tariffId: plan._id, months: 3, quoteKey: quote.quoteKey,
+        amount: 1, discountPercent: 99, idempotenceKey: randomUUID(),
+      })
+      assert.equal(payment.amount, '3900.00')
+      bank.get(issued.at(-1).extId).status = 'STATUS_PAID'
+      assert.equal((await sync(request('sync', { paymentId: payment.paymentId }))).status, 200)
+      const account = await Users.findOne({ _id: author._id, tenantId: author.tenantId }).select('+tariffPeriods').lean()
+      const extension = account.tariffPeriods.at(-1)
+      assert.equal(extension.months, 3)
+      assert.equal(extension.amount, 3900)
+      assert.equal(+extension.startsAt, +billing.account.tariffActiveUntil)
+      assert.equal(+account.nextChargeAt, +extension.endsAt)
     })
   } finally {
     await mongoose.disconnect()

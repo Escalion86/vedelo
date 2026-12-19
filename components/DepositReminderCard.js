@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import SurfaceCard from '@components/SurfaceCard'
+import Icon from '@components/CabinetIcon'
+import styles from '@layouts/modals/modalsFunc/AdditionalEvent.module.css'
 import QuickActionButtons from '@components/QuickActionButtons'
 import Notice from '@components/Notice'
 import formatDateTime from '@helpers/formatDateTime'
@@ -34,34 +35,35 @@ const DepositReminderCard = ({
     }
   }
   return (
-    <SurfaceCard className="additional-event-list-card border-gray-200">
+    <div className={styles.deposit + ' additional-event-list-card'} data-segment={segment}>
       <button
         type="button"
-        className="w-full cursor-pointer rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        className={styles.record}
         onClick={onOpen}
       >
-        <div className="card-title text-sm font-semibold">
-          {segment === 'overdue' ? 'Просрочен задаток' : 'Жду задаток'}
-        </div>
-        <div className="card-muted text-xs">
-          {formatDateTime(event.depositDueAt, true, false, true, false)}
-        </div>
-        <div className="card-muted mt-1 text-xs">
+        <span className={styles.line}>
+          <strong>{segment === 'overdue' ? 'Просрочен задаток' : 'Жду задаток'}</strong>
+          <Icon name="next" size={16} />
+        </span>
+        <span className={styles.when}>
+          <Icon name="clock" size={15} />{formatDateTime(event.depositDueAt) || 'Без срока'}
+        </span>
+        <span className={styles.label}>
           {event.eventType}
           {event.eventDate
             ? ` • начало ${formatDateTime(event.eventDate, true, false, true, false)}`
             : ''}
-        </div>
-        {address ? <div className="card-muted text-xs">{address}</div> : null}
+        </span>
+        {address ? <span className={styles.label}>{address}</span> : null}
         {Number(event.depositExpectedAmount) > 0 ? (
-          <div className="card-muted text-xs">
+          <span className={styles.badge}>
             Ожидается:{' '}
             {Number(event.depositExpectedAmount).toLocaleString('ru-RU')} ₽
-          </div>
+          </span>
         ) : null}
       </button>
       <QuickActionButtons
-        wrapperClassName="mt-2"
+        wrapperClassName={styles.depositActions}
         actions={[
           {
             key: 'receive',
@@ -85,7 +87,7 @@ const DepositReminderCard = ({
           {error}
         </Notice>
       ) : null}
-    </SurfaceCard>
+    </div>
   )
 }
 

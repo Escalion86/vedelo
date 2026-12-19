@@ -24,11 +24,11 @@ const mocks = {
   '@helpers/usePaymentOperationsQuery': `export function usePaymentOperationsQuery(filters){window.qaBilling=(window.qaBilling||[]).concat({...filters});return {data:{data:[],meta:{total:60,pageCount:3,page:filters.page}},isLoading:false,isError:false}}`,
   '@helpers/useTransactionsQuery': `const data=[{_id:'t1',date:'2026-10-09T12:00:00+07:00',type:'income',paymentMethod:'cash',sum:100,comment:'Сегодняшняя транзакция'},{_id:'t2',date:'2026-10-10T12:00:00+07:00',type:'expense',paymentMethod:'obligation',sum:50,comment:'Плановая транзакция'},{_id:'t3',date:'2026-09-01T12:00:00+07:00',type:'income',paymentMethod:'cash',sum:20,comment:'Старая транзакция'}];export const useTransactionsQuery=()=>({data});export const useDeleteTransactionMutation=()=>({mutateAsync:async()=>{}});`,
   '@helpers/useClientsQuery': `const data=[];export const useClientsQuery=()=>({data})`,
-  '@helpers/useEventsQuery': `const data={data:[]};export const useEventsQuery=()=>({data})`,
+  '@helpers/useEventsQuery': `const data={data:[]};export const useEventsQuery=()=>({data});export const useEventQuery=()=>({})`,
   '@helpers/apiClient': `export async function apiJson(url){window.qaApi=(window.qaApi||[]).concat(url);if(url.startsWith('/api/developer/analytics'))return window.qaAnalyticsFixture;return {data:{items:[],data:[],pages:[],total:0}}}`,
 }
 const entry = `import React from 'react';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import Transactions from './layouts/content/TransactionsContent';import History from './layouts/content/HistoryContent';import Reviews from './layouts/content/ClientReviewsContent';import Billing from './layouts/content/BillingOperationsContent';import Analytics from './layouts/content/ServiceAnalyticsContent';import Google from './components/GoogleCalendarImportSettings';import Modal from './layouts/modals/Modal';import PeriodPicker from './components/PeriodPicker';
-const search=new URLSearchParams(location.search);document.body.classList.toggle('theme-dark',search.get('scheme')==='dark');window.qaAnalyticsFixture={data:{current:{registrations:60,receipts:0,mature:0,converted:0},previous:{},users:Array.from({length:60},(_,i)=>({id:'user-'+i,name:'Пользователь '+i,newUser:true,registeredAt:'2026-10-08'})),daily:[],excludedOptions:[],distribution:[],sources:[],funnel:{registered:60},expiring:0},meta:{from:'2026-09-10',generatedAt:'2026-10-09T01:00:00Z',previousStart:'2026-08-11',previousEnd:'2026-09-10'}};
+const search=new URLSearchParams(location.search);document.body.classList.toggle('theme-dark',search.get('scheme')==='dark');window.qaAnalyticsFixture={data:{current:{registrations:60,receipts:0,mature:0,converted:0},previous:{},users:Array.from({length:60},(_,i)=>({id:'user-'+i,name:'Пользователь '+i,newUser:true,registeredAt:'2026-10-08'})),daily:[9,10,8,11,14,5,3].map((registrations,i)=>({date:'2026-10-0'+(i+3),registrations,receipts:0})),excludedOptions:[],distribution:[],sources:[],funnel:{registered:60},expiring:0},meta:{from:'2026-09-10',generatedAt:'2026-10-09T01:00:00Z',previousStart:'2026-08-11',previousEnd:'2026-09-10'}};
 const choose=search.get('consumer');function Nested(){return <Modal id="qa-modal" title="Проверка вложенного периода" Children={()=> <div style={{height:160,overflow:'hidden'}}><PeriodPicker value={{from:'2026-10-01',to:'2026-10-09'}} onChange={v=>window.qaNested=v}/></div>} onlyCloseButtonShow onClose={()=>window.qaParentClosed=true}/>}
 const Page={transactions:Transactions,history:History,reviews:Reviews,billing:Billing,analytics:Analytics,google:Google,nested:Nested}[choose];const client=new QueryClient({defaultOptions:{queries:{retry:false}}});createRoot(document.getElementById('root')).render(<QueryClientProvider client={client}><React.Suspense fallback={<div>Загрузка</div>}><Page loggedUser={{_id:'dev',role:'dev'}} onHeaderCountChange={n=>window.qaTransactionCount=n}/></React.Suspense></QueryClientProvider>);`
 test.before(async () => {
@@ -86,7 +86,8 @@ async function noOverflow(page) {
 
 test('TransactionsContent: настоящий список/фильтрация, marks проведённых/плановых дней и контекстные пресеты', async () => {
   const page = await openPage('transactions')
-  await page.waitForFunction(() => window.qaTransactionCount === 3)
+  // При открытии активен текущий месяц, сброс ниже возвращает все три записи.
+  await page.waitForFunction(() => window.qaTransactionCount === 2)
   const filters = page.getByRole('button', { name: /^Фильтры транзакций/ })
   await filters.click()
   await page.getByRole('button', { name: /^Период:/ }).click()
@@ -177,6 +178,9 @@ test('BillingOperationsContent: обе даты атомарно и page=1 из 
 })
 test('ServiceAnalyticsContent: UTC, одно URL/API обновление, 366 дней, reset/default и очистка detail/page', async () => {
   const page = await openPage('analytics')
+  await page.getByRole('img', { name: /^Регистрации по дням/ }).waitFor()
+  assert.equal(await page.getByRole('img', { name: /^Регистрации по дням/ }).locator('rect').count(), 7)
+  assert.doesNotMatch(await page.locator('#root').innerText(), /не число|NaN/i)
   await page.waitForFunction(() => window.qaApi?.length)
   await page.getByRole('button', { name: /^Регистрации/ }).click()
   await page.getByRole('button', { name: 'Далее', exact: true }).click()
@@ -414,7 +418,9 @@ test(
       await page.locator('#root > *').waitFor()
       if (['transactions', 'history', 'reviews'].includes(consumer))
         await page.getByRole('button', { name: /^Фильтры/ }).click()
-      await page.locator('[data-period-picker]').waitFor()
+      if (consumer === 'transactions')
+        await page.getByRole('button', { name: /^Период:/ }).waitFor()
+      else await page.locator('[data-period-picker]').waitFor()
       for (const [width, height] of [
         [280, 740],
         [390, 640],

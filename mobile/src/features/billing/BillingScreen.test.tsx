@@ -111,6 +111,7 @@ it('персональный BRO: планирование без немедле
 
 const quotes = {
   1: { ...next.change, months: 1, discountPercent: 0, quoteKey: 'month' },
+  3: { ...next.change, months: 3, discountPercent: 0, chargeAmount: 1500, creditAmount: 0, balanceAfter: 3500, quoteKey: 'three' },
   6: { ...next.change, months: 6, discountPercent: 10, chargeAmount: 2700, balanceAfter: 2400, quoteKey: 'six' },
   12: { ...next.change, months: 12, discountPercent: 20, chargeAmount: 4800, balanceAfter: 300, quoteKey: 'year' },
 }
@@ -119,7 +120,7 @@ const paid = {
   ...billing,
   account: { ...billing.account, tariffActiveUntil: activeUntil, balance: 5000, unlimited: false },
   currentTariff: { ...tariff, price: 250 },
-  tariffDiscounts: { 6: 10, 12: 20 },
+  tariffDiscounts: { 3: 0, 6: 10, 12: 20 },
   tariffs: [{ ...next, quotes }],
 }
 
@@ -159,15 +160,38 @@ describe('Управление оплаченной подпиской', () => {
     expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing', { tariffId: 'next', upgrade: true, quoteKey: 'upgrade' }, { skipRefresh: true })
   })
 
-  it('продление своего тарифа доступно на полгода или год, другой тариф без расчёта повышения можно только отложить', async () => {
+  it('продление своего тарифа доступно на 3, 6 или 12 месяцев, другой тариф без расчёта повышения можно только отложить', async () => {
     showBilling({ ...subscribed, currentTariff: next, tariffs: [{ ...next, quotes }, { ...paid.currentTariff, quotes }] })
     const screen = render(<BillingScreen />)
-    await screen.findByText('Продлить на 6 месяцев')
-    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    await screen.findByText('Продлить на 3 месяца')
+    expect(screen.getAllByRole('radio')).toHaveLength(3)
+    fireEvent.press(screen.getByRole('radio', { name: '6 месяцев, скидка 10%' }))
+    expect(screen.getByText('Продлить на 6 месяцев')).toBeTruthy()
     expect(screen.queryByText('Выбрать тариф')).toBeNull()
     expect(screen.getByText('Перейти после окончания текущего тарифа')).toBeTruthy()
     fireEvent.press(screen.getByRole('radio', { name: '12 месяцев, скидка 20%' }))
     expect(screen.getByText('Продлить на 12 месяцев')).toBeTruthy()
+  })
+
+  it('с прежним сервером предлагает только доступное досрочное продление на 6 или 12 месяцев', async () => {
+    const previous = {
+      ...next, allowedMonths: [1, 6, 12],
+      quotes: { 1: { ...quotes[1], blockedReason: 'Этот тариф уже подключён' }, 6: quotes[6], 12: quotes[12] },
+    }
+    showBilling({ ...subscribed, tariffDiscounts: { 6: 10, 12: 20 }, currentTariff: previous, tariffs: [previous] })
+    const screen = render(<BillingScreen />)
+    await screen.findByText('Продлить на 6 месяцев')
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    expect(screen.queryByRole('radio', { name: '3 месяца' })).toBeNull()
+  })
+
+  it('когда тариф исключает только 3 месяца, предлагает разрешённое продление на месяц', async () => {
+    const limited = { ...next, allowedMonths: [1, 6, 12], quotes }
+    showBilling({ ...subscribed, currentTariff: limited, tariffs: [limited] })
+    const screen = render(<BillingScreen />)
+    await screen.findByText('Продлить на 1 месяц')
+    expect(screen.getAllByRole('radio')).toHaveLength(3)
+    expect(screen.queryByRole('radio', { name: '3 месяца' })).toBeNull()
   })
 
   it('можно отключить и снова включить автопродление без завершения подписки', async () => {
@@ -230,6 +254,28 @@ describe('Разрешённые сроки тарифа', () => {
   afterEach(() => jest.restoreAllMocks())
   const half = { ...quotes[6], creditAmount: 0 }
   const special = { ...next, personalOffer: true, allowedMonths: [6], quotes: { 6: half } }
+
+  it('тариф только на 3 месяца продлевается со скидкой без автоматического списания', async () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    const quarter = { ...next, allowedMonths: [3], quotes: {
+      3: { ...quotes[3], current: true, discountPercent: 5, chargeAmount: 1425, balanceAfter: 3575 },
+    } }
+    const initial = { ...subscribed, currentTariff: quarter, tariffs: [quarter],
+      subscription: { ...subscription, autoRenewAvailable: false, autoRenew: false } }
+    showBilling(initial)
+    const screen = render(<BillingScreen />)
+    await screen.findByText('За 3 месяца со скидкой 5% — 1 425 ₽')
+    expect(screen.getByText('Оплата за 3 месяца')).toBeTruthy()
+    expect(screen.queryByRole('radio')).toBeNull()
+    fireEvent.press(screen.getByText('Продлить на 3 месяца'))
+    expect(alert.mock.calls.at(-1)?.[1]).toContain('Автоматического списания не будет.')
+    expect(api.post).not.toHaveBeenCalled()
+    showBilling({ ...initial, account: { ...initial.account, tariffActiveUntil: '2099-04-15T12:00:00Z' } })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing',
+      { tariffId: 'next', months: 3, quoteKey: 'three' }, { skipRefresh: true })
+    await screen.findByText('Тариф «Платный» продлён до 15.04.2099')
+  })
 
   it.each(['light', 'dark'] as const)('%s: единственный срок с полной ценой без помесячного списания', async (mode) => {
     const alert = jest.spyOn(Alert, 'alert')
@@ -321,6 +367,25 @@ describe('Разрешённые сроки тарифа', () => {
 
 describe('Оплата периода с баланса', () => {
   afterEach(() => jest.restoreAllMocks())
+
+  it.each(['light', 'dark'] as const)('%s: покупка на 3 месяца по расчёту сервера без скидки', async (mode) => {
+    const alert = jest.spyOn(Alert, 'alert')
+    showBilling({ ...paid, tariffs: [{ ...next, allowedMonths: [1, 3, 6, 12], quotes }] })
+    const screen = render(<ThemeProvider forcedMode={mode} storage={null}><BillingScreen /></ThemeProvider>)
+    fireEvent.press(await screen.findByRole('radio', { name: '3 месяца' }))
+    expect(screen.getAllByRole('radio')).toHaveLength(4)
+    expect(screen.getByText('За 3 месяца — 1 500 ₽')).toBeTruthy()
+    expect(screen.getByText('После оплаты на балансе останется 3 500 ₽')).toBeTruthy()
+    fireEvent.press(screen.getByText('Выбрать тариф'))
+    expect(alert.mock.calls.at(-1)?.[1]?.replace(/\s/g, ' ')).toContain('За 3 месяца — 1 500 ₽')
+    expect(api.post).not.toHaveBeenCalled()
+    showBilling({ ...paid, currentTariff: next })
+    await act(async () => { alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.() })
+    await screen.findByText('Тариф «Платный» подключён')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/mobile/v1/billing',
+      { tariffId: 'next', months: 3, quoteKey: 'three' }, { skipRefresh: true })
+  })
 
   it.each(['light', 'dark'] as const)('%s: показывает расчёт сервера и отправляет выбранный срок после подтверждения', async (mode) => {
     const alert = jest.spyOn(Alert, 'alert')

@@ -1,5 +1,19 @@
 import { applyPhotoDraft, photoDraftHighlights } from './applyPhotoDraft'
 import { createEventDraft } from '../../shared/domain/eventForm'
+it('добавляет задачи новой заявки без чужих идентификаторов и отметок выполнения', () => {
+  const fields = { additionalEvents: [
+    { _id: 'foreign', title: 'Уточнить адрес', date: '2026-12-24T05:30:00Z', done: true },
+    { title: 'Проверить реквизиты', date: null },
+    { title: 'Некорректная дата', date: '???' },
+  ] }
+  const result = applyPhotoDraft(createEventDraft(), fields, new Set(), new Set())
+  expect(result.tasks).toHaveLength(2)
+  expect(result.tasks[0]).toMatchObject({ title: 'Уточнить адрес', done: false })
+  expect(result.tasks[0]._id).toBeUndefined()
+  expect(result.tasks[0].dateInput).toBeTruthy()
+  expect(result.tasks[1].dateInput).toBe('')
+  expect(photoDraftHighlights(fields, ['additionalEvents'], new Set(), new Set()).has('additionalEvents')).toBe(true)
+})
 it('photo transfer validates client/services and all supported fields without saving', () => {
   const draft = createEventDraft()
   const result = applyPhotoDraft(draft, { eventType: 'Шоу', clientId: 'foreign', servicesIds: ['foreign', 'service-a'], isByContract: true, financeComment: 'Проверить оплату', address: { comment: 'Со двора' } }, new Set(['client-a']), new Set(['service-a']))

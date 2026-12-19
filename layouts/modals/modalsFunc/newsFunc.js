@@ -108,12 +108,11 @@ const newsFunc = (newsItem = null, onSaved = null) => {
             placeholder="Расскажите о нововведениях и при необходимости добавьте изображения"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+        <label className="cabinet-choice">
           <input
             type="checkbox"
             checked={isPublished}
             onChange={(event) => setIsPublished(event.target.checked)}
-            className="h-4 w-4 cursor-pointer"
           />
           Опубликована (видна пользователям)
         </label>

@@ -1,4 +1,15 @@
-export const TARIFF_MONTHS = Object.freeze([1, 6, 12])
+export const TARIFF_MONTHS = Object.freeze([1, 3, 6, 12])
+
+export const tariffMonthsLabel = (months) =>
+  months === 1 ? '1 месяц' : months === 3 ? '3 месяца' : months + ' месяцев'
+
+export const addMonths = (date, count) => {
+  const next = new Date(date)
+  const day = next.getDate()
+  next.setMonth(next.getMonth() + count)
+  if (next.getDate() < day) next.setDate(0)
+  return next
+}
 
 export const isValidTariffMonths = (value) =>
   Array.isArray(value) && value.length > 0 && value.length <= TARIFF_MONTHS.length &&
@@ -26,6 +37,6 @@ export const acceptsRemainingPeriods = (tariff, periods) => {
 export const tariffMonthsMessage = (tariff) => {
   const available = allowedTariffMonths(tariff)
   if (!available.length) return 'У тарифа нет доступных сроков оплаты'
-  const terms = available.map((n) => n === 1 ? '1 месяц' : n + ' месяцев')
+  const terms = available.map(tariffMonthsLabel)
   return 'Этот тариф можно оплатить только на ' + terms.join(' или ')
 }

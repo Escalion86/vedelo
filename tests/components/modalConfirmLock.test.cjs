@@ -103,7 +103,7 @@ test('modal runs only one async confirm action while the first is pending', asyn
       )
     })
 
-    const button = container.querySelector('button')
+  const button = container.querySelector('button:not(.cabinet-dialog-close)')
     await React.act(async () => {
       button.click()
       button.click()
@@ -138,7 +138,7 @@ test('second confirmation waits for saving before closing and blocks repeated cl
       onClose: () => { closes++ },
       onConfirm2: async () => { calls++; await pending },
     })))
-    const button = container.querySelector('button')
+  const button = container.querySelector('button:not(.cabinet-dialog-close)')
     await React.act(async () => { button.click(); button.click() })
     assert.equal(calls, 1)
     assert.equal(closes, 0)

@@ -9,8 +9,8 @@ import { resolveMobileWorkItemTerminology } from '../../shared/domain/workItemTe
 const root = path.resolve(__dirname, '../../../../')
 const source = (name: string) => fs.readFileSync(path.join(root, name), 'utf8')
 const pure = (name: string, entry: string) => new Function(source(name).replace(/export default \w+\s*;?/g, '').replace(/export /g, '') + `\nreturn ${entry}`)()
-const webBuild = new Function('formatAddress', 'getPersonFullName', 'resolveWorkItemTerminology', 'expandTransactions', 'hasAllocations', source('helpers/csvExport.js').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nreturn buildExportDatasets')(
-  pure('helpers/formatAddress.js', 'formatAddress'), pure('helpers/getPersonFullName.js', 'getPersonFullName'), pure('helpers/workItemTerminology.mjs', 'resolveWorkItemTerminology'),
+const webBuild = new Function('eventPayments', 'formatAddress', 'getPersonFullName', 'resolveWorkItemTerminology', 'expandTransactions', 'hasAllocations', source('helpers/csvExport.js').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nreturn buildExportDatasets')(
+  pure('helpers/paymentSummary.mjs', 'eventPayments'), pure('helpers/formatAddress.js', 'formatAddress'), pure('helpers/getPersonFullName.js', 'getPersonFullName'), pure('helpers/workItemTerminology.mjs', 'resolveWorkItemTerminology'),
   pure('helpers/transactionAllocations.mjs', 'expandTransactions'), pure('helpers/transactionAllocations.mjs', 'hasAllocations'))
 
 it.each(['events', 'orders'] as const)('все заголовки/строки совпадают с текущим web (%s)', mode => {
@@ -23,12 +23,13 @@ it.each(['events', 'orders'] as const)('все заголовки/строки �
   expect(buildExportDatasets(data, resolveMobileWorkItemTerminology(siteSettings))).toEqual(webBuild({ ...data, siteSettings }))
   jest.restoreAllMocks()
 })
-it('финансы web включают обязательства, заявки отделены, orphan/unlinked не теряются', () => {
+it('финансы web отделяют обязательства от факта, заявки отделены, orphan/unlinked не теряются', () => {
   const datasets = buildExportDatasets(exportFixture(), exportTerms, Date.parse('2026-10-03'))
   expect(datasets.events.rows.map(row => row.ID)).toEqual(['work', 'closed', 'canceled', 'future'])
   expect(datasets.requests.rows.map(row => row.ID)).toEqual(['request'])
-  expect(datasets.events.rows[0]).toMatchObject({ Доход: 800.75, Расход: 200.25, Прибыль: 600.5, Клиент: 'Анна Иванова Петровна', Статус: 'Завершено' })
+  expect(datasets.events.rows[0]).toMatchObject({ Доход: 700.5, Расход: 200.25, Прибыль: 500.25, Клиент: 'Анна Иванова Петровна', Статус: 'Завершено' })
   expect(datasets.transactions.rows).toHaveLength(5)
+  expect(datasets.transactions.rows[2]).toMatchObject({ Тип: 'К получению', Сумма: 100.25 })
   expect(datasets.transactions.rows[3]).toMatchObject({ Клиент: 'deleted', Заказ: '' })
 })
 it('absent vs explicit empty поля не получают выдуманные даты/телефон/услуги', () => {

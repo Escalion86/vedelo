@@ -1,4 +1,5 @@
 import Clients from '@models/Clients'
+import { withEventImportantNote } from '@helpers/eventImportantNote.mjs'
 import Events from '@models/Events'
 import ServiceGroups from '@models/ServiceGroups'
 import Services from '@models/Services'
@@ -36,7 +37,7 @@ export const GET = async (req) => {
     user: serializeMobileProfile(context.user, access?.tariff, access),
     access: sanitizeMobileAccess(access),
     entities: {
-      events,
+      events: events.map(withEventImportantNote),
       clients,
       transactions,
       services,

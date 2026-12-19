@@ -1,4 +1,5 @@
 import { Schema } from 'mongoose'
+import { IMPORTANT_NOTE_MAX_LENGTH } from '../helpers/eventImportantNote.mjs'
 import documentSchema from './documentSchema'
 
 const eventsSchema = {
@@ -29,6 +30,12 @@ const eventsSchema = {
   description: {
     type: String,
     default: 'Описание мероприятия',
+  },
+  importantNote: {
+    type: String,
+    trim: true,
+    maxlength: IMPORTANT_NOTE_MAX_LENGTH,
+    default: '',
   },
   eventType: {
     type: String,

@@ -1,4 +1,4 @@
-import Expo from 'expo-server-sdk'
+import { Expo } from 'expo-server-sdk'
 import ExpoPushTokens from '@models/ExpoPushTokens'
 import {
   buildPushTokenDeactivationFilter,
@@ -12,7 +12,7 @@ let expo = null
 
 const getExpoClient = () => {
   if (!expo) {
-    expo = new Expo.Expo()
+    expo = new Expo()
   }
   return expo
 }

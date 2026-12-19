@@ -59,6 +59,7 @@ export const GET = async (req) => {
         tenantId: String(event.tenantId),
         clientId: event.clientId ? String(event.clientId) : null,
         description: event.description ?? '',
+        importantNote: event.importantNote ?? '',
         eventType: event.eventType ?? '',
         eventDate: event.eventDate ?? null,
         dateEnd: event.dateEnd ?? null,

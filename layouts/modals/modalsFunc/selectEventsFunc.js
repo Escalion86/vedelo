@@ -15,7 +15,8 @@ const selectEventsFunc = (
   maxEvents,
   canSelectNone = true,
   title,
-  showCountNumber
+  showCountNumber,
+  selectionHint
 ) => {
   const initialIds = Array.isArray(state)
     ? state.filter((id) => typeof id === 'string' && id)
@@ -52,13 +53,19 @@ const selectEventsFunc = (
       }
     }, [setTitle, terms])
 
+    const selectionUnavailable = single && selected.length > 0 &&
+      !events.some((event) => event._id === selected[0])
+    const disabled = isLoading || (isError && !data) || selectionUnavailable ||
+      (!canSelectNone && selected.length === 0)
+
     useEffect(() => {
-      setDisableConfirm(!canSelectNone && selected.length === 0)
+      setDisableConfirm(disabled)
       setOnConfirmFunc(() => {
+        if (disabled) return
         onConfirm(selected)
         closeModal()
       })
-    }, [selected, closeModal, setDisableConfirm, setOnConfirmFunc])
+    }, [disabled, selected, closeModal, setDisableConfirm, setOnConfirmFunc])
 
     const toggle = (id) => {
       setShowLimit(false)
@@ -92,6 +99,13 @@ const selectEventsFunc = (
 
     return (
       <div className="tablet:h-[min(65dvh,42rem)] flex h-full min-h-0 flex-col gap-2">
+        {selectionUnavailable ? (
+          <Notice tone="warning" role="status">
+            Выбор больше недоступен. Выберите другую запись.
+          </Notice>
+        ) : selectionHint ? (
+          <p className="text-sm leading-5 text-[var(--cabinet-muted)]">{selectionHint}</p>
+        ) : null}
         <EventSelectList
           events={events}
           initialIds={initialIds}

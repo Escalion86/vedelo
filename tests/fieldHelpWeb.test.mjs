@@ -15,7 +15,10 @@ for (const [key, entry] of Object.entries(matrix)) {
 }
 test('Компактная форма использует видимые подписи независимых полей и разделов', () => {
   const source = readFileSync('components/CompactEventForm.js', 'utf8')
-  for (const key of ['event.client', 'event.services', 'event.dates', 'event.tasks', 'documents.event', 'proposal.section', 'event.status']) {
+  const shared = readFileSync('layouts/modals/modalsFunc/eventFunc.js', 'utf8')
+  assert.ok(source.includes('{fields.client}'), 'Компактная форма показывает общее поле клиента')
+  assert.match(shared, /client:\s*\([\s\S]*?<ClientPicker\b[^>]*help=\{fieldHelp\['event\.client'\]\}/)
+  for (const key of ['event.services', 'event.dates', 'event.tasks', 'documents.event', 'proposal.section', 'event.status']) {
     assert.ok(source.includes(`fieldHelp['${key}']`), key)
   }
 })

@@ -3,6 +3,7 @@
 import fieldHelp from '@helpers/fieldHelp.json'
 import AppButton from './AppButton'
 import FieldHelp from './FieldHelp'
+import NativeSelect from './NativeSelect'
 
 import { useAtom } from 'jotai'
 import { useCallback, useEffect, useState } from 'react'
@@ -434,7 +435,7 @@ const PushNotificationsSettings = () => {
         {pushSubscribed ? 'активна' : 'нет'}
       </div> */}
       {pushDiagnosticMessage ? (
-        <div className="text-xs text-amber-700">{pushDiagnosticMessage}</div>
+        <div className="text-sm text-[var(--cabinet-accent)]">{pushDiagnosticMessage}</div>
       ) : null}
       {pushDiagnosticMessage?.includes('до минуты') ? (
         <div className="text-xs text-gray-500">
@@ -442,7 +443,7 @@ const PushNotificationsSettings = () => {
           попробуйте включить push снова.
         </div>
       ) : null}
-      <div className="push-settings-surface tablet:grid-cols-2 grid gap-3 rounded border border-gray-200 bg-white/70 p-3">
+      <div data-push-panel="devices" className="grid gap-3">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold text-gray-800">
@@ -476,7 +477,7 @@ const PushNotificationsSettings = () => {
             </button>
           ) : null}
         </div>
-        <div className="tablet:border-l tablet:border-gray-200 tablet:pl-3 flex flex-col gap-2">
+        <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold text-gray-800">
               Это устройство <FieldHelp text={fieldHelp['notifications.device']} label="Это устройство" />
@@ -492,14 +493,9 @@ const PushNotificationsSettings = () => {
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={`action-icon-button tablet:w-auto flex h-10 w-full cursor-pointer items-center justify-center rounded px-3 text-sm font-semibold ${
-            pushSubscribed
-              ? 'action-icon-button--danger'
-              : 'action-icon-button--success'
-          }`}
+      <div className="flex flex-wrap gap-2" data-push-actions>
+        <AppButton
+          variant={pushSubscribed ? 'secondary' : 'primary'}
           onClick={() => {
             if (!pushAvailable || pushBusy) return
             if (pushSubscribed) disablePushOnThisDevice()
@@ -518,10 +514,9 @@ const PushNotificationsSettings = () => {
               : pushSubscribed
                 ? 'Отключить на этом устройстве'
                 : 'Подключить это устройство'}
-        </button>
-        <button
-          type="button"
-          className="action-icon-button action-icon-button--warning tablet:w-auto flex h-10 w-full cursor-pointer items-center justify-center rounded px-3 text-sm font-semibold"
+        </AppButton>
+        <AppButton
+          variant="secondary"
           onClick={sendTestPush}
           disabled={
             pushBusy ||
@@ -530,18 +525,17 @@ const PushNotificationsSettings = () => {
           }
         >
           {pushBusy && pushAction === 'test' ? 'Отправка...' : 'Тест push'}
-        </button>
+        </AppButton>
         {isPushEnabled || Number(activePushSubscriptions || 0) > 0 ? (
-          <button
-            type="button"
-            className="action-icon-button action-icon-button--danger tablet:w-auto flex min-h-10 w-full cursor-pointer items-center justify-center rounded px-3 text-sm font-semibold"
+          <AppButton
+            variant="danger"
             onClick={disablePushOnAllDevices}
             disabled={pushBusy}
           >
             {pushBusy && pushAction === 'disable-all'
               ? 'Отключаем везде...'
               : 'Отключить на всех устройствах'}
-          </button>
+          </AppButton>
         ) : null}
         {/* <button
           type="button"
@@ -557,7 +551,8 @@ const PushNotificationsSettings = () => {
       <section
         aria-label="Ежедневная сводка"
         aria-busy={pushBusy && pushAction === 'reminders'}
-        className="push-settings-surface flex flex-col gap-3 rounded border border-gray-200 bg-white/70 p-3"
+        data-push-panel="daily"
+        className="flex flex-col gap-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -592,11 +587,12 @@ const PushNotificationsSettings = () => {
             <label htmlFor="daily-summary-time">Время ежедневной сводки</label>
             <FieldHelp text={fieldHelp['notifications.reminderTime']} label="Время ежедневной сводки" />
           </div>
-          <select
+          <NativeSelect
             id="daily-summary-time"
+            wrapperClassName="w-full"
             value={additionalEventsPushTime}
             disabled={pushBusy}
-            className="h-10 cursor-pointer rounded border border-gray-300 bg-white px-3 text-sm"
+            className="h-11 w-full cursor-pointer rounded border border-gray-300 bg-white px-3 text-sm disabled:cursor-default"
             onChange={(event) => {
               const time = normalizeReminderTime(event.target.value)
               saveReminderSettings(
@@ -610,17 +606,17 @@ const PushNotificationsSettings = () => {
                 {time}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
       </section>
-      <div className="push-settings-surface mt-2 rounded border border-gray-200 bg-white/70 p-3 text-xs">
+      <div data-push-panel="log" className="text-sm">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="font-semibold text-gray-800">
+          <h2 className="font-semibold">
             Последние события push
-          </div>
+          </h2>
           <button
             type="button"
-            className="text-general cursor-pointer hover:underline"
+            className="min-h-10 cursor-pointer text-sm font-medium text-(--cabinet-accent) hover:underline"
             onClick={refreshPushLogs}
             disabled={pushLogsLoading}
           >
@@ -637,7 +633,7 @@ const PushNotificationsSettings = () => {
               return (
                 <div
                   key={log._id}
-                  className="push-settings-log-item rounded border border-gray-100 bg-gray-50 px-2 py-1.5"
+                  data-push-log
                 >
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <span

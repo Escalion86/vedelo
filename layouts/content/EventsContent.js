@@ -1,17 +1,17 @@
 'use client'
 import { isEventImportChecked } from '@helpers/fileImport.mjs'
 
-import { useMemo, useCallback, useState, useEffect, useRef } from 'react'
+import { useMemo, useCallback, useState, useEffect, useId, useRef } from 'react'
 import { List, useListRef } from 'react-window'
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+import CabinetIcon from '@components/CabinetIcon'
+import Link from 'next/link'
+import eventViewFunc from '@layouts/modals/modalsFunc/eventViewFunc'
+import RecordPanel, { RecordHeading, useRecordPane } from './RecordPanel'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import FilterAltIcon from '@mui/icons-material/FilterAlt'
 import ListFiltersMenu from '@components/ListFiltersMenu'
 import NoteAddIcon from '@mui/icons-material/NoteAdd'
-import ViewListIcon from '@mui/icons-material/ViewList'
-import ContentHeader from '@components/ContentHeader'
-import CreateEventFab from '@components/CreateEventFab'
 import ComboBox from '@components/ComboBox'
 import EmptyState from '@components/EmptyState'
 import CabinetFilterChip from '@components/CabinetFilterChip'
@@ -23,16 +23,17 @@ import Notice from '@components/Notice'
 import { personalCalendarItems } from '@helpers/personalItems.mjs'
 import PersonalItemCard, { personalTime } from '@components/PersonalItemCard'
 import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
-import windowDimensionsTailwindSelector from '@state/selectors/windowDimensionsTailwindSelector'
 // import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import { useAtomValue } from 'jotai'
 import { modalsFuncAtom, modalsAtom } from '@state/atoms'
 import EventCard from '@layouts/cards/EventCard'
+import { IMPORTANT_NOTE_ROW_HEIGHT } from '@components/ImportantNote'
+import CardListSearch from '@components/CardListSearch'
+import { useClientsQuery } from '@helpers/useClientsQuery'
+import servicesAtom from '@state/atoms/servicesAtom'
+import list from './CardList.module.css'
 import { useSearchParams, useRouter, usePathname } from 'next/navigation'
-import {
-  eventHasAdditionalSegment,
-  getAdditionalEventsSummary,
-} from '@helpers/additionalEvents'
+import { eventHasAdditionalSegment } from '@helpers/additionalEvents'
 import AppButton from '@components/AppButton'
 import useUiDensity from '@helpers/useUiDensity'
 import { getData } from '@helpers/CRUD'
@@ -57,68 +58,47 @@ import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 // общий DAYS_OF_WEEK в helpers/constants остаётся с воскресенья для форматтеров дат)
 const DAYS_OF_WEEK_MONDAY_START = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС']
 
-const STATUS_FILTER_META = {
-  request: {
+const STATUS_FILTER_LABELS = {
+  request: 'Заявки',
+  active: 'Мероприятия',
+  finished: 'Завершены',
+  closed: 'Закрыты',
+  canceled: 'Отменены',
+}
+
+const CHECK_FILTER_LABELS = {
+  checked: 'Проверенные',
+  unchecked: 'Не проверенные',
+}
+
+const UPCOMING_QUICK_FILTERS = [
+  {
+    key: 'requests',
     label: 'Заявки',
-    selectedClass: 'border-gray-600 bg-gray-700 text-white',
-    idleClass: 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50',
-    dotClass: 'bg-gray-500',
+    statusFilter: { request: true, active: false, canceled: false },
   },
-  active: {
-    label: 'Мероприятия',
-    selectedClass: 'border-blue-600 bg-blue-600 text-white',
-    idleClass: 'border-blue-200 bg-white text-blue-700 hover:bg-blue-50',
-    dotClass: 'bg-blue-600',
+  {
+    key: 'active',
+    label: 'В работе',
+    statusFilter: { request: false, active: true, canceled: false },
   },
-  finished: {
-    label: 'Завершены',
-    selectedClass: 'border-emerald-600 bg-emerald-600 text-white',
-    idleClass:
-      'border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50',
-    dotClass: 'bg-emerald-600',
+  {
+    key: 'undated',
+    label: 'Без даты',
+    statusFilter: getStatusFilterDefaults('upcoming'),
   },
-  closed: {
-    label: 'Закрыты',
-    selectedClass: 'border-sky-600 bg-sky-600 text-white',
-    idleClass: 'border-sky-200 bg-white text-sky-700 hover:bg-sky-50',
-    dotClass: 'bg-sky-600',
-  },
-  canceled: {
-    label: 'Отменены',
-    selectedClass: 'border-red-600 bg-red-600 text-white',
-    idleClass: 'border-red-200 bg-white text-red-700 hover:bg-red-50',
-    dotClass: 'bg-red-600',
-  },
-}
-
-const CHECK_FILTER_META = {
-  checked: {
-    label: 'Проверенные',
-    selectedClass: 'border-emerald-600 bg-emerald-600 text-white',
-    idleClass:
-      'border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50',
-    dotClass: 'bg-emerald-600',
-  },
-  unchecked: {
-    label: 'Не проверенные',
-    selectedClass: 'border-amber-500 bg-amber-500 text-white',
-    idleClass: 'border-amber-200 bg-white text-amber-700 hover:bg-amber-50',
-    dotClass: 'bg-amber-500',
-  },
-}
-
-const TRANSFERRED_FILTER_META = {
-  label: 'Переданы',
-  selectedClass: 'border-amber-500 bg-amber-500 text-white',
-  idleClass: 'border-amber-200 bg-white text-amber-700 hover:bg-amber-50',
-  dotClass: 'bg-amber-500',
-}
+]
 
 const PAST_QUICK_FILTERS = [
   {
     key: 'needsDecision',
     label: 'Требуют решения',
-    statusFilter: { request: true, finished: true, closed: false, canceled: false },
+    statusFilter: {
+      request: true,
+      finished: true,
+      closed: false,
+      canceled: false,
+    },
     transferredMode: 'all',
   },
   {
@@ -167,12 +147,16 @@ const getCalendarItemTimeLabel = (value) => {
 
 const PersonalDayItems = ({ day }) => {
   const { data = [] } = usePersonalItems()
-  const rows = personalCalendarItems(data, [day]).sort((a, b) => a.date - b.date)
-  return rows.map(({ personal }) => <PersonalItemCard key={personal._id} item={personal} />)
+  const rows = personalCalendarItems(data, [day]).sort(
+    (a, b) => a.date - b.date
+  )
+  return rows.map(({ personal }) => (
+    <PersonalItemCard key={personal._id} item={personal} />
+  ))
 }
 
 const DayEventsModal = ({ day, eventItems, additionalItems, openEvent }) => (
-  <div className="flex max-h-[70vh] flex-col gap-2 overflow-auto px-1 py-1">
+  <div className="flex flex-col gap-2 px-1 py-1">
     <PersonalDayItems day={day} />
     {eventItems.length > 0 ? (
       <>
@@ -263,20 +247,16 @@ const EventStatusFilterChips = ({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {keys.map((key) => {
-        const meta = STATUS_FILTER_META[key]
-        return (
-          <CabinetFilterChip
-            key={key}
-            active={Boolean(value[key])}
-            label={key === 'active' && activeLabel ? activeLabel : meta.label}
-            selectedClassName={meta.selectedClass}
-            idleClassName={meta.idleClass}
-            dotClassName={meta.dotClass}
-            onClick={() => handleToggle(key)}
-          />
-        )
-      })}
+      {keys.map((key) => (
+        <CabinetFilterChip
+          key={key}
+          active={Boolean(value[key])}
+          label={
+            key === 'active' && activeLabel ? activeLabel : STATUS_FILTER_LABELS[key]
+          }
+          onClick={() => handleToggle(key)}
+        />
+      ))}
     </div>
   )
 }
@@ -295,41 +275,28 @@ const EventCheckFilterChips = ({ value, onChange }) => {
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {keys.map((key) => {
-        const meta = CHECK_FILTER_META[key]
-        return (
-          <CabinetFilterChip
-            key={key}
-            active={Boolean(value[key])}
-            label={meta.label}
-            selectedClassName={meta.selectedClass}
-            idleClassName={meta.idleClass}
-            dotClassName={meta.dotClass}
-            onClick={() => handleToggle(key)}
-          />
-        )
-      })}
+      {keys.map((key) => (
+        <CabinetFilterChip
+          key={key}
+          active={Boolean(value[key])}
+          label={CHECK_FILTER_LABELS[key]}
+          onClick={() => handleToggle(key)}
+        />
+      ))}
     </div>
   )
 }
 
-const EventTransferredFilterChip = ({ value, onChange }) => {
-  const meta = TRANSFERRED_FILTER_META
-
-  return (
-    <div className="border-t border-gray-200 pt-2">
-      <div className="mb-1.5 text-xs font-medium text-gray-500">Передача</div>
-      <CabinetFilterChip
-        active={value}
-        label={meta.label}
-        selectedClassName={meta.selectedClass}
-        idleClassName={meta.idleClass}
-        dotClassName={meta.dotClass}
-        onClick={() => onChange(!value)}
-      />
-    </div>
-  )
-}
+const EventTransferredFilterChip = ({ value, onChange }) => (
+  <div className={list.transfer}>
+    <div className="mb-1.5 text-xs font-medium">Передача</div>
+    <CabinetFilterChip
+      active={value}
+      label="Переданы"
+      onClick={() => onChange(!value)}
+    />
+  </div>
+)
 
 const parseBooleanSearchParam = (value) => {
   if (value === '1' || value === 'true') return true
@@ -337,17 +304,11 @@ const parseBooleanSearchParam = (value) => {
   return null
 }
 
-const getEventCompletionTime = (event) => {
-  const raw = event?.dateEnd ?? event?.eventDate ?? null
-  if (!raw) return null
-  const time = new Date(raw).getTime()
-  return Number.isNaN(time) ? null : time
-}
-
 const toMonthStart = (value = new Date()) =>
   new Date(value.getFullYear(), value.getMonth(), 1)
 
 const toDateKey = (value) => {
+  if (!value) return null
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return null
   const y = date.getFullYear()
@@ -368,6 +329,20 @@ const getValidDateTime = (value) => {
   return Number.isNaN(time) ? null : time
 }
 
+const isUpcomingEvent = (event, now) => {
+  const end =
+    getValidDateTime(event.dateEnd) ?? getValidDateTime(event.eventDate)
+  return end === null ? event.status !== 'canceled' : end >= now
+}
+
+// Дата заявки определяет место отмены в списке, но не день в календаре.
+const pastListTime = (event) =>
+  getValidDateTime(event.eventDate) ??
+  getValidDateTime(event.dateEnd) ??
+  getValidDateTime(event.requestCreatedAt) ??
+  getValidDateTime(event.createdAt) ??
+  0
+
 const EventsContent = ({
   filter = 'all',
   eventsPaging = null,
@@ -379,6 +354,11 @@ const EventsContent = ({
     filter === 'upcoming' ? 'upcoming' : filter === 'past' ? 'past' : 'all'
 
   const [viewMode, setViewMode] = useState('list')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const query = viewMode === 'list' ? search.trim().toLocaleLowerCase('ru') : ''
+  const { data: clients } = useClientsQuery()
+  const services = useAtomValue(servicesAtom)
   const personal = usePersonalItems(viewMode === 'month')
   const [monthCursor, setMonthCursor] = useState(() => toMonthStart(new Date()))
   const monthAutoPositionedRef = useRef(false)
@@ -439,8 +419,6 @@ const EventsContent = ({
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const device = useAtomValue(windowDimensionsTailwindSelector)
-  const isPhone = device === 'phoneV' || device === 'phoneH'
   const listRef = useListRef()
   const openHandledRef = useRef(false)
   const upcomingOverviewActionHandledRef = useRef(false)
@@ -458,28 +436,26 @@ const EventsContent = ({
     () => createEventListFiltersState(filter).transferredMode
   )
   const [additionalQuickFilter, setAdditionalQuickFilter] = useState('')
-  const [pastHasMore, setPastHasMore] = useState(false)
-  const [pastNextBefore, setPastNextBefore] = useState(null)
-  const [pastLoadingMore, setPastLoadingMore] = useState(false)
+  const onlyCanceled =
+    filter === 'past' &&
+    statusFilter.canceled &&
+    !statusFilter.request &&
+    !statusFilter.finished &&
+    !statusFilter.closed
+  const paging = eventsPayload?.meta ?? eventsPaging
+  const pastPage = onlyCanceled ? (paging?.canceledPage ?? paging) : paging
+  const pastHasMore =
+    filter === 'past' && Boolean(pastPage?.hasMore && pastPage.nextBefore)
+  const pastNextBefore = pastPage?.nextBefore
+  const {
+    mutate: loadMorePast,
+    isPending: pastLoadingMore,
+    isError: loadPastFailed,
+  } = loadMorePastEventsMutation
   const [serverFilteredCount, setServerFilteredCount] = useState(null)
   const skipEventFiltersPersistRef = useRef(true)
   const statusFilterKeys = useMemo(() => getStatusFilterKeys(filter), [filter])
-  const itemHeight = isCompact ? 194 : 206
-
-  const [pagingSource, setPagingSource] = useState(null)
-  const pagingKey = `${filter}:${Boolean(eventsPaging?.hasMore)}:${eventsPaging?.nextBefore || ''}`
-  if (pagingSource !== pagingKey) {
-    setPagingSource(pagingKey)
-    if (filter !== 'past') {
-      setPastHasMore(false)
-      setPastNextBefore(null)
-      setPastLoadingMore(false)
-      setServerFilteredCount(null)
-    } else {
-      setPastHasMore(Boolean(eventsPaging?.hasMore))
-      setPastNextBefore(eventsPaging?.nextBefore || null)
-    }
-  }
+  const itemHeight = isCompact ? 204 : 210
 
   const [nowTime, setNowTime] = useState(Date.now)
   useEffect(() => {
@@ -495,13 +471,9 @@ const EventsContent = ({
   const baseEvents = useMemo(() => {
     if (filter === 'all') return events
 
-    return events.filter((event) => {
-      const completionTime = getEventCompletionTime(event)
-      if (completionTime === null) return filter === 'upcoming'
-      return filter === 'upcoming'
-        ? completionTime >= nowTime
-        : completionTime < nowTime
-    })
+    return events.filter(
+      (event) => isUpcomingEvent(event, nowTime) === (filter === 'upcoming')
+    )
   }, [events, filter, nowTime])
 
   const townsOptions = useMemo(() => {
@@ -599,7 +571,10 @@ const EventsContent = ({
           : canceledParam,
     })
     const hasSelectedStatus = [
-      requestParam, finishedParam, closedParam, canceledParam,
+      requestParam,
+      finishedParam,
+      closedParam,
+      canceledParam,
     ].some((value) => value === true)
     if (transferredParam !== null) {
       setTransferredMode(
@@ -633,37 +608,90 @@ const EventsContent = ({
     return filteredEvents
   }, [checkFilter, filteredEvents])
 
-  const filteredByStatus = useMemo(() => {
-    const allSelected = statusFilterKeys.every((key) =>
-      Boolean(statusFilter[key])
+  const searchedEvents = useMemo(() => {
+    if (!query) return filteredByCheck
+    const names = new Map(
+      clients?.map((c) => [
+        c._id,
+        [c.firstName, c.secondName, c.thirdName, c.phone].join(' '),
+      ])
     )
-    const now = new Date()
-    return filteredByCheck.filter((event) => {
+    const labels = new Map(
+      services?.map((service) => [service._id, service.title])
+    )
+    const digits = /^[+\d\s()-]+$/.test(query) && query.replace(/\D/g, '')
+    return filteredByCheck.filter(
+      (event) =>
+        [
+          event.eventType,
+          event.importantNote,
+          event.address?.town,
+          event.address?.street,
+          event.address?.house,
+          names.get(event.clientId),
+          ...(event.servicesIds ?? []).map((id) => labels.get(id)),
+        ]
+          .join(' ')
+          .toLocaleLowerCase('ru')
+          .includes(query) ||
+        (digits &&
+          names.get(event.clientId)?.replace(/\D/g, '').includes(digits))
+    )
+  }, [clients, filteredByCheck, query, services])
+
+  const { matchingEvents, quickFilters } = useMemo(() => {
+    const defaults = getStatusFilterDefaults(filter)
+    const options =
+      filter === 'past' ? PAST_QUICK_FILTERS : UPCOMING_QUICK_FILTERS
+    const presets = [
+      { key: 'main', label: 'Все', statusFilter: defaults },
+      ...options,
+    ].map((preset) => ({ ...preset, count: 0 }))
+    const now = new Date(nowTime)
+    const matches = (event, flags, statuses, transferred, segment) => {
+      if (transferred === 'only' && !flags.transferred) return false
+      if (transferred === 'exclude' && flags.transferred) return false
+      if (!statusFilterKeys.some((key) => statuses[key] && flags[key]))
+        return false
+      if (segment === 'undated') return !event.eventDate && !event.dateEnd
+      return !segment || eventHasAdditionalSegment(event, segment, now)
+    }
+    const rows = searchedEvents.filter((event) => {
       const flags = getEventStatusFlags(event, now)
-      if (transferredMode === 'only' && !flags.transferred) return false
-      if (transferredMode === 'exclude' && flags.transferred) return false
-      if (allSelected) return true
-      return statusFilterKeys.some(
-        (key) => Boolean(statusFilter[key]) && Boolean(flags[key])
+      for (const preset of presets) {
+        if (
+          matches(
+            event,
+            flags,
+            preset.statusFilter,
+            preset.transferredMode ?? 'all',
+            preset.key === 'undated' ? preset.key : ''
+          )
+        )
+          preset.count++
+      }
+      return matches(
+        event,
+        flags,
+        statusFilter,
+        transferredMode,
+        additionalQuickFilter
       )
     })
-  }, [filteredByCheck, statusFilter, statusFilterKeys, transferredMode])
-
-  const additionalSummary = useMemo(
-    () => getAdditionalEventsSummary(filteredByStatus),
-    [filteredByStatus]
-  )
-  const filteredByAdditionalQuick = useMemo(() => {
-    if (!additionalQuickFilter) return filteredByStatus
-    const now = new Date()
-    return filteredByStatus.filter((event) =>
-      eventHasAdditionalSegment(event, additionalQuickFilter, now)
-    )
-  }, [additionalQuickFilter, filteredByStatus])
+    return { matchingEvents: rows, quickFilters: presets }
+  }, [
+    additionalQuickFilter,
+    filter,
+    nowTime,
+    searchedEvents,
+    statusFilter,
+    statusFilterKeys,
+    transferredMode,
+  ])
 
   const sortedEvents = useMemo(() => {
     if (filter === 'upcoming') {
-      return [...filteredByAdditionalQuick].sort((a, b) => {
+      return [...matchingEvents].sort((a, b) => {
         const aEventDate = getValidDateTime(a?.eventDate)
         const bEventDate = getValidDateTime(b?.eventDate)
         const aNoDate = aEventDate === null
@@ -684,13 +712,13 @@ const EventsContent = ({
       })
     }
 
-    const sorter = (a, b) => {
-      const dateA = a.eventDate ? new Date(a.eventDate).getTime() : 0
-      const dateB = b.eventDate ? new Date(b.eventDate).getTime() : 0
-      return dateB - dateA
-    }
-    return [...filteredByAdditionalQuick].sort(sorter)
-  }, [filteredByAdditionalQuick, filter])
+    // У равных дат сохраняем порядок выдачи сервера, в том числе в ячейке месяца.
+    const time =
+      filter === 'past'
+        ? pastListTime
+        : (event) => getValidDateTime(event.eventDate) ?? 0
+    return [...matchingEvents].sort((a, b) => time(b) - time(a))
+  }, [matchingEvents, filter])
 
   useEffect(() => {
     const urlTargetId = searchParams?.get('openEvent')
@@ -739,10 +767,7 @@ const EventsContent = ({
       if (indexInAll === -1) return scheduleRetry()
 
       const event = events[indexInAll]
-      const completionTime = getEventCompletionTime(event)
-      const nowTime = Date.now()
-      const shouldBeUpcoming =
-        completionTime === null || completionTime >= nowTime
+      const shouldBeUpcoming = isUpcomingEvent(event, Date.now())
       const expectedPage = shouldBeUpcoming ? 'eventsUpcoming' : 'eventsPast'
 
       if (
@@ -794,7 +819,10 @@ const EventsContent = ({
           (key) => Boolean(statusFilter[key]) && Boolean(flags[key])
         )
         if (!isVisible) {
-          setStatusFilter(getStatusFilterDefaults(filter))
+          setStatusFilter({
+            ...getStatusFilterDefaults(filter),
+            ...(flags.canceled ? { canceled: true } : {}),
+          })
           return
         }
       }
@@ -875,16 +903,6 @@ const EventsContent = ({
     return () => clearTimeout(timer)
   }, [searchParams, modals.length, modalsFunc, pathname, router])
 
-  // Автоматические всплывающие напоминания при входе убраны (UX-03):
-  // вместо них работают бейджи и кнопка «Требует внимания».
-
-  const filterName =
-    filter === 'upcoming'
-      ? 'Предстоящие'
-      : filter === 'past'
-        ? 'Прошедшие'
-        : 'Все'
-
   useEffect(() => {
     if (filter !== 'past') return
 
@@ -947,7 +965,7 @@ const EventsContent = ({
   ])
 
   const displayedCount =
-    filter === 'past' && pastHasMore
+    filter === 'past' && pastHasMore && !query
       ? (serverFilteredCount ?? sortedEvents.length)
       : sortedEvents.length
 
@@ -969,6 +987,7 @@ const EventsContent = ({
 
   const isCheckFilterDefault = checkFilter.checked && checkFilter.unchecked
   const hasActiveFilters = [
+    query,
     selectedTown,
     filter !== 'all' && !isStatusFilterDefault,
     hasUncheckedEvents && !isCheckFilterDefault,
@@ -977,6 +996,7 @@ const EventsContent = ({
   ].some(Boolean)
 
   const resetFilters = useCallback(() => {
+    setSearch('')
     setSelectedTown('')
     setCheckFilter({ checked: true, unchecked: true })
     setStatusFilter(getStatusFilterDefaults(filter))
@@ -984,56 +1004,52 @@ const EventsContent = ({
     setAdditionalQuickFilter('')
   }, [filter])
 
-  const setPastQuickFilter = useCallback(
-    (preset) => {
-      const isActivePreset =
-        preset.transferredMode === transferredMode &&
-        Object.entries(preset.statusFilter).every(
-          ([key, value]) => Boolean(statusFilter[key]) === value
-        )
-
-      setStatusFilter(
-        isActivePreset ? getStatusFilterDefaults('past') : preset.statusFilter
+  const activeQuickFilter = quickFilters.find(
+    (preset) =>
+      (preset.transferredMode ?? 'all') === transferredMode &&
+      (preset.key === 'undated' ? 'undated' : '') === additionalQuickFilter &&
+      statusFilterKeys.every(
+        (key) =>
+          Boolean(statusFilter[key]) === Boolean(preset.statusFilter[key])
       )
-      setTransferredMode(isActivePreset ? 'all' : preset.transferredMode)
-      setAdditionalQuickFilter('')
-    },
-    [statusFilter, transferredMode]
-  )
+  )?.key
 
-  const activePastQuickFilter = useMemo(() => {
-    if (filter !== 'past') return ''
-    const active = PAST_QUICK_FILTERS.find(
-      (item) =>
-        item.transferredMode === transferredMode &&
-        Object.entries(item.statusFilter).every(
-          ([key, value]) => Boolean(statusFilter[key]) === value
-        )
+  const setQuickFilter = (preset) => {
+    const reset = activeQuickFilter === preset.key
+    setStatusFilter(
+      reset ? getStatusFilterDefaults(filter) : preset.statusFilter
     )
-    return active?.key ?? ''
-  }, [filter, statusFilter, transferredMode])
-
-  const toggleAdditionalQuickFilter = (value) => {
-    setAdditionalQuickFilter((prev) => (prev === value ? '' : value))
+    setTransferredMode(reset ? 'all' : (preset.transferredMode ?? 'all'))
+    setAdditionalQuickFilter(
+      !reset && preset.key === 'undated' ? 'undated' : ''
+    )
+    listRef.current?.scrollToRow?.({ index: 0, align: 'start' })
   }
 
-  const handleLoadMorePast = useCallback(async () => {
+  const handleLoadMorePast = useCallback(() => {
     if (pastLoadingMore || !pastHasMore) return
-    setPastLoadingMore(true)
-    try {
-      const response = await loadMorePastEventsMutation.mutateAsync({
-        before: pastNextBefore,
-        limit: 120,
-      })
-      const loadedItems = Array.isArray(response?.data) ? response.data : []
-      const nextMeta = response?.meta ?? {}
+    loadMorePast({ before: pastNextBefore, limit: 120, onlyCanceled })
+  }, [loadMorePast, pastHasMore, pastLoadingMore, pastNextBefore, onlyCanceled])
 
-      setPastHasMore(Boolean(nextMeta?.hasMore))
-      setPastNextBefore(nextMeta?.nextBefore || null)
-    } finally {
-      setPastLoadingMore(false)
+  // Первая страница общей истории может не содержать ни одной отмены.
+  useEffect(() => {
+    if (
+      viewMode === 'list' &&
+      onlyCanceled &&
+      !paging?.canceledPage &&
+      !sortedEvents.length &&
+      !loadPastFailed
+    ) {
+      handleLoadMorePast()
     }
-  }, [loadMorePastEventsMutation, pastHasMore, pastLoadingMore, pastNextBefore])
+  }, [
+    viewMode,
+    onlyCanceled,
+    paging?.canceledPage,
+    sortedEvents.length,
+    loadPastFailed,
+    handleLoadMorePast,
+  ])
 
   const monthTitle = useMemo(
     () =>
@@ -1083,7 +1099,10 @@ const EventsContent = ({
     })
 
     if (viewMode === 'month') {
-      for (const row of personalCalendarItems(personal.data ?? [], monthGridDays)) {
+      for (const row of personalCalendarItems(
+        personal.data ?? [],
+        monthGridDays
+      )) {
         if (!map.has(row.key)) map.set(row.key, [])
         map.get(row.key).push({ ...row, time: toMinuteOfDay(row.date) })
       }
@@ -1148,7 +1167,7 @@ const EventsContent = ({
     }
 
     // В текущем месяце нет событий — переходим на первый месяц, где есть
-    const firstDate = sortedEvents[0]?.eventDate
+    const firstDate = sortedEvents.find((event) => event.eventDate)?.eventDate
     const parsed = firstDate ? new Date(firstDate) : null
     if (!parsed || Number.isNaN(parsed.getTime())) {
       monthAutoPositionedRef.current = true
@@ -1170,7 +1189,7 @@ const EventsContent = ({
   // Авто-подгрузка прошедших мероприятий при навигации по месяцам в календаре
   useEffect(() => {
     if (viewMode !== 'month' || filter !== 'past') return
-    if (!pastHasMore || pastLoadingMore) return
+    if (!pastHasMore || pastLoadingMore || loadPastFailed) return
 
     const hasItemsInCurrentMonth = monthGridDays.some((day) => {
       if (!day.inCurrentMonth) return false
@@ -1179,8 +1198,6 @@ const EventsContent = ({
     })
 
     if (!hasItemsInCurrentMonth) {
-      // Пустой месяц запрашивает следующую серверную страницу с loading-флагом.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       handleLoadMorePast()
     }
   }, [
@@ -1189,6 +1206,7 @@ const EventsContent = ({
     monthItemsByDay,
     pastHasMore,
     pastLoadingMore,
+    loadPastFailed,
     viewMode,
     filter,
     handleLoadMorePast,
@@ -1239,21 +1257,29 @@ const EventsContent = ({
     [modalsFunc, monthItemsByDay]
   )
 
-  if (additionalQuickFilter && !(additionalSummary?.[additionalQuickFilter] > 0)) {
-    setAdditionalQuickFilter('')
-  }
+  const { ref, split, wideList, selectedId, select } = useRecordPane(
+    sortedEvents,
+    viewMode === 'list'
+  )
+  const quickFilterId = useId()
+  const showQuickCounts =
+    Array.isArray(eventsPayload?.data) &&
+    (filter === 'upcoming' || (split && !pastHasMore))
 
   const RowComponent = useCallback(
-    ({ index, style }) => {
+    ({ ariaAttributes, index, style }) => {
       const contentRowCount =
         sortedEvents.length + (filter === 'past' && pastHasMore ? 1 : 0)
       if (index >= contentRowCount) {
         // Пустая строка-спейсер: FAB не перекрывает действия последней карточки
         return <div style={style} aria-hidden="true" />
       }
+      // Технический отступ в конце списка не входит в число доступных строк.
+      const itemProps = { ...ariaAttributes, 'aria-setsize': contentRowCount }
       if (filter === 'past' && index >= sortedEvents.length) {
         return (
           <div
+            {...itemProps}
             style={{ ...style, padding: '6px 8px' }}
             className="flex items-center justify-center"
           >
@@ -1272,12 +1298,17 @@ const EventsContent = ({
       const event = sortedEvents[index]
 
       return (
-        <EventCard
-          eventId={event._id}
-          event={event}
-          style={{ ...style, padding: '6px 8px' }}
-          transactions={transactions}
-        />
+        <div {...itemProps} style={style}>
+          <EventCard
+            eventId={event._id}
+            inList
+            selected={selectedId === event._id}
+            onView={split && selectedId !== event._id ? select : undefined}
+            event={event}
+            style={{ height: style.height, padding: '5px 8px' }}
+            transactions={transactions}
+          />
+        </div>
       )
     },
     [
@@ -1286,6 +1317,9 @@ const EventsContent = ({
       pastHasMore,
       sortedEvents,
       handleLoadMorePast,
+      selectedId,
+      select,
+      split,
       transactions,
     ]
   )
@@ -1294,329 +1328,496 @@ const EventsContent = ({
     sortedEvents.length + (filter === 'past' && pastHasMore ? 1 : 0)
 
   const getEventRowHeight = useCallback(
-    // Последняя строка — спейсер под плавающую кнопку создания
-    // (на телефоне FAB скрыт, а нижняя навигация в потоке — хватает 16px)
     (index) => {
-      if (index >= listContentRowCount) return isPhone ? 16 : 96
-      return itemHeight + (isPastRequest(sortedEvents[index], new Date(nowTime)) ? 64 : 0)
+      if (index >= listContentRowCount) return 16
+      const row = sortedEvents[index]
+      const hasNote =
+        row?.additionalEvents?.some((item) => item?.date && !item.done) ||
+        (row?.waitDeposit &&
+          (row.status === 'active' || row.status === 'draft')) ||
+        (row?.status === 'canceled' && row.cancelReason)
+      // В широкой колонке обе подписи помещаются в одну строку каждая.
+      const compactNote =
+        wideList &&
+        !row?.cancelReason &&
+        !row?.additionalEvents?.some(
+          (item) => !item?.done && (item?.title?.length || 0) > 21
+        ) &&
+        Object.values(row?.address || {}).join(' ').length <= 35
+      return (
+        (wideList ? 211 : itemHeight) +
+        (row?.importantNote?.trim() ? IMPORTANT_NOTE_ROW_HEIGHT : 0) +
+        (hasNote && !compactNote ? 32 : 0) +
+        (isPastRequest(row, new Date(nowTime)) ? 64 : 0)
+      )
     },
-    [listContentRowCount, itemHeight, isPhone, sortedEvents, nowTime]
+    [listContentRowCount, itemHeight, sortedEvents, nowTime, wideList]
   )
 
-  const {
-    items: fabItems,
-    draftModals,
-    createRequest: handleCreateRequest,
-  } = useEventCreateMenu()
+  const { draftModals, createRequest: handleCreateRequest } =
+    useEventCreateMenu()
 
   return (
-    <div className="tablet:gap-3 flex h-full flex-col gap-x-2">
+    <div className={list.workspace} ref={ref}>
       {draftModals}
-      <CreateEventFab items={fabItems} />
-      <ContentHeader>
-        <div className="flex w-full min-w-0 items-center gap-2">
-          <ListFiltersMenu
-            label={`Фильтры ${workItemTerms.pluralGenitive}`}
-            active={hasActiveFilters}
-            onReset={resetFilters}
+      <header className={list.head} data-split={split}>
+        <RecordHeading
+          title={workItemTerms.pluralCapitalized}
+          label={`Найдено ${workItemTerms.pluralGenitive}`}
+          count={displayedCount}
+        />
+        {filter !== 'all' && (
+          <nav
+            className={list.tabs}
+            aria-label={`Список ${workItemTerms.pluralGenitive}`}
           >
-            <ComboBox
-              label="Город"
-              items={townsOptions}
-              value={selectedTown}
-              onChange={(value) => setSelectedTown(value ?? '')}
-              placeholder="Все города"
-              activePlaceholder
-              fullWidth
-              noMargin
-              className="mt-1"
-            />
-            {filter !== 'all' ? (
-              <div className="flex flex-col gap-2">
-                {hasUncheckedEvents ? (
-                  <EventCheckFilterChips
-                    value={checkFilter}
-                    onChange={setCheckFilter}
-                  />
-                ) : null}
-                <EventStatusFilterChips
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  mode={filter}
-                  activeLabel={workItemTerms.pluralCapitalized}
-                />
-                <EventTransferredFilterChip
-                  value={transferredMode !== 'exclude'}
-                  onChange={(active) =>
-                    setTransferredMode(active ? 'all' : 'exclude')
-                  }
-                />
-              </div>
-            ) : null}
-          </ListFiltersMenu>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <AppButton
-              variant="secondary"
-              size="sm"
-              className="flex h-9 w-9 items-center justify-center rounded-md p-0"
-              onClick={() =>
-                setViewMode((prev) => (prev === 'list' ? 'month' : 'list'))
-              }
-              title={
-                viewMode === 'list' ? 'Показать календарь' : 'Показать список'
-              }
-              aria-label={
-                viewMode === 'list' ? 'Показать календарь' : 'Показать список'
-              }
+            <Link
+              href="/cabinet/eventsUpcoming"
+              aria-current={filter === 'upcoming' ? 'page' : undefined}
             >
-              {viewMode === 'list' ? (
-                <CalendarMonthIcon fontSize="small" />
-              ) : (
-                <ViewListIcon fontSize="small" />
-              )}
-            </AppButton>
+              Предстоящие
+            </Link>
+            <Link
+              href="/cabinet/eventsPast"
+              aria-current={filter === 'past' ? 'page' : undefined}
+            >
+              Прошедшие
+            </Link>
+            {!split && <Link href="/cabinet/tasks">Задачи</Link>}
+          </nav>
+        )}
+        {!split && viewMode === 'list' && (
+          <button
+            type="button"
+            className={list.round}
+            aria-expanded={searchOpen}
+            aria-label={searchOpen ? 'Закрыть поиск' : 'Поиск'}
+            onClick={() => {
+              setSearchOpen(!searchOpen)
+              setSearch('')
+            }}
+          >
+            <CabinetIcon name={searchOpen ? 'close' : 'search'} />
+          </button>
+        )}
+        {viewMode === 'list' && (split || searchOpen || search) && (
+          <div className={list.find}>
+            <CardListSearch
+              label={`Поиск ${workItemTerms.pluralGenitive}`}
+              placeholder={
+                split
+                  ? `Клиент, телефон или ${workItemTerms.label}`
+                  : `Имя или ${workItemTerms.label}`
+              }
+              value={search}
+              onChange={setSearch}
+              focusOnOpen={!split && searchOpen}
+            />
           </div>
-        </div>
-      </ContentHeader>
-      {filter === 'past' ? (
-        <ContentHeader>
-          <SectionCard className="event-quick-filters bg-white/95 p-2 shadow-sm">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="tablet:w-auto tablet:flex-1 tablet:justify-end flex w-full items-center justify-start">
-                <div className="phoneH:flex-row tablet:w-auto flex w-full flex-row gap-x-2">
-                  {filter === 'past'
-                    ? PAST_QUICK_FILTERS.map((item) => (
-                        <AppButton
-                          key={item.key}
-                          variant={
-                            activePastQuickFilter === item.key
-                              ? 'primary'
-                              : 'secondary'
-                          }
-                          size="sm"
-                          className={`event-quick-filter-chip phoneH:w-auto tablet:flex-none tablet:px-3 tablet:text-sm min-w-0 flex-auto rounded-md px-2 text-xs font-semibold whitespace-normal ${
-                            activePastQuickFilter === item.key
-                              ? 'event-quick-filter-chip--active'
-                              : ''
-                          }`}
-                          onClick={() => setPastQuickFilter(item)}
-                          aria-pressed={activePastQuickFilter === item.key}
-                        >
-                          {item.label}
-                        </AppButton>
-                      ))
-                    : null}
-                </div>
-              </div>
+        )}
+        <button
+          type="button"
+          className={list.round}
+          onClick={() => {
+            if (viewMode === 'list' && router.push)
+              router.push('/cabinet/eventsUpcoming?view=calendar')
+            else setViewMode((value) => (value === 'list' ? 'month' : 'list'))
+          }}
+          aria-label={
+            viewMode === 'list' ? 'Показать календарь' : 'Показать список'
+          }
+        >
+          <CabinetIcon name={viewMode === 'list' ? 'date' : 'listing'} />
+        </button>
+        <ListFiltersMenu
+          label={`Фильтры ${workItemTerms.pluralGenitive}`}
+          active={hasActiveFilters}
+          onReset={resetFilters}
+        >
+          <ComboBox
+            label="Город"
+            items={townsOptions}
+            value={selectedTown}
+            onChange={(value) => setSelectedTown(value ?? '')}
+            placeholder="Все города"
+            activePlaceholder
+            fullWidth
+            noMargin
+            className="mt-1"
+          />
+          {filter !== 'all' ? (
+            <div className="flex flex-col gap-2">
+              {hasUncheckedEvents ? (
+                <EventCheckFilterChips
+                  value={checkFilter}
+                  onChange={setCheckFilter}
+                />
+              ) : null}
+              {filter === 'past' && (
+                <button
+                  type="button"
+                  className="filter-menu-item"
+                  aria-pressed={activeQuickFilter === 'needsClose'}
+                  onClick={() =>
+                    setQuickFilter(
+                      PAST_QUICK_FILTERS.find(
+                        (item) => item.key === 'needsClose'
+                      )
+                    )
+                  }
+                >
+                  Нужно закрыть
+                </button>
+              )}
+              <EventStatusFilterChips
+                value={statusFilter}
+                onChange={(value) => {
+                  setStatusFilter(value)
+                  setAdditionalQuickFilter('')
+                }}
+                mode={filter}
+                activeLabel={workItemTerms.pluralCapitalized}
+              />
+              <EventTransferredFilterChip
+                value={transferredMode !== 'exclude'}
+                onChange={(active) =>
+                  setTransferredMode(active ? 'all' : 'exclude')
+                }
+              />
             </div>
-          </SectionCard>
-        </ContentHeader>
-      ) : null}
-      <SectionCard className="min-h-0 flex-1 overflow-hidden border-0 bg-transparent shadow-none">
-        {viewMode === 'list' ? (
-          sortedEvents.length > 0 ? (
-            <List
-              listRef={listRef}
-              rowCount={listContentRowCount + 1}
-              rowHeight={getEventRowHeight}
-              rowComponent={RowComponent}
-              rowProps={{}}
-              style={{ height: '100%', width: '100%' }}
-            />
-          ) : baseEvents.length === 0 && !hasActiveFilters ? (
-            <EmptyState
-              icon={<NoteAddIcon />}
-              title={
-                filter === 'past'
-                  ? `Прошедших ${workItemTerms.pluralGenitive} пока нет`
-                  : 'Пока нет ни одной заявки'
-              }
-              hint={
-                filter === 'past'
-                  ? `Заявки с прошедшей датой, завершённые и закрытые ${workItemTerms.plural} появятся здесь автоматически.`
-                  : 'Создайте первую заявку — вручную, голосом или свободным текстом. Дальше Ведело напомнит о следующем контакте и задатке.'
-              }
-              actionLabel={filter === 'past' ? null : 'Создать заявку'}
-              onAction={filter === 'past' ? null : handleCreateRequest}
-            />
-          ) : (
-            <EmptyState
-              icon={<FilterAltIcon />}
-              title="По выбранным фильтрам ничего не найдено"
-              hint="Попробуйте изменить условия или сбросить все фильтры."
-              actionLabel="Сбросить фильтры"
-              onAction={resetFilters}
-            />
-          )
-        ) : (
-          <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
-            <SectionCard className="border border-gray-200 bg-white/95 p-3 shadow-sm">
-              <div className="flex flex-col items-center gap-2">
-                <div className="flex items-center justify-center gap-2">
+          ) : null}
+        </ListFiltersMenu>
+      </header>
+      <div className={list.columns} data-split={split}>
+        <div className={list.catalog}>
+          {filter !== 'all' && viewMode === 'list' && (
+            <div
+              className={list.presets}
+              data-upcoming={filter === 'upcoming' || undefined}
+              role="group"
+              aria-label="Быстрые фильтры"
+            >
+              {quickFilters
+                .filter(
+                  ({ key }) =>
+                    (key !== 'main' || split) &&
+                    (key !== 'needsClose' || activeQuickFilter === key) &&
+                    (key !== 'needsDecision' ||
+                      activeQuickFilter !== 'needsClose')
+                )
+                .map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-label={item.label}
+                    aria-describedby={
+                      showQuickCounts ? quickFilterId + item.key : undefined
+                    }
+                    aria-pressed={activeQuickFilter === item.key}
+                    onClick={() => setQuickFilter(item)}
+                  >
+                    {!split &&
+                      !showQuickCounts &&
+                      activeQuickFilter === item.key && (
+                        <CabinetIcon name="check" size={14} />
+                      )}
+                    <span>{item.label}</span>
+                    {showQuickCounts && (
+                      <small id={quickFilterId + item.key}>{item.count}</small>
+                    )}
+                  </button>
+                ))}
+            </div>
+          )}
+          {query && pastHasMore && (
+            <p className={list.hint}>Поиск среди загруженных записей</p>
+          )}
+          <SectionCard className={list.body}>
+            {viewMode === 'list' ? (
+              sortedEvents.length > 0 ? (
+                <List
+                  listRef={listRef}
+                  rowCount={listContentRowCount + 1}
+                  rowHeight={getEventRowHeight}
+                  rowComponent={RowComponent}
+                  rowProps={{}}
+                  style={{ height: '100%', width: '100%' }}
+                />
+              ) : pastHasMore && loadPastFailed ? (
+                <Notice tone="error" role="alert">
+                  Не удалось загрузить записи.{' '}
                   <AppButton
                     variant="secondary"
                     size="sm"
-                    className="flex h-9 w-9 items-center justify-center rounded-md p-0"
-                    disabled={isUpcomingMinMonth}
-                    onClick={() =>
-                      setMonthCursor((prev) =>
-                        filter === 'upcoming' &&
-                        prev.getTime() <= currentMonthStart.getTime()
-                          ? currentMonthStart
-                          : toMonthStart(
+                    onClick={handleLoadMorePast}
+                  >
+                    Повторить
+                  </AppButton>
+                </Notice>
+              ) : pastHasMore && pastLoadingMore ? (
+                <EmptyState role="status" text="Загрузка записей…" />
+              ) : pastHasMore ? (
+                <EmptyState
+                  icon={<FilterAltIcon />}
+                  title="Среди загруженных записей совпадений нет"
+                  hint="Можно проверить более ранние записи."
+                  actionLabel="Загрузить ещё"
+                  onAction={handleLoadMorePast}
+                />
+              ) : filter === 'past' &&
+                !hasActiveFilters &&
+                baseEvents.some((event) => event.status === 'canceled') ? (
+                <EmptyState
+                  icon={<FilterAltIcon />}
+                  title="В этом разделе пока только отменённые записи"
+                  actionLabel="Показать отменённые"
+                  onAction={() =>
+                    setQuickFilter(
+                      PAST_QUICK_FILTERS.find((item) => item.key === 'canceled')
+                    )
+                  }
+                />
+              ) : baseEvents.length === 0 && !hasActiveFilters ? (
+                <EmptyState
+                  icon={<NoteAddIcon />}
+                  title={
+                    filter === 'past'
+                      ? `Прошедших ${workItemTerms.pluralGenitive} пока нет`
+                      : 'Пока нет ни одной заявки'
+                  }
+                  hint={
+                    filter === 'past'
+                      ? `Заявки с прошедшей датой, завершённые и закрытые ${workItemTerms.plural} появятся здесь автоматически.`
+                      : 'Создайте первую заявку — вручную, голосом или свободным текстом. Дальше Ведело напомнит о следующем контакте и задатке.'
+                  }
+                  actionLabel={filter === 'past' ? null : 'Создать заявку'}
+                  onAction={filter === 'past' ? null : handleCreateRequest}
+                />
+              ) : (
+                <EmptyState
+                  icon={<FilterAltIcon />}
+                  title="По выбранным фильтрам ничего не найдено"
+                  hint="Попробуйте изменить условия или сбросить все фильтры."
+                  actionLabel="Сбросить фильтры"
+                  onAction={resetFilters}
+                />
+              )
+            ) : (
+              <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
+                <SectionCard className="border border-gray-200 bg-white/95 p-3 shadow-sm">
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="flex items-center justify-center gap-2">
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        className="flex h-9 w-9 items-center justify-center rounded-md p-0"
+                        disabled={isUpcomingMinMonth}
+                        onClick={() =>
+                          setMonthCursor((prev) =>
+                            filter === 'upcoming' &&
+                            prev.getTime() <= currentMonthStart.getTime()
+                              ? currentMonthStart
+                              : toMonthStart(
+                                  new Date(
+                                    prev.getFullYear(),
+                                    prev.getMonth() - 1,
+                                    1
+                                  )
+                                )
+                          )
+                        }
+                        title="Предыдущий месяц"
+                        aria-label="Предыдущий месяц"
+                      >
+                        <ChevronLeftIcon fontSize="small" />
+                      </AppButton>
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        className="rounded-md px-3"
+                        onClick={() => setMonthCursor(toMonthStart(new Date()))}
+                      >
+                        Сегодня
+                      </AppButton>
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        className="flex h-9 w-9 items-center justify-center rounded-md p-0"
+                        onClick={() =>
+                          setMonthCursor((prev) =>
+                            toMonthStart(
                               new Date(
                                 prev.getFullYear(),
-                                prev.getMonth() - 1,
+                                prev.getMonth() + 1,
                                 1
                               )
                             )
-                      )
-                    }
-                    title="Предыдущий месяц"
-                    aria-label="Предыдущий месяц"
-                  >
-                    <ChevronLeftIcon fontSize="small" />
-                  </AppButton>
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    className="rounded-md px-3"
-                    onClick={() => setMonthCursor(toMonthStart(new Date()))}
-                  >
-                    Сегодня
-                  </AppButton>
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    className="flex h-9 w-9 items-center justify-center rounded-md p-0"
-                    onClick={() =>
-                      setMonthCursor((prev) =>
-                        toMonthStart(
-                          new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
-                        )
-                      )
-                    }
-                    title="Следующий месяц"
-                    aria-label="Следующий месяц"
-                  >
-                    <ChevronRightIcon fontSize="small" />
-                  </AppButton>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center">
-                  <div className="text-sm font-semibold text-gray-800 capitalize">
-                    {monthTitle}
-                  </div>
-                  <MutedText className="text-xs">
-                    {workItemTerms.pluralCapitalized}: {monthMeta.events} | Задач:{' '}
-                    {monthMeta.additional}
-                  {monthMeta.personal ? ` | Личных: ${monthMeta.personal}` : ''}
-                  </MutedText>
-                </div>
-              </div>
-            </SectionCard>
-            {personal.isError ? (
-              <Notice tone="error" role="alert">
-                Задачи и события без привязки не загрузились.{' '}
-                <AppButton variant="secondary" size="sm" onClick={() => personal.refetch()}>Повторить</AppButton>
-              </Notice>
-            ) : null}
-            <div className="event-month-calendar min-h-0 flex-1 overflow-auto rounded-lg border bg-white pb-8 sm:pb-24">
-              <div className="event-month-calendar__weekdays sticky top-0 z-10 grid grid-cols-7 border-b shadow-sm backdrop-blur">
-                {DAYS_OF_WEEK_MONDAY_START.map((dayName) => (
-                  <div
-                    key={dayName}
-                    className="px-1.5 py-1.5 text-center text-[11px] font-semibold"
-                  >
-                    {dayName}
-                  </div>
-                ))}
-              </div>
-              <div className="event-month-calendar__grid grid grid-cols-7">
-                {monthGridDays.map((day) => {
-                  const dayItems = monthItemsByDay.get(day.key) || []
-                  const hasDayContent = dayItems.length > 0
-                  const visibleDayItems = dayItems.slice(0, 2)
-                  const extraCount = dayItems.length - visibleDayItems.length
-                  const today = new Date()
-                  const todayStart = new Date(
-                    today.getFullYear(),
-                    today.getMonth(),
-                    today.getDate()
-                  ).getTime()
-                  const dayStart = new Date(
-                    day.date.getFullYear(),
-                    day.date.getMonth(),
-                    day.date.getDate()
-                  ).getTime()
-                  const isToday = dayStart === todayStart
-                  const isPastDay = dayStart < todayStart
-                  return (
-                    <div
-                      key={day.key}
-                      className={`event-month-calendar__day min-h-[62px] border-r border-b p-1 ${
-                        day.inCurrentMonth
-                          ? isPastDay
-                            ? 'event-month-calendar__day--past'
-                            : isToday
-                              ? 'event-month-calendar__day--today'
-                              : 'event-month-calendar__day--current'
-                          : 'event-month-calendar__day--outside'
-                      } ${hasDayContent ? 'event-month-calendar__day--interactive cursor-pointer' : ''}`}
-                      onClick={() => openDayEventsModal(day)}
-                    >
-                      <div
-                        className={`event-month-calendar__day-number mb-1 inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-xs font-semibold ${
-                          isToday
-                            ? 'event-month-calendar__day-number--today'
-                            : day.inCurrentMonth
-                              ? isPastDay
-                                ? 'event-month-calendar__day-number--past'
-                                : 'event-month-calendar__day-number--current'
-                              : 'event-month-calendar__day-number--outside'
-                        }`}
+                          )
+                        }
+                        title="Следующий месяц"
+                        aria-label="Следующий месяц"
                       >
-                        {day.date.getDate()}
-                      </div>
-                      <div className="flex flex-col gap-0.5">
-                        {visibleDayItems.map((item, index) => (
-                          <button
-                            key={`${day.key}-${item.type}-${item.personal?._id ?? item.eventId}-${index}`}
-                            type="button"
-                            className={`flex w-full cursor-pointer items-center gap-1 truncate rounded border px-1 py-0.5 text-left text-[10px] leading-tight ${getMonthItemToneClassName(item)}`}
-                            title={item.personal ? `${item.title} · ${personalTime(item.personal)}` : item.title}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              if (item.personal) openPersonalItem(modalsFunc, { item: item.personal })
-                              else modalsFunc.event?.view?.(item.eventId)
-                            }}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                item.type === 'event'
-                                  ? 'bg-current'
-                                  : 'border border-current'
-                              }`}
-                            />
-                            <span className="min-w-0 truncate">
-                              {item.personal ? `${item.personal.kind === 'event' ? 'Событие' : 'Задача'} · ` : ''}
-                              {item.title}
-                            </span>
-                          </button>
-                        ))}
-                        {extraCount > 0 ? (
-                          <div className="px-1 text-[10px] leading-tight text-gray-500">
-                            +{extraCount} еще
-                          </div>
-                        ) : null}
-                      </div>
+                        <ChevronRightIcon fontSize="small" />
+                      </AppButton>
                     </div>
-                  )
-                })}
+                    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center">
+                      <div className="text-sm font-semibold text-gray-800 capitalize">
+                        {monthTitle}
+                      </div>
+                      <MutedText className="text-xs">
+                        {workItemTerms.pluralCapitalized}: {monthMeta.events} |
+                        Задач: {monthMeta.additional}
+                        {monthMeta.personal
+                          ? ` | Личных: ${monthMeta.personal}`
+                          : ''}
+                      </MutedText>
+                      {sortedEvents.some(
+                        (event) => !event.eventDate && !event.dateEnd
+                      ) ? (
+                        <AppButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setViewMode('list')}
+                        >
+                          Записи без даты — в списке
+                        </AppButton>
+                      ) : null}
+                    </div>
+                  </div>
+                </SectionCard>
+                {personal.isError ? (
+                  <Notice tone="error" role="alert">
+                    Задачи и события без привязки не загрузились.{' '}
+                    <AppButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => personal.refetch()}
+                    >
+                      Повторить
+                    </AppButton>
+                  </Notice>
+                ) : null}
+                <div className="event-month-calendar min-h-0 flex-1 overflow-auto rounded-lg border bg-white pb-8 sm:pb-24">
+                  <div className="event-month-calendar__weekdays sticky top-0 z-10 grid grid-cols-7 border-b shadow-sm backdrop-blur">
+                    {DAYS_OF_WEEK_MONDAY_START.map((dayName) => (
+                      <div
+                        key={dayName}
+                        className="px-1.5 py-1.5 text-center text-[11px] font-semibold"
+                      >
+                        {dayName}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="event-month-calendar__grid grid grid-cols-7">
+                    {monthGridDays.map((day) => {
+                      const dayItems = monthItemsByDay.get(day.key) || []
+                      const hasDayContent = dayItems.length > 0
+                      const visibleDayItems = dayItems.slice(0, 2)
+                      const extraCount =
+                        dayItems.length - visibleDayItems.length
+                      const today = new Date()
+                      const todayStart = new Date(
+                        today.getFullYear(),
+                        today.getMonth(),
+                        today.getDate()
+                      ).getTime()
+                      const dayStart = new Date(
+                        day.date.getFullYear(),
+                        day.date.getMonth(),
+                        day.date.getDate()
+                      ).getTime()
+                      const isToday = dayStart === todayStart
+                      const isPastDay = dayStart < todayStart
+                      return (
+                        <div
+                          key={day.key}
+                          className={`event-month-calendar__day min-h-[62px] border-r border-b p-1 ${
+                            day.inCurrentMonth
+                              ? isPastDay
+                                ? 'event-month-calendar__day--past'
+                                : isToday
+                                  ? 'event-month-calendar__day--today'
+                                  : 'event-month-calendar__day--current'
+                              : 'event-month-calendar__day--outside'
+                          } ${hasDayContent ? 'event-month-calendar__day--interactive cursor-pointer' : ''}`}
+                          onClick={() => openDayEventsModal(day)}
+                        >
+                          <div
+                            className={`event-month-calendar__day-number mb-1 inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-xs font-semibold ${
+                              isToday
+                                ? 'event-month-calendar__day-number--today'
+                                : day.inCurrentMonth
+                                  ? isPastDay
+                                    ? 'event-month-calendar__day-number--past'
+                                    : 'event-month-calendar__day-number--current'
+                                  : 'event-month-calendar__day-number--outside'
+                            }`}
+                          >
+                            {day.date.getDate()}
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            {visibleDayItems.map((item, index) => (
+                              <button
+                                key={`${day.key}-${item.type}-${item.personal?._id ?? item.eventId}-${index}`}
+                                type="button"
+                                className={`flex w-full cursor-pointer items-center gap-1 truncate rounded border px-1 py-0.5 text-left text-[10px] leading-tight ${getMonthItemToneClassName(item)}`}
+                                title={
+                                  item.personal
+                                    ? `${item.title} · ${personalTime(item.personal)}`
+                                    : item.title
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  if (item.personal)
+                                    openPersonalItem(modalsFunc, {
+                                      item: item.personal,
+                                    })
+                                  else modalsFunc.event?.view?.(item.eventId)
+                                }}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    item.type === 'event'
+                                      ? 'bg-current'
+                                      : 'border border-current'
+                                  }`}
+                                />
+                                <span className="min-w-0 truncate">
+                                  {item.personal
+                                    ? `${item.personal.kind === 'event' ? 'Событие' : 'Задача'} · `
+                                    : ''}
+                                  {item.title}
+                                </span>
+                              </button>
+                            ))}
+                            {extraCount > 0 ? (
+                              <div className="px-1 text-[10px] leading-tight text-gray-500">
+                                +{extraCount} еще
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            )}
+          </SectionCard>
+        </div>
+        {split && (
+          <RecordPanel
+            id={selectedId}
+            factory={eventViewFunc}
+            label={
+              workItemTerms.mode === 'orders'
+                ? 'Выбранный заказ'
+                : 'Выбранное мероприятие'
+            }
+            empty={`Нет ${workItemTerms.pluralGenitive} для просмотра`}
+          />
         )}
-      </SectionCard>
+      </div>
     </div>
   )
 }

@@ -35,7 +35,7 @@ test('редактор тарифа проверяет права и сроки 
     assert.equal((await POST(request({ ...plan, allowCallCoach }))).status, 400)
     assert.equal((await update({ allowCallCoach })).status, 400)
   }
-  for (const invalid of [[], [3], [12, 12], 6, ['6'], null, [true], { $in: [1] }]) {
+  for (const invalid of [[], [2], [12, 12], 6, ['6'], null, [true], { $in: [1] }]) {
     const body = { ...plan, allowedMonths: invalid }
     assert.equal((await POST(request(body))).status, 400)
     assert.equal((await update(body)).status, 400)
@@ -50,8 +50,10 @@ test('редактор тарифа проверяет права и сроки 
   role = 'admin'
   assert.equal((await update({ allowCallCoach: false })).status, 200)
   assert.deepEqual(writes.at(-1), { allowCallCoach: false })
-  assert.equal((await update({ allowedMonths: [12, 1] })).status, 200)
-  assert.deepEqual(writes.at(-1), { allowedMonths: [1, 12] })
+  assert.equal((await update({ allowedMonths: [12, 3, 1] })).status, 200)
+  assert.deepEqual(writes.at(-1), { allowedMonths: [1, 3, 12] })
+  assert.equal((await POST(request({ ...plan, allowedMonths: [3] }))).status, 201)
+  assert.deepEqual(writes.at(-1).allowedMonths, [3])
   assert.equal((await update({ title: 'Переименован' })).status, 200)
   assert.deepEqual(writes.at(-1), { title: 'Переименован' })
 })

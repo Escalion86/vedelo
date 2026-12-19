@@ -1,99 +1,158 @@
 'use client'
 
-import Image from 'next/image'
 import { useState } from 'react'
-import styles from './HomeLanding.module.css'
+import CabinetIcon from '@components/CabinetIcon'
+import styles from './HomeFeaturePreview.module.css'
+
+// Только учебные данные. Для примеров на главной не нужны сессия или запросы в CRM.
+const job = {
+  customer: 'Анна Волкова',
+  title: 'Свадьба',
+  service: 'Ведение свадьбы',
+  task: 'Согласовать программу',
+  price: 25000,
+  payment: 10000,
+}
+const money = (value) => value.toLocaleString('ru-RU') + '\u00a0₽'
+
+function Order() {
+  return (
+    <div className={styles.order}>
+      <div className={styles.row}>
+        <strong>{job.title}</strong>
+        <CabinetIcon name="dots" />
+      </div>
+      <div className={styles.muted}>{job.service}</div>
+      <div className={styles.details}>
+        <div className={styles.date}>
+          <div>ср <b>14</b></div>
+          <strong>июл</strong>
+          <div>15:00</div>
+        </div>
+        <div className={styles.reminder}>
+          <b>9 июл, 12:00</b>
+          <div>{job.task}</div>
+        </div>
+        <div className={styles.cost}>
+          <div className={styles.muted}>В работе</div>
+          <b className={styles.received}>{money(job.payment)}</b>
+          <b>из {money(job.price)}</b>
+        </div>
+      </div>
+      <div className={styles.row}>
+        <span>{job.customer}</span>
+        <div className={styles.channels}>
+          {['phone', 'whatsapp', 'send', 'max'].map((name) => (
+            <span key={name}><CabinetIcon name={name} size={16} /></span>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Contact() {
+  return (
+    <div className={styles.contact}>
+      <div className={styles.row}>
+        <strong>{job.task}</strong>
+        <span className={styles.deadline}>
+          <CabinetIcon name="clock" size={16} /> Сегодня, 12:00
+        </span>
+      </div>
+      <div className={styles.source}>
+        {job.customer} · {job.title}
+        <span><CabinetIcon name="date" size={16} />14 июл</span>
+      </div>
+      <div className={styles.muted}>Уточнить время первого танца</div>
+    </div>
+  )
+}
+
+function Payment() {
+  return (
+    <div className={styles.payment}>
+      <div className={styles.totals}>
+        <span>Стоимость<b>{money(job.price)}</b></span>
+        <span>Получено<b className={styles.received}>{money(job.payment)}</b></span>
+        <span>Осталось<b>{money(job.price - job.payment)}</b></span>
+      </div>
+      <div className={styles.track}>
+        <div style={{ width: (100 * job.payment) / job.price + '%' }} />
+      </div>
+      <div className={styles.row}>
+        <span className={styles.muted}>Ожидаемая прибыль</span>
+        <b className={styles.received}>{money(job.price)}</b>
+      </div>
+    </div>
+  )
+}
 
 const examples = [
   {
-    key: 'order',
-    title: 'Помните договорённости',
-    text: 'Клиент, услуга, дата и стоимость — в одной карточке заказа.',
-    label: 'Карточка заказа',
-    alt: 'Карточка консультации: клиент Анна, 7 ноября в 15:00, стоимость 3 000 рублей.',
-    description:
-      'Открыли карточку — вспомнили, о чём договорились и когда состоится заказ.',
+    label: 'Заказ',
+    title: 'Заявка на свадьбу',
+    text: 'Анна выбрала 14 июля. В карточке уже есть дата, услуга, сумма и способы связи.',
+    description: `Ведение свадьбы стоит ${money(job.price)}. Написать Анне можно прямо из карточки.`,
+    Preview: Order,
   },
   {
-    key: 'contact',
-    title: 'Знайте, что делать дальше',
-    text: 'Запланируйте следующий контакт и сохраните, о чём нужно поговорить.',
-    label: 'Следующий контакт',
-    alt: 'Задача: уточнить задачу Анны, обсудить вопросы и подтвердить время.',
-    description:
-      'Запишите следующий шаг: кому позвонить, когда и что нужно уточнить.',
+    label: 'Контакт',
+    title: 'Следующий контакт',
+    text: 'Запланируйте разговор с Анной, чтобы согласовать программу.',
+    description: 'Позвонить нужно сегодня в 12:00. Рядом с задачей в «Важном» видна дата самой свадьбы.',
+    Preview: Contact,
   },
   {
-    key: 'payments',
-    title: 'Видите, сколько осталось',
-    text: 'Отмечайте полученные деньги и контролируйте остаток по заказу.',
-    label: 'Оплаты по заказу',
-    alt: 'Стоимость консультации 3 000 рублей. Получено 1 000 рублей, осталось 2 000 рублей.',
-    description:
-      'Общая сумма — 3 000 ₽. Получено — 1 000 ₽. Сразу видно, сколько осталось оплатить.',
+    label: 'Оплата',
+    title: 'Оплата и остаток',
+    text: 'Запишите задаток и проверьте, сколько осталось получить.',
+    description: `Анна внесла ${money(job.payment)} из ${money(job.price)}. Осталось получить ${money(job.price - job.payment)}.`,
+    Preview: Payment,
   },
 ]
 
 export default function HomeFeaturePreview() {
-  const [selected, setSelected] = useState('order')
-  const example = examples.find((item) => item.key === selected)
+  const [selected, setSelected] = useState(0)
+  const [dark, setDark] = useState(false)
+  const { Preview, description } = examples[selected]
   return (
-    <div className={styles['feature-layout']}>
-      <div
-        className={styles['feature-buttons']}
-        role="group"
-        aria-label="Посмотреть возможности на учебном примере"
-      >
+    <div className={styles.layout}>
+      <div className={styles.choices} role="group" aria-label="Этапы работы с заказом">
         {examples.map((item, index) => (
           <button
-            key={item.key}
+            key={item.label}
             type="button"
-            className={styles['feature-button']}
-            aria-pressed={selected === item.key}
+            aria-pressed={selected === index}
             aria-controls="home-product-proof"
-            onClick={() => setSelected(item.key)}
+            onClick={() => setSelected(index)}
           >
-            <span className={styles.number} aria-hidden="true">
-              {String(index + 1).padStart(2, '0')}
-            </span>
-            <span>
+            <span className={styles.number} aria-hidden="true">0{index + 1}</span>
+            <span className={styles.full}>
               <strong>{item.title}</strong>
-              <span className={styles.description}>{item.text}</span>
+              <span>{item.text}</span>
             </span>
-            <svg
-              className={styles.arrow}
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path
-                d="M4 12h15M13 5l7 7-7 7"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <span className={styles.short}>{item.label}</span>
+            <CabinetIcon name="arrow" />
           </button>
         ))}
       </div>
-      <div id="home-product-proof" className={styles.proof}>
-        <div className={styles['proof-top']}>
-          <span>{example.label}</span>
-          <span>Учебный пример</span>
+      <div
+        id="home-product-proof"
+        className={`${styles.proof} ${dark ? 'cabinet-example-dark' : 'cabinet-example-light'}`}
+      >
+        <div className={styles.head}>
+          Учебный пример
+          <button type="button" onClick={() => setDark(!dark)}>
+            <CabinetIcon name={dark ? 'sun' : 'moon'} size={18} />
+            {dark ? 'Светлая тема' : 'Тёмная тема'}
+          </button>
         </div>
-        <div className={styles['proof-window']}>
-          <Image
-            src={`/marketing/home/v5/${example.key}.png`}
-            data-kind={example.key}
-            alt={example.alt}
-            width={864}
-            height={1080}
-            unoptimized
-          />
+        <div className={styles.frame}>
+          <Preview />
         </div>
-        <p className={styles['proof-description']} aria-live="polite">
-          {example.description}
+        <p className={styles.caption} aria-live="polite" aria-atomic="true">
+          {description}
         </p>
       </div>
     </div>

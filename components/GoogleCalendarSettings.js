@@ -5,7 +5,9 @@ import FieldHelp from './FieldHelp'
 import GoogleTasksBetaSettings from './GoogleTasksBetaSettings'
 import PersonalCalendarSettings from './PersonalCalendarSettings'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import AppButton from './AppButton'
+import css from './GoogleCalendarSettings.module.css'
 import IconCheckBox from '@components/IconCheckBox'
 import AddIconButton from '@components/AddIconButton'
 import IconActionButton from '@components/IconActionButton'
@@ -164,8 +166,61 @@ const serializeSyncSettings = (value) =>
 const serializeCanceledDeleteFlag = (value) => JSON.stringify(Boolean(value))
 const serializeTransferredSkipFlag = (value) => JSON.stringify(Boolean(value))
 
+function CalendarDialog({ title, trigger, onDismiss, children }) {
+  const ref = useRef(null)
+  const titleId = useId()
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    const opener = trigger.current
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      // После сохранения кнопка неактивна до следующего изменения.
+      requestAnimationFrame(() => {
+        if (!opener?.isConnected || document.querySelector('dialog[open]')) return
+        const target = opener.disabled ? opener.closest('[data-calendar-panel]') : opener
+        target?.focus({ preventScroll: true })
+      })
+    }
+  }, [trigger])
+
+  return (
+    <dialog
+      className={`cabinet-overlay ${css.overlay}`}
+      ref={ref}
+      aria-labelledby={titleId}
+      aria-modal="true"
+      onCancel={(event) => {
+        event.preventDefault()
+        onDismiss?.()
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab') return
+        const buttons = event.currentTarget.querySelectorAll('button:enabled')
+        if (!buttons.length) {
+          event.preventDefault()
+          return
+        }
+        const first = buttons[0]
+        const last = buttons[buttons.length - 1]
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault()
+          ;(event.shiftKey ? last : first).focus()
+        }
+      }}
+    >
+      <div className={`cabinet-dialog ${css.dialog}`}>
+        <h2 className="cabinet-dialog-title" id={titleId}>{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
 const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
   const terms = useWorkItemTerminology()
+  const trigger = useRef(null)
+  const dismissSuggestion = () => setSyncSuggestModal({ open: false, source: '' })
   const terminologyText = (value) =>
     String(value)
       .replaceAll('мероприятиям', terms.pluralDative)
@@ -576,7 +631,8 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
     setCalendarLoading(false)
   }
 
-  if (calendarStatus.loading) {
+  // При повторном чтении после сохранения сохраняем позицию и кнопку для возврата фокуса.
+  if (calendarStatus.loading && !calendarStatus.allowCalendarSync) {
     return (
       <div className="flex items-center gap-2 py-3 text-sm text-gray-600">
         <FontAwesomeIcon icon={faSpinner} className="w-4 h-4 animate-spin" />
@@ -590,7 +646,15 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
   return (
     <>
       {calendarStatus.connected && calendarStatus.tasksBeta?.available ? <GoogleTasksBetaSettings redirectPath={redirectPath} /> : null}
-      <div className="bg-white">
+      <div
+        className={css.settings}
+        aria-busy={calendarStatus.loading}
+        inert={calendarStatus.loading}
+        onClickCapture={(event) => {
+          const button = event.target.closest('button')
+          if (button) trigger.current = button
+        }}
+      >
         <div className="mt-2 text-sm text-gray-600">
           {calendarStatus.connected ? 'Подключен' : 'Не подключен'}
         </div>
@@ -605,43 +669,37 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
           </div>
         ) : null}
         {calendarError ? (
-          <div className="mt-2 text-xs text-red-600">{calendarError}</div>
+          <div role="alert" className={css.error}>{calendarError}</div>
         ) : null}
         <div className="flex flex-wrap gap-2 mt-3">
           {!calendarStatus.connected ? (
-            <button
-              type="button"
-              className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+            <AppButton
               onClick={handleConnectCalendar}
               disabled={calendarLoading || calendarStatus.loading}
             >
               {calendarLoading
                 ? 'Подключение...'
                 : 'Подключить Google Calendar'}
-            </button>
+            </AppButton>
           ) : (
             <>
-              <button
-                type="button"
-                className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+              <AppButton
                 onClick={handleLoadCalendars}
                 disabled={calendarLoading}
               >
                 Выбрать календарь
-              </button>
-              <button
-                type="button"
-                className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-danger disabled:cursor-not-allowed disabled:bg-gray-300"
+              </AppButton>
+              <AppButton variant="danger"
                 onClick={handleDisconnectCalendar}
                 disabled={calendarLoading}
               >
                 Отключить
-              </button>
+              </AppButton>
             </>
           )}
         </div>
         {calendarStatus.connected ? (
-          <div className="p-3 mt-3 bg-white border border-gray-200 rounded">
+          <div data-calendar-panel tabIndex={-1} className={css.panel}>
             <div className="text-sm font-semibold text-gray-800">
               Массовая синхронизация <FieldHelp text={fieldHelp['integrations.googleSync']} label="Массовая синхронизация" />
             </div>
@@ -649,17 +707,15 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
               Отправляет/обновляет в Google Calendar все {terms.pluralAccusative}.
             </div>
             <div className="flex justify-end mt-3">
-              <button
-                type="button"
-                className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+              <AppButton
                 onClick={handleSyncCheckedEvents}
                 disabled={calendarLoading || calendarStatus.loading}
               >
                 Синхронизировать Google Calendar
-              </button>
+              </AppButton>
             </div>
             {checkedSyncSummary ? (
-              <div className="mt-2 text-xs text-emerald-700">
+              <div role="status" className={css.result}>
                 {checkedSyncSummary}
               </div>
             ) : null}
@@ -678,6 +734,7 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <NativeSelect
               className="px-2 text-sm border border-gray-300 rounded h-9"
+              aria-label="Календарь для синхронизации"
               value={selectedCalendarId}
               onChange={(event) => setSelectedCalendarId(event.target.value)}
             >
@@ -687,17 +744,15 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
                 </option>
               ))}
             </NativeSelect>
-            <button
-              type="button"
-              className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+            <AppButton
               onClick={handleSelectCalendar}
               disabled={!selectedCalendarId || calendarLoading}
             >
               Сохранить
-            </button>
+            </AppButton>
           </div>
         ) : null}
-        <div className="p-3 mt-4 bg-white border border-gray-200 rounded">
+        <div data-calendar-panel tabIndex={-1} className={css.panel}>
           <div className="text-sm font-semibold text-gray-800">
             Что отправлять в Google Calendar <FieldHelp text={fieldHelp['integrations.googleFields']} label="Что отправлять в Google Calendar" />
           </div>
@@ -755,9 +810,7 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
             ))}
           </div>
           <div className="flex justify-end mt-3">
-            <button
-              type="button"
-              className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+            <AppButton
               onClick={handleSaveSyncSettings}
               disabled={
                 calendarLoading ||
@@ -767,10 +820,10 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
               }
             >
               Сохранить состав синхронизации
-            </button>
+            </AppButton>
           </div>
         </div>
-        <div className="p-3 mt-4 bg-white border border-gray-200 rounded">
+        <div data-calendar-panel tabIndex={-1} className={css.panel}>
           <div className="text-sm font-semibold text-gray-800">
             Уведомления Google Calendar <FieldHelp text={fieldHelp['integrations.googleNotifications']} label="Уведомления Google Calendar" />
           </div>
@@ -790,14 +843,15 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
             />
           </div>
           {!calendarReminders.useDefault && (
-            <div className="flex flex-col gap-2 mt-2">
+            <div className={css.reminders}>
               {calendarReminders.overrides.map((item, index) => (
                 <div
                   key={`calendar-reminder-${index}`}
-                  className="flex items-center gap-2"
+                  className={css.reminder}
                 >
                   <NativeSelect
                     className="px-2 text-sm border border-gray-300 rounded h-9"
+                    aria-label="Способ уведомления"
                     value={item.method}
                     onChange={(event) => {
                       const method = event.target.value
@@ -819,7 +873,8 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
                     min={1}
                     step={5}
                     stepOnArrowKeys
-                    inputClassName="min-w-0 w-14"
+                    fullWidth
+                    inputClassName="min-w-0"
                     postfix="минут до"
                     noMargin
                     paddingY={false}
@@ -873,9 +928,7 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
             </div>
           )}
           <div className="flex justify-end mt-3">
-            <button
-              type="button"
-              className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+            <AppButton
               onClick={handleSaveReminders}
               disabled={
                 calendarLoading ||
@@ -887,10 +940,10 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
               }
             >
               Сохранить уведомления
-            </button>
+            </AppButton>
           </div>
         </div>
-        <div className="p-3 mt-4 bg-white border border-gray-200 rounded">
+        <div data-calendar-panel tabIndex={-1} className={css.panel}>
           <div className="text-sm font-semibold text-gray-800">
             Цвета по статусам и условия синхронизации
           </div>
@@ -928,6 +981,7 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
                 <span className="text-sm text-gray-700">{field.label}</span>
                 <NativeSelect
                   className="h-9 min-w-[180px] rounded border border-gray-300 px-2 text-sm"
+                  aria-label={field.label}
                   value={statusColors[field.key]}
                   onChange={(event) =>
                     setStatusColors((prev) => ({
@@ -967,9 +1021,7 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
             ))}
           </div>
           <div className="flex justify-end mt-3">
-            <button
-              type="button"
-              className="px-4 py-2 text-sm font-semibold text-white modal-action-button bg-general disabled:cursor-not-allowed disabled:bg-gray-300"
+            <AppButton
               onClick={handleSaveStatusColors}
               disabled={
                 calendarLoading ||
@@ -979,71 +1031,40 @@ const GoogleCalendarSettings = ({ redirectPath = '/cabinet/integrations' }) => {
               }
             >
               Сохранить цвета и условия
-            </button>
+            </AppButton>
           </div>
         </div>
       </div>
-      {syncProgress.open ? (
-        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 px-4">
-          <div className="w-full max-w-sm p-4 bg-white border border-gray-200 rounded-lg shadow-xl">
-            <div className="text-sm font-semibold text-gray-900">
-              Синхронизация Google Calendar
-            </div>
-            <div className="mt-1 text-xs text-gray-600">
-              Выполнено: {syncProgress.done} / {syncProgress.total}
-            </div>
-            <div className="w-full h-2 mt-3 overflow-hidden bg-gray-200 rounded-full">
-              <div
-                className="h-2 transition-all duration-300 rounded-full bg-general"
-                style={{
-                  width: `${
-                    syncProgress.total > 0
-                      ? Math.round(
-                          (syncProgress.done / syncProgress.total) * 100
-                        )
-                      : 0
-                  }%`,
-                }}
-              />
-            </div>
+      {syncProgress.open && (
+        <CalendarDialog title="Синхронизация Google Calendar" trigger={trigger}>
+          <div role="status">
+            Выполнено: {syncProgress.done} / {syncProgress.total}
           </div>
-        </div>
-      ) : null}
-      {syncSuggestModal.open ? (
-        <div className="fixed inset-0 z-[1210] flex items-center justify-center bg-black/45 px-4">
-          <div className="w-full max-w-sm p-4 bg-white border border-gray-200 rounded-lg shadow-xl">
-            <div className="text-sm font-semibold text-gray-900">
-              Настройки сохранены
-            </div>
-            <div className="mt-2 text-sm text-gray-700">
-              {syncSuggestModal.source === 'reminders'
-                ? `Синхронизировать ${terms.pluralAccusative}, чтобы обновить уведомления в Google Calendar?`
-                : syncSuggestModal.source === 'syncSettings'
-                  ? `Синхронизировать ${terms.pluralAccusative}, чтобы обновить данные в Google Calendar?`
-                  : `Синхронизировать ${terms.pluralAccusative}, чтобы обновить цвета и условия синхронизации в Google Calendar?`}
-            </div>
-            <div className="flex justify-end gap-2 mt-4">
-              <button
-                type="button"
-                className="px-3 py-2 text-sm font-semibold border border-gray-300 rounded hover:bg-gray-50"
-                onClick={() => setSyncSuggestModal({ open: false, source: '' })}
-              >
-                Позже
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 text-sm font-semibold text-white rounded bg-general hover:opacity-90"
-                onClick={async () => {
-                  setSyncSuggestModal({ open: false, source: '' })
-                  await handleSyncCheckedEvents()
-                }}
-              >
-                Синхронизировать
-              </button>
-            </div>
+          <progress
+            aria-label="Синхронизация Google Calendar"
+            max={syncProgress.total || 1}
+            value={syncProgress.total ? syncProgress.done : undefined}
+          />
+        </CalendarDialog>
+      )}
+      {syncSuggestModal.open && (
+        <CalendarDialog title="Настройки сохранены" trigger={trigger} onDismiss={dismissSuggestion}>
+          <p>
+          {syncSuggestModal.source === 'reminders'
+            ? `Синхронизировать ${terms.pluralAccusative}, чтобы обновить уведомления в Google Calendar?`
+            : syncSuggestModal.source === 'syncSettings'
+              ? `Синхронизировать ${terms.pluralAccusative}, чтобы обновить данные в Google Calendar?`
+              : `Синхронизировать ${terms.pluralAccusative}, чтобы обновить цвета и условия синхронизации в Google Calendar?`}
+          </p>
+          <div className={css.actions}>
+            <AppButton variant="secondary" onClick={dismissSuggestion}>Позже</AppButton>
+            <AppButton onClick={async () => {
+              dismissSuggestion()
+              await handleSyncCheckedEvents()
+            }}>Синхронизировать</AppButton>
           </div>
-        </div>
-      ) : null}
+        </CalendarDialog>
+      )}
     </>
   )
 }

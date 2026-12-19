@@ -5,28 +5,24 @@ import {
   buildUpcomingCompletionQuery,
 } from './eventScopeQueries.mjs'
 
-test('upcoming query excludes canceled requests without event dates', () => {
-  const now = new Date('2026-07-05T10:00:00.000Z')
-  const query = buildUpcomingCompletionQuery(now)
+const now = new Date('2026-07-05T10:00:00.000Z')
 
-  assert.deepEqual(query.$and[0], { status: { $ne: 'canceled' } })
-  assert.deepEqual(query.$and[1].$or[2], {
-    $and: [
-      { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-      { $or: [{ eventDate: null }, { eventDate: { $exists: false } }] },
+test('отмена без дат исключена из предстоящих, будущие отмены доступны', () => {
+  assert.deepEqual(buildUpcomingCompletionQuery(now), {
+    $or: [
+      { dateEnd: { $gte: now } },
+      { dateEnd: null, eventDate: { $gte: now } },
+      { dateEnd: null, eventDate: null, status: { $ne: 'canceled' } },
     ],
   })
 })
 
-test('past query includes canceled requests without event dates', () => {
-  const now = new Date('2026-07-05T10:00:00.000Z')
-  const query = buildPastCompletionQuery(now)
-
-  assert.deepEqual(query.$or[2], {
-    $and: [
-      { status: 'canceled' },
-      { $or: [{ dateEnd: null }, { dateEnd: { $exists: false } }] },
-      { $or: [{ eventDate: null }, { eventDate: { $exists: false } }] },
+test('из работ без даты только отменённые попадают в прошедшие', () => {
+  assert.deepEqual(buildPastCompletionQuery(now), {
+    $or: [
+      { dateEnd: { $lt: now } },
+      { dateEnd: null, eventDate: { $lt: now } },
+      { dateEnd: null, eventDate: null, status: 'canceled' },
     ],
   })
 })

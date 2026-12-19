@@ -48,6 +48,41 @@ test('draft, incomplete and duplicate payments are rejected', () => {
   assert.throws(() => build([{ ...payment, patch: { amount: 10000 } }]), /Уточните/)
   assert.throws(() => build([payment], { ...snapshot, transactions: [{ ...payment.patch, _id: 't' }] }), /похожая оплата/)
 })
+test('duplicate creates in one plan fail before the first payment can be saved', () => {
+  const second = { ...payment, patch: { ...payment.patch, comment: 'Еще одна', date: '2026-10-21T01:00:00+07:00' } }
+  assert.throws(() => build([payment, second]), /одинаковые транзакции/)
+  assert.equal(build([payment, { ...second, patch: { ...second.patch, paymentMethod: 'transfer' } }]).steps.length, 2)
+})
+test('checks new payment count, amounts and directions as pairs before offering any changes', () => {
+  const text = 'Создай две транзакции для мероприятия 18 декабря в 19:20. Доход 20 тысяч и расход 4 тысячи.'
+  const income = { ...payment, patch: { ...payment.patch, amount: 20000, category: 'other' } }
+  const expense = { ...payment, patch: { ...payment.patch, amount: 4000, category: 'other', type: 'expense' } }
+  const update = { entity: 'event', id: 'e', operation: 'update', patch: { contractSum: 4000 } }
+  const prepare = (actions, request = text) => buildAiEditSteps({ actions }, snapshot, () => 'new', undefined, request)
+  assert.equal(prepare([expense, income]).steps.length, 2)
+  for (const actions of [
+    [], [update], [income, update], [income, expense, payment],
+    [income, { ...expense, patch: { ...expense.patch, amount: 400 } }],
+    [income, { ...expense, patch: { ...expense.patch, type: 'income' } }],
+    [{ ...income, patch: { ...income.patch, amount: 4000 } }, { ...expense, patch: { ...expense.patch, amount: 20000 } }],
+  ]) {
+    const result = prepare(actions)
+    assert.ok(result.question)
+    assert.deepEqual(result.steps, [])
+  }
+  const corrected = text + '\nВопрос помощника: Расход 4000?\nУточнение: вторая — 4 500 наличными'
+  assert.deepEqual(prepare([income, expense], corrected).steps, [])
+  assert.equal(prepare([income, { ...expense, patch: { ...expense.patch, amount: 4500 } }], corrected).steps.length, 2)
+  assert.deepEqual(buildAiEditSteps({ question: 'Уточните способ', actions: [income] }, snapshot, undefined, undefined, text),
+    { question: 'Уточните способ', steps: [] })
+})
+test('editing existing payments does not count as creating new ones', () => {
+  const data = { ...snapshot, transactions: [{ ...payment.patch, _id: 't' }] }
+  const actions = [{ entity: 'transaction', operation: 'update', id: 't', patch: { amount: 4500 } }]
+  const check = (text) => buildAiEditSteps({ actions }, data, () => 'new', undefined, text)
+  assert.equal(check('Исправь сумму платежа с 10000 на 4500').steps.length, 1)
+  assert.deepEqual(check('Создай транзакцию на 4500 рублей').steps, [])
+})
 test('invalid values and unknown services fail closed', () => {
   for (const patch of [{ contractSum: -1 }, { contractSum: Infinity }, { waitDeposit: 'false' },
     { eventDate: '2026-10-20' }, { servicesIds: ['foreign'] }, { address: { $set: {} } }])

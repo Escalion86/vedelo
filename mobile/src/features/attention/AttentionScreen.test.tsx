@@ -58,6 +58,24 @@ beforeEach(() => {
 })
 afterEach(() => { jest.useRealTimers() })
 
+test('план дня показывает сегодняшние задачи и работы, сохраняет состояние синхронизации', () => {
+  fixtures.events.push({ _id: 'current', eventType: 'Репетиция', status: 'active', eventDate: date(1), importantNote: 'Взять микрофон' })
+  const screen = render(<AttentionScreen />)
+  fireEvent.press(screen.getByText('План на день'))
+  expect(screen.getByTestId('day-work-current')).toBeTruthy()
+  const preview = within(screen.getByTestId('day-work-current')).getByTestId('event-important-preview')
+  expect(within(preview).getByText('Взять микрофон').props.numberOfLines).toBe(2)
+  fireEvent.press(preview, { stopPropagation: jest.fn() })
+  expect(screen.getAllByText('Взять микрофон').some(node => node.props.selectable)).toBe(true)
+  fireEvent.press(screen.getByLabelText('Закрыть'))
+  expect(screen.getByTestId('attention-item-e:task:t2')).toBeTruthy()
+  expect(screen.queryByTestId('attention-item-e:task:t1')).toBeNull()
+  expect(screen.queryByTestId('attention-item-e:task:t3')).toBeNull()
+  expect(screen.getByTestId('dashboard-sync-state')).toBeTruthy()
+  fireEvent.press(screen.getByText('Мои дела'))
+  expect(screen.getByTestId('attention-section-tomorrow')).toBeTruthy()
+})
+
 test('порядок секций, полноценные карточки, без выдуманных сообщений и финансов месяца', () => {
   const screen = render(<AttentionScreen />)
   const ids = screen.UNSAFE_getAllByType(View).map((node) => node.props.testID).filter((id) => id?.startsWith('attention-section-'))
@@ -224,7 +242,7 @@ test.each([lightPalette, darkPalette])('секции и капсулы PWA, от
   expect(screen.queryByText('Задачи, оплаты и ближайшие даты')).toBeNull()
   expect(screen.getByTestId('attention-scroll').props.contentContainerStyle).toEqual(expect.objectContaining({ padding: 12, gap: 12 }))
   for (const segment of ['overdue', 'today', 'tomorrow'] as const) {
-    expect(screen.getByTestId(`attention-section-${segment}`)).toHaveStyle({ borderWidth: 1, borderRadius: 8, padding: 12, borderLeftWidth: 3, borderLeftColor: palette.sectionAccent[segment], backgroundColor: section })
+    expect(screen.getByTestId(`attention-section-${segment}`)).toHaveStyle({ borderWidth: 1, borderRadius: 14, padding: 12, borderLeftWidth: 3, borderLeftColor: palette.sectionAccent[segment], backgroundColor: section })
     expect(screen.getByTestId(`attention-count-${segment}`)).toHaveTextContent('1')
     expect(screen.getByTestId(`attention-summary-dot-${segment}`)).toHaveStyle({ width: 7, height: 7, backgroundColor: palette.sectionAccent[segment] })
   }

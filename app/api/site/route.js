@@ -5,6 +5,7 @@ import getTenantContext from '@server/getTenantContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { getProtectedCustomAccessFailures } from '@server/integrationAccess'
 import { sanitizeTelegramSiteSettings } from '@server/telegramBusiness'
+import { canChooseEventForm, filterEventFormSetting } from '@helpers/eventFormVariant.mjs'
 import {
   hasLocalAiCustomPatch,
   mergeSiteSettingsCustom,
@@ -43,8 +44,11 @@ const normalizeAddress = (address) => {
 const readCustom = (custom, key) =>
   typeof custom?.get === 'function' ? custom.get(key) : custom?.[key]
 
+const settingsForUser = (user, settings) =>
+  filterEventFormSetting(user, sanitizeLocalAiSiteSettings(sanitizeTelegramSiteSettings(settings)))
+
 export const GET = async () => {
-  const { tenantId } = await getTenantContext()
+  const { tenantId, user } = await getTenantContext()
   if (!tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
@@ -56,7 +60,7 @@ export const GET = async () => {
   return NextResponse.json(
     {
       success: true,
-      data: sanitizeLocalAiSiteSettings(sanitizeTelegramSiteSettings(siteSettings ?? {})),
+      data: settingsForUser(user, siteSettings ?? {}),
     },
     { status: 200 }
   )
@@ -77,6 +81,21 @@ export const POST = async (req) => {
       { status: 403 }
     )
   }
+  const customKeys = Object.keys(body?.custom ?? {})
+  const restrictedForm = customKeys.includes('eventFormVariant') && !canChooseEventForm(user)
+  if (restrictedForm) {
+    // Старые клиенты могут отправить весь custom при сохранении других настроек.
+    delete body.custom.eventFormVariant
+    if (customKeys.length === 1) delete body.custom
+  } else if (
+    customKeys.includes('eventFormVariant') &&
+    !['classic', 'compact'].includes(body.custom.eventFormVariant)
+  ) {
+    return NextResponse.json(
+      { success: false, error: 'Неизвестный вариант формы' },
+      { status: 400 }
+    )
+  }
   await dbConnect()
 
   const versioned = body.custom !== undefined || body.timeZone !== undefined
@@ -89,12 +108,11 @@ export const POST = async (req) => {
       body.custom && typeof body.custom === 'object' && !Array.isArray(body.custom)
         ? body.custom
         : {}
-    const keys = Object.keys(body.custom)
     const legacyPreset = normalizeActivityPreset(body.custom.onboardingActivityPreset)
     delete body.custom.onboardingActivityPreset
     delete body.custom.onboardingActivityOtherDescription
     delete body.custom.onboardingActivityProfileVersion
-    if (keys.length > 1) delete body.custom.primaryEntityTerminology
+    if (customKeys.length > 1) delete body.custom.primaryEntityTerminology
     if (legacyPreset && allowLegacyActivitySelection(existingSiteSettings, { user, tenantId }))
       body.custom.onboardingActivityPreset = legacyPreset
     if (
@@ -228,7 +246,7 @@ export const POST = async (req) => {
         )
         const updated = await SiteSettings.findOne({ tenantId }).lean()
         return NextResponse.json(
-          { success: true, data: sanitizeLocalAiSiteSettings(updated) },
+          { success: true, data: settingsForUser(user, updated) },
           { status: 200 }
         )
       }
@@ -243,10 +261,17 @@ export const POST = async (req) => {
       )
       const updated = await SiteSettings.findOne({ tenantId }).lean()
       return NextResponse.json(
-        { success: true, data: sanitizeLocalAiSiteSettings(updated) },
+        { success: true, data: settingsForUser(user, updated) },
         { status: 200 }
       )
     }
+  }
+
+  if (restrictedForm && !Object.keys(update).length) {
+    return NextResponse.json(
+      { success: false, error: 'Выбор формы недоступен для этой учётной записи' },
+      { status: 403 }
+    )
   }
 
   let siteSettings
@@ -269,7 +294,7 @@ export const POST = async (req) => {
   clearTenantWorkItemTerminologyCache(tenantId)
 
   return NextResponse.json(
-    { success: true, data: sanitizeLocalAiSiteSettings(sanitizeTelegramSiteSettings(siteSettings)) },
+    { success: true, data: settingsForUser(user, siteSettings) },
     { status: 200 }
   )
 }

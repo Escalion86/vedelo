@@ -1,0 +1,232 @@
+.shell.shell {
+  container-type: inline-size;
+  min-width: 0;
+  padding-inline: 14px;
+  border: 0;
+  box-shadow: none;
+  border-radius: 14px;
+  color: var(--cabinet-ink);
+  background: var(--cabinet-paper);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+}
+
+.shell.shell.selected {
+  border-color: var(--cabinet-primary);
+  box-shadow: inset 0 0 0 1px var(--cabinet-primary);
+  background: color-mix(
+    in srgb,
+    var(--cabinet-selected) 32%,
+    var(--cabinet-paper)
+  );
+}
+
+.shell > :global(.absolute) {
+  position: absolute;
+}
+.shell > :global(.z-10) {
+  z-index: 10;
+}
+.shell > :global(.z-20) {
+  z-index: 20;
+}
+
+.shell.shell:focus-visible,
+.shell button:focus-visible,
+.contacts button:focus-visible,
+.contactMenu button:focus-visible {
+  outline: 2px solid var(--cabinet-primary);
+  outline-offset: -2px;
+}
+
+.title {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 1rem;
+  font-weight: 640;
+  line-height: 1.24;
+  letter-spacing: -0.035em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.title {
+  display: block;
+  min-height: 24px;
+  min-width: min(24px, 100%);
+  max-width: 100%;
+  margin-block: -2px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shell:hover .title {
+  color: var(--cabinet-accent);
+}
+
+.date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--cabinet-divider);
+  padding: 3px 10px 3px 0;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.date > div > span:first-child {
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+.date > div > span:last-child {
+  line-height: 1;
+  font-size: 1.5625rem;
+  letter-spacing: -0.04em;
+}
+.date > span:nth-child(2) {
+  color: var(--cabinet-accent);
+  line-height: 1.16;
+  font-weight: 550;
+}
+.date > span:nth-child(3) {
+  color: var(--cabinet-ink);
+  font-size: 0.875rem;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--cabinet-divider);
+  min-width: 0;
+  min-height: 45px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.contacts {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-left: auto;
+}
+
+.contacts .channels,
+.contactMenu .allChannels {
+  flex-wrap: nowrap;
+  margin: 0;
+  gap: 0;
+}
+
+.contactMenu.contactMenu[role='menu'] {
+  width: min(250px, calc(100vw - 24px));
+  background: var(--cabinet-surface);
+  border-color: var(--cabinet-divider);
+  border-radius: 14px;
+}
+
+.contactMenu .allChannels {
+  flex-wrap: wrap;
+}
+
+.contacts :global(.contact-quick-button),
+.contactMenu :global(.contact-quick-button),
+.more.more {
+  position: relative;
+  inline-size: 32px;
+  block-size: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 6px 4px;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 8px;
+  background: var(--cabinet-surface);
+  border: 1px solid var(--cabinet-divider);
+  font-size: 0.8125rem;
+  color: var(--cabinet-accent);
+}
+
+.contacts button::after,
+.contactMenu button::after,
+.more::after {
+  content: '';
+  position: absolute;
+  inset: -7px -5px;
+}
+
+.contacts button svg,
+.contactMenu button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.contacts.contacts :global(.contact-quick-button),
+.contactMenu.contactMenu :global(.contact-quick-button) {
+  background: var(--cabinet-surface) !important;
+  border-color: var(--cabinet-divider) !important;
+  box-shadow: none;
+}
+.contacts.contacts button:hover,
+.contactMenu.contactMenu button:hover {
+  background: var(--cabinet-selected) !important;
+}
+.contacts.contacts button[data-preferred-contact='true'],
+.contactMenu.contactMenu button[data-preferred-contact='true'] {
+  border-bottom: 3px solid var(--cabinet-primary) !important;
+}
+
+.contacts .overflow {
+  display: none;
+}
+
+/* При нехватке места оставляем телефон и предпочитаемый канал.
+   Остальные кнопки доступны в меню без горизонтальной прокрутки. */
+.contacts:has(.channels > :nth-child(7)) .overflow {
+  display: inline-flex;
+}
+.contacts:has(.channels > :nth-child(7))
+  .channels
+  > :not(
+    :first-child,
+    [data-preferred-contact],
+    :has([data-preferred-contact])
+  ) {
+  display: none;
+}
+
+@container (max-width: 445px) {
+  .contacts:has(.channels > :nth-child(5)) .overflow {
+    display: inline-flex;
+  }
+  .contacts:has(.channels > :nth-child(5))
+    .channels
+    > :not(
+      :first-child,
+      [data-preferred-contact],
+      :has([data-preferred-contact])
+    ) {
+    display: none;
+  }
+}
+
+@container (max-width: 309px) {
+  .contacts:has(.channels > :nth-child(4)) .overflow {
+    display: inline-flex;
+  }
+  .contacts:has(.channels > :nth-child(4))
+    .channels
+    > :not(
+      :first-child,
+      [data-preferred-contact],
+      :has([data-preferred-contact])
+    ) {
+    display: none;
+  }
+  .title {
+    font-size: 1rem;
+  }
+}

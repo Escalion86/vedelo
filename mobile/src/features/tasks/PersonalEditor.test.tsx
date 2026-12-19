@@ -5,16 +5,18 @@ import { ThemeProvider } from '../../shared/ui/ThemeProvider'
 import { darkPalette, lightPalette } from '../../shared/ui/theme'
 import { deviceZone, personalDateIso, type PersonalItem } from '../../shared/domain/personalItems'
 import { createWorkItemRoute } from '../events/createOptions'
+import { prepareAiRecordRoute } from '../events/aiRecordDraft'
 import { writePersonalItem } from '../../shared/storage/personalItems'
 import PersonalEditor from './PersonalEditor'
 import TasksScreen from './TasksScreen'
 
-let mockParams: { id: string; kind?: string }
+let mockParams: { id: string; kind?: string; aiRecord?: string }
 let mockRows: Partial<PersonalItem>[] = []
 const mockOwner = { _id: 'owner', tenantId: 'company' }
 const mockRefresh = jest.fn(async () => {})
 const mockQuery = { invalidateQueries: mockRefresh }
 jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: mockOwner }) }))
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'personal-reference' }))
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }) }))
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null, FontAwesome5: () => null }))
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => true },
@@ -33,6 +35,22 @@ beforeEach(() => {
   jest.clearAllMocks()
   mockParams = { id: 'new', kind: 'task' }
   mockRows = []
+})
+
+it.each(['task', 'event'] as const)('ИИ открывает личную запись %s в редакторе и ждёт сохранения', async kind => {
+  const startAt = kind === 'event' ? '2027-01-15T10:00:00.000Z' : null
+  const remindAt = '2027-01-15T09:00:00.000Z'
+  mockParams = prepareAiRecordRoute({ entity: 'personalItem', fields: {
+    kind, title: 'Встреча в банке', description: 'Документы', startAt, endAt: null, remindAt, ownerUserId: 'foreign',
+  } }).params
+  const screen = render(<PersonalEditor />)
+  expect(screen.getByTestId('personal-title').props.value).toBe('Встреча в банке')
+  expect(writePersonalItem).not.toHaveBeenCalled()
+  fireEvent.changeText(screen.getByTestId('personal-title'), 'Подготовиться к встрече')
+  await act(async () => fireEvent.press(screen.getByTestId('save-personal')))
+  expect(writePersonalItem).toHaveBeenCalledWith(undefined, expect.objectContaining({
+    kind, title: 'Подготовиться к встрече', description: 'Документы', startAt, endAt: null, remindAt, clientId: null,
+  }), mockOwner)
 })
 
 it.each(['light', 'dark'] as const)('задача без даты с явным напоминанием, тема %s', async forcedMode => {

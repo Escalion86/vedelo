@@ -446,7 +446,7 @@ export default function DocumentCreateDialog({
                 ))}
               </dl>
               {currentPreview.missing.length ? (
-                <label className="flex cursor-pointer items-start gap-2 text-sm">
+                <label className="cabinet-choice">
                   <input
                     type="checkbox"
                     checked={allowEmpty}

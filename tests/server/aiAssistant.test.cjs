@@ -18,6 +18,7 @@ async function harness({ intent = 'create', editInstruction, needsClipboardPhone
     '@models/SiteSettings': { findOne(filter) { assert.equal(filter.tenantId, 'tenant-a'); return query({ timeZone: 'Asia/Krasnoyarsk' }) } },
     '@server/aiSettings': { getTenantAiSettings: async (tenantId) => ({ tenantId }) },
     '@server/aiChatCompletion': { requestAiChatCompletion: async (args) => {
+      assert.equal(args.purpose, 'command')
       calls.push(args)
       assert.equal(args.settings.tenantId, 'tenant-a')
       assert.equal(args.settings.userId, 'owner-a')
@@ -25,6 +26,14 @@ async function harness({ intent = 'create', editInstruction, needsClipboardPhone
       return { content: JSON.stringify(calls.length === 1 ? { intent, editInstruction, needsClipboardPhone } : parsed) }
     } },
     '@server/aiBilling': { isAiBalanceError: () => false },
+    '@server/aiActions': { aiActionTarget: () => null },
+    '@server/aiRecordDraft': {
+      prepareAiRecordDraft: async ({ tenantId, userId, entity, kind, clientPhone }) => {
+        assert.equal(tenantId, 'tenant-a')
+        assert.equal(userId, 'owner-a')
+        return { intent: 'record', recordDraft: { entity, fields: { kind, phone: clientPhone } } }
+      },
+    },
     '@server/aiEdit': {
       searchAiEditEvents: async args => { searches.push(args); return { candidates, question: candidates.length ? 'Выберите запись' : 'Нет совпадений' } },
       prepareAiEdit: async args => { searches.push(args); return { planId: 'plan' } },
@@ -180,7 +189,6 @@ test('voice can find an existing record for an explicit or quoted edit request',
     ['Перенеси заказ Анны на завтра', undefined],
     ['По заказу Анны дату с пятницы на субботу', 'Дату с пятницы на субботу'],
     ['Поменяй адрес заказа Анны', 'поменяй адрес'],
-    ['Добавь к заказу Анны оплату', 'Добавь к заказу Анны оплату'],
     ['Подскажи, перенеси заказ Анны на завтра', 'перенеси заказ Анны на завтра'],
   ]) {
     const h = await harness({ intent: 'edit', editInstruction })
@@ -189,6 +197,25 @@ test('voice can find an existing record for an explicit or quoted edit request',
     assert.equal(h.calls.length, 1)
     assert.equal(h.searches.length, 1)
     assert.equal(h.searches[0].tenantId, 'tenant-a')
+    assert.equal(h.created.length, 0)
+  }
+})
+
+test('a command to create payments never opens an event draft, even without an edit quote', async () => {
+  const phrase = 'Создай две транзакции для мероприятия которое прошло 18 декабря в 19:20. Одна транзакция доход на 20 тысяч рублей, а вторая расход на 4 тысячи рублей'
+  for (const [endpoint, inputSource, text] of [
+    ['post', 'voice', phrase], ['postNative', 'voice', phrase], ['post', 'text', phrase],
+    ['postNative', 'voice', 'Добавь к заказу Анны оплату'],
+    ['post', 'voice', 'Добавь в мероприятие две транзакции'],
+  ]) {
+    const h = await harness({ intent: 'create' })
+    const result = await h[endpoint]({ mode: 'auto', inputSource, text, tenantId: 'tenant-b' })
+    assert.equal(result.body.intent, 'edit', text)
+    assert.equal(result.body.fields, undefined)
+    assert.equal(h.calls.length, 0, 'skip paid intent classification')
+    assert.equal(h.searches.length, 1)
+    assert.equal(h.searches[0].tenantId, 'tenant-a')
+    assert.equal(h.searches[0].text, text)
     assert.equal(h.created.length, 0)
   }
 })
@@ -250,6 +277,51 @@ test('typed auto keeps ambiguity handling', async () => {
   assert.equal(h.calls.length, 1)
   assert.equal(h.searches.length, 0)
   assert.equal(h.created.length, 0)
+})
+
+test('a new work item can carry a task without using its deadline as the work date or accepting service fields', async () => {
+  const text = 'Создай заявку на свадьбу 25 декабря в 18:00 и поставь задачу завтра уточнить адрес'
+  const eventDate = '2026-12-25T18:00:00+07:00'
+  const task = { title: 'Уточнить адрес', date: '2026-12-20T12:00:00+07:00', done: true, _id: 'foreign', tenantId: 'tenant-b' }
+  const h = await harness({ completion: JSON.stringify({ eventDate, additionalEvents: [task] }) })
+  const { body } = await h.postNative({ inputSource: 'voice', text, supportsRecordDraft: true })
+  assert.equal(body.intent, 'create')
+  assert.equal(body.fields.eventDate, new Date(eventDate).toISOString())
+  assert.deepEqual(body.fields.additionalEvents, [{
+    title: task.title, date: new Date(task.date).toISOString(), description: '', done: false,
+  }])
+  assert.ok(body.aiFilledFields.includes('additionalEvents'))
+  assert.equal(h.created.length + h.searches.length, 0)
+  const missing = await harness({ completion: JSON.stringify({ eventDate }) })
+  assert.equal((await missing.post({ mode: 'auto', text })).body.intent, 'clarify')
+})
+
+test('standalone forms and linked requests stay separate, including on an older Android client', async () => {
+  for (const [text, entity, kind] of [
+    ['Запиши расход 1500 рублей за дорогу сегодня наличными', 'transaction'],
+    ['Создай клиента Анну, телефон из буфера', 'client'],
+    ['Напомни купить батарейки завтра в 12', 'personalItem', 'task'],
+    ['Назначь встречу в пятницу в 11', 'personalItem', 'event'],
+    ['Создай событие завтра в 10', 'personalItem', 'event'],
+  ]) {
+    const h = await harness()
+    const body = { mode: 'auto', text, tenantId: 'tenant-b', inputSource: 'voice',
+      ...(entity === 'client' && { clipboardPhone: '79992222222' }) }
+    for (const res of [await h.post(body), await h.postNative({ ...body, supportsRecordDraft: true })]) {
+      assert.equal(res.body.intent, 'record', text)
+      assert.equal(res.body.recordDraft.entity, entity)
+      assert.equal(res.body.recordDraft.fields.kind, kind)
+      if (entity === 'client') assert.equal(res.body.recordDraft.fields.phone, '79992222222')
+    }
+    assert.equal((await h.postNative(body)).body.intent, 'question')
+    assert.equal(h.created.length + h.calls.length + h.searches.length, 0)
+  }
+  const h = await harness()
+  for (const text of ['Поставь задачу к заказу Анны', 'Сколько осталось оплатить за мероприятие 18 декабря?', 'Добавь две транзакции к свадьбе Анны']) {
+    assert.equal((await h.postNative({ text, inputSource: 'voice' })).body.intent, 'edit')
+  }
+  assert.equal(h.searches.length, 3)
+  assert.equal(h.calls.length, 0)
 })
 
 test('read-only and mixed requests do not reach planning or client creation', async () => {

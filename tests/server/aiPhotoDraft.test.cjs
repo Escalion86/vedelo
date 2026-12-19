@@ -44,6 +44,7 @@ test('valid photo: normalized bytes, tenant catalog, result contract, no EVENT w
   assert.equal(value.client._id, 'a')
   assert.ok(value.aiFilledFields.includes('contractSum'))
   assert.equal(calls.provider.length, 2)
+  assert.equal(calls.provider[1].purpose, 'photo')
   const image = calls.provider[0].messages[1].content.find(c => c.type === 'image_url').image_url.url
   const metadata = await sharp(Buffer.from(image.split(',')[1], 'base64')).metadata()
   assert.equal(metadata.format, 'jpeg'); assert.equal(metadata.exif, undefined)

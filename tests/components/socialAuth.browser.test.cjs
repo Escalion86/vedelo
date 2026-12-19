@@ -16,6 +16,7 @@ test('social auth UI: admin save, login visibility, automatic phone login, mobil
     'next-auth/react': 'export const signIn=async()=>{window.__signInCount=(window.__signInCount||0)+1;return location.search.includes("fail")?{error:"mock-error"}:{ok:true}}; export const signOut=async()=>{};',
   }
   const bundle = await esbuild.build({
+    outdir: 'out',
     stdin: { contents: `
       import React from 'react';import {createRoot} from 'react-dom/client';
       import Admin from './layouts/content/PhoneAuthSettingsContent';
@@ -37,9 +38,12 @@ test('social auth UI: admin save, login visibility, automatic phone login, mobil
       },
     }],
   })
-  const css = (await require('postcss')([require('@tailwindcss/postcss')()]).process(
-    await fs.readFile('app/globals.css', 'utf8'), { from: path.resolve('app/globals.css') }
-  )).css
+  const globalCss = process.env.PERIOD_GLOBAL_CSS
+    ? await fs.readFile(process.env.PERIOD_GLOBAL_CSS, 'utf8')
+    : (await require('postcss')([require('@tailwindcss/postcss')()]).process(
+      await fs.readFile('app/globals.css', 'utf8'), { from: path.resolve('app/globals.css') }
+    )).css
+  const css = globalCss + '\n' + bundle.outputFiles.find((file) => file.path.endsWith('.css')).text
   const logo = await fs.readFile('public/icons/yandex-id-original.png')
   const server = http.createServer((req, res) => {
     if (req.url === '/icons/yandex-id-original.png') {

@@ -1,6 +1,6 @@
 import React from 'react'
 import { Button, FlatList, Modal } from 'react-native'
-import { act, fireEvent, render } from '@testing-library/react-native'
+import { act, fireEvent, render, within } from '@testing-library/react-native'
 import { router } from 'expo-router'
 import EventsScreen from '../../../app/(tabs)/events'
 import { EventsScopeProvider, useEventsScope } from '../navigation/EventsScope'
@@ -42,6 +42,24 @@ beforeEach(() => {
 })
 afterEach(() => jest.useRealTimers())
 const future: ListEvent = { _id: 'future', eventType: 'Будущий заказ', status: 'active', eventDate: '2026-10-02T12:00:00+07:00', calendarImportChecked: true, address: { town: 'Москва' } }
+it('поиск в текущей вкладке работает без запроса к сети, очищается кнопкой и при переходе из «Важного»', () => {
+  mockQuery.data = [future, { ...future, _id: 'next', eventType: 'Концерт' }, { ...future, _id: 'last', eventType: 'Итоги', eventDate: '2026-09-01' }]
+  const screen = setup()
+  const field = screen.getByTestId('events-search')
+  fireEvent(field, 'focus')
+  expect(field.props.underlineColorAndroid).toBe('transparent')
+  expect(screen.getByTestId('events-search-field')).toHaveStyle({ borderWidth: 2, borderRadius: 12 })
+  fireEvent.changeText(field, 'КОНц')
+  expect(screen.getByText('Концерт')).toBeTruthy()
+  expect(screen.queryByText('Будущий заказ')).toBeNull()
+  fireEvent.press(screen.getByLabelText('Очистить поиск'))
+  expect(screen.getByText('Будущий заказ')).toBeTruthy()
+  fireEvent.changeText(field, 'КОНц')
+  fireEvent.press(screen.getByText('Перейти к незакрытым'))
+  expect(screen.getByText('Итоги')).toBeTruthy()
+  expect(mockQuery.refetch).not.toHaveBeenCalled()
+})
+
 it('scope comes from navigation; unclosed shortcut, filter selection/reset and Back', () => {
   mockQuery.data = [future, { ...future, _id: 'past', eventType: 'Прошедший заказ', eventDate: '2026-09-01' }, { ...future, _id: 'closed', eventType: 'Закрытый заказ', status: 'closed', eventDate: '2026-09-01' }]
   const screen = setup()
@@ -56,6 +74,30 @@ it('scope comes from navigation; unclosed shortcut, filter selection/reset and B
   fireEvent(screen.UNSAFE_getByType(Modal), 'requestClose')
   expect(screen.getByText('Закрытый заказ')).toBeTruthy()
   expect(screen.queryByTestId('events-filters')).toBeNull()
+})
+it('отменённая заявка без дат видна в прошедших по фильтру, считается в списке и не занимает день в календаре', () => {
+  mockQuery.data = [
+    { _id: 'request', status: 'draft', eventType: 'Новая заявка' },
+    { _id: 'undated', status: 'canceled', eventType: 'Отмена без даты', requestCreatedAt: '2026-10-01' },
+    { _id: 'dated', status: 'canceled', eventType: 'Отмена с датой', eventDate: '2026-09-10' },
+  ]
+  const screen = setup()
+  const count = () => within(screen.getByTestId('list-header-title-row'))
+  expect(screen.getByText('Новая заявка')).toBeTruthy()
+  expect(count().getByText('1')).toBeTruthy()
+  fireEvent.press(screen.getByText('Перейти к прошедшим'))
+  expect(count().getByText('0')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('events-filters-trigger'))
+  fireEvent.press(screen.getByRole('button', { name: 'Только отменённые' }))
+  fireEvent.press(screen.getByTestId('events-filters-outside', { includeHiddenElements: true }))
+  expect(count().getByText('2')).toBeTruthy()
+  expect(screen.getByText('Отмена без даты')).toBeTruthy()
+  expect(screen.getByText('Отмена с датой')).toBeTruthy()
+  expect(screen.queryByText('Новая заявка')).toBeNull()
+  fireEvent.press(screen.getByTestId('events-view-calendar'))
+  expect(screen.getByText(/Без даты: 1/)).toBeTruthy()
+  expect(count().getByText('0')).toBeTruthy()
+  expect(screen.queryByText('Отмена без даты')).toBeNull()
 })
 it('overlay and mode/day changes keep list mounted and applied filters', () => {
   mockQuery.data = [future, { ...future, _id: 'other', eventType: 'Другой город', address: { town: 'Красноярск' } }]

@@ -2,17 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useAtomValue } from 'jotai'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import {
-  faEye,
-  faEyeSlash,
-  faPen,
-  faTrash,
-} from '@fortawesome/free-solid-svg-icons'
 import ContentHeader from '@components/ContentHeader'
-import AddIconButton from '@components/AddIconButton'
+import Icon from '@components/CabinetIcon'
+import NewsRichTextView from '@components/NewsRichTextView'
+import { ExtraRow, useSplitView } from './CabinetExtraWorkspace'
+import s from './CabinetExtraWorkspace.module.css'
 import EmptyState from '@components/EmptyState'
-import HeaderActions from '@components/HeaderActions'
 import MutedText from '@components/MutedText'
 import Notice from '@components/Notice'
 import SectionCard from '@components/SectionCard'
@@ -32,6 +27,8 @@ const SiteNewsContent = () => {
   const loggedUserActiveRole = useAtomValue(loggedUserActiveRoleSelector)
   const canEdit = loggedUserActiveRole?.dev === true
   const [newsList, setNewsList] = useState([])
+  const [picked, setPicked] = useState('')
+  const wide = useSplitView()
   const [isLoading, setIsLoading] = useState(true)
   const [errorText, setErrorText] = useState('')
 
@@ -103,102 +100,55 @@ const SiteNewsContent = () => {
     )
   }
 
-  return (
-    <div className="flex h-full flex-col gap-4">
-      <ContentHeader>
-        <HeaderActions
-          left={<div />}
-          right={
-            <>
-              <MutedText>Всего: {newsList.length}</MutedText>
-              <AddIconButton
-                onClick={() => modalsFunc.news?.add(loadNews)}
-                disabled={!modalsFunc.news?.add}
-                title="Добавить новость"
-                size="sm"
-                variant="neutral"
-              />
-            </>
-          }
-        />
-      </ContentHeader>
-      {errorText ? <Notice tone="error">{errorText}</Notice> : null}
-      <SectionCard className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-4">
-        {isLoading ? (
-          <MutedText>Загрузка…</MutedText>
-        ) : newsList.length > 0 ? (
-          <div className="flex flex-col gap-3">
-            {newsList.map((item) => (
-              <article
-                key={item._id}
-                className="flex flex-col gap-2 rounded-lg border border-gray-200 p-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {item.version ? (
-                    <span className="shrink-0 rounded bg-[var(--ui-primary)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ui-primary-text)]">
-                      {item.version}
-                    </span>
-                  ) : null}
-                  <span className="min-w-0 flex-1 text-sm font-semibold text-gray-800 [overflow-wrap:anywhere]">
-                    {item.title}
-                  </span>
-                  <Notice
-                    as="span"
-                    tone={item.isPublished ? 'success' : 'neutral'}
-                    className="shrink-0 !rounded !px-1.5 !py-0.5 !text-[10px] !font-semibold"
-                  >
-                    {item.isPublished ? 'Опубликована' : 'Черновик'}
-                  </Notice>
-                </div>
-                <MutedText>
-                  Публикация: {formatDate(item.publishedAt)} ·{' '}
-                  {item.contentHtml
-                    ? 'Оформленный текст'
-                    : `Пунктов: ${(item.items ?? []).length}`}
-                </MutedText>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => modalsFunc.news?.edit(item, loadNews)}
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-gray-200 text-gray-500 transition hover:bg-gray-50"
-                    title="Редактировать"
-                    aria-label={`Редактировать новость «${item.title}»`}
-                  >
-                    <FontAwesomeIcon icon={faPen} className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTogglePublish(item)}
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-gray-200 text-gray-500 transition hover:bg-gray-50"
-                    title={
-                      item.isPublished ? 'Снять с публикации' : 'Опубликовать'
-                    }
-                    aria-label={`${item.isPublished ? 'Снять с публикации' : 'Опубликовать'} новость «${item.title}»`}
-                  >
-                    <FontAwesomeIcon
-                      icon={item.isPublished ? faEyeSlash : faEye}
-                      className="h-3.5 w-3.5"
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(item)}
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-red-200 text-red-500 transition hover:bg-red-50"
-                    title="Удалить"
-                    aria-label={`Удалить новость «${item.title}»`}
-                  >
-                    <FontAwesomeIcon icon={faTrash} className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <EmptyState text="Новостей пока нет" bordered={false} />
-        )}
-      </SectionCard>
+  const selected = newsList.find(item => item._id === picked) || newsList[0]
+  const stamp = item => [item.version, formatDate(item.publishedAt || item.createdAt)].filter(Boolean).join(' · ')
+  const preview = item => <article key={item._id} className={s.stack}>
+    <div className={s.record}>
+      <h3>{item.title}</h3>
+      <p className={s.muted}>{stamp(item)} · {item.isPublished ? 'Опубликована' : 'Черновик'}</p>
+      <NewsRichTextView newsItem={item} />
     </div>
-  )
+    <div className={s.actions}>
+      <button type="button" className={s.primary} onClick={() => handleTogglePublish(item)}
+        aria-label={(item.isPublished ? 'Снять с публикации' : 'Опубликовать') + ' новость «' + item.title + '»'}>
+        <Icon name={item.isPublished ? 'back' : 'send'} size={17} />
+        {item.isPublished ? 'Снять с публикации' : 'Опубликовать'}
+      </button>
+      <button type="button" className={s.action} aria-label={'Редактировать новость «' + item.title + '»'}
+        onClick={() => modalsFunc.news?.edit(item, loadNews)}>
+        <Icon name="edit" size={17} />Изменить
+      </button>
+      <button type="button" className={s.action + ' ' + s.danger} aria-label={'Удалить новость «' + item.title + '»'}
+        onClick={() => handleDelete(item)}><Icon name="trash" size={17} /></button>
+    </div>
+  </article>
+  return <div className={s.frame}>
+    {errorText && <Notice tone="error" role="alert">{errorText}{' '}
+      <button type="button" className={s.link} onClick={loadNews}>Обновить</button>
+    </Notice>}
+    <div className={s.grid + ' ' + s.admin}>
+      <section className={s.catalog} aria-label="Публикации">
+        <div className={s.toolbar}>
+          <span className={s.label}>Всего · {newsList.length}</span>
+          <button type="button" className={s.action} onClick={() => modalsFunc.news?.add(loadNews)}
+            disabled={!modalsFunc.news?.add} aria-label="Добавить новость">
+            <Icon name="add" size={18} />Новость
+          </button>
+        </div>
+        {isLoading ? <MutedText>Загрузка…</MutedText> :
+          !selected ? <EmptyState text="Новостей пока нет" bordered={false} /> :
+            wide ? <div className={s.list}>
+              {newsList.map(item => <ExtraRow key={item._id} title={item.title} sub={stamp(item)}
+                badge={item.isPublished ? 'В эфире' : 'Черновик'} tone={item.isPublished ? 'ok' : undefined}
+                onClick={() => setPicked(item._id)} selected={selected === item} />)}
+            </div> : newsList.map(preview)}
+      </section>
+      {wide && selected && !isLoading && <section key={selected._id} className={s.detail}>
+        <h2 className={s.label}>Предпросмотр</h2>
+        {preview(selected)}
+      </section>}
+    </div>
+  </div>
 }
 
 export default SiteNewsContent

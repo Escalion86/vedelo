@@ -2,7 +2,9 @@
 
 import Button from '@components/Button'
 import LoadingSpinner from '@components/LoadingSpinner'
-import MutedText from '@components/MutedText'
+import { ServiceRow, ServiceTabs, ServiceWorkspace } from './CabinetServices'
+import styles from './CabinetServices.module.css'
+import Notice from '@components/Notice'
 import formatDate from '@helpers/formatDate'
 import { formatMoney } from '@helpers/formatMoney'
 import useSnackbar from '@helpers/useSnackbar'
@@ -24,6 +26,8 @@ const ReferralsContent = () => {
   const router = useRouter()
   const loggedUser = useAtomValue(loggedUserAtom)
   const snackbar = useSnackbar()
+  const [selected, setSelected] = useState(null)
+  const [bonusOnly, setBonusOnly] = useState(false)
   const [origin, setOrigin] = useState('')
   const [qrSrc, setQrSrc] = useState('')
   const [isQrLoading, setIsQrLoading] = useState(false)
@@ -160,135 +164,77 @@ const ReferralsContent = () => {
     )
   }
 
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <div className="grid max-w-5xl grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="flex flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <div>
-              <div className="text-lg font-semibold text-gray-900">
-                Ваша реферальная ссылка
-              </div>
-              <MutedText as="p" className="mt-1 text-gray-500">
-                Поделитесь ссылкой с новым пользователем.{' '}
-                {percent === 0
-                  ? 'Сейчас за пополнения бонусы не начисляются (0 %).'
-                  : Number.isFinite(percent)
-                    ? `Вы получаете ${percent.toLocaleString('ru-RU')} % от пополнений баланса приглашённых пользователей.`
-                    : null}
-              </MutedText>
-            </div>
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm break-all text-gray-800">
-              {referralLink}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                name="Скопировать ссылку"
-                onClick={copyLink}
-                disabled={!referralLink}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <div className="text-lg font-semibold text-gray-900">QR-код</div>
-            <div className="flex aspect-square w-full max-w-[300px] items-center justify-center self-center rounded-lg border border-gray-200 bg-gray-50 p-3">
-              {isQrLoading ? (
-                <LoadingSpinner size="sm" text="Загружаем QR..." />
-              ) : qrSrc ? (
-                <Image
-                  src={qrSrc}
-                  alt="QR-код реферальной ссылки"
-                  width={300}
-                  height={300}
-                  unoptimized
-                  className="h-full w-full object-contain"
-                />
-              ) : (
-                <div className="px-2 text-center text-sm text-gray-500">
-                  {qrErrorText || 'QR-код пока недоступен'}
-                </div>
-              )}
-            </div>
-            <MutedText as="p" className="text-gray-500">
-              Если QR-код не загрузился, используйте ссылку.
-            </MutedText>
-          </div>
+  const records = (referralsData?.referrals || []).filter(row => !bonusOnly || row.rewardsCount > 0)
+  const active = records.find(row => row.user._id === selected)
+  const current = active || records[0]
+  const share = async () => {
+    try {
+      await navigator.share({ title: 'Ведело', url: referralLink })
+    } catch (error) {
+      if (error?.name !== 'AbortError') snackbar.error('Не удалось поделиться ссылкой')
+    }
+  }
+  return <ServiceWorkspace opened={Boolean(active)} paneKey={current?.user._id}
+    onClose={() => setSelected(null)} backLabel="К приглашениям"
+    list={<>
+      <div className={styles.box + ' ' + styles.stack}>
+        <span className={styles.link}>{referralLink}</span>
+        <div className={styles.bar}>
+          <Button name="Скопировать ссылку" onClick={copyLink} disabled={!referralLink} />
+          {origin && typeof navigator.share === 'function' && <Button name="Поделиться" onClick={share} disabled={!referralLink} />}
         </div>
-
-        <div className="flex max-w-5xl flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <div className="text-lg font-semibold text-gray-900">
-                Мои рефералы
-              </div>
-              <MutedText as="p" className="mt-1 text-gray-500">
-                Здесь отображаются пользователи, которые зарегистрировались по
-                вашей реферальной ссылке.
-              </MutedText>
-            </div>
-            {referralsData ? (
-              <div className="flex flex-col items-start gap-2 text-sm text-gray-700 sm:items-end sm:text-right">
-                <div>Рефералов: {referralsData.referralsCount ?? 0}</div>
-                <div>
-                  Начислено: {formatMoney(referralsData.rewardsTotal ?? 0)}
-                </div>
-                <Button
-                  name="История начислений"
-                  thin
-                  className="px-3 text-xs"
-                  onClick={() => router.push('/cabinet/billing-history')}
-                />
-              </div>
-            ) : null}
+        <p className={styles.note}>
+          {percent === 0
+            ? 'Сейчас за пополнения бонусы не начисляются (0 %).'
+            : Number.isFinite(percent)
+              ? `Вы получаете ${percent.toLocaleString('ru-RU')} % от пополнений баланса приглашённых пользователей.`
+              : 'Поделитесь ссылкой с новым пользователем.'}
+        </p>
+        <details className={styles.qrDetails}>
+          <summary>QR-код приглашения</summary>
+          <div className={styles.qr}>
+            {isQrLoading ? <LoadingSpinner size="sm" text="Загружаем QR…" /> : qrSrc ? (
+              <Image src={qrSrc} alt="QR-код реферальной ссылки" width={300} height={300}
+                unoptimized className="h-full w-full object-contain" />
+            ) : <p className={styles.note}>{qrErrorText || 'QR-код пока недоступен'}. Скопируйте ссылку выше.</p>}
           </div>
-
-          {isReferralsLoading ? (
-            <div className="flex min-h-24 items-center justify-center">
-              <LoadingSpinner size="sm" text="Загрузка рефералов..." />
-            </div>
-          ) : referralsErrorText ? (
-            <div className="text-danger text-sm">{referralsErrorText}</div>
-          ) : referralsData?.referrals?.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
-                <thead className="border-b border-gray-200 text-xs text-gray-500 uppercase">
-                  <tr>
-                    <th className="py-2 pr-4 font-medium">Пользователь</th>
-                    <th className="py-2 pr-4 font-medium">Регистрация</th>
-                    <th className="py-2 pr-4 font-medium">Начислений</th>
-                    <th className="py-2 font-medium">Сумма</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {referralsData.referrals.map((row) => (
-                    <tr key={row.user._id}>
-                      <td className="py-3 pr-4 text-gray-900">
-                        {getUserName(row.user)}
-                      </td>
-                      <td className="py-3 pr-4 text-gray-600">
-                        {formatDate(row.user.createdAt) || '—'}
-                      </td>
-                      <td className="py-3 pr-4 text-gray-600">
-                        {row.rewardsCount ?? 0}
-                      </td>
-                      <td className="py-3 text-gray-900">
-                        {formatMoney(row.rewardsTotal ?? 0)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-gray-200 bg-gray-50 p-4 text-sm text-gray-500">
-              Пока никто не зарегистрировался по вашей реферальной ссылке.
-            </div>
-          )}
-        </div>
+        </details>
       </div>
-    </div>
-  )
+      <h2 className={styles.heading}>Мои приглашения
+        {referralsData && <span className={styles.chip}>{referralsData.referralsCount ?? 0}</span>}
+      </h2>
+      {isReferralsLoading ? <LoadingSpinner size="sm" text="Загрузка приглашений…" />
+        : referralsErrorText ? <Notice role="alert" tone="error">{referralsErrorText}</Notice>
+        : <>
+          <ServiceTabs label="Приглашения" value={bonusOnly} onChange={value => { setSelected(null); setBonusOnly(value) }}
+            options={[{ value: false, name: 'Все' }, { value: true, name: 'С бонусом' }]} />
+          <div className={styles.menu}>
+            {records.length ? records.map(row => <ServiceRow key={row.user._id}
+              icon="user" title={getUserName(row.user)} caption={formatDate(row.user.createdAt) || 'Дата не указана'}
+              selected={current?.user._id === row.user._id} onClick={() => setSelected(row.user._id)}
+              value={row.rewardsCount > 0 ? formatMoney(row.rewardsTotal ?? 0) : 'Без бонуса'}
+              tone={row.rewardsCount > 0 ? 'ok' : 'quiet'} />)
+              : <p className={styles.box + ' ' + styles.note}>
+                {bonusOnly ? 'Приглашений с бонусами пока нет.' : 'Пока никто не зарегистрировался по вашей реферальной ссылке.'}
+              </p>}
+          </div>
+          <div className={styles.menu}>
+            <ServiceRow icon="gift" title="История начислений" caption="Всего начислено"
+              value={formatMoney(referralsData?.rewardsTotal ?? 0)} tone="ok"
+              onClick={() => router.push('/cabinet/billing-history')} />
+          </div>
+        </>}
+    </>}>
+    {current && <>
+      <h2 className={styles.title}>{getUserName(current.user)}</h2>
+      <dl className={styles.data}>
+        <div><dt>Бонус</dt><dd>{formatMoney(current.rewardsTotal ?? 0)}</dd></div>
+        <div><dt>Начислений</dt><dd>{current.rewardsCount ?? 0}</dd></div>
+        <div><dt>Регистрация</dt><dd>{formatDate(current.user.createdAt) || '—'}</dd></div>
+      </dl>
+      <Button name="Баланс и платежи" onClick={() => router.push('/cabinet/billing-history')} />
+    </>}
+  </ServiceWorkspace>
 }
 
 export default ReferralsContent

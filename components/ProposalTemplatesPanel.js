@@ -2,10 +2,17 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useAtomValue } from 'jotai'
-import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
-import { faTrashAlt } from '@fortawesome/free-regular-svg-icons'
-import AppButton from '@components/AppButton'
-import IconActionButton from '@components/IconActionButton'
+import {
+  CatalogTabs,
+  CatalogWorkspace,
+  CatalogHeading,
+  CatalogRow,
+  CatalogAction,
+  useCatalogSelection,
+} from '@layouts/content/CatalogWorkspace'
+import css from '@layouts/content/CatalogWorkspace.module.css'
+import CatalogOrders from '@layouts/content/CatalogOrders'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import Notice from '@components/Notice'
 import useSnackbar from '@helpers/useSnackbar'
 import modalsFuncAtom from '@state/atoms/modalsFuncAtom'
@@ -13,6 +20,9 @@ import modalsFuncAtom from '@state/atoms/modalsFuncAtom'
 const ProposalTemplatesPanel = ({ enabled }) => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const snackbar = useSnackbar()
+  const selection = useCatalogSelection(null)
+  const terms = useWorkItemTerminology()
+  const [tab, setTab] = useState(0)
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(false)
   const [deletingId, setDeletingId] = useState('')
@@ -20,6 +30,7 @@ const ProposalTemplatesPanel = ({ enabled }) => {
 
   const load = useCallback(async () => {
     if (!enabled) return
+    setMessage(null)
     setLoading(true)
     try {
       const response = await fetch('/api/proposal-templates', {
@@ -38,7 +49,6 @@ const ProposalTemplatesPanel = ({ enabled }) => {
 
   useEffect(() => {
     // Первичная загрузка шаблонов с сервера, включая состояние loading.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load()
   }, [load])
 
@@ -57,6 +67,7 @@ const ProposalTemplatesPanel = ({ enabled }) => {
       if (!response.ok) throw new Error('Не удалось удалить шаблон')
       snackbar.success('Шаблон удалён')
       await load()
+      selection.back()
     } catch (error) {
       setMessage({ tone: 'error', text: error.message })
     } finally {
@@ -70,75 +81,153 @@ const ProposalTemplatesPanel = ({ enabled }) => {
         Коммерческие предложения недоступны на текущем тарифе.
       </Notice>
     )
-
-  return (
-    <div className="flex flex-col gap-3" aria-busy={loading}>
-      {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-semibold">
-            Шаблоны предложений{items.length ? `: ${items.length}` : ''}
-          </div>
-          <div className="text-xs text-gray-500">
-            Структурные страницы, услуги, сообщения и медиаподборки
-          </div>
-        </div>
-        <AppButton
-          variant="primary"
-          size="sm"
-          className="tablet:w-auto w-full"
-          onClick={() => modalsFunc?.proposalTemplate?.add(load)}
-        >
-          Добавить шаблон
-        </AppButton>
-      </div>
+  const tabs = (
+    <CatalogTabs
+      label="Коммерческие предложения"
+      options={['Шаблоны', `По ${terms.pluralDative}`]}
+      value={tab}
+      onChange={(value) => {
+        selection.back()
+        setTab(value)
+      }}
+    />
+  )
+  if (tab) return <CatalogOrders mode="proposals" tabs={tabs} />
+  const active = items.find((item) => item._id === selection.key) || items[0]
+  const blocks =
+    active?.blocks?.filter((block) => block.enabled !== false) || []
+  const list = (
+    <>
+      {tabs}
+      <CatalogHeading
+        action={
+          <CatalogAction
+            icon="add"
+            tone="primary"
+            disabled={!modalsFunc?.proposalTemplate?.add}
+            onClick={() => modalsFunc.proposalTemplate.add(load)}
+          >
+            Шаблон
+          </CatalogAction>
+        }
+      >
+        Мои шаблоны
+      </CatalogHeading>
+      {message && !selection.open && (
+        <Notice tone={message.tone}>
+          {message.text}{' '}
+          <button type="button" onClick={load}>
+            Повторить
+          </button>
+        </Notice>
+      )}
       {loading ? (
-        <div className="py-6 text-center text-sm text-gray-500">Загрузка…</div>
+        <p className={css.muted}>Загружаем шаблоны…</p>
       ) : items.length ? (
-        <div className="tablet:grid-cols-2 grid gap-3">
+        <div className={css.group}>
           {items.map((item) => (
-            <div
+            <CatalogRow
               key={item._id}
-              className="proposal-template-card flex items-start gap-3 rounded-lg border border-gray-200 p-3"
-            >
-              <div className="min-w-0 flex-1 break-words">
-                <div className="font-semibold">{item.name}</div>
-                <div className="mt-1 text-xs text-gray-500">
-                  {item.blocks?.filter((block) => block.enabled !== false)
-                    .length || 0}{' '}
-                  блоков · {item.media?.length || 0} медиа ·{' '}
-                  {item.defaults?.servicesIds?.length || 0} услуг ·{' '}
-                  {item.status === 'archived' ? 'архив' : 'активен'}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <IconActionButton
-                  icon={faPencilAlt}
-                  variant="warning"
-                  size="sm"
-                  title={`Редактировать шаблон «${item.name}»`}
-                  onClick={() =>
-                    modalsFunc?.proposalTemplate?.edit(item, load)
-                  }
-                />
-                <IconActionButton
-                  icon={faTrashAlt}
-                  variant="danger"
-                  size="sm"
-                  title={`Удалить шаблон «${item.name}»`}
-                  disabled={deletingId === item._id}
-                  onClick={() => remove(item)}
-                />
-              </div>
-            </div>
+              icon="send"
+              name={item.name}
+              active={active === item}
+              description={`Блоков ${item.blocks?.filter((block) => block.enabled !== false).length || 0} · Медиа ${item.media?.length || 0}`}
+              badge={item.status === 'archived' ? 'Архив' : 'Активен'}
+              onClick={() => {
+                setMessage(null)
+                selection.select(item._id)
+              }}
+            />
           ))}
         </div>
       ) : (
-        <div className="rounded-lg border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500">
-          Создайте первый шаблон предложения
-        </div>
+        !message && <p className={css.muted}>У вас пока нет шаблонов.</p>
       )}
-    </div>
+      <p className={css.muted}>
+        Шаблон задаёт текст, услуги, фото и видео. В редакторе {terms.genitive}{' '}
+        укажите цены и варианты, опубликуйте предложение и отправьте клиенту
+        ссылку.
+      </p>
+    </>
+  )
+  return (
+    <CatalogWorkspace
+      list={list}
+      selection={selection}
+      title="Шаблон предложения"
+    >
+      {message && selection.open && (
+        <Notice tone={message.tone}>
+          {message.text}{' '}
+          <button type="button" onClick={load}>
+            Повторить
+          </button>
+        </Notice>
+      )}
+      {active ? (
+        <>
+          <h2 className={css.title}>{active.name}</h2>
+          <div className={css.box}>
+            <CatalogRow
+              name={
+                active.status === 'archived'
+                  ? 'Архивный шаблон'
+                  : 'Активный шаблон'
+              }
+              description={`Услуг ${active.defaults?.servicesIds?.length || 0} · Медиа ${active.media?.length || 0}`}
+              icon="send"
+            />
+          </div>
+          {!!blocks.length && (
+            <>
+              <CatalogHeading>Содержание</CatalogHeading>
+              <div className={css.group}>
+                {blocks.map((block, index) => (
+                  <CatalogRow
+                    key={block.id || index}
+                    icon="layers"
+                    name={block.title || `Блок ${index + 1}`}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          <div className={css.bar}>
+            <CatalogAction
+              icon="edit"
+              tone="primary"
+              aria-label={`Редактировать шаблон «${active.name}»`}
+              disabled={!modalsFunc?.proposalTemplate?.edit}
+              onClick={() => modalsFunc.proposalTemplate.edit(active, load)}
+            >
+              Изменить
+            </CatalogAction>
+            <CatalogAction
+              icon="trash"
+              tone="danger"
+              aria-label={`Удалить шаблон «${active.name}»`}
+              disabled={Boolean(deletingId)}
+              onClick={() => remove(active)}
+            >
+              Удалить
+            </CatalogAction>
+          </div>
+          <div className={css.group}>
+            <CatalogRow
+              icon="work"
+              name={`Выбрать ${terms.accusative}`}
+              description="Открыть предложения в редакторе"
+              onClick={() => {
+                selection.back()
+                setTab(1)
+              }}
+            />
+          </div>
+        </>
+      ) : (
+        !loading && <p className={css.muted}>Создайте шаблон предложения.</p>
+      )}
+    </CatalogWorkspace>
   )
 }
 

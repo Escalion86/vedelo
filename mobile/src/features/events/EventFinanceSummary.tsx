@@ -13,13 +13,17 @@ export const EventFinanceSummary = ({ event, transactions }: { event: Event; tra
   return <Surface testID="event-finance-summary">
     <SectionTitle>Финансы</SectionTitle>
     <View style={styles.grid}>{[
-      ['Договор', summary.contractSum], ['Получено', summary.paid], ['Расходы', summary.expense], ['Итог', summary.net],
+      ['Договор', summary.contractSum], ['Доходы', summary.income], ['Расходы', summary.expense], ['Итог', summary.net],
     ].map(([label, amount]) => <Surface variant="kpi" key={label} style={styles.kpi}>
       <Text style={styles.label}>{label}</Text><Text style={styles.amount}>{formatEventCardMoney(Number(amount))}</Text>
     </Surface>)}</View>
     <Text style={styles.meta}>Получено по работе: {formatEventCardMoney(summary.clientPaid)}</Text>
-    <Text style={styles.meta}>{summary.overpaid > 0 ? `Переплата: ${formatEventCardMoney(summary.overpaid)}` : `Осталось получить: ${formatEventCardMoney(summary.remaining)}`}</Text>
-    <Text style={styles.muted}>Обязательства не входят в полученные оплаты и расходы.</Text>
+    {event.status === 'active' ? <>
+      <Text style={styles.meta}>{summary.overpaid > 0 ? `Переплата: ${formatEventCardMoney(summary.overpaid)}` : `Осталось получить: ${formatEventCardMoney(summary.remaining)}`}</Text>
+      <Text style={styles.meta}>Ожидаемая прибыль: {formatEventCardMoney(summary.forecast)}</Text>
+    </> : null}
+    {summary.hasObligations ? <Text style={styles.meta}>Обязательства · получить {formatEventCardMoney(summary.promisedIncome)} · выплатить {formatEventCardMoney(summary.plannedExpense)}</Text> : null}
+    <Text style={styles.muted}>Обязательства не входят в факт. Прогноз учитывает остаток договора и вычитает запланированные расходы.</Text>
   </Surface>
 }
 const createStyles = (p: Palette) => StyleSheet.create({

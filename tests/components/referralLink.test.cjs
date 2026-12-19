@@ -27,7 +27,9 @@ const Box = ({ children }) => React.createElement('div', null, children)
 const mocks = {
   '@components/Button': ({ name, onClick, disabled }) => React.createElement('button', { onClick, disabled }, name),
   '@components/LoadingSpinner': () => null,
-  '@components/MutedText': Box,
+  '@components/Notice': Box,
+  '@components/CabinetIcon': () => null,
+  './CabinetServices.module.css': {},
   '@helpers/formatDate': String,
   '@helpers/formatMoney': { formatMoney: String },
   '@helpers/useSnackbar': () => ({ success() {}, error() {} }),
@@ -36,8 +38,8 @@ const mocks = {
   'next/image': () => null,
   'next/navigation': { useRouter: () => ({ push() {} }) },
 }
-function load() {
-  const filename = path.resolve('layouts/content/ReferralsContent.js')
+function compile(name) {
+  const filename = path.resolve('layouts/content', name)
   const { code } = transformSync(fs.readFileSync(filename, 'utf8'), {
     filename,
     jsc: { parser: { syntax: 'ecmascript', jsx: true }, transform: { react: { runtime: 'automatic' } } },
@@ -45,7 +47,11 @@ function load() {
   })
   const compiledModule = { exports: {} }
   new Function('require', 'module', 'exports', code)((id) => id in mocks ? mocks[id] : require(id), compiledModule, compiledModule.exports)
-  return compiledModule.exports.default
+  return compiledModule.exports
+}
+function load() {
+  mocks['./CabinetServices'] = compile('CabinetServices.js')
+  return compile('ReferralsContent.js').default
 }
 test.before(async () => loadBindings())
 test.after(() => dom.window.close())

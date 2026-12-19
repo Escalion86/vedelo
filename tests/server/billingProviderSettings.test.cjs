@@ -38,7 +38,7 @@ test('провайдера оплаты Ведело меняет разрабо
   assert.equal((await change('ozon-pay')).status, 403)
   const legacy = await (await publicConfig.GET()).json()
   assert.equal(legacy.data.paymentProvider, 'tochka')
-  assert.deepEqual(legacy.data.tariffDiscounts, { 6: 10, 12: 20 })
+  assert.deepEqual(legacy.data.tariffDiscounts, { 3: 0, 6: 10, 12: 20 })
   assert.equal(legacy.data.paymentProviderConfigured, true)
   assert.equal(await canCreateBillingPayment('yookassa', context.user), false)
 
@@ -103,8 +103,8 @@ test('скидки доступны для чтения, меняются тол
   const save = (body) => PUT(new Request('https://vedelo.test/api/site/billing-provider', {
     method: 'PUT', body: JSON.stringify({ ...body, tenantId: 'foreign', secret: 'ignored' }),
   }))
-  const tariffDiscounts = { 6: 10, 12: 20 }
-  assert.deepEqual(await readDiscounts(), { 6: 0, 12: 55 })
+  const tariffDiscounts = { 3: 5, 6: 10, 12: 20 }
+  assert.deepEqual(await readDiscounts(), { 3: 0, 6: 0, 12: 55 })
   for (const user of [
     { role: 'user' }, { role: 'admin' }, { role: 'dev', archive: true },
     { role: 'dev', impersonation: { active: true } },
@@ -120,6 +120,7 @@ test('скидки доступны для чтения, меняются тол
   assert.equal((await save({})).status, 400)
   for (const invalid of [
     null, [], {}, { 6: 10 }, { 12: 10 }, { ...tariffDiscounts, 1: 5 },
+    { ...tariffDiscounts, 3: 100 }, { ...tariffDiscounts, 3: '5' },
     { ...tariffDiscounts, 6: -1 }, { ...tariffDiscounts, 12: 100 },
     { ...tariffDiscounts, 12: 1.5 }, { ...tariffDiscounts, 6: '10' },
     { ...tariffDiscounts, 6: { $gt: 1 } }, { ...tariffDiscounts, 12: null },
@@ -135,6 +136,6 @@ test('скидки доступны для чтения, меняются тол
   assert.equal((await save({ paymentProvider: 'yookassa' })).status, 200)
   assert.deepEqual((await (await GET()).json()).data.tariffDiscounts, tariffDiscounts)
   assert.deepEqual(writes[1], { billingPaymentProvider: 'yookassa' })
-  assert.equal((await save({ tariffDiscounts: { 6: 0, 12: 99 } })).status, 200)
-  assert.deepEqual(await readDiscounts(), { 6: 0, 12: 99 })
+  assert.equal((await save({ tariffDiscounts: { 3: 0, 6: 0, 12: 99 } })).status, 200)
+  assert.deepEqual(await readDiscounts(), { 3: 0, 6: 0, 12: 99 })
 })

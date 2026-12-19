@@ -2,6 +2,20 @@ import { formatEventDateInput, type EventDraft } from '../../shared/domain/event
 import { applyVoiceDraftFields } from './voiceDraft'
 import type { PhotoDraftFields } from './PhotoDraftSection'
 
+function draftTasks(raw: unknown) {
+  if (!Array.isArray(raw) || raw.length > 12) return []
+  return raw.flatMap(task => {
+    if (typeof task?.title !== 'string' || !task.title.trim()) return []
+    const dateInput = typeof task.date === 'string' ? formatEventDateInput(task.date) : ''
+    if (task.date != null && !dateInput) return []
+    return [{
+      title: task.title.trim().slice(0, 200),
+      description: typeof task.description === 'string' ? task.description.slice(0, 1000) : '',
+      dateInput, done: false,
+    }]
+  })
+}
+
 export function applyPhotoDraft(current: EventDraft, fields: PhotoDraftFields, clientIds: Set<string>, serviceIds: Set<string>): EventDraft {
   const values = applyVoiceDraftFields(current.values, fields, clientIds)
   // Фото переносит денежные значения без округления до целых рублей.
@@ -14,7 +28,10 @@ export function applyPhotoDraft(current: EventDraft, fields: PhotoDraftFields, c
   if (typeof fields.isByContract === 'boolean') values.isByContract = fields.isByContract
   if (typeof fields.financeComment === 'string') values.financeComment = fields.financeComment.trim().slice(0, 500)
   if (typeof fields.address?.comment === 'string') values.addressComment = fields.address.comment.trim().slice(0, 500)
-  return { ...current, values, serviceIds: Array.isArray(fields.servicesIds)
+  const tasks = draftTasks(fields.additionalEvents).map((item, index) => ({
+    ...item, localKey: `ai-task-${current.tasks.length + index}`,
+  }))
+  return { ...current, values, tasks: [...current.tasks, ...tasks], serviceIds: Array.isArray(fields.servicesIds)
     ? [...new Set(fields.servicesIds.filter((id): id is string => typeof id === 'string' && serviceIds.has(id)))] : current.serviceIds }
 }
 
@@ -27,6 +44,8 @@ export function photoDraftHighlights(fields: PhotoDraftFields, requested: string
         const value = fields.address?.[input]
         if (typeof value === 'string' && value.trim()) result.add(output)
       }
+    } else if (key === 'additionalEvents') {
+      if (draftTasks(fields.additionalEvents).length) result.add(key)
     } else if (key === 'servicesIds') {
       if (Array.isArray(fields.servicesIds) && fields.servicesIds.some(id => typeof id === 'string' && serviceIds.has(id))) result.add(key)
     } else if (key === 'clientId') {

@@ -1,3 +1,5 @@
+import { aiTransactionQuestion } from './aiTransactionRequest.mjs'
+
 // This contract is shared by the preview and server. Unknown fields fail closed.
 export const AI_EDIT_FIELDS = {
   event: {
@@ -92,7 +94,17 @@ export function validateAiEditPatch(entity, input, serviceIds = []) {
   return result
 }
 
-export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toISOString()) {
+export function validateAiTransactionFields(patch, before = null) {
+  if (!before && ['amount', 'type', 'category', 'date', 'paymentMethod'].some((key) => patch[key] === undefined))
+    throw editError('Уточните сумму, направление, категорию, дату и способ оплаты')
+  if (patch.amount === 0) throw editError('Сумма транзакции должна быть больше нуля')
+  const next = { ...before, ...patch }
+  if ((['deposit', 'final_payment', 'referral_in', 'tips'].includes(next.category) && next.type !== 'income') ||
+    (['referral_out', 'refund', 'organizer', 'travel', 'taxes', 'expense'].includes(next.category) && next.type !== 'expense'))
+    throw editError('Категория не соответствует доходу или расходу')
+}
+
+export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toISOString(), text = '') {
   exactKeys(proposal, ['actions', 'question'])
   if (proposal.question) return { question: string(proposal.question, 1000), steps: [] }
   if (!Array.isArray(proposal.actions) || proposal.actions.length > 12)
@@ -100,6 +112,7 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
   const { event, client, transactions, services } = snapshot
   if (!['draft', 'active'].includes(event.status)) throw editError('Для закрытой или отменённой записи используйте обычный редактор', 409)
   const steps = []
+  const newPayments = []
   let eventPatch = {}
   const targets = new Set()
   let tasks = null
@@ -143,18 +156,18 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
     if (entity === 'transaction') {
       if (before?.sharedPayment) throw editError('Общий платёж можно изменить только в редакторе транзакции')
       if (event.status === 'draft') throw editError('Транзакции недоступны для заявки. Сначала подтвердите её в обычной форме')
-      if (operation === 'create' && ['amount', 'type', 'category', 'date', 'paymentMethod'].some((key) => normalized[key] === undefined))
-        throw editError('Уточните сумму, направление, категорию, дату и способ оплаты')
-      if (normalized.amount === 0) throw editError('Сумма транзакции должна быть больше нуля')
-      const next = { ...before, ...normalized }
-      if ((['deposit', 'final_payment', 'referral_in', 'tips'].includes(next.category) && next.type !== 'income') ||
-        (['referral_out', 'refund', 'organizer', 'travel', 'taxes', 'expense'].includes(next.category) && next.type !== 'expense'))
-        throw editError('Категория не соответствует доходу или расходу')
-      if (operation === 'create' && transactions.some((item) =>
-        item.amount === normalized.amount && item.type === normalized.type &&
-        item.category === normalized.category && item.paymentMethod === normalized.paymentMethod &&
-        String(item.date).slice(0, 10) === normalized.date.slice(0, 10)))
-        throw editError('Найдена похожая оплата. Проверьте существующую транзакцию перед добавлением')
+      validateAiTransactionFields(normalized, before)
+      if (operation === 'create') {
+        // Same fields and UTC day as the unique aiEditPaymentFingerprint index.
+        const duplicate = (item) => item.amount === normalized.amount && item.type === normalized.type &&
+          item.category === normalized.category && item.paymentMethod === normalized.paymentMethod &&
+          String(item.date).slice(0, 10) === normalized.date.slice(0, 10)
+        if (transactions.some(duplicate))
+          throw editError('Найдена похожая оплата. Проверьте существующую транзакцию перед добавлением')
+        if (newPayments.some(duplicate))
+          throw editError('В запросе две одинаковые транзакции. Проверьте суммы, даты и способы оплаты. Две одинаковые операции можно внести вручную.')
+        newPayments.push(normalized)
+      }
     }
     if (Object.keys(normalized).length) steps.push({ entity, operation, id: before?._id || newId(), before, patch: normalized })
   }
@@ -166,6 +179,8 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
       throw editError('Начало не может быть позже окончания. Уточните обе даты')
     steps.push({ entity: 'event', operation: 'update', id: event._id, before: event, patch: eventPatch })
   }
+  const question = aiTransactionQuestion(text, steps)
+  if (question) return { question, steps: [] }
   if (!steps.length) return { question: 'Что именно нужно изменить?', steps: [] }
   return { question: '', steps }
 }

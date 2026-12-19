@@ -4,6 +4,8 @@ import { useSetAtom } from 'jotai'
 import Input from '@components/Input'
 import ComboBox from '@components/ComboBox'
 import Notice from '@components/Notice'
+import CabinetIcon from '@components/CabinetIcon'
+import styles from '@components/PaymentPanels.module.css'
 import FormWrapper from '@components/FormWrapper'
 import { TRANSACTION_PAYMENT_METHODS } from '@helpers/constants'
 import { apiJson } from '@helpers/apiClient'
@@ -20,6 +22,30 @@ const upsert = (items = [], value) => [
   value,
 ]
 
+// При частичном сбое платёж уже записан, но заявка ещё не подтверждена.
+// Повторный POST принимает только исходные сумму и способ. Берём последний
+// загруженный журнал этой работы, без отдельного запроса и записи в storage.
+const recordedDeposit = (queryClient, event) => {
+  if (event.status !== 'draft') return
+  const [latest] = [
+    queryKeys.eventTransactions(event._id),
+    queryKeys.transactionsAll,
+    queryKeys.transactionsList,
+  ]
+    .map((key) => queryClient.getQueryState(key))
+    .filter((state) => state?.status === 'success' && Array.isArray(state.data))
+    .sort((a, b) => b.dataUpdatedAt - a.dataUpdatedAt)
+  return latest?.data.find(
+    (row) =>
+      row.eventId === event._id &&
+      row.tenantId === event.tenantId &&
+      row.type === 'income' &&
+      row.category === 'deposit' &&
+      row.amount > 0 &&
+      methods.some((method) => method.value === row.paymentMethod)
+  )
+}
+
 export const ReceiveDepositForm = ({
   event,
   closeModal,
@@ -31,23 +57,27 @@ export const ReceiveDepositForm = ({
   const queryClient = useQueryClient()
   const setTransactions = useSetAtom(transactionsAtom)
   const setEvents = useSetAtom(eventsAtom)
-  const [amount, setAmount] = useState(event.depositExpectedAmount ?? '')
-  const [paymentMethod, setPaymentMethod] = useState('transfer')
+  const [recorded] = useState(() => recordedDeposit(queryClient, event))
+  const initialAmount = recorded?.amount ?? event.depositExpectedAmount ?? ''
+  const initialMethod = recorded?.paymentMethod ?? 'transfer'
+  const [amount, setAmount] = useState(initialAmount)
+  const [paymentMethod, setPaymentMethod] = useState(initialMethod)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)
-  const missingDate = event.status === 'draft' && !event.eventDate
+  const date = event.eventDate && new Date(event.eventDate)
+  const missingDate = event.status === 'draft' && (!date || !Number.isFinite(date.getTime()))
   const validAmount = Number.isFinite(Number(amount)) && Number(amount) > 0
 
   useEffect(() => {
     setDisableConfirm(saving || !validAmount || missingDate)
     setOnShowOnCloseConfirmDialog(
-      amount !== (event.depositExpectedAmount ?? '') ||
-        paymentMethod !== 'transfer'
+      amount !== initialAmount || paymentMethod !== initialMethod
     )
   }, [
     amount,
-    event.depositExpectedAmount,
+    initialAmount,
+    initialMethod,
     missingDate,
     paymentMethod,
     saving,
@@ -112,7 +142,16 @@ export const ReceiveDepositForm = ({
   ])
 
   return (
-    <FormWrapper>
+    <FormWrapper className={styles.form}>
+      <div className={styles.context}>
+        <span className={styles.icon}><CabinetIcon name="work" size={18} /></span>
+        <div>
+          <strong>{event.eventType || terms.labelCapitalized}</strong>
+          <small>{date && Number.isFinite(date.getTime())
+            ? date.toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' })
+            : 'Без даты'}</small>
+        </div>
+      </div>
       {event.status === 'draft' ? (
         <Notice tone="info">
           После подтверждения {terms.label} перейдёт из заявки в статус
@@ -126,6 +165,9 @@ export const ReceiveDepositForm = ({
       ) : null}
       <Input
         label="Сумма задатка"
+        ariaLabel="Сумма задатка"
+        className={styles.amount}
+        fullWidth
         type="number"
         min={0}
         decimalScale={2}

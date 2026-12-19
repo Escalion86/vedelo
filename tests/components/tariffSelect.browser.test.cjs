@@ -57,10 +57,12 @@ const preferences = {
   tariffId: 'start',
   tariffActiveUntil: '2099-12-01T00:00:00Z',
   pendingTariffChange: { tariffId: 'free', title: 'Базовый', startsAt: '2099-12-01T00:00:00Z' },
-  tariffDiscounts: { 6: 10, 12: 20 },
+  tariffDiscounts: { 3: 5, 6: 10, 12: 20 },
   tariffs: [
     { _id: 'free', title: 'Базовый', price: 0, quotes: { 1: { blockedReason: 'Можно перейти только после окончания срока' } } },
     { _id: 'start', title: 'Старт', price: 100, quotes: {
+      3: { months: 3, quoteKey: 'extendQuarter', current: true, discountPercent: 5,
+        chargeAmount: 285, creditAmount: 0, balanceAfter: 1215, missingAmount: 0 },
       6: { months: 6, quoteKey: 'extend', current: true, discountPercent: 10,
         chargeAmount: 540, creditAmount: 0, balanceAfter: 960, missingAmount: 0 },
       12: { months: 12, quoteKey: 'extendAnnual', current: true, discountPercent: 20,
@@ -68,6 +70,8 @@ const preferences = {
     } },
     { _id: 'pro', title: 'Максимум', price: 200, allowCalendarSync: true, quotes: {
       1: { months: 1, quoteKey: 'monthly', chargeAmount: 200, creditAmount: 400, balanceAfter: 1700, missingAmount: 0 },
+      3: { months: 3, quoteKey: 'quarter', discountPercent: 5,
+        chargeAmount: 570, creditAmount: 400, balanceAfter: 1330, missingAmount: 0 },
       6: { months: 6, quoteKey: 'half', discountPercent: 10,
         chargeAmount: 1080, creditAmount: 400, balanceAfter: 820, missingAmount: 0 },
       12: { months: 12, quoteKey: 'annual', discountPercent: 20,
@@ -100,7 +104,7 @@ const paidSubscription = (shortage = false) => ({
   }),
 })
 
-test('Подписка на 6/12 месяцев, продление, зачёт, доплата и повтор при смене цены', { timeout: 120000 }, async () => {
+test('Подписка на 3, 6 и 12 месяцев, продление, зачёт, доплата и повтор при смене цены', { timeout: 120000 }, async () => {
   const harness = await startHarness(entry, mocks)
   try {
     for (const width of [390, 1365]) for (const dark of [false, true]) {
@@ -180,6 +184,20 @@ test('Подписка на 6/12 месяцев, продление, зачёт,
         { _id: 'owner', tariffId: 'pro', months: 6, quoteKey: 'half' },
       ])
       assert.equal(reads, 3)
+      const quarter = button(/3 месяца.*5%/)
+      await quarter.press('Enter')
+      assert.equal(await quarter.getAttribute('aria-pressed'), 'true')
+      await page.getByText('Для выбранного срока оплата сразу за 3 месяца.').waitFor()
+      await page.getByRole('article').getByText(/190 ₽ в месяц · экономия 30 ₽/).waitFor()
+      await select.click()
+      await page.getByText('За 3 месяца со скидкой 5%').waitFor()
+      await page.getByText('170 ₽', { exact: true }).waitFor()
+      await checkWidth()
+      await button('Подключить').click()
+      await page.waitForFunction(() => window.purchases.length === 2)
+      assert.deepEqual(await page.evaluate(() => window.purchases[1]), {
+        _id: 'owner', tariffId: 'pro', months: 3, quoteKey: 'quarter',
+      })
       const provider = width === 390 ? (dark ? 'yookassa' : 'tochka') : 'ozon-pay'
       const paymentId = '1234567890abcdefabcdef12'
       await page.route(`**/api/billing/${provider}/sync`, (route) => {
@@ -198,6 +216,15 @@ test('Подписка на 6/12 месяцев, продление, зачёт,
       assert.equal(await button('Выбрать тариф').count(), 0)
       assert.equal(await button('Отключить автопродление').count(), 0)
       const upgrade = page.getByRole('article').getByText('Повысить тариф')
+      assert.equal(await quarter.getAttribute('aria-pressed'), 'true')
+      await button('Продлить на 3 месяца').click()
+      await page.getByText(/Новый срок начнётся после окончания/).waitFor()
+      await page.getByText('За 3 месяца со скидкой 5%').waitFor()
+      await button('Продлить').click()
+      await button('Продлить').waitFor({ state: 'detached' })
+      assert.deepEqual(await page.evaluate(() => window.purchases[0]), {
+        _id: 'owner', tariffId: 'start', months: 3, quoteKey: 'extendQuarter',
+      })
       await page.getByText(/Доплата до .*134 ₽/).waitFor()
       await button(/12 месяцев.*20%/).click()
       await page.getByText(/Доплата до .*134 ₽/).waitFor()
@@ -218,9 +245,9 @@ test('Подписка на 6/12 месяцев, продление, зачёт,
       await page.getByText(/Остаток зачтём по цене покупки/).waitFor()
       await button('Повысить тариф').last().click()
       await page.getByText('Доплата за переход').waitFor({ state: 'detached' })
-      assert.deepEqual(await page.evaluate(() => window.purchases), [
-        { _id: 'owner', tariffId: 'pro', upgrade: true, quoteKey: 'upgrade' },
-      ])
+      assert.deepEqual(await page.evaluate(() => window.purchases[1]), {
+        _id: 'owner', tariffId: 'pro', upgrade: true, quoteKey: 'upgrade',
+      })
       await button('Отменить переход').click()
       await button('Отключить автопродление').click()
       await page.getByText(/Затем подключится бесплатный тариф/).waitFor()
@@ -247,7 +274,10 @@ test('Подписка на 6/12 месяцев, продление, зачёт,
       const revisit = async () => {
         await page.goto(harness.origin)
         await page.evaluate((value) => document.body.classList.toggle('theme-dark', value), dark)
-        await page.getByText('На полгода', { exact: true }).waitFor()
+        const plan = page.getByRole('button', { name: /^На полгода / })
+        await plan.click()
+        assert.equal(await plan.getAttribute('aria-pressed'), 'true')
+        await page.getByRole('article').first().getByText('На полгода', { exact: true }).waitFor()
       }
       data = {
         ...preferences, tariffId: 'free', tariffActiveUntil: null, pendingTariffChange: null,
@@ -293,6 +323,7 @@ test('Подписка на 6/12 месяцев, продление, зачёт,
       data.subscription.autoRenewAvailable = true
       await revisit()
       await button('Продлить на 1 месяц').waitFor()
+      assert.equal(await quarter.count(), 0)
       assert.equal(await button(/12 месяцев.*20%/).count(), 0)
       await button(/6 месяцев.*10%/).click()
       await button('Продлить на 6 месяцев').waitFor()
@@ -324,11 +355,14 @@ test('Ограниченный тариф на главной и в ручном
     './api/auth/[...nextauth]/_options': 'export default {}',
     '@server/dbConnect': 'export default async () => {}',
     '@server/aiIncludedEstimate': 'export const withAiIncludedEstimates = list => list',
-    '@server/billingConfig': 'export const getBillingConfig = async () => ({ tariffDiscounts: { 6: 10, 12: 20 } })',
+    '@server/billingConfig': 'export const getBillingConfig = async () => ({ tariffDiscounts: { 3: 5, 6: 10, 12: 20 } })',
     '@server/billingCalculations': "export { calculateTariffChangeQuote } from './server/billingCalculations.js'",
     '@models/Tariffs': `export default { find(filter) {
       if (filter?.hidden?.$ne !== true) throw Error('Must exclude hidden tariffs')
-      return { sort: () => ({lean: async () => [${JSON.stringify(special)}]}) }
+      return { sort: () => ({lean: async () => [
+        { _id: 'quarter', title: 'Профи', price: 200, allowedMonths: [3] },
+        ${JSON.stringify(special)}
+      ]}) }
     } }`,
     '@components/FieldHelp': 'export default () => null',
     '@components/MetrikaLink': 'export default ({ children, href }) => <a href={href}>{children}</a>',
@@ -352,8 +386,10 @@ test('Ограниченный тариф на главной и в ручном
     }))
     await page.goto(harness.origin)
     await page.evaluate((value) => document.body.classList.toggle('theme-dark', value), dark)
+    await page.getByText('570 ₽ за 3 мес.', { exact: true }).filter({ visible: true }).first().waitFor()
     await page.getByText('1 080 ₽ за 6 мес.', { exact: true }).filter({ visible: true }).first().waitFor()
     assert.deepEqual(await page.evaluate(() => window.offers), [
+      { '@type': 'Offer', name: 'Профи на 3 месяца', price: 570, priceCurrency: 'RUB' },
       { '@type': 'Offer', name: 'На полгода на 6 месяцев', price: 1080, priceCurrency: 'RUB' },
     ])
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
