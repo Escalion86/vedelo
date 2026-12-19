@@ -127,22 +127,8 @@
   letter-spacing: -0.02em;
   gap: 7px;
 }
-.group h3 span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 7px;
-  font-weight: 640;
-  font-size: 12px;
-  line-height: 1.1;
-  letter-spacing: 0;
-  background: #f0e9fa;
-  color: #6f4494;
-}
-:global(.theme-dark) .group h3 span {
-  background: #413355;
-  color: #ddc4f7;
+.group h3 :global(.ai-badge) {
+  margin-inline-start: 0;
 }
 .pair,
 .triple {

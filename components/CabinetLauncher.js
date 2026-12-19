@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef } from 'react'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import AiBadge from './AiBadge'
 import CabinetIcon from './CabinetIcon'
 import styles from './CabinetLauncher.module.css'
 
@@ -120,12 +121,7 @@ export default function CabinetLauncher({
         <section role="group" aria-label={title} className={styles.group}>
           <h3>
             {title}
-            {ai && (
-              <span>
-                <CabinetIcon name="sparks" size={13} />
-                ИИ
-              </span>
-            )}
+            {ai && <AiBadge />}
           </h3>
           <div className={ai ? styles.triple : styles.pair}>
             {visible.map(([key, icon, label]) => {

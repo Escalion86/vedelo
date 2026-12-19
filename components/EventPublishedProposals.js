@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
+import { useQueryClient } from '@tanstack/react-query'
 import { modalsFuncAtom } from '@state/atoms'
 import dynamic from 'next/dynamic'
 import IconActionButton from '@components/IconActionButton'
@@ -14,10 +15,11 @@ import {
 import SurfaceCard from '@components/SurfaceCard'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
-import { useEventProposalsQuery } from '@helpers/useEventProposalsQuery'
+import { cacheEventProposal, useEventProposalsQuery } from '@helpers/useEventProposalsQuery'
 import { apiJson } from '@helpers/apiClient'
 import { formatMoney } from '@helpers/formatMoney'
 import useSnackbar from '@helpers/useSnackbar'
+import openProposalExpiryDateModal from '@layouts/modals/modalsFunc/proposalExpiryDateFunc'
 
 const EventProposalsSection = dynamic(
   () => import('@components/EventProposalsSection'),
@@ -36,15 +38,19 @@ export default function EventPublishedProposals({
     refetch,
   } = useEventProposalsQuery(eventId)
   const [openingId, setOpeningId] = useState(null)
+  const [actingId, setActingId] = useState(null)
   const editingInFlight = useRef(false)
+  const expiryInFlight = useRef(false)
+  const queryClient = useQueryClient()
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const snackbar = useSnackbar()
+  const busy = Boolean(openingId || actingId)
   const visible = includeAll
     ? data
     : data.filter((item) => ['published', 'expired'].includes(item.status))
 
   const edit = async (proposal) => {
-    if (editingInFlight.current || openingId) return
+    if (editingInFlight.current || busy) return
     editingInFlight.current = true
     setOpeningId(proposal._id)
     try {
@@ -68,8 +74,64 @@ export default function EventPublishedProposals({
     }
   }
 
+  const editTerm = (proposal) => {
+    if (readOnly || busy || expiryInFlight.current) return
+    if (!['published', 'expired'].includes(proposal.status)) return
+    expiryInFlight.current = true
+    setActingId(proposal._id)
+    openProposalExpiryDateModal({
+      modalsFunc,
+      mode: 'edit',
+      title: proposal.title,
+      currentValidUntil: proposal.validUntil,
+      onClose: () => {
+        expiryInFlight.current = false
+        setActingId(null)
+      },
+      onConfirm: async (validUntil) => {
+        const { data: current } = await apiJson(`/api/proposals/${proposal._id}`, {
+          cache: 'no-store',
+        })
+        if (!current || !['published', 'expired'].includes(current.status))
+          throw new Error('Предложение уже недоступно для изменения срока. Обновите список.')
+        const { data: updated } = await apiJson(`/api/proposals/${proposal._id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            contentRevision: current.contentRevision || 0,
+            validUntil,
+          }),
+        })
+        if (!updated)
+          throw new Error('Не удалось изменить срок. Попробуйте ещё раз.')
+        await cacheEventProposal(queryClient, eventId, updated)
+        if (updated.status !== 'published') throw new Error('Выберите будущую дату.')
+        snackbar.success('Срок действия КП изменён')
+      },
+    })
+  }
+
+  const revoke = async (proposal) => {
+    if (readOnly || busy || proposal.selectedPackageId) return
+    if (!['published', 'expired'].includes(proposal.status)) return
+    setActingId(proposal._id)
+    try {
+      const { data: updated } = await apiJson(`/api/proposals/${proposal._id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'revoke' }),
+      })
+      if (!updated) throw new Error('Не удалось отозвать предложение')
+      await cacheEventProposal(queryClient, eventId, updated)
+      snackbar.success('Ссылка отозвана')
+    } catch (error) {
+      snackbar.error(error.message || 'Не удалось отозвать предложение')
+    } finally {
+      setActingId(null)
+    }
+  }
+
   const open = async (proposal) => {
     // Открываем вкладку внутри клика, чтобы браузер не блокировал её после fetch.
+    if (busy) return
     const tab = window.open('about:blank', '_blank')
     if (tab) tab.opener = null
     if (!tab) {
@@ -141,6 +203,7 @@ export default function EventPublishedProposals({
                   ? 'Срок истёк'
                   : 'Опубликовано'
           const canOpen = ['published', 'expired'].includes(proposal.status)
+          const canManageTerm = !readOnly && canOpen
           return (
             <SurfaceCard key={proposal._id} className="published-proposal-card">
               <div className="flex items-start justify-between gap-3">
@@ -175,23 +238,52 @@ export default function EventPublishedProposals({
                     variant="warning"
                     size="sm"
                     title="Редактировать предложение"
-                    disabled={Boolean(openingId)}
+                    disabled={busy}
                     onClick={() => edit(proposal)}
                     className="shrink-0"
                   />
                 )}
               </div>
-              {canOpen && (
+              {(canOpen || canManageTerm) && (
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={Boolean(openingId)}
-                    aria-busy={openingId === proposal._id}
-                    onClick={() => open(proposal)}
-                  >
-                    Открыть предложение
-                  </AppButton>
+                  {canOpen && (
+                    <AppButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      aria-busy={openingId === proposal._id}
+                      onClick={() => open(proposal)}
+                    >
+                      Открыть предложение
+                    </AppButton>
+                  )}
+                  {canManageTerm && (
+                    <>
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        aria-haspopup="dialog"
+                        onClick={() => editTerm(proposal)}
+                      >
+                        Изменить срок
+                      </AppButton>
+                      <AppButton
+                        variant="danger"
+                        size="sm"
+                        disabled={busy || Boolean(proposal.selectedPackageId)}
+                        aria-busy={actingId === proposal._id}
+                        title={
+                          proposal.selectedPackageId
+                            ? 'Принятое клиентом предложение нельзя отозвать'
+                            : 'Закрыть доступ по ссылке'
+                        }
+                        onClick={() => revoke(proposal)}
+                      >
+                        Отозвать
+                      </AppButton>
+                    </>
+                  )}
                 </div>
               )}
             </SurfaceCard>

@@ -50,6 +50,7 @@ const mocks = {
   'next/dynamic': () => () => null,
   '@components/Notice': Box,
   '@components/ProposalRenewButton': () => null,
+  '@layouts/modals/modalsFunc/proposalExpiryDateFunc': (props) => openedModals.push({ expiryModal: props }),
   '@components/ProposalShareDialog': Box,
   '@helpers/copyProposalText': { copyProposalText: async () => {} },
   '@components/LoadingSpinner': Box,
@@ -554,6 +555,12 @@ test('closed event proposal list shows all versions read-only with an empty stat
   assert.match(element.textContent, /Отозвано · Версия 1/)
   assert.equal(
     element.querySelectorAll('button[title="Редактировать предложение"]').length,
+    0
+  )
+  assert.equal(
+    [...element.querySelectorAll('button')].filter((button) =>
+      ['Изменить срок', 'Отозвать'].includes(button.textContent)
+    ).length,
     0
   )
   const openButtons = [...element.querySelectorAll('button')]

@@ -3,15 +3,34 @@ import SingleDateCalendar from '@components/SingleDateCalendar'
 import Notice from '@components/Notice'
 import { dateKey } from '@helpers/webPeriodRange.mjs'
 
-const openProposalExpiryDateModal = ({ modalsFunc, title, onConfirm, onClose }) => {
+const openProposalExpiryDateModal = ({
+  modalsFunc,
+  title,
+  onConfirm,
+  onClose,
+  mode = 'extend',
+  currentValidUntil,
+}) => {
+  const isEdit = mode === 'edit'
   // Поле срока отправляет YYYY-MM-DD (UTC). Первый день должен быть будущим
   // именно для этого контракта, независимо от часового пояса браузера.
   const next = new Date()
   next.setUTCDate(next.getUTCDate() + 1)
   const minimum = new Date(next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate(), 12)
+  let initial = minimum
+  if (isEdit && currentValidUntil) {
+    const parsed = new Date(currentValidUntil)
+    if (!Number.isNaN(parsed.getTime())) {
+      const currentDay = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12)
+      if (currentDay >= minimum) initial = currentDay
+    }
+  }
+  const fallbackError = isEdit
+    ? 'Не удалось изменить срок. Попробуйте ещё раз.'
+    : 'Не удалось продлить срок. Попробуйте ещё раз.'
 
   const ExpiryDateModal = ({ setOnConfirmFunc, closeModal }) => {
-    const [selected, setSelected] = useState(minimum)
+    const [selected, setSelected] = useState(initial)
     const [error, setError] = useState('')
     useEffect(() => {
       setOnConfirmFunc(async () => {
@@ -25,7 +44,7 @@ const openProposalExpiryDateModal = ({ modalsFunc, title, onConfirm, onClose }) 
           await onConfirm(validUntil)
           closeModal()
         } catch (error) {
-          setError(error.message || 'Не удалось продлить срок. Попробуйте ещё раз.')
+          setError(error.message || fallbackError)
         }
       })
     }, [selected, setOnConfirmFunc, closeModal])
@@ -51,9 +70,9 @@ const openProposalExpiryDateModal = ({ modalsFunc, title, onConfirm, onClose }) 
   }
 
   modalsFunc.add({
-    title: 'Продлить срок КП',
-    confirmButtonName: 'Продлить',
-    confirmButtonPendingName: 'Продлеваем…',
+    title: isEdit ? 'Изменить срок КП' : 'Продлить срок КП',
+    confirmButtonName: isEdit ? 'Сохранить' : 'Продлить',
+    confirmButtonPendingName: isEdit ? 'Сохраняем…' : 'Продлеваем…',
     closeButtonName: 'Отмена',
     declineButtonBgClassName: 'bg-transparent',
     onClose,
