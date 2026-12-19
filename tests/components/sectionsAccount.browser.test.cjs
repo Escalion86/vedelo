@@ -19,6 +19,7 @@ import SectionsContent from '@layouts/content/SectionsContent'
 import ContentWrapper from '@layouts/wrappers/ContentWrapper'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
+import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 
 const params = new URLSearchParams(location.search)
 document.body.classList.toggle('theme-dark', params.has('dark'))
@@ -34,8 +35,17 @@ store.set(loggedUserAtom, {
 })
 store.set(tariffsAtom, [
   {_id: 'other', title: 'Другой тариф', price: 100},
-  {_id: 'current', title: 'Профессиональный для организаторов выездных мероприятий', price: 1990},
+  {_id: 'current', title: 'Профессиональный для организаторов выездных мероприятий', price: 1990, allowCallCoach: params.has('coach')},
 ])
+store.set(siteSettingsAtom, {
+  ...store.get(siteSettingsAtom),
+  custom: {
+    ...store.get(siteSettingsAtom).custom,
+    avitoEnabled: params.has('avito'),
+    vkGroupEnabled: params.has('vk'),
+    telegramBusinessEnabled: params.has('telegram'),
+  },
+})
 const initialAccount = store.get(loggedUserAtom)
 const plans = store.get(tariffsAtom)
 window.previewAccount = (patch, months) => {
@@ -146,6 +156,36 @@ async function checkAccount(page, { width, dark, role = 'user', low, manual }) {
   assert.match(await link('referrals').innerText(), /Пригласить друзей/)
   assert.equal(await link('users').count(), role === 'user' ? 0 : 1)
   assert.equal(await link('billing-operations').count(), role === 'dev' ? 1 : 0)
+  assert.equal(
+    (await link('calls').locator('small').textContent()).trim(),
+    'Журнал'
+  )
+  assert.equal(
+    await page.locator('a[href="/cabinet/attention#attention-messages"]').count(),
+    0
+  )
+  assert.equal(
+    await page
+      .locator('main section')
+      .filter({
+        has: page.getByRole('heading', { name: 'Работа с клиентами', exact: true }),
+      })
+      .locator('a[href="/cabinet/history"]')
+      .count(),
+    0
+  )
+  if (width < 604) {
+    const basicRoutes = await page
+      .locator('main section')
+      .first()
+      .locator('a[href]')
+      .evaluateAll((links) => links.map((a) => a.getAttribute('href')))
+    const statisticsIndex = basicRoutes.indexOf('/cabinet/statistics')
+    assert.ok(statisticsIndex >= 0)
+    assert.equal(basicRoutes[statisticsIndex + 1], '/cabinet/history')
+    assert.equal(basicRoutes.includes('/cabinet/eventsUpcoming?view=calendar'), false)
+    assert.equal(basicRoutes.includes('/cabinet/tasks'), false)
+  }
   if (process.env.QA_SCREENSHOT_DIR) {
     await page.mouse.move(0, 0)
     await page.screenshot({
@@ -320,6 +360,80 @@ test(
         } finally {
           await page.close()
         }
+      }
+    } finally {
+      await harness.close()
+    }
+  }
+)
+
+test(
+  '«Переписка» видна только при чат-интеграции, подпись «Звонков» зависит от доступа к помощнику',
+  { timeout: 180000 },
+  async () => {
+    const harness = await startHarness(
+      entry,
+      mocks,
+      '#root{display:grid;grid-template-areas:"content";grid-template-rows:minmax(0,1fr);margin:0;height:100dvh}'
+    )
+    const open = async (params) => {
+      const page = await harness.browser.newPage({
+        viewport: { width: 390, height: 844 },
+        timezoneId: 'Asia/Krasnoyarsk',
+      })
+      page.setDefaultTimeout(5000)
+      const errors = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text())
+      })
+      await page.route('**/*', (route) => {
+        const url = new URL(route.request().url())
+        if (url.origin === harness.origin && !url.pathname.startsWith('/api/'))
+          return route.continue()
+        errors.push('Неожиданный сетевой запрос')
+        return route.abort()
+      })
+      await page.clock.setFixedTime(new Date('2026-12-15T12:00:00+07:00'))
+      await page.goto(harness.origin + '/cabinet/menu?' + params)
+      await page.getByRole('heading', { level: 1, name: 'Меню', exact: true }).waitFor()
+      return { page, errors }
+    }
+    try {
+      {
+        const { page, errors } = await open('role=user')
+        const calls = page.locator('a[href="/cabinet/calls"]:visible')
+        assert.equal((await calls.innerText()).replace(/\s+/g, ' '), 'Звонки Журнал')
+        assert.equal(
+          await page.locator('a[href="/cabinet/attention#attention-messages"]:visible').count(),
+          0
+        )
+        await page.getByRole('button', { name: 'Поиск раздела', expanded: false }).click()
+        await page.getByRole('searchbox', { name: 'Поиск раздела' }).fill('переписка')
+        await page.getByRole('status').filter({ hasText: 'Раздел не найден' }).waitFor()
+        assert.deepEqual(errors, [])
+        await page.close()
+      }
+      for (const flag of ['avito', 'vk', 'telegram']) {
+        const { page, errors } = await open(`role=user&${flag}=1`)
+        const link = page.locator('a[href="/cabinet/attention#attention-messages"]:visible')
+        assert.equal(await link.count(), 1, flag)
+        assert.match(await link.innerText(), /Переписка/)
+        await page.getByRole('button', { name: 'Поиск раздела', expanded: false }).click()
+        await page.getByRole('searchbox', { name: 'Поиск раздела' }).fill('переписка')
+        await link.waitFor()
+        assert.deepEqual(errors, [])
+        await page.close()
+      }
+      {
+        const { page, errors } = await open('role=user&coach=1')
+        const calls = page.locator('a[href="/cabinet/calls"]:visible')
+        assert.equal(
+          (await calls.innerText()).replace(/\s+/g, ' '),
+          'Звонки Журнал и помощник'
+        )
+        assert.deepEqual(errors, [])
+        await page.close()
       }
     } finally {
       await harness.close()

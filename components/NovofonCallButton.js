@@ -8,6 +8,7 @@ import cn from 'classnames'
 import DropDown from '@components/DropDown'
 import { getCustomValue } from '@helpers/customSettings'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
+import { useLongPressCopy } from '@helpers/useLongPressCopy'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
@@ -70,6 +71,11 @@ const NovofonCallButton = ({
   const accessibleTitle = preferred
     ? `${callTitle} — приоритетный канал связи`
     : callTitle
+  const { longPressProps, guardClick } = useLongPressCopy(
+    phone
+      ? { value: `+${phone}`, message: 'Номер телефона скопирован' }
+      : null
+  )
 
   if (!phone || (!client?.phone && !hasNovofon)) return null
 
@@ -92,7 +98,8 @@ const NovofonCallButton = ({
           : 'hover:text-toxic flex h-6 w-6 cursor-pointer items-center justify-center duration-300 hover:scale-110',
         className
       )}
-      onClick={hasNovofon ? undefined : openCall}
+      {...longPressProps}
+      onClick={guardClick(hasNovofon ? undefined : openCall)}
       aria-label={
         hasNovofon
           ? accessibleTitle

@@ -15,26 +15,35 @@ import NovofonCallButton from '@components/NovofonCallButton'
 import { getMaxContactAction } from '@helpers/maxContact'
 import { normalizeAvitoContactUrl } from '@helpers/avitoContact.mjs'
 import useSnackbar from '@helpers/useSnackbar'
+import {
+  copyTextToClipboard,
+  useLongPressCopy,
+} from '@helpers/useLongPressCopy'
 import { modalsFuncAtom } from '@state/atoms'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 
-const copyTextToClipboard = async (text) => {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
+const PHONE_COPIED = 'Номер телефона скопирован'
+const LINK_COPIED = 'Ссылка скопирована'
 
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const copied = document.execCommand('copy')
-  document.body.removeChild(textarea)
-  if (!copied) throw new Error('Не удалось скопировать номер')
+const copyPhoneValue = (value) => {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.length === 10) return `+7${digits}`
+  if (digits.length === 11) {
+    return digits.startsWith('8') ? `+7${digits.slice(1)}` : `+${digits}`
+  }
+  return `+${digits}`
 }
+
+const phoneCopy = (value) => {
+  const phone = copyPhoneValue(value)
+  return phone ? { value: phone, message: PHONE_COPIED } : null
+}
+
+const linkCopy = (url) => (url ? { value: url, message: LINK_COPIED } : null)
+
+const emailCopy = (email) =>
+  email ? { value: email, message: 'Электронная почта скопирована' } : null
 
 const cabinetContactIcons = new Map([
   [
@@ -86,12 +95,14 @@ const ContactIconBtn = ({
   title,
   onAfterOpen,
   preferred = false,
+  copy = null,
 }) => {
-  const handleClick = (event) => {
+  const { longPressProps, guardClick } = useLongPressCopy(copy)
+  const handleClick = guardClick((event) => {
     event.stopPropagation()
     window.open(url)
     onAfterOpen?.()
-  }
+  })
   const actionTitle = preferred
     ? `${title || 'Открыть контакт'} — приоритетный канал связи`
     : title || 'Открыть контакт'
@@ -101,6 +112,7 @@ const ContactIconBtn = ({
       <button
         type="button"
         className={buttonClassName}
+        {...longPressProps}
         onClick={handleClick}
         aria-label={actionTitle}
         title={actionTitle}
@@ -117,6 +129,7 @@ const ContactIconBtn = ({
     <button
       type="button"
       className="inline-flex h-6 min-w-6 cursor-pointer items-center justify-center"
+      {...longPressProps}
       onClick={handleClick}
       aria-label={actionTitle}
       title={actionTitle}
@@ -142,31 +155,36 @@ const ContactIconBtnWithTitle = ({
   title,
   onAfterOpen,
   preferred = false,
-}) => (
-  <button
-    type="button"
-    className="group flex cursor-pointer items-center gap-x-2"
-    onClick={(event) => {
-      event.stopPropagation()
-      window.open(url)
-      onAfterOpen?.()
-    }}
-    aria-label={preferred ? `${title} — приоритетный канал связи` : title}
-    data-preferred-contact={preferred ? 'true' : undefined}
-  >
-    <span className="flex w-6 items-center justify-center">
-      <FontAwesomeIcon
-        className={cn(
-          'group-hover:text-toxic h-6 duration-300 group-hover:scale-115',
-          className
-        )}
-        icon={icon}
-        size={size}
-      />
-    </span>
-    <span className="group-hover:text-toxic">{title}</span>
-  </button>
-)
+  copy = null,
+}) => {
+  const { longPressProps, guardClick } = useLongPressCopy(copy)
+  return (
+    <button
+      type="button"
+      className="group flex cursor-pointer items-center gap-x-2"
+      {...longPressProps}
+      onClick={guardClick((event) => {
+        event.stopPropagation()
+        window.open(url)
+        onAfterOpen?.()
+      })}
+      aria-label={preferred ? `${title} — приоритетный канал связи` : title}
+      data-preferred-contact={preferred ? 'true' : undefined}
+    >
+      <span className="flex w-6 items-center justify-center">
+        <FontAwesomeIcon
+          className={cn(
+            'group-hover:text-toxic h-6 duration-300 group-hover:scale-115',
+            className
+          )}
+          icon={icon}
+          size={size}
+        />
+      </span>
+      <span className="group-hover:text-toxic">{title}</span>
+    </button>
+  )
+}
 
 const MaxContactButton = ({
   cabinetIcons,
@@ -177,6 +195,11 @@ const MaxContactButton = ({
   preferred,
   onOpen,
 }) => {
+  const copy =
+    action.type === 'link'
+      ? linkCopy(action.url)
+      : phoneCopy(action.phone)
+  const { longPressProps, guardClick } = useLongPressCopy(copy)
   const title =
     action.type === 'link'
       ? 'Открыть контакт в MAX'
@@ -205,7 +228,8 @@ const MaxContactButton = ({
       <button
         type="button"
         className="group flex cursor-pointer items-center gap-x-2 text-left"
-        onClick={onOpen}
+        {...longPressProps}
+        onClick={guardClick(onOpen)}
         aria-label={actionTitle}
         title={actionTitle}
         data-preferred-contact={preferred ? 'true' : undefined}
@@ -226,7 +250,8 @@ const MaxContactButton = ({
         !buttonClassName &&
           'inline-flex h-6 min-w-6 cursor-pointer items-center justify-center transition duration-300 hover:scale-110'
       )}
-      onClick={onOpen}
+      {...longPressProps}
+      onClick={guardClick(onOpen)}
       aria-label={actionTitle}
       title={actionTitle}
       data-preferred-contact={preferred ? 'true' : undefined}
@@ -269,6 +294,7 @@ const ContactsIconsButtons = ({
   const compactAuxiliaryClassName = compactButtons
     ? 'contact-quick-button h-8 w-8 rounded-lg border'
     : ''
+  const avitoCopy = useLongPressCopy(linkCopy(avitoUrl))
 
   const encodedMessage =
     message !== undefined || message !== null
@@ -397,6 +423,7 @@ const ContactsIconsButtons = ({
                 : `sms:+${user.phone}`
             }
             title={'+' + user.phone}
+            copy={phoneCopy(user.phone)}
             buttonClassName={compactButtonClassName}
           />
         ) : null
@@ -428,6 +455,7 @@ const ContactsIconsButtons = ({
           }`}
           title={'+' + user.whatsapp}
           preferred={preferredChannel === 'whatsapp'}
+          copy={phoneCopy(user.whatsapp)}
           buttonClassName={compactButtonClassName}
         />
       ) : (
@@ -443,6 +471,7 @@ const ContactsIconsButtons = ({
             }`}
             title={'+' + user.phone}
             preferred={preferredChannel === 'whatsapp'}
+            copy={phoneCopy(user.phone)}
             buttonClassName={compactButtonClassName}
             onAfterOpen={() => handlePhoneMessengerAttempt('whatsapp', user)}
           />
@@ -455,6 +484,7 @@ const ContactsIconsButtons = ({
           className="text-purple-600"
           url={'viber://chat?number=' + user.viber}
           title={'+' + user.viber}
+          copy={phoneCopy(user.viber)}
           buttonClassName={compactButtonClassName}
         />
       )}
@@ -468,6 +498,9 @@ const ContactsIconsButtons = ({
             url={`tg://resolve?domain=${user.telegram}`}
             title={'@' + user.telegram}
             preferred={preferredChannel === 'telegram'}
+            copy={linkCopy(
+              'https://t.me/' + String(user.telegram).replace(/^@/, '')
+            )}
             buttonClassName={compactButtonClassName}
           />
         ) : user?.telegramPhone ? (
@@ -478,6 +511,7 @@ const ContactsIconsButtons = ({
             url={`tg://resolve?phone=${user.telegramPhone}`}
             title={'+' + user.telegramPhone}
             preferred={preferredChannel === 'telegram'}
+            copy={phoneCopy(user.telegramPhone)}
             buttonClassName={compactButtonClassName}
           />
         ) : (
@@ -491,6 +525,7 @@ const ContactsIconsButtons = ({
               url={`tg://resolve?phone=${user.phone}`}
               title={'+' + user.phone}
               preferred={preferredChannel === 'telegram'}
+              copy={phoneCopy(user.phone)}
               buttonClassName={compactButtonClassName}
               onAfterOpen={() => handlePhoneMessengerAttempt('telegram', user)}
             />
@@ -514,6 +549,7 @@ const ContactsIconsButtons = ({
           className="text-yellow-700"
           url={'https://instagram.com/' + user.instagram}
           title={'@' + user.instagram}
+          copy={linkCopy('https://instagram.com/' + user.instagram)}
           buttonClassName={compactButtonClassName}
         />
       )}
@@ -532,10 +568,11 @@ const ContactsIconsButtons = ({
           data-preferred-contact={
             preferredChannel === 'avito' ? 'true' : undefined
           }
-          onClick={(event) => {
+          {...avitoCopy.longPressProps}
+          onClick={avitoCopy.guardClick((event) => {
             event.stopPropagation()
             window.open(avitoUrl, '_blank', 'noopener,noreferrer')
-          }}
+          })}
         >
           <span
             className="text-xs font-bold text-[var(--ui-primary)]"
@@ -554,6 +591,7 @@ const ContactsIconsButtons = ({
           className="text-blue-600"
           title={'@' + user.vk}
           preferred={preferredChannel === 'vk'}
+          copy={linkCopy('https://vk.com/' + user.vk)}
           buttonClassName={compactButtonClassName}
         />
       )}
@@ -564,6 +602,7 @@ const ContactsIconsButtons = ({
           className="text-red-400"
           url={'mailto:' + user.email}
           title={user.email}
+          copy={emailCopy(user.email)}
           buttonClassName={compactButtonClassName}
         />
       )}

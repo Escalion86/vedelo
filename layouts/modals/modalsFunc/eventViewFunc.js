@@ -24,8 +24,6 @@ import { canUseProposalBuilder } from '@helpers/proposalAccess'
 import formatAddress from '@helpers/formatAddress'
 import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
 import { formatMoney } from '@helpers/formatMoney'
-import { formatPhoneWithPlus } from '@helpers/phoneUi'
-import formatRecordPhone from '../../cards/RecordPhone'
 import getGoogleCalendarLinkFromText from '@helpers/getGoogleCalendarLinkFromText'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { getEventTransferDisplay } from '@helpers/eventTransferDisplay'
@@ -418,49 +416,6 @@ const EventFinanceSection = ({
   )
 }
 
-const getClientContactItems = (client) => {
-  if (!client || typeof client !== 'object') return []
-  return [
-    {
-      key: 'phone',
-      label: 'Телефон',
-      value: formatPhoneWithPlus(client.phone),
-      canCopy: true,
-    },
-    { key: 'whatsapp', label: 'WhatsApp', value: client.whatsapp },
-    { key: 'viber', label: 'Viber', value: client.viber },
-    { key: 'telegram', label: 'Telegram', value: client.telegram },
-    { key: 'instagram', label: 'Instagram', value: client.instagram },
-    { key: 'vk', label: 'VK', value: client.vk },
-    { key: 'max', label: 'MAX', value: client.max },
-    { key: 'email', label: 'Email', value: client.email },
-  ].filter((item) => item.value)
-}
-
-const ClientContactLines = ({ client }) =>
-  getClientContactItems(client).map((item) => (
-    <div key={item.key} className={styles.contactValue}>
-      <span className="min-w-0 break-all">
-        {item.label}: {item.value}
-      </span>
-      {item.canCopy ? (
-        <button
-          type="button"
-          className={styles.copy}
-          onClick={(event) => {
-            event.stopPropagation()
-            if (!navigator.clipboard) return
-            navigator.clipboard.writeText(item.value).catch(() => {})
-          }}
-          title="Скопировать номер телефона"
-          aria-label={`Скопировать номер телефона ${item.value}`}
-        >
-          <CabinetIcon name="copy" size={16} />
-        </button>
-      ) : null}
-    </div>
-  ))
-
 const SectionBlock = ({ title, action, children }) => (
   <section className={styles.section}>
     {title ? (
@@ -482,7 +437,9 @@ const CardButtonsComponent = ({ event, calendarLink, onCalendarSyncRetry }) => (
     calendarLink={calendarLink}
     onCalendarSyncRetry={onCalendarSyncRetry}
     dropDownPlacement="left"
-    showEditButton={event?.status !== 'closed'}
+    // Редактирование и смена статуса уже есть в шапке карточки (карандаш и чип статуса)
+    showEditButton={false}
+    showStatusButton={false}
   />
 )
 
@@ -936,10 +893,7 @@ const eventViewFunc = (eventId, options = {}) => {
           <div className={styles.rows}>
             {contactRows.map(({ client, label, comment }, index) => {
               const Identity = client?._id ? 'button' : 'div'
-              const secondary = [
-                comment || 'Дополнительный контакт',
-                formatRecordPhone(client?.phone),
-              ].filter(Boolean)
+              const secondary = [comment || 'Дополнительный контакт'].filter(Boolean)
               const initials = label
                 .split(/\s+/)
                 .slice(0, 2)
@@ -976,17 +930,6 @@ const eventViewFunc = (eventId, options = {}) => {
                       showChat
                       compactButtons
                     />
-                  )}
-                  {client && getClientContactItems(client).length > 0 && (
-                    <details className={styles.channels}>
-                      <summary
-                        aria-label={`Все способы связи с клиентом ${label}`}
-                        title="Все способы связи"
-                      >
-                        <CabinetIcon name="down" size={16} />
-                      </summary>
-                      <ClientContactLines client={client} />
-                    </details>
                   )}
                 </div>
               )

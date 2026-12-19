@@ -126,6 +126,14 @@
   color: var(--cabinet-danger);
   background: var(--cabinet-danger-soft);
 }
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--cabinet-danger);
+}
 .fold {
   width: 100%;
   color: var(--cabinet-muted);
@@ -228,6 +236,13 @@
   top: 3px;
   right: 3px;
 }
+.side[data-rail='true'] .item .dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--cabinet-surface);
+}
 .side[data-rail='true'] .test {
   position: absolute;
   bottom: -9px;
@@ -257,6 +272,13 @@
     min-width: 15px;
     top: 3px;
     right: 3px;
+  }
+  .side .item .dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    margin: 0;
+    box-shadow: 0 0 0 2px var(--cabinet-surface);
   }
   .side .test {
     position: absolute;
@@ -345,6 +367,13 @@
   min-width: 17px;
   color: var(--cabinet-surface);
   background: var(--cabinet-danger);
+}
+.bottom .item .dot {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 6px);
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--cabinet-surface);
 }
 .bottom .add {
   justify-self: center;

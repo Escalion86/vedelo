@@ -540,6 +540,17 @@ body.theme-dark .vedelo-calendar {
   color: var(--v-muted);
   overflow-wrap: anywhere;
 }
+.vedelo-calendar .vc-row .vc-label .vc-event {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--v-accent);
+  font-weight: 500;
+}
+.vedelo-calendar .vc-row .vc-label .vc-event svg {
+  flex: none;
+  color: var(--v-muted);
+}
 .vedelo-calendar .vc-row .vc-type {
   font-size: 12.5px;
   color: var(--c-type);

@@ -8,10 +8,15 @@ import { useAtomValue } from 'jotai'
 import { pages } from '@helpers/constants'
 import isPageAllowedForRole from '@helpers/pageAccess'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import { getUserTariffAccess } from '@helpers/tariffAccess'
+import { canUseCallCoach } from '@helpers/callCoachAccess'
+import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
+import { getCustomValue } from '@helpers/customSettings'
 import { useSupportSummaryQuery } from '@helpers/useSupportTickets'
 import { useMissingPaymentReceiptsCountQuery } from '@helpers/usePaymentOperationsQuery'
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import unreadNewsSelector from '@state/selectors/unreadNewsSelector'
 import ImpersonationReturnButton from '@components/ImpersonationReturnButton'
@@ -32,7 +37,6 @@ const chapters = [
         'Сообщения диалог Telegram',
       ],
       ['client-reviews', 'star', null, 'Анкета'],
-      ['history', 'history', null, 'Изменения журнал'],
     ],
   ],
   [
@@ -94,6 +98,11 @@ const chapters = [
   ],
 ]
 const accountLinks = ['profile', 'billing-history']
+const hiddenMainMenuKeys = new Set([
+  'clients',
+  'eventsUpcoming?view=calendar',
+  'tasks',
+])
 const known = new Set([
   ...accountLinks,
   'tariff-select',
@@ -119,12 +128,15 @@ export default function SectionsContent() {
   }
   const user = useAtomValue(loggedUserAtom)
   const tariffs = useAtomValue(tariffsAtom)
+  const siteSettings = useAtomValue(siteSettingsAtom)
   const modals = useAtomValue(modalsFuncAtom)
   const unread = useAtomValue(unreadNewsSelector)?.length || 0
   const support = useSupportSummaryQuery()
   const receipts = useMissingPaymentReceiptsCountQuery(user?.role === 'dev')
   const terms = useWorkItemTerminology()
-  const main = mainRoutes(terms)
+  const main = mainRoutes(terms).map((row) =>
+    row[0] === 'history' ? [...row, 'Изменения журнал'] : row
+  )
   const needle = normalize(query)
   const extra = pages
     .filter(
@@ -204,8 +216,17 @@ export default function SectionsContent() {
       )}
     </nav>
   )
+  const tenantId = user?.tenantId?._id ?? user?.tenantId ?? user?._id
+  const canUseCallCoachFeature =
+    canUseCallCoach(user, tenantId, getUserTariffAccess(user, tariffs)) &&
+    !resolveServerSyncDisabled(siteSettings)
+  const hasChatIntegrations = [
+    'telegramBusinessEnabled',
+    'avitoEnabled',
+    'vkGroupEnabled',
+  ].some(key => getCustomValue(siteSettings?.custom, key) === true)
   const tails = {
-    calls: 'Журнал и помощник',
+    calls: canUseCallCoachFeature ? 'Журнал и помощник' : 'Журнал',
     documents: 'Шаблоны',
     proposals: 'Бета',
     feedback: support.data?.data?.unreadCount || null,
@@ -216,7 +237,7 @@ export default function SectionsContent() {
       'Основное',
       needle
         ? [...main, ['eventsPast', 'history', 'Прошедшие ' + terms.plural]]
-        : main.slice(2).filter((r) => r[0] !== 'clients'),
+        : main.slice(2).filter((r) => !hiddenMainMenuKeys.has(r[0])),
     ],
     ...chapters,
     ['Администрирование', extra],
@@ -224,6 +245,8 @@ export default function SectionsContent() {
   const sections = sources.map(([heading, rows], i) => {
     const links = rows
       .map(([key, icon, title, keywords = '']) => {
+        if (key === 'attention#attention-messages' && !hasChatIntegrations)
+          return null
         const page = pages.find((p) => p.href === key)
         if (page && !isPageAllowedForRole(page.accessRoles, user?.role))
           return null

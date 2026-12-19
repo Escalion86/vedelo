@@ -33,6 +33,10 @@ const mocks = {
   '@state/atoms/loggedUserAtom': { __esModule: true, default: atoms.user },
   '@state/atoms/siteSettingsAtom': { __esModule: true, default: atoms.site },
   '@state/atoms/tariffsAtom': { __esModule: true, default: atoms.tariffs },
+  '@helpers/useSnackbar': {
+    __esModule: true,
+    default: () => ({ success() {}, warning() {}, error() {} }),
+  },
 }
 const cache = new Map()
 
@@ -52,6 +56,8 @@ function loadModule(file) {
   const resolve = (id) => {
     if (id in mocks) return mocks[id]
     if (id === '@components/DropDown') return loadModule('components/DropDown.js')
+    if (id === '@helpers/useLongPressCopy')
+      return loadModule('helpers/useLongPressCopy.js')
     return require(id)
   }
   new Function('require', 'module', 'exports', code)(resolve, loaded, loaded.exports)

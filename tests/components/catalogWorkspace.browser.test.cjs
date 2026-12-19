@@ -28,6 +28,16 @@ const app = `
 `
 const state = (data) =>
   `import {atom} from 'jotai'; export default atom(${JSON.stringify(data)})`
+const loggedUser = {
+  _id: 'me',
+  firstName: 'Ирина',
+  secondName: 'Тестова',
+  balance: 1500,
+  createdAt: '2026-12-17T00:00:00Z',
+}
+const loggedUserState = `import {atom} from 'jotai'
+  const data=${JSON.stringify(loggedUser)}
+  export default atom({...data, createdAt: location.search.includes('old') ? '2026-01-01T00:00:00Z' : data.createdAt})`
 const mocks = {
   'next/navigation': 'export const useRouter = () => ({})',
   '@state/atoms/modalsFuncAtom': `import {atom} from 'jotai'
@@ -41,13 +51,7 @@ const mocks = {
       add:record('modal')
     })`,
   '@state/atoms': `export {default as modalsFuncAtom} from '@state/atoms/modalsFuncAtom'`,
-  '@state/atoms/loggedUserAtom': state({
-    _id: 'me',
-    firstName: 'Ирина',
-    secondName: 'Тестова',
-    balance: 1500,
-    createdAt: '2026-12-17T00:00:00Z',
-  }),
+  '@state/atoms/loggedUserAtom': loggedUserState,
   '@state/atoms/tariffsAtom': state([]),
   '@state/atoms/serviceGroupsAtom': state([
     { _id: 'group', title: 'Фотосъёмка' },
@@ -222,6 +226,35 @@ for (const touch of [false, true])
     await checkSelection(work)
     assert.deepEqual(errors, [])
   })
+
+test('Настройки · «Внешний вид» без блока «Карточки», форма заказа — для старых аккаунтов', async (t) => {
+  const page = await harness.browser.newPage({
+    viewport: { width: 390, height: 844 },
+    locale: 'ru-RU',
+  })
+  t.after(() => page.close())
+  page.setDefaultTimeout(4500)
+  const openStyle = async (url) => {
+    await page.goto(harness.origin + url)
+    await page.getByRole('button', { name: /^Внешний вид/ }).click()
+    const panel = page.getByRole('region', { name: 'Внешний вид' })
+    await panel.getByRole('heading', { name: 'Внешний вид', exact: true }).waitFor()
+    return panel
+  }
+  const oldPanel = await openStyle('/settings?old')
+  await oldPanel.getByText('Темная тема').waitFor()
+  await oldPanel.getByText('Форма создания и редактирования заказа').waitFor()
+  assert.equal(await oldPanel.getByText('Карточки', { exact: true }).count(), 0)
+  assert.equal(await oldPanel.getByText('Посмотреть оформление карточек').count(), 0)
+  assert.equal(await oldPanel.getByText('Как работать в кабинете').count(), 0)
+  assert.equal(
+    await oldPanel.locator('a[href="/cabinet/clients"], a[href="/cabinet/learning"]').count(),
+    0
+  )
+  const newPanel = await openStyle('/settings')
+  await newPanel.getByText('Темная тема').waitFor()
+  assert.equal(await newPanel.getByText('Форма создания и редактирования').count(), 0)
+})
 
 for (const width of [320, 390, 1100])
   test(`Услуги, документы, КП и списки · ${width}px`, async () => {

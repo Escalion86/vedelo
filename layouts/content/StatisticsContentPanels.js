@@ -8,6 +8,13 @@ const money = value => Number(value || 0).toLocaleString('ru-RU') + ' ₽'
 const percent = value => value.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '%'
 const next = <CabinetIcon name="next" size={15} />
 
+export const statisticsHelp = {
+  revenue:
+    'Выручка — все фактические поступления за выбранный период: оплаты по договорам, чаевые, вознаграждения и другие доходы. Возвраты отражаются в расходах и уменьшают прибыль, но не выручку.',
+  received:
+    'Получено — оплаты по договорам за выбранный период за вычетом возвратов: задаток, окончательная оплата и клиентские платежи. Чаевые, вознаграждения, самостоятельные доходы и обещанные платежи сюда не входят.',
+}
+
 export function StatisticsPeriod({ years, year, month, onSelect }) {
   const fullYear = month === null
   const side = direction => {
@@ -40,27 +47,52 @@ export function StatisticsPeriod({ years, year, month, onSelect }) {
   </div>
 }
 
-export function StatisticsHero({ summary, openList, math, period }) {
+export function StatisticsHero({ summary, openList, math, period, metrics }) {
   const { netProfit, margin, forecast, totalIncome, totalExpense, plannedExpense, promisedIncome, paymentLeft } = summary
   return <section className={styles.summary} aria-label="Итоги за выбранный период">
     {period}
-    <button type="button" className={styles.net} onClick={math}>
-      <span>{netProfit < 0 ? 'Убыток' : 'Чистая прибыль'}{next}</span>
-      <strong className={netProfit < 0 ? styles.negative : undefined}>{money(Math.abs(netProfit))}</strong>
-      {totalIncome > 0 && <small>Маржа {percent(margin)}</small>}
-    </button>
-    {Boolean(paymentLeft || plannedExpense) && <button type="button" className={styles.forecast} onClick={math}>
-      <span>Ожидаемая прибыль{next}</span>
-      <strong className={forecast < 0 ? styles.negative : undefined}>{money(forecast)}</strong>
-    </button>}
-    <button type="button" className={styles.revenue} onClick={() => openList('Выручка', 'income')}>
-      <span><CabinetIcon name="cashin" size={16} />Выручка{next}</span>
-      <strong>{money(totalIncome)}</strong>
-    </button>
-    <button type="button" className={styles.out} onClick={() => openList('Расходы', 'expense')}>
-      <span><CabinetIcon name="cashout" size={16} />Расходы{next}</span>
-      <strong>{money(totalExpense)}</strong>
-    </button>
+    <div className={`${styles.item} ${styles.net}`}>
+      <div className={styles.itemHead}>
+        <button type="button" className={styles.itemLabel} onClick={math}>
+          {netProfit < 0 ? 'Убыток' : 'Чистая прибыль'}{next}
+        </button>
+        <FieldHelp text={fieldHelp['statistics.profitMargin']} label="Чистая прибыль" />
+      </div>
+      <button type="button" className={styles.itemValue} tabIndex={-1} onClick={math}>
+        <strong className={netProfit < 0 ? styles.negative : undefined}>{money(Math.abs(netProfit))}</strong>
+        {totalIncome > 0 && <small>Маржа {percent(margin)}</small>}
+      </button>
+    </div>
+    {Boolean(paymentLeft || plannedExpense) && <div className={`${styles.item} ${styles.forecast}`}>
+      <button type="button" className={styles.itemLabel} onClick={math}>
+        Ожидаемая прибыль{next}
+      </button>
+      <button type="button" className={styles.itemValue} tabIndex={-1} onClick={math}>
+        <strong className={forecast < 0 ? styles.negative : undefined}>{money(forecast)}</strong>
+      </button>
+    </div>}
+    <div className={`${styles.item} ${styles.revenue}`}>
+      <div className={styles.itemHead}>
+        <button type="button" className={styles.itemLabel} onClick={() => openList('Выручка', 'income')}>
+          <CabinetIcon name="cashin" size={16} />Выручка{next}
+        </button>
+        <FieldHelp text={statisticsHelp.revenue} label="Выручка" />
+      </div>
+      <button type="button" className={styles.itemValue} tabIndex={-1} onClick={() => openList('Выручка', 'income')}>
+        <strong>{money(totalIncome)}</strong>
+      </button>
+    </div>
+    <div className={`${styles.item} ${styles.out}`}>
+      <div className={styles.itemHead}>
+        <button type="button" className={styles.itemLabel} onClick={() => openList('Расходы', 'expense')}>
+          <CabinetIcon name="cashout" size={16} />Расходы{next}
+        </button>
+      </div>
+      <button type="button" className={styles.itemValue} tabIndex={-1} onClick={() => openList('Расходы', 'expense')}>
+        <strong>{money(totalExpense)}</strong>
+      </button>
+    </div>
+    {metrics}
     {Boolean(promisedIncome || plannedExpense) && <button type="button" className={styles.plans}
       onClick={() => openList('Обязательства', 'plans')}>
       <CabinetIcon name="clock" size={16} />Обязательства{next}

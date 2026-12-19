@@ -380,40 +380,16 @@ button.identityLine:hover strong {
 .view .contactButtons :global(.contact-quick-button):hover {
   background: var(--cabinet-selected) !important;
 }
+.view .contactButtons button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 .view .contactButtons button[data-preferred-contact='true'] {
   border-color: var(--cabinet-primary) !important;
   border-bottom-width: 3px !important;
   background: var(--cabinet-selected) !important;
-}
-.person .channels {
-  flex: none;
-}
-.person .channels[open] {
-  flex-basis: 100%;
-}
-.person .channels > summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  min-height: 34px;
-  color: var(--cabinet-muted);
-  margin-left: auto;
-  list-style: none;
-}
-.person .channels[open] > summary {
-  position: absolute;
-  right: 0;
-  top: 10px;
-}
-.person:has(.channels[open]) > .contactButtons {
-  margin-right: 34px;
-}
-.person .channels[open] > summary svg {
-  transform: rotate(180deg);
-}
-.person .channels > summary:hover {
-  background: var(--cabinet-paper);
 }
 .person small + small {
   margin-top: 1px;
@@ -436,17 +412,6 @@ button.identityLine:hover strong {
     margin-left: 39px;
     gap: 9px;
   }
-  .rows .person .channels > summary {
-    position: absolute;
-    top: 10px;
-    right: 0;
-  }
-  .rows .person:has(.channels) .identityLine {
-    padding-right: 29px;
-  }
-  .rows .person:has(.channels[open]) > .contactButtons {
-    margin-right: 0;
-  }
 }
 .cash {
   container: eventCash / inline-size;
@@ -466,8 +431,7 @@ button.identityLine:hover strong {
 @media (hover: hover) {
   .balanceButton:hover,
   .resources > button:hover,
-  .resources > details > summary:hover,
-  .copy:hover {
+  .resources > details > summary:hover {
     background: var(--cabinet-selected);
   }
 }
@@ -792,23 +756,6 @@ button.identityLine:hover strong {
 }
 .taskGroup[data-tone='overdue'] {
   color: var(--cabinet-danger);
-}
-.contactValue {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.875rem;
-  min-height: 32px;
-  color: var(--cabinet-muted);
-}
-.copy {
-  display: grid;
-  place-items: center;
-  color: var(--cabinet-accent);
-  cursor: pointer;
-  min-width: 36px;
-  height: 36px;
-  border-radius: 10px;
 }
 .note {
   color: var(--cabinet-ink);

@@ -19,12 +19,26 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import CabinetDock from '@components/CabinetDock'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
+import newsAtom from '@state/atoms/newsAtom'
 import {modalsFuncAtom} from '@state/atoms'
 
 const store = createStore()
 const params = new URLSearchParams(location.search)
-store.set(loggedUserAtom, {_id: 'user', role: 'user', tariffId: 'current'})
-store.set(tariffsAtom, [{_id: 'current', allowAi: params.has('ai')}])
+const now = Date.now()
+store.set(loggedUserAtom, {
+  _id: 'user', role: 'user', tariffId: 'current',
+  ...(params.has('warn') ? {
+    balance: 100,
+    tariffAutoRenew: !params.has('manual'),
+    tariffActiveUntil: new Date(now + 2 * 86400000).toISOString(),
+    nextChargeAt: new Date(now + 2 * 86400000).toISOString(),
+  } : {}),
+  ...(params.has('seen') ? {lastSeenNewsAt: '2100-01-01T00:00:00Z'} : {}),
+})
+store.set(tariffsAtom, [{_id: 'current', allowAi: params.has('ai'), price: 1990}])
+store.set(newsAtom, params.has('news')
+  ? [{_id: 'n1', title: 'Новость', publishedAt: '2099-01-01T00:00:00Z'}]
+  : [])
 window.payments = []
 store.set(modalsFuncAtom, {
   event: {create() {}},
@@ -85,6 +99,22 @@ test('В общем меню создания доступны обе транз
       page.setDefaultTimeout(6000)
       try {
         await page.goto(harness.origin + '/cabinet/' + route + '?' + flags)
+        if (width >= 604) {
+          const navLinks = await page
+            .getByRole('navigation', { name: 'Основная навигация' })
+            .locator('a')
+            .evaluateAll((links) =>
+              links.map((a) => [a.getAttribute('href'), a.getAttribute('aria-label')])
+            )
+          const statisticsIndex = navLinks.findIndex(
+            ([href]) => href === '/cabinet/statistics'
+          )
+          assert.ok(statisticsIndex >= 0)
+          assert.deepEqual(navLinks[statisticsIndex + 1], [
+            '/cabinet/history',
+            'История действий',
+          ])
+        }
         const launch = page.getByRole('button', { name: 'Создать запись' })
         const menu = page.getByRole('dialog', { name: 'Создать запись' })
         for (const name of ['Доход', 'Расход']) {
@@ -124,6 +154,70 @@ test('В общем меню создания доступны обе транз
           [null, { initialValues: { type: 'income' } }],
           [null, { initialValues: { type: 'expense' } }],
         ])
+        assert.deepEqual(errors, [])
+      } finally {
+        await page.close()
+      }
+    }
+  } finally {
+    await harness.close()
+  }
+})
+
+test('Кружок на кнопке «Меню» показывает непрочитанную новость и предупреждение о продлении', async () => {
+  const harness = await startHarness(entry, mocks, `
+    #root {
+      display: grid;
+      margin: 0;
+      height: 100dvh;
+      grid-template-areas: "nav content";
+      grid-template-columns: auto 1fr;
+      background: var(--cabinet-paper);
+    }
+    @media (max-width: 603px) {
+      #root {
+        grid-template-areas: "content" "bottomnav";
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+      }
+    }
+  `)
+  try {
+    const cases = [
+      [390, '', 0],
+      [390, 'news', 1],
+      [390, 'warn', 1],
+      [390, 'news&warn', 1],
+      [390, 'news&seen', 0],
+      [1365, '', 0],
+      [1365, 'news', 1],
+      [1365, 'warn', 1],
+    ]
+    for (const [width, flags, expected] of cases) {
+      const page = await harness.browser.newPage({ viewport: { width, height: 720 } })
+      page.setDefaultTimeout(6000)
+      const errors = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      try {
+        await page.goto(harness.origin + '/cabinet/clients?' + flags)
+        const menu = page.locator('a[href="/cabinet/menu"]:visible')
+        await menu.waitFor()
+        assert.equal(await menu.count(), 1, `${width} ${flags}`)
+        const dot = menu.locator('[data-menu-dot]')
+        assert.equal(await dot.count(), expected, `${width} ${flags}`)
+        if (expected) {
+          const box = await dot.boundingBox()
+          assert.ok(box.width >= 6 && box.width <= 9, JSON.stringify(box))
+          assert.ok(box.height >= 6 && box.height <= 9, JSON.stringify(box))
+          assert.equal(
+            await dot.evaluate((el) => getComputedStyle(el).borderRadius),
+            '50%'
+          )
+        }
+        assert.equal(
+          await page.locator('a[href="/cabinet/clients"]:visible [data-menu-dot]').count(),
+          0
+        )
         assert.deepEqual(errors, [])
       } finally {
         await page.close()

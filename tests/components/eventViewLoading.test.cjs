@@ -433,3 +433,69 @@ test('draft event view shows both calendar-imported operations with their origin
     await React.act(async () => root.unmount())
   }
 })
+
+test('event view contacts have no phone line or channel expander, menu has no duplicate edit/status', async () => {
+  const eventId = 'active-event-contacts-menu'
+  const eventViewFunc = loadComponent('layouts/modals/modalsFunc/eventViewFunc.js').default
+  const View = eventViewFunc(eventId).Children
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const initialQueryState = queryState
+  const initialModals = atoms.modalsFuncAtom
+  emptyList.length = 0
+  emptyList.push({
+    _id: 'client-1',
+    firstName: 'Екатерина',
+    secondName: 'Сцена',
+    phone: '79991234567',
+    whatsapp: '79991234567',
+  })
+  atoms.modalsFuncAtom = {
+    event: { edit() {}, statusEdit() {}, view() {} },
+    client: { view() {} },
+    confirm() {},
+    custom() {},
+  }
+  try {
+    queryState = {
+      data: {
+        _id: eventId,
+        eventType: 'Корпоратив',
+        status: 'active',
+        eventDate: '2099-12-20T09:00:00.000Z',
+        clientId: 'client-1',
+        otherContacts: [],
+      },
+      isPending: false,
+      isError: false,
+    }
+    eventTransactionsState = emptyTransactionsState
+    await React.act(async () => root.render(React.createElement(View)))
+
+    const contactsTitle = [...container.querySelectorAll('h3')]
+      .find((title) => title.textContent === 'Клиент и контакты')
+    const contacts = contactsTitle?.closest('section')
+    assert.ok(contacts, 'секция клиента и контактов должна быть на экране')
+    assert.match(contacts.textContent, /Екатерина/)
+    assert.doesNotMatch(contacts.textContent, /999|WhatsApp|Телефон/)
+    assert.equal(contacts.querySelector('details'), null)
+    assert.equal(contacts.querySelector('summary'), null)
+
+    const menuItems = [...container.querySelectorAll('[role="menuitem"]')]
+      .map((item) => item.textContent.trim())
+    assert.ok(menuItems.includes('Сделать копию'))
+    assert.ok(menuItems.includes('История изменений'))
+    assert.equal(menuItems.includes('Редактировать'), false)
+    assert.equal(menuItems.includes('Редактирование'), false)
+    assert.equal(menuItems.some((text) => text.includes('изменить статус')), false)
+
+    assert.ok(container.querySelector('button[aria-label="Редактировать мероприятие"]'))
+    assert.ok(container.querySelector('button[aria-label="Изменить статус · В работе"]'))
+  } finally {
+    queryState = initialQueryState
+    atoms.modalsFuncAtom = initialModals
+    emptyList.length = 0
+    eventTransactionsState = emptyTransactionsState
+    await React.act(async () => root.unmount())
+  }
+})

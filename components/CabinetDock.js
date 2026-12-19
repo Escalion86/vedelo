@@ -3,9 +3,14 @@
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
+import { useAtomValue } from 'jotai'
 import { useOverdueTaskCount } from '@helpers/usePersonalItems'
 import useEventCreateMenu from '@helpers/useEventCreateMenu'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import useCabinetPlan from '@helpers/useCabinetPlan'
+import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import tariffsAtom from '@state/atoms/tariffsAtom'
+import unreadNewsSelector from '@state/selectors/unreadNewsSelector'
 import UserMenu from '@layouts/UserMenu'
 import CabinetIcon from './CabinetIcon'
 import CabinetLauncher from './CabinetLauncher'
@@ -32,6 +37,7 @@ export const mainRoutes = (terms) => [
   ['clients', 'people', 'Клиенты'],
   ['transactions', 'wallet', 'Транзакции'],
   ['statistics', 'chart', 'Статистика'],
+  ['history', 'history', 'История действий'],
 ]
 const menu = ['menu', 'menu', 'Ещё']
 const isDev = process.env.NEXT_PUBLIC_VEDELO_DEV === '1'
@@ -54,7 +60,12 @@ export default function CabinetDock({ mobile, calendar, selectedDate }) {
   const page = path?.split('/')[2] || ''
   const terms = useWorkItemTerminology()
   const count = useOverdueTaskCount(true)
-  const [override, setCollapsed] = useState(null)
+  const user = useAtomValue(loggedUserAtom)
+  const tariffs = useAtomValue(tariffsAtom)
+  const unreadNews = useAtomValue(unreadNewsSelector)
+  const plan = useCabinetPlan(user, tariffs)
+  const menuAlert = Boolean(unreadNews?.length || plan.warning)
+  const [override, setOverride] = useState(null)
   const rail = useSyncExternalStore(watchRail, storedRail, () => false)
   const collapsed = override ?? rail
   const trigger = useRef(null)
@@ -89,6 +100,9 @@ export default function CabinetDock({ mobile, calendar, selectedDate }) {
       >
         <CabinetIcon name={icon} />
         <span>{label}</span>
+        {i === -1 && menuAlert && (
+          <i className={styles.dot} data-menu-dot aria-hidden="true" />
+        )}
         {i === 0 && count > 0 && <b>{count > 99 ? '99+' : count}</b>}
         {mobile && i === -1 && isDev && (
           <small className={styles.test}>Тест</small>
@@ -173,7 +187,7 @@ export default function CabinetDock({ mobile, calendar, selectedDate }) {
             {logos}
             {add}
             <div className={styles.group}>{[0, 1, 2, 3, 4].map(to)}</div>
-            <div className={styles.group}>{[5, 6].map(to)}</div>
+            <div className={styles.group}>{[5, 6, 7].map(to)}</div>
             <div className={styles.group}>{to(-1)}</div>
             <div className={styles.bottomGroup}>
               <button

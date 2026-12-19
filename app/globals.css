@@ -2119,6 +2119,12 @@ body.theme-dark .cabinet-canvas {
     color: var(--cabinet-muted);
   }
 
+  body.theme-dark .status-chip--neutral {
+    border-color: rgba(232, 198, 138, 0.28);
+    background-color: color-mix(in srgb, var(--cabinet-paper) 84%, var(--cabinet-ink) 16%);
+    color: var(--cabinet-ink);
+  }
+
   .status-filter-btn--overdue-active {
     border-color: #b91c1c;
     background-color: #dc2626;
@@ -4733,10 +4739,70 @@ body.theme-dark .app-toast {
   outline: 2px solid var(--cabinet-accent);
   outline-offset: -2px;
 }
+.whats-new-toast {
+  position: fixed;
+  z-index: 40;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  width: auto;
+  max-width: none;
+  margin: 0;
+}
+.whats-new-toast .app-toast-icon {
+  background: var(--cabinet-selected);
+  color: var(--cabinet-accent);
+}
+.whats-new-toast-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.whats-new-toast-title {
+  color: var(--cabinet-ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.whats-new-toast-note {
+  color: var(--cabinet-muted);
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.4;
+}
+.whats-new-toast-action {
+  justify-self: start;
+  min-height: 32px;
+  margin-top: 2px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cabinet-accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.whats-new-toast-action:hover, .whats-new-toast-action:active {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.whats-new-toast-action:focus-visible {
+  outline: 2px solid var(--cabinet-accent);
+  outline-offset: 2px;
+}
 @media (max-width: 640px) {
   body .app-toast-stack { --toast-inset: 12px; }
   .app-toast { grid-template-columns: 32px minmax(0, 1fr) 44px; column-gap: 9px; padding: 6px 5px 6px 12px; }
   .app-toast-close { width: 44px; height: 44px; }
+}
+@media (min-width: 1024px) {
+  .whats-new-toast {
+    left: auto;
+    right: 24px;
+    bottom: 24px;
+    width: 320px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   body .app-toast-stack, .app-toast-stack * { transition: none !important; }

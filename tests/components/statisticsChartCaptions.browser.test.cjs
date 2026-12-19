@@ -112,7 +112,7 @@ test(
             assert.ok(box.y + box.height <= 720, JSON.stringify(box))
             const dates = page.locator('[aria-label="Штриховка месяцев"]')
             assert.match(await dates.innerText(), /Прошедшие\s+Текущий\s+Будущие/)
-            assert.ok((await dates.boundingBox()).y < box.y)
+            assert.ok((await dates.boundingBox()).y > box.y)
           }
           await page.getByRole('button', { name: 'Прибыль', exact: true }).click()
           await page.getByRole('button', { name: 'Весь год', exact: true }).click()
@@ -121,22 +121,10 @@ test(
           const summary = page.getByRole('region', { name: 'Итоги за выбранный период' })
           // Чаевые входят в прибыль. Оба обязательства остаются вне факта.
           await page.locator('svg:has(text)').waitFor()
-          assert.equal(
-            await page
-              .getByText('Чистая прибыль', { exact: true })
-              .locator('..')
-              .getByText('10 700 ₽', { exact: true })
-              .count(),
-            1
-          )
-          assert.equal(
-            await page
-              .getByText('Остаток по оплате', { exact: true })
-              .locator('..')
-              .getByText('55 000 ₽', { exact: true })
-              .count(),
-            1
-          )
+          assert.equal(await page.getByText('тыс. ₽', { exact: true }).count(), 1)
+          assert.equal(await page.getByText('млн ₽', { exact: true }).count(), 0)
+          assert.match(await summary.innerText(), /Чистая прибыль\s+10\s700 ₽/)
+          assert.match(await summary.innerText(), /Осталось получить\s+55\s000 ₽/)
           assert.equal(
             await page
               .getByRole('heading', { name: 'Прибыль по месяцам', exact: true })
@@ -166,10 +154,19 @@ test(
               1
             )
           }
-          assert.equal(
-            await summary.getByText('Ожидаемая прибыль', { exact: true }).locator('..').getByText('64 800 ₽', { exact: true }).count(),
-            1
-          )
+          assert.match(await summary.innerText(), /Ожидаемая прибыль\s+64\s800 ₽/)
+          for (const [label, pattern] of [
+            ['Чистая прибыль', /вычетом учтённых расходов/],
+            ['Выручка', /все фактические поступления/],
+            ['Получено', /оплаты по договорам за выбранный период/],
+          ]) {
+            const help = summary.getByRole('button', { name: `Подсказка: ${label}`, exact: true })
+            await help.click()
+            await page.getByRole('tooltip').waitFor()
+            assert.match(await page.getByRole('tooltip').innerText(), pattern)
+            await help.press('Escape')
+            await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+          }
           const groupingHelp = page.getByRole('button', {
             name: 'Подсказка: Прибыль по месяцам',
             exact: true,
@@ -218,7 +215,7 @@ test(
           assert.match(await summary.innerText(), /40\s000 ₽/)
           assert.doesNotMatch(await summary.innerText(), /10\s700 ₽/)
           const readout = page.locator('[aria-live="polite"][aria-label="Показатели графика"]')
-          const totals = width < 604 ? page.locator('[aria-label="Сумма за выбранный период"]') : readout
+          const totals = page.locator('[aria-label="Сумма за выбранный период"]')
           assert.equal(await totals.getByRole('button', {name:'Подробнее'}).count(), 1)
           assert.match(await totals.innerText(), /Ожидаемая прибыль · ноябрь 2026\s+40\s000 ₽/)
           await page.getByRole('button', { name: 'Оплаты', exact: true }).click()
@@ -231,7 +228,8 @@ test(
           assert.match(await readout.innerText(), /Осталось получить\s+15\s000 ₽/)
           await page.getByRole('button', { name: 'Прибыль', exact: true }).click()
           assert.match(await totals.innerText(), /Ожидаемая прибыль · сентябрь 2026\s+24\s800 ₽/)
-          assert.match(await readout.innerText(), /Текущая прибыль\s+10\s700 ₽/)
+          assert.match(await readout.innerText(), /Получено\s+15\s000 ₽/)
+          assert.match(await readout.innerText(), /Осталось получить\s+15\s000 ₽/)
           assert.equal(await period.inputValue(), '2026:8')
           assert.match(await summary.innerText(), /24\s800 ₽/)
           assert.match(await summary.innerText(), /10\s700 ₽/)

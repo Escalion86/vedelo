@@ -117,10 +117,9 @@ for (const [saved, createdAt, form] of [
         await record.click()
         assert.equal(catalogRequests, 0)
         await button('Открыть карточку').click()
-        const titles = page.getByText('Услуги:', { exact: true }).locator('..')
-        await titles.filter({ hasText: 'Выступление' }).waitFor()
-        await button('Открыть меню действий').click()
-        await page.getByRole('menuitem').filter({ hasText: /^Редактировать$/ }).click()
+        const dialog = page.getByRole('dialog', { name: 'Мероприятие' })
+        await dialog.getByText('Выступление', { exact: true }).first().waitFor()
+        await button('Редактировать мероприятие').click()
         const picker = button('Выбрать услуги')
         const checkbox = title => page.getByText(title, { exact: true }).locator('..').getByRole('checkbox')
         if (form === 'compact') {
@@ -150,7 +149,7 @@ for (const [saved, createdAt, form] of [
           await page.locator('summary').filter({ hasText: 'Выступление, Музыка' }).waitFor()
         }
           await button('Сохранить').click()
-          await titles.filter({ hasText: 'Выступление, Музыка' }).waitFor()
+          await dialog.getByText('Музыка', { exact: true }).first().waitFor()
         assert.equal(catalogRequests, 1)
         assert.deepEqual(writes.map(item => item.servicesIds), [['show', 'music']])
         assert.deepEqual(errors, [])

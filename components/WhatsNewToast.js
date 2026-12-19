@@ -17,36 +17,36 @@ const WhatsNewToast = () => {
 
   return (
     <aside
-      className="tablet:bottom-6 tablet:left-auto tablet:right-6 tablet:w-80 fixed right-3 bottom-20 left-3 z-40 rounded-xl border border-gray-200 bg-white p-3 shadow-lg"
+      className="app-toast whats-new-toast"
       aria-label="Новые возможности Ведело"
     >
-      <div className="flex items-start gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--ui-primary)] text-[var(--ui-primary-text)]">
-          <FontAwesomeIcon icon={faBullhorn} className="h-4 w-4" />
+      <span className="app-toast-icon" aria-hidden="true">
+        <FontAwesomeIcon icon={faBullhorn} />
+      </span>
+      <div className="whats-new-toast-copy">
+        <div className="whats-new-toast-title" role="status">
+          Что нового
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-gray-800">Что нового</div>
-          <div className="text-xs text-gray-500">
-            {buildNewsToastLabel(unreadNews.length, unreadNews[0]?.version)}
-          </div>
-          <button
-            type="button"
-            onClick={() => modalsFunc.whatsNew?.view()}
-            className="mt-2 cursor-pointer rounded-lg bg-[var(--ui-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--ui-primary-text)] transition hover:opacity-90"
-          >
-            Подробнее
-          </button>
+        <div className="whats-new-toast-note">
+          {buildNewsToastLabel(unreadNews.length, unreadNews[0]?.version)}
         </div>
         <button
           type="button"
-          onClick={() => setDismissed(true)}
-          className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-600"
-          title="Скрыть до следующего входа"
-          aria-label="Скрыть уведомление до следующего входа"
+          onClick={() => modalsFunc.whatsNew?.view()}
+          className="whats-new-toast-action"
         >
-          <FontAwesomeIcon icon={faXmark} className="h-4 w-4" />
+          Подробнее
         </button>
       </div>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        className="app-toast-close"
+        title="Скрыть до следующего входа"
+        aria-label="Скрыть уведомление до следующего входа"
+      >
+        <FontAwesomeIcon icon={faXmark} aria-hidden="true" />
+      </button>
     </aside>
   )
 }

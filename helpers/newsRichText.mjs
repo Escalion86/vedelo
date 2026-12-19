@@ -71,6 +71,27 @@ export const getNewsContentHtml = (newsItem) => {
   return richText || newsItemsToHtml(newsItem?.items)
 }
 
+export const getNewsPlainText = (newsItem) => {
+  const html = getNewsContentHtml(newsItem)
+  if (!html) return ''
+  return html
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/(?:p|li|h2|h3|blockquote|ul|ol)>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&#x0*27;/gi, "'")
+    .replace(/&laquo;/gi, '«')
+    .replace(/&raquo;/gi, '»')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export const resolveNewsUploadUrl = (
   uploadResult,
   { directory = 'news/draft', project = 'artistcrm' } = {}

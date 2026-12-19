@@ -10,6 +10,7 @@ const { loadBindings, transformSync } = require('next/dist/build/swc')
 const cache = new Map()
 const mocks = {
   jotai: { useAtomValue: () => ({}) },
+  '@components/CabinetIcon': { __esModule: true, default: () => null },
   '@components/ClientChatButton': { __esModule: true, default: () => null },
   '@components/NovofonCallButton': { __esModule: true, default: () => null },
   '@helpers/useSnackbar': { __esModule: true, default: () => ({}) },
@@ -35,6 +36,7 @@ function loadModule(file) {
     if (id in mocks) return mocks[id]
     if (id === '@helpers/maxContact') return loadModule('helpers/maxContact.js')
     if (id === '@helpers/avitoContact.mjs') return require('../../helpers/avitoContact.mjs')
+    if (id === '@helpers/useLongPressCopy') return loadModule('helpers/useLongPressCopy.js')
     return require(id)
   }
   new Function('require', 'module', 'exports', code)(resolve, loaded, loaded.exports)

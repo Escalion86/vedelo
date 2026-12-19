@@ -328,19 +328,6 @@ const SettingsContent = () => {
           <CatalogHeading>
             Работа с {workItemTerms.pluralInstrumental}
           </CatalogHeading>
-          {canChooseEventForm(user) && (
-            <ComboBox
-              label={`Форма создания и редактирования ${workItemTerms.genitive}`}
-              help={fieldHelp['settings.eventForm']}
-              items={EVENT_FORM_VARIANT_OPTIONS}
-              value={resolveEventFormVariant(user, siteSettingsState)}
-              onChange={(value) =>
-                saveSiteSettingsPatch({ custom: { eventFormVariant: value } })
-              }
-              fullWidth
-              noMargin
-            />
-          )}
           <LabeledContainer label="Типы клиентов" noMargin>
             <div className="flex items-center justify-between gap-3">
               <MutedText>Общий список типов клиентов организации</MutedText>
@@ -436,21 +423,19 @@ const SettingsContent = () => {
               noMargin
             />
           </div>
-          <CatalogHeading>Карточки</CatalogHeading>
-          <div className={css.group}>
-            <CatalogRow
-              icon="people"
-              name="Клиенты"
-              description="Посмотреть оформление карточек"
-              href="/cabinet/clients"
+          {canChooseEventForm(user) && (
+            <ComboBox
+              label={`Форма создания и редактирования ${workItemTerms.genitive}`}
+              help={fieldHelp['settings.eventForm']}
+              items={EVENT_FORM_VARIANT_OPTIONS}
+              value={resolveEventFormVariant(user, siteSettingsState)}
+              onChange={(value) =>
+                saveSiteSettingsPatch({ custom: { eventFormVariant: value } })
+              }
+              fullWidth
+              noMargin
             />
-            <CatalogRow
-              icon="help"
-              name="Обучение"
-              description="Как работать в кабинете"
-              href="/cabinet/learning"
-            />
-          </div>
+          )}
         </>
       )}
       {selection.key === 'sync' && (

@@ -23,6 +23,7 @@ import { useWorkAgenda } from './WorkAgendaTools'
 import CalendarGrid, { DayScale } from './CalendarGrid'
 import CalendarSheet from './CalendarSheet'
 import useCalendarScroll from './useCalendarScroll'
+import { openTaskPanel } from './WorkAgendaDetail'
 import './CalendarContent.css'
 
 const empty = []
@@ -34,14 +35,20 @@ const duration = (n) =>
     .join(' ')
 
 function ScheduleRow({ row, labels, open }) {
+  const eventTask = row.kind === 'task' && row.event
   const sub = [
-    row.name || (row.event?.eventType !== row.title && row.event?.eventType),
+    eventTask
+      ? row.name
+      : row.name || (row.event?.eventType !== row.title && row.event?.eventType),
     row.earlier
       ? 'Начало ' + prettyDay(row.date)
       : row.later && 'До ' + prettyDay(row.end),
   ]
     .filter(Boolean)
     .join(' · ')
+  const eventLine = eventTask
+    ? [row.event.eventType?.trim(), row.eventDay].filter(Boolean).join(' · ')
+    : ''
   return (
     <button
       className="vc-row"
@@ -57,6 +64,12 @@ function ScheduleRow({ row, labels, open }) {
       <span className="vc-label">
         <b>{row.title || labels[row.kind]}</b>
         {sub && <small>{sub}</small>}
+        {eventLine && (
+          <small className="vc-event">
+            <Icon name="date" size={13} />
+            {eventLine}
+          </small>
+        )}
       </span>
       <span className="vc-type">
         {row.event?.status === 'closed' ? 'Закрыто' : labels[row.kind]}
@@ -138,7 +151,8 @@ export default function CalendarContent({ selectedDate }) {
   const close = () => setSheet(null)
   const open = (row) => {
     close()
-    if (row.personal || row.task) agenda.edit(row)
+    if (row.kind === 'task') openTaskPanel(agenda, row)
+    else if (row.personal || row.task) agenda.edit(row)
     else agenda.view(row)
   }
   const create = (start) => {

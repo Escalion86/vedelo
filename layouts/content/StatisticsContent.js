@@ -15,7 +15,7 @@ import { useAtomValue } from 'jotai'
 import CabinetIcon from '@components/CabinetIcon'
 import ListFiltersMenu from '@components/ListFiltersMenu'
 import Notice from '@components/Notice'
-import { StatisticsBreakdown, StatisticsHero, StatisticsMath, StatisticsPeriod } from './StatisticsContentPanels'
+import { StatisticsBreakdown, StatisticsHero, StatisticsMath, StatisticsPeriod, statisticsHelp } from './StatisticsContentPanels'
 import ComboBox from '@components/ComboBox'
 import Button from '@components/Button'
 import CheckBox from '@components/CheckBox'
@@ -33,6 +33,7 @@ import { useRouter } from 'next/navigation'
 import formatAddress from '@helpers/formatAddress'
 import { getDefaultStatisticsYear } from '@helpers/getDefaultStatisticsYear'
 import { buildStatisticsChartData } from '@helpers/buildStatisticsChartData'
+import { getStatisticsChartScale } from '@helpers/statisticsChartScale.mjs'
 import { getStatisticsMonthDetails } from '@helpers/getStatisticsMonthDetails'
 import { useStatisticsQuery } from '@helpers/useStatisticsQuery'
 import TransactionCard from '@layouts/cards/TransactionCard'
@@ -637,8 +638,7 @@ const StatisticsContent = () => {
 
   const magnitude = visibleMonths.reduce((max, row) =>
     Math.max(max, Math.abs(chartAmount(row)) + chartDue(row), Math.abs(chartTotal(row))), 0)
-  const divisor = magnitude >= 1000000 ? 1000000 : magnitude >= 1000 ? 1000 : 1
-  const chartUnit = divisor === 1000000 ? 'млн ₽' : divisor === 1000 ? 'тыс. ₽' : '₽'
+  const { divisor, unit: chartUnit } = getStatisticsChartScale(magnitude)
   const chartRows = visibleMonths.map(row => {
     const chartValue = chartTotal(row)
     const known = row.hasRecord && Boolean(row.eventCount || row.expense || row.income || row.outstanding ||
@@ -814,9 +814,7 @@ const StatisticsContent = () => {
     ? months.reduce((sum, row) => addMoney(sum, row.received), 0)
     : selectedMonth?.received || 0
   const due = financeSummary.paymentLeft
-  const firstValue = showPayments ? paid : financeSummary.netProfit
   const total = showPayments ? addMoney(paid, due) : financeSummary.forecast
-  const firstTitle = showPayments ? 'Получено' : 'Текущая прибыль'
   const chartHeading = <>
     <h2>{showPayments ? 'Оплаты по месяцам' : 'Прибыль по месяцам'}</h2>
     <FieldHelp text={fieldHelp['statistics.monthGrouping']} label="Прибыль по месяцам" />
@@ -858,6 +856,48 @@ const StatisticsContent = () => {
       Подробнее
     </button>
   </>
+  const paymentMetrics = hasData ? (
+    <div className={styles.summaryMetrics} aria-label="Показатели графика" aria-live="polite">
+      <div className={styles.payMetric}>
+        <div className={styles.payMetricHead}>
+          <button type="button" className={styles.payMetricLabel}
+            onClick={() => openEventsDetailsModal('Оплаты по договорам', 'paid')}>
+            Получено
+          </button>
+          <FieldHelp text={statisticsHelp.received} label="Получено" />
+        </div>
+        <button type="button" className={styles.payMetricValue} tabIndex={-1}
+          onClick={() => openEventsDetailsModal('Оплаты по договорам', 'paid')}>
+          <b>{formatCurrency(paid)}</b>{narrow && <CabinetIcon name="next" size={14} />}
+        </button>
+      </div>
+      <div className={styles.payMetric}>
+        <button type="button" className={styles.payMetricLabel}
+          aria-label={`Остаток по оплате: открыть ${terms.pluralAccusative}`}
+          onClick={() => openEventsDetailsModal(`${terms.pluralCapitalized} с остатком по оплате`, 'paymentLeft')}>
+          Осталось получить
+        </button>
+        <button type="button" className={styles.payMetricValue} tabIndex={-1}
+          onClick={() => openEventsDetailsModal(`${terms.pluralCapitalized} с остатком по оплате`, 'paymentLeft')}>
+          <b>{formatCurrency(due)}</b>{narrow && <CabinetIcon name="next" size={14} />}
+        </button>
+      </div>
+      <div className={`${styles.payMetric} ${styles.payMetricAdvance}`}>
+        <button type="button" className={styles.payMetricLabel}
+          disabled={financeSummary.depositPaid <= 0}
+          aria-label={`Получено по предстоящим работам: открыть ${terms.pluralAccusative}`}
+          onClick={() => openEventsDetailsModal(`Предстоящие ${terms.plural} с оплатами`, 'depositPaid')}>
+          <CabinetIcon name="stpaid" size={18} />Получено авансом
+        </button>
+        <button type="button" className={styles.payMetricValue} tabIndex={-1}
+          disabled={financeSummary.depositPaid <= 0}
+          onClick={() => openEventsDetailsModal(`Предстоящие ${terms.plural} с оплатами`, 'depositPaid')}>
+          <b>{formatCurrency(financeSummary.depositPaid)}</b>
+          {narrow && financeSummary.depositPaid > 0 && <CabinetIcon name="next" size={14} />}
+        </button>
+      </div>
+    </div>
+  ) : null
 
   return (
     <div className={styles.page} data-compact={narrow}>
@@ -909,7 +949,7 @@ const StatisticsContent = () => {
               onClick={() => { setSelectedTown(''); setIncludeRequests(false) }}>
               {[selectedTown, includeRequests && 'С заявками'].filter(Boolean).join(' · ')} <CabinetIcon name="close" size={16} />
             </button>}
-            {selectedYear && <StatisticsHero summary={financeSummary} openList={openList} math={math} period={period} />}
+            {selectedYear && <StatisticsHero summary={financeSummary} openList={openList} math={math} period={period} metrics={paymentMetrics} />}
             <div className={styles.graph}>
               <div className={styles.chartHeader}>
                 {!narrow && chartHeading}
@@ -1144,25 +1184,9 @@ const StatisticsContent = () => {
             </div>
             {selectedYear && !hasData && stats.length > 0 && <EmptyState bordered={false} text="За этот период данных нет" />}
             {selectedYear && hasData && <>
-              <div className={styles.readout} aria-label="Показатели графика" aria-live="polite">
-                {!narrow && totalDetails}
-                <button type="button" className={styles.metric}
-                  onClick={() => showPayments ? openEventsDetailsModal('Оплаты по договорам', 'paid') : math()}>
-                  <span>{firstTitle}</span><b>{formatCurrency(firstValue)}{narrow && <CabinetIcon name="next" size={14} />}</b>
-                </button>
-                <button type="button" className={styles.metric}
-                  aria-label={`Остаток по оплате: открыть ${terms.pluralAccusative}`}
-                  onClick={() => openEventsDetailsModal(`${terms.pluralCapitalized} с остатком по оплате`, 'paymentLeft')}>
-                  <span>{showPayments ? 'Осталось получить' : 'Остаток по оплате'}</span><b>{formatCurrency(due)}{narrow && <CabinetIcon name="next" size={14} />}</b>
-                </button>
-                {(narrow || financeSummary.depositPaid > 0) && <button type="button" className={styles.metric}
-                  disabled={financeSummary.depositPaid <= 0}
-                  aria-label={`Получено по предстоящим работам: открыть ${terms.pluralAccusative}`}
-                  onClick={() => openEventsDetailsModal(`Предстоящие ${terms.plural} с оплатами`, 'depositPaid')}>
-                  <span>{narrow && <CabinetIcon name="stpaid" size={18} />}Получено авансом</span>
-                  <b>{formatCurrency(financeSummary.depositPaid)}{narrow && financeSummary.depositPaid > 0 && <CabinetIcon name="next" size={14} />}</b>
-                </button>}
-              </div>
+              {!narrow && <div className={styles.readout} aria-label="Сумма за выбранный период">
+                {totalDetails}
+              </div>}
               <StatisticsBreakdown events={periodEvents} statusOf={reportStage} terms={terms}
                 past={wholeYear ? selectedYear < new Date().getFullYear() : isPastMonthKey(selectedMonth?.monthKey)}
                 openEvents={openEventsDetailsModal} openList={openList}
