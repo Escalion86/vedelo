@@ -47,6 +47,7 @@ NEXTAUTH_SECRET=...
 - Telegram: `TELEGRAM_TOKEN`, только если используется legacy-отправка сообщений через общего Telegram bot.
 - Telegram Business: `TELEGRAM_PROXY_URL` — необязательный HTTP(S) или SOCKS5-прокси только для исходящих запросов Ведело к `api.telegram.org`, например `http://user:password@proxy.example:3128` или `socks5://user:password@proxy.example:1080`. Значение хранится только в server environment и не возвращается в браузер.
 - Общий ИИ Ведело с оплатой из баланса: `AITUNNEL_KEY`; модели можно переопределить через `AITUNNEL_CALL_ANALYSIS_MODEL` и `AITUNNEL_TRANSCRIPTION_MODEL`
+- Озвучка уточнений ИИ: `YANDEX_SPEECHKIT_API_KEY`, `YANDEX_SPEECHKIT_FOLDER_ID`, необязательные `YANDEX_SPEECHKIT_VOICE` (по умолчанию `alena`) и `YANDEX_SPEECHKIT_SPEED` (по умолчанию `1`). Пока ключ или folder не заданы, клиент использует браузерный `speechSynthesis`; при ошибке SpeechKit тоже откатывается на него. Ключ и текст запроса не логируются.
 - Облачные файлы: `ESCALIONCLOUD_PASSWORD`
 
 `AITUNNEL_KEY` в production является общим серверным ключом Ведело. Он никогда не возвращается клиенту: фактическая стоимость запроса берётся из `usage.cost_rub`, умножается на developer-коэффициент и списывается из существующего баланса пользователя. Пользователь по-прежнему может сохранить собственный AITunnel key в `Настройки -> Интеграции`; такие запросы не тарифицируются платформой. DeepSeek доступен только developer-роли.

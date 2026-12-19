@@ -416,6 +416,24 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
         } } })
         window.AudioContext = undefined
         window.webkitAudioContext = undefined
+        window.spokenQuestions = []
+        window.speechCancelCalls = 0
+        window.SpeechSynthesisUtterance = class {
+          constructor(text) { this.text = text; this.lang = ''; this.voice = null }
+        }
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+          getVoices() { return [{ lang: 'ru-RU', name: 'Тестовый русский' }] },
+          speak(utterance) {
+            window.spokenQuestions.push({
+              text: utterance.text,
+              lang: utterance.lang,
+              voice: utterance.voice?.lang || null,
+            })
+            utterance.onstart?.()
+            setTimeout(() => utterance.onend?.(), 10)
+          },
+          cancel() { window.speechCancelCalls++ },
+        } })
         window.voiceTracksStopped = 0
         window.voiceRecordingsStarted = 0
         Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => {
@@ -658,16 +676,22 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.equal(await page.getByRole('textbox').count(),0)
       await page.getByRole('button',{name:/Анна · Свадьба · 20.12.2026, 17:00/}).click()
       await page.getByText(methodQuestion).waitFor()
-      const answer = page.getByRole('textbox', { name: 'Ваш ответ' })
-      if (width === 390) {
-        voiceText = methodAnswer
-        await page.getByRole('button', { name: 'Продиктовать ответ ИИ' }).click()
-        await page.getByText('Говорите', { exact: true }).waitFor()
-        await page.getByRole('button', { name: 'Завершить запись' }).click()
-        await answer.waitFor()
-        assert.equal(await answer.inputValue(), methodAnswer)
-      } else await answer.fill(methodAnswer)
-      await page.getByRole('button', { name: 'Разобрать уточнение ИИ' }).click()
+      assert.equal(await page.getByRole('dialog',{name:'Уточните запрос голосом'}).count(),1)
+      assert.equal(await page.getByText('Уточните запрос', { exact: true }).count(), 0)
+      assert.equal(await page.getByRole('textbox', { name: 'Ваш ответ' }).count(), 0)
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), true)
+      if (process.env.QA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.QA_SCREENSHOT_DIR,`ai-voice-clarification-${width}-${dark?'dark':'light'}.png`)})
+      await page.waitForFunction(q => window.spokenQuestions.some(item =>
+        item.text === q && item.lang === 'ru-RU' && item.voice === 'ru-RU'), methodQuestion)
+      const spokenBefore = await page.evaluate(()=>window.spokenQuestions.length)
+      await page.getByRole('button',{name:'Повторить'}).click()
+      await page.waitForFunction(n => window.spokenQuestions.length > n, spokenBefore)
+      const cancelsBefore = await page.evaluate(()=>window.speechCancelCalls)
+      voiceText = methodAnswer
+      await page.getByRole('button',{name:'Ответить голосом'}).click()
+      await page.waitForFunction(n => window.speechCancelCalls > n, cancelsBefore)
+      await page.getByText('Говорите',{exact:true}).waitFor()
+      await page.getByRole('button',{name:'Завершить запись'}).click()
       await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor()
       assert.deepEqual(assistantRequests.at(-1), {
         text: `${paymentRequest}\nВопрос помощника: ${methodQuestion}\nУточнение: ${methodAnswer}`,
@@ -682,8 +706,12 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await page.getByText('Говорите', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Завершить запись' }).click()
       await page.getByRole('button', { name: /Встреча в кафе · 20.12.2026, 14:00/ }).click()
-      await page.getByRole('textbox', { name: 'Ваш ответ' }).fill('В 17 часов')
-      await page.getByRole('button', { name: 'Разобрать уточнение ИИ' }).click()
+      await page.getByText('На какое время перенести?', { exact: true }).waitFor()
+      assert.equal(await page.getByRole('dialog',{name:'Уточните запрос голосом'}).count(),1)
+      voiceText = 'В 17 часов'
+      await page.getByRole('button', { name: 'Ответить голосом' }).click()
+      await page.getByText('Говорите', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Завершить запись' }).click()
       await page.getByText('Личное событие', { exact: true }).waitFor()
       assert.deepEqual(assistantRequests.at(-1).recordTarget, { entity: 'personalItem', id: 'meeting' })
       assert.equal(assistantRequests.at(-1).inputSource, 'voice')
@@ -725,7 +753,10 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       await page.getByRole('alert').filter({hasText:'Ответ потерян'}).waitFor()
       assert.equal(await sumInput.isDisabled(),true)
       assert.equal(manualWrites,0)
+      const manualSave = page.waitForResponse(response =>
+        response.request().method() === 'PUT' && response.url().endsWith('/api/events/event'))
       await page.getByRole('button',{name:'Повторить / сверить',exact:true}).click()
+      await manualSave
       await page.getByText('ИИ подготовил изменения.',{exact:false}).waitFor({state:'detached'})
       assert.equal(applyCalls,4)
       assert.deepEqual(manualPayloads,[{_id:'event',contractSum:45000}])
@@ -765,5 +796,83 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
     assert.deepEqual(errors, [])
   } finally {
     await Promise.all(browser.contexts().map((context) => context.close()))
+  }
+})
+
+test('AI voice clarification plays server TTS audio before using browser speech', { timeout: 60000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } })
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+  try {
+    await page.addInitScript(() => {
+      window.playedServerAudio = []
+      window.browserSpeechCount = 0
+      window.AudioContext = undefined
+      window.webkitAudioContext = undefined
+      Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({
+        getTracks: () => [{ stop() {} }],
+      }) } })
+      window.MediaRecorder = class {
+        static isTypeSupported() { return true }
+        constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm' }
+        start() { this.state = 'recording' }
+        stop() {
+          this.state = 'inactive'
+          this.ondataavailable?.({ data: new Blob(['test-audio'], { type: 'audio/webm' }) })
+          this.onstop?.()
+        }
+      }
+      window.SpeechSynthesisUtterance = class {
+        constructor(text) { this.text = text; this.lang = ''; this.voice = null }
+      }
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+        getVoices() { return [] },
+        speak() { window.browserSpeechCount++ },
+        cancel() {},
+      } })
+      window.Audio = class {
+        constructor(src) { this.src = src; window.playedServerAudio.push(src) }
+        play() {
+          this.onplay?.()
+          setTimeout(() => this.onended?.(), 10)
+          return Promise.resolve()
+        }
+        pause() {}
+      }
+    })
+    await page.route('**/api/events/voice-transcript', (route) => route.fulfill({ json: { transcript: 'Добавь оплату' } }))
+    await page.route('**/api/events/ai-edit', (route) => {
+      const body = route.request().postDataJSON()
+      assert.equal(body.text.includes('Добавь оплату'), true)
+      return route.fulfill({ json: { question: 'Как получена оплата?' } })
+    })
+    let ttsRequests = 0
+    await page.route('**/api/events/ai-voice/tts', async (route) => {
+      ttsRequests++
+      const body = route.request().postDataJSON()
+      assert.equal(body.text, 'Как получена оплата?')
+      await route.fulfill({
+        status: 200,
+        contentType: 'audio/mpeg',
+        body: Buffer.from('ID3-test-audio'),
+      })
+    })
+    await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+    await page.evaluate(() => window.openAi(null, 'voice', { unified: true }))
+    await page.getByText('Говорите', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Завершить запись' }).click()
+    await page.getByRole('dialog', { name: 'Уточните запрос голосом' }).waitFor()
+    await page.waitForFunction(() => window.playedServerAudio.length === 1)
+    assert.equal(ttsRequests, 1)
+    assert.equal(await page.evaluate(() => window.browserSpeechCount), 0)
+    await page.getByRole('button', { name: 'Повторить' }).click()
+    await page.waitForFunction(() => window.playedServerAudio.length === 2)
+    assert.equal(ttsRequests, 1, 'repeat reuses the fetched audio')
+    assert.equal(await page.evaluate(() => window.browserSpeechCount), 0)
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
   }
 })

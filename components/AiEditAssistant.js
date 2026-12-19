@@ -12,6 +12,7 @@ import Textarea from '@components/Textarea'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
 import VoiceDraftOverlay from '@components/VoiceDraftOverlay'
+import VoiceClarificationOverlay from '@components/VoiceClarificationOverlay'
 import Modal from '@layouts/modals/Modal'
 import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
@@ -325,6 +326,13 @@ export default function AiEditAssistant({
     setApplyStarted(false)
     setError('')
   }
+  const submitClarification = (reply) => {
+    const clarification = String(reply || '').trim()
+    if (!clarification || busy || inFlight.current || !clarifying) return
+    const fullRequest = `${text}\nВопрос помощника: ${result.question}\nУточнение: ${clarification}`
+    setAnswer(clarification)
+    prepare(selected, fullRequest)
+  }
   useEffect(() => {
     prepareRef.current = prepare
   })
@@ -383,6 +391,15 @@ export default function AiEditAssistant({
     <Modal title={result.done ? 'Изменения сохранены' : 'Проверьте изменения'}
       Children={AiPlanReview} childrenProps={review}
       onlyCloseButtonShow crossActsAsDecline={false} closeButtonName="Закрыть" onClose={closeModal}
+    />
+  )
+  if (standaloneVoice && clarifying) return (
+    <VoiceClarificationOverlay
+      question={result.question}
+      requestText={text}
+      error={error}
+      onClose={closeModal}
+      onSubmit={submitClarification}
     />
   )
   if (standaloneVoice) return matches?.length ? (
