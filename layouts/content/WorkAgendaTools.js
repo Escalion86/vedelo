@@ -67,6 +67,7 @@ export function useWorkAgenda({ events, personal, clients, transactions, now }) 
 
   const toggle = async row => {
     if (writing.current) return false
+    if (row.kind === 'event' && !row.personal) return false
     writing.current = true
     setBusy(row.key)
     try {

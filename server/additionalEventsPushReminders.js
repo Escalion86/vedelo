@@ -90,7 +90,6 @@ const formatAdditionalEventLine = ({
   isOverdue,
   timeZone,
 }) => {
-  const workItemTerms = resolveWorkItemTerminology(tenantSettings)
   const dateObj = toDate(date)
   if (isOverdue) {
     return `• ${additionalTitle} — просрочено`
@@ -113,6 +112,7 @@ const buildSummaryPayload = ({
   overdueAdditionalEvents = [],
   todayAdditionalEvents = [],
 }) => {
+  const workItemTerms = resolveWorkItemTerminology(tenantSettings)
   const lines = []
   let totalItems = 0
 
@@ -459,4 +459,4 @@ const sendAdditionalEventsPushReminders = async ({ now = new Date() } = {}) => {
   }
 }
 
-export { sendAdditionalEventsPushReminders }
+export { buildSummaryPayload, sendAdditionalEventsPushReminders }

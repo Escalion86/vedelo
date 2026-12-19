@@ -1,5 +1,6 @@
 export type AdditionalEvent = {
   _id?: string
+  kind?: 'task' | 'event'
   title: string
   description: string
   date: string | null

@@ -23,6 +23,7 @@ const atoms = {
   servicesAtom: emptyList,
   siteSettingsAtom: {},
   loggedUserAtom: { role: 'user' },
+  tariffsAtom: [],
   windowDimensionsTailwindSelector: 'phoneV',
   modalsFuncAtom: { event: {} },
   itemsFuncAtom: {},
@@ -70,6 +71,18 @@ const mocks = {
   '@helpers/workItemTerminology.mjs': {
     resolveWorkItemTerminology: () => eventTerms,
   },
+  '@components/DocumentsEditor': ({ documents = [], readOnly }) =>
+    React.createElement(
+      'div',
+      { 'data-documents-readonly': String(Boolean(readOnly)) },
+      documents.map((item) => item.title).join(', ')
+    ),
+  '@components/EventPublishedProposals': ({ eventId, readOnly, includeAll }) =>
+    React.createElement('div', {
+      'data-proposals-event': eventId,
+      'data-readonly': String(Boolean(readOnly)),
+      'data-include-all': String(Boolean(includeAll)),
+    }),
   '@fortawesome/react-fontawesome': { FontAwesomeIcon: () => null },
 }
 
@@ -231,7 +244,7 @@ test('event view with an empty detail cache shows loading and no header actions'
     assert.match(container.textContent, /Ведущий/)
     assert.doesNotMatch(container.textContent, /Загружаем мероприятие/)
     assert.match(container.textContent, /Задачи и события/)
-    assert.match(container.textContent, /Задач пока нет/)
+    assert.match(container.textContent, /Задач и событий пока нет/)
     const addTask = container.querySelector('button[aria-label="Добавить задачу"]')
     assert.ok(addTask)
     await React.act(async () => addTask.click())
@@ -429,6 +442,102 @@ test('draft event view shows both calendar-imported operations with their origin
     assert.match(normalizedText(), /\+15 000 ₽[^+]*Импорт из календаря: оплата остатка/)
   } finally {
     queryState = initialQueryState
+    eventTransactionsState = emptyTransactionsState
+    await React.act(async () => root.unmount())
+  }
+})
+
+test('closed event view keeps files and proposals readable and hides ID from non-developers', async () => {
+  const eventId = 'closed-event-readonly-docs'
+  const eventViewFunc = loadComponent('layouts/modals/modalsFunc/eventViewFunc.js').default
+  const View = eventViewFunc(eventId).Children
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const initialQueryState = queryState
+  const user = atoms.loggedUserAtom
+  const initialUser = { ...user }
+  const initialTariffs = [...atoms.tariffsAtom]
+  const initialModals = atoms.modalsFuncAtom
+  const render = () => React.act(async () => root.render(React.createElement(View)))
+  emptyList.length = 0
+  atoms.tariffsAtom.splice(0, atoms.tariffsAtom.length,
+    { _id: 'tariff', allowDocuments: true, allowProposals: true })
+  Object.assign(user, { role: 'user', tariffId: 'tariff' })
+  atoms.modalsFuncAtom = {
+    event: { edit() {}, statusEdit() {}, view() {}, history() {} },
+    client: { view() {} },
+    confirm() {},
+    custom() {},
+  }
+  try {
+    queryState = {
+      data: {
+        _id: eventId,
+        eventType: 'Закрытое мероприятие с документами',
+        status: 'closed',
+        eventDate: '2025-12-19T11:15:00.000Z',
+        contractSum: 20000,
+        documents: [
+          {
+            id: 'doc-1',
+            type: 'contract',
+            title: 'Договор с клиентом',
+            url: 'https://example.test/contract.pdf',
+          },
+        ],
+        documentFiles: [
+          {
+            _id: 'legacy-file-1',
+            name: 'Скан акта.pdf',
+            description: 'Подписанный акт',
+            url: 'https://example.test/act.pdf',
+          },
+        ],
+      },
+      isPending: false,
+      isError: false,
+    }
+    eventTransactionsState = emptyTransactionsState
+    await render()
+
+    const filesTitle = [...container.querySelectorAll('h3')]
+      .find((title) => title.textContent === 'Файлы и документы')
+    assert.ok(filesTitle, 'у закрытого мероприятия должна быть секция файлов')
+    const filesSection = filesTitle.closest('section')
+    const documentsBlock = filesSection.querySelector('[data-documents-readonly="true"]')
+    assert.ok(documentsBlock, 'документы должны открываться в режиме чтения')
+    assert.match(documentsBlock.textContent, /Договор с клиентом/)
+    assert.match(documentsBlock.textContent, /Подписанный акт/)
+    assert.equal(container.querySelector('button[aria-label="Добавить задачу"]')?.closest('section') === filesSection, false)
+
+    const proposalsBlock = container.querySelector('[data-proposals-event]')
+    assert.ok(proposalsBlock, 'блок коммерческих предложений должен оставаться доступным')
+    assert.equal(proposalsBlock.getAttribute('data-proposals-event'), eventId)
+    assert.equal(proposalsBlock.getAttribute('data-readonly'), 'true')
+    assert.equal(proposalsBlock.getAttribute('data-include-all'), 'true')
+
+    const dtValues = () => [...container.querySelectorAll('dt')].map((node) => node.textContent)
+    assert.equal(dtValues().includes('ID'), false)
+    assert.equal(container.textContent.includes(eventId), false)
+
+    user.role = 'dev'
+    await render()
+    const idTerm = [...container.querySelectorAll('dt')].find((node) => node.textContent === 'ID')
+    assert.ok(idTerm, 'разработчик должен видеть ID в подробностях')
+    assert.equal(idTerm.nextElementSibling.textContent, eventId)
+
+    queryState = { ...queryState, data: { ...queryState.data, status: 'active' } }
+    await render()
+    const activeProposals = container.querySelector('[data-proposals-event]')
+    assert.equal(activeProposals.getAttribute('data-readonly'), 'false')
+    assert.equal(activeProposals.getAttribute('data-include-all'), 'false')
+  } finally {
+    queryState = initialQueryState
+    for (const key of Object.keys(user)) delete user[key]
+    Object.assign(user, initialUser)
+    atoms.tariffsAtom.splice(0, atoms.tariffsAtom.length, ...initialTariffs)
+    atoms.modalsFuncAtom = initialModals
+    emptyList.length = 0
     eventTransactionsState = emptyTransactionsState
     await React.act(async () => root.unmount())
   }

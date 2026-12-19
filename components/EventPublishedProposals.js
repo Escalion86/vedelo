@@ -24,7 +24,11 @@ const EventProposalsSection = dynamic(
   { ssr: false }
 )
 
-export default function EventPublishedProposals({ eventId }) {
+export default function EventPublishedProposals({
+  eventId,
+  readOnly = false,
+  includeAll = false,
+}) {
   const {
     data = [],
     isPending,
@@ -35,9 +39,9 @@ export default function EventPublishedProposals({ eventId }) {
   const editingInFlight = useRef(false)
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const snackbar = useSnackbar()
-  const published = data.filter((item) =>
-    ['published', 'expired'].includes(item.status)
-  )
+  const visible = includeAll
+    ? data
+    : data.filter((item) => ['published', 'expired'].includes(item.status))
 
   const edit = async (proposal) => {
     if (editingInFlight.current || openingId) return
@@ -101,7 +105,20 @@ export default function EventPublishedProposals({ eventId }) {
         </AppButton>
       </Notice>
     )
-  if (!published.length) return null
+  if (!visible.length) {
+    if (!includeAll) return null
+    return (
+      <section
+        className="event-published-proposals space-y-2"
+        aria-label="Коммерческие предложения"
+      >
+        <h3>Коммерческие предложения</h3>
+        <p className="text-sm text-(--cabinet-muted)">
+          Коммерческих предложений пока нет
+        </p>
+      </section>
+    )
+  }
 
   return (
     <section
@@ -110,23 +127,32 @@ export default function EventPublishedProposals({ eventId }) {
     >
       <h3>Коммерческие предложения</h3>
       <div className="space-y-2">
-        {published.map((proposal) => {
+        {visible.map((proposal) => {
           const selected = proposal.packages?.find(
             (item) => item.id === proposal.selectedPackageId
           )
+          const chipStatus = getProposalStatus(proposal)
+          const statusLabel =
+            proposal.status === 'draft'
+              ? 'Черновик'
+              : proposal.status === 'revoked'
+                ? 'Отозвано'
+                : isProposalExpired(proposal)
+                  ? 'Срок истёк'
+                  : 'Опубликовано'
+          const canOpen = ['published', 'expired'].includes(proposal.status)
           return (
             <SurfaceCard key={proposal._id} className="published-proposal-card">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 break-words">
                   <div className="font-semibold">{proposal.title}</div>
                   <div className="mt-2">
-                    <ProposalStatusChip status={getProposalStatus(proposal)} />
+                    {chipStatus ? (
+                      <ProposalStatusChip status={chipStatus} />
+                    ) : null}
                   </div>
                   <p className="mt-1 text-sm text-(--cabinet-muted)">
-                    {isProposalExpired(proposal)
-                      ? 'Срок истёк'
-                      : 'Опубликовано'}{' '}
-                    · Версия {proposal.version}
+                    {statusLabel} · Версия {proposal.version}
                   </p>
                   {proposal.validUntil ? (
                     <p className="mt-1 text-sm text-(--cabinet-muted)">
@@ -143,27 +169,31 @@ export default function EventPublishedProposals({ eventId }) {
                     </p>
                   ) : null}
                 </div>
-                <IconActionButton
-                  icon={faPencilAlt}
-                  variant="warning"
-                  size="sm"
-                  title="Редактировать предложение"
-                  disabled={Boolean(openingId)}
-                  onClick={() => edit(proposal)}
-                  className="shrink-0"
-                />
+                {!readOnly && (
+                  <IconActionButton
+                    icon={faPencilAlt}
+                    variant="warning"
+                    size="sm"
+                    title="Редактировать предложение"
+                    disabled={Boolean(openingId)}
+                    onClick={() => edit(proposal)}
+                    className="shrink-0"
+                  />
+                )}
               </div>
-              <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <AppButton
-                  variant="secondary"
-                  size="sm"
-                  disabled={Boolean(openingId)}
-                  aria-busy={openingId === proposal._id}
-                  onClick={() => open(proposal)}
-                >
-                  Открыть предложение
-                </AppButton>
-              </div>
+              {canOpen && (
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <AppButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(openingId)}
+                    aria-busy={openingId === proposal._id}
+                    onClick={() => open(proposal)}
+                  >
+                    Открыть предложение
+                  </AppButton>
+                </div>
+              )}
             </SurfaceCard>
           )
         })}

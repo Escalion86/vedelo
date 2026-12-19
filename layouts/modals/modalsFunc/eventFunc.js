@@ -60,6 +60,10 @@ import EventProposalsSection from '@components/EventProposalsSection'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { resolveEventFormVariant } from '@helpers/eventFormVariant.mjs'
+import {
+  isAdditionalEventDone,
+  isAdditionalEventEvent,
+} from '@helpers/additionalEvents'
 import ServiceMultiSelect from '@components/ServiceMultiSelect'
 import ActionIconButton from '@components/ActionIconButton'
 import selectEventServicesFunc from './selectEventServicesFunc'
@@ -145,16 +149,19 @@ const normalizeAdditionalEvents = (items) => {
   return items
     .map((item) => {
       if (!item || typeof item !== 'object') return null
+      const kind = item.kind === 'event' ? 'event' : 'task'
+      const done = kind === 'task' && Boolean(item.done)
       return {
         _id: item._id,
+        kind,
         googleSyncMode: item.googleSyncMode,
         googleDurationMinutes: item.googleDurationMinutes,
         title: typeof item.title === 'string' ? item.title : '',
         description:
           typeof item.description === 'string' ? item.description : '',
         date: item.date ?? null,
-        done: Boolean(item.done),
-        doneAt: item.doneAt ?? null,
+        done,
+        doneAt: done ? item.doneAt ?? null : null,
         googleCalendarEventId:
           typeof item.googleCalendarEventId === 'string'
             ? item.googleCalendarEventId
@@ -917,17 +924,22 @@ const eventFunc = (
       const normalizedAdditionalEvents = normalizeAdditionalEvents(
         additionalEvents
       )
-        .map((item) => ({
-          _id: item._id,
-          googleSyncMode: item.googleSyncMode,
-          googleDurationMinutes: item.googleDurationMinutes,
-          title: item.title?.trim() ?? '',
-          description: item.description?.trim() ?? '',
-          date: item.date ?? null,
-          done: Boolean(item.done),
-          doneAt: item.done ? (item.doneAt ?? new Date().toISOString()) : null,
-          googleCalendarEventId: item.googleCalendarEventId?.trim() ?? '',
-        }))
+        .map((item) => {
+          const kind = item.kind === 'event' ? 'event' : 'task'
+          const done = kind === 'task' && Boolean(item.done)
+          return {
+            _id: item._id,
+            kind,
+            googleSyncMode: item.googleSyncMode,
+            googleDurationMinutes: item.googleDurationMinutes,
+            title: item.title?.trim() ?? '',
+            description: item.description?.trim() ?? '',
+            date: item.date ?? null,
+            done,
+            doneAt: done ? (item.doneAt ?? new Date().toISOString()) : null,
+            googleCalendarEventId: item.googleCalendarEventId?.trim() ?? '',
+          }
+        })
         .filter((item) => item.title || item.description || item.date)
       const effectiveIsTransferred = showColleagueTransferControls
         ? isTransferred
@@ -1116,6 +1128,7 @@ const eventFunc = (
           : index !== null
             ? additionalEvents[index]
             : {
+                kind: 'task',
                 title: '',
                 description: '',
                 date: new Date().toISOString(),
@@ -1208,6 +1221,7 @@ const eventFunc = (
             title: 'Добавить задачу',
             introText: `Рекомендуется добавить напоминание "Что решили клиенты" на ${suggestedLabel}. Вы можете изменить детали ниже.`,
             sourceItem: {
+              kind: 'task',
               title: 'Что решили клиенты',
               description: '',
               date: suggestedDate,
@@ -1533,7 +1547,7 @@ const eventFunc = (
         : null
     }, [clientId, clients])
     const hasDoneAdditionalEvents = useMemo(
-      () => (additionalEvents ?? []).some((item) => Boolean(item?.done)),
+      () => (additionalEvents ?? []).some((item) => isAdditionalEventDone(item)),
       [additionalEvents]
     )
     const filteredAdditionalEvents = useMemo(
@@ -1541,7 +1555,7 @@ const eventFunc = (
         (additionalEvents ?? [])
           .map((item, index) => ({ item, index }))
           .filter(({ item }) =>
-            showDoneAdditionalEvents ? true : !Boolean(item?.done)
+            showDoneAdditionalEvents ? true : !isAdditionalEventDone(item)
           ),
       [additionalEvents, showDoneAdditionalEvents]
     )
@@ -1713,7 +1727,7 @@ const eventFunc = (
     const handleAdditionalEventToggleDone = (index) => {
       setAdditionalEvents((prev) =>
         prev.map((item, idx) =>
-          idx === index
+          idx === index && !isAdditionalEventEvent(item)
             ? {
                 ...item,
                 done: !item?.done,
@@ -2247,49 +2261,55 @@ const eventFunc = (
                 </div>
               ) : (
                 <div className="grid w-full grid-cols-1 gap-2">
-                  {filteredAdditionalEvents.map(({ item, index }) => (
+                  {filteredAdditionalEvents.map(({ item, index }) => {
+                    const isEvent = isAdditionalEventEvent(item)
+                    const done = !isEvent && Boolean(item?.done)
+                    return (
                     <div
                       key={`additional-event-${index}`}
                       className={`w-full rounded-xl border p-2 ${
-                        item?.done
+                        done
                           ? 'border-[var(--cabinet-divider)] bg-[var(--cabinet-success-soft)]'
                           : 'border-[var(--cabinet-divider)] bg-[var(--cabinet-paper)]'
                       }`}
                     >
                       <div className="flex items-start gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleAdditionalEventToggleDone(index)}
-                          title={
-                            item?.done
-                              ? 'Отметить как не выполнено'
-                              : 'Отметить как выполнено'
-                          }
-                          aria-label={
-                            item?.done
-                              ? 'Отметить как не выполнено'
-                              : 'Отметить как выполнено'
-                          }
-                          aria-pressed={Boolean(item?.done)}
-                          className={`inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition ${
-                            item?.done
-                              ? 'border-[var(--cabinet-success)] text-[var(--cabinet-success)]'
-                              : 'border-[var(--cabinet-divider)] text-[var(--cabinet-muted)] hover:text-[var(--cabinet-success)]'
-                          }`}
-                        >
-                          <FontAwesomeIcon icon={faCircleCheck} />
-                        </button>
+                        {!isEvent && (
+                          <button
+                            type="button"
+                            onClick={() => handleAdditionalEventToggleDone(index)}
+                            title={
+                              done
+                                ? 'Отметить как не выполнено'
+                                : 'Отметить как выполнено'
+                            }
+                            aria-label={
+                              done
+                                ? 'Отметить как не выполнено'
+                                : 'Отметить как выполнено'
+                            }
+                            aria-pressed={done}
+                            className={`inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition ${
+                              done
+                                ? 'border-[var(--cabinet-success)] text-[var(--cabinet-success)]'
+                                : 'border-[var(--cabinet-divider)] text-[var(--cabinet-muted)] hover:text-[var(--cabinet-success)]'
+                            }`}
+                          >
+                            <FontAwesomeIcon icon={faCircleCheck} />
+                          </button>
+                        )}
                         <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div
                               className={`text-sm font-semibold [overflow-wrap:anywhere] ${
-                                item?.done
+                                done
                                   ? 'text-[var(--cabinet-success)]'
                                   : 'text-[var(--cabinet-ink)]'
                               }`}
                             >
-                              {item?.done ? '✓ ' : ''}
-                              {item?.title || `Событие #${index + 1}`}
+                              <span>{isEvent ? 'Событие' : 'Задача'} · </span>
+                              {done ? '✓ ' : ''}
+                              {item?.title || (isEvent ? `Событие #${index + 1}` : `Задача #${index + 1}`)}
                             </div>
                             <div className="text-xs text-gray-600">
                               {item?.date
@@ -2312,7 +2332,7 @@ const eventFunc = (
                             <IconActionButton
                               icon={faPencilAlt}
                               onClick={() => handleAdditionalEventEdit(index)}
-                              title="Редактировать событие"
+                              title={isEvent ? 'Редактировать событие' : 'Редактировать задачу'}
                               variant="warning"
                               size="xs"
                               className="min-h-8 min-w-8"
@@ -2320,7 +2340,7 @@ const eventFunc = (
                             <IconActionButton
                               icon={faTrashAlt}
                               onClick={() => handleAdditionalEventRemove(index)}
-                              title="Удалить событие"
+                              title={isEvent ? 'Удалить событие' : 'Удалить задачу'}
                               variant="danger"
                               size="xs"
                               className="min-h-8 min-w-8"
@@ -2329,7 +2349,8 @@ const eventFunc = (
                         </div>
                       </div>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

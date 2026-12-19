@@ -186,6 +186,53 @@ test('work dates and task deadlines are not evidence of payment dates', async ()
   assert.equal(clarified.steps?.length, 2, clarified.question)
 })
 
+test('a stated contract sum is recognized as the work cost, not the payment amount', async () => {
+  const h = await harness()
+  const text = 'Создай мероприятие 28 декабря 2026 в 16:00. Создай в нем задачу перезвонить 24 декабря 2026 в 15:00, а также создай транзакцию 20 декабря 2026 на 5 тысяч рублей переводом. Номер телефона клиента 71111111111, договорная сумма 20 тысяч рублей.'
+  const model = {
+    question: '',
+    client: { phone: '71111111111' },
+    event: {
+      eventType: 'Свадьба', status: 'active', eventDate: '2026-12-28T16:00:00+07:00',
+      contractSum: 20000, additionalEvents: [{ title: 'Перезвонить', date: '2026-12-24T15:00:00+07:00' }],
+    },
+    transactions: [{
+      type: 'income', amount: 5000, category: 'final_payment', paymentMethod: 'transfer',
+      date: '2026-12-20T12:00:00+07:00',
+    }],
+  }
+  const result = await h.prepare(model, text)
+  assert.equal(result.question, undefined)
+  assert.deepEqual(result.steps?.map(step => step.entity), ['client', 'event', 'transaction'])
+  assert.equal(result.steps[1].patch.contractSum, 20000)
+  assert.equal(result.steps[2].patch.amount, 5000)
+
+  for (const phrasing of [
+    'сумма по договору 20 тысяч рублей',
+    'договорную сумму 20 тысяч рублей',
+    'сумма договора 20 тысяч рублей',
+  ]) {
+    const variant = await h.prepare(
+      { ...model, event: { ...model.event, additionalEvents: [] } },
+      `Создай подтверждённое мероприятие 28 декабря 2026 в 16:00, ${phrasing}. Создай транзакцию 20 декабря 2026 на 5 тысяч рублей переводом. Номер телефона клиента 71111111111.`
+    )
+    assert.equal(variant.question, undefined, phrasing)
+    assert.equal(variant.steps?.[1].patch.contractSum, 20000, phrasing)
+  }
+})
+
+test('a work cost guessed without a stated amount still requires clarification', async () => {
+  const h = await harness()
+  const text = 'Создай подтверждённое мероприятие 28 декабря 2026 в 16:00, внеси доход 5000 переводом 20 декабря 2026'
+  const model = {
+    client: null,
+    event: { ...event, eventDate: '2026-12-28T16:00:00+07:00', contractSum: 20000 },
+    transactions: [{ ...income, amount: 5000 }],
+  }
+  const result = await h.prepare(model, text)
+  assert.match(result.question, /стоимость работы/)
+})
+
 test('missing tenant and user fail before calling the model', async () => {
   const h = await harness()
   for (const options of [{ userId: null }, { tenantId: null }])

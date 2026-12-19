@@ -38,13 +38,16 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
   const [saving, setSaving] = useState(false)
   const { event, personal, title, note, done, overdue } = row
   const money = row.kind === 'deposit'
-  const meeting = row.kind === 'event'
+  const personalEvent = personal?.kind === 'event'
+  const linkedEvent = Boolean(event) && !personal && row.kind === 'event'
+  const meeting = personalEvent || linkedEvent
   const locked = agenda.locked(row)
   const draft = event?.status === 'draft'
   const linked = draft ? 'заявке' : terms.dative
-  const role = money ? 'Ожидание задатка' : meeting ? 'Личное событие'
+  const role = money ? 'Ожидание задатка' : personalEvent ? 'Личное событие'
+    : linkedEvent ? 'Событие по ' + linked
     : personal ? 'Личная задача' : 'Задача по ' + linked
-  const status = done ? (meeting ? 'Завершено' : 'Выполнено') : overdue ? 'Просрочено' : ''
+  const status = linkedEvent ? '' : done ? (personalEvent ? 'Завершено' : 'Выполнено') : overdue ? 'Просрочено' : ''
   const contacts = [
     ...(row.client ? [{ name: row.name, client: row.client, comment: 'Клиент' }] : []),
     ...(event?.otherContacts || []).map(({ clientId, comment }) => ({
@@ -85,8 +88,8 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
       {!locked && <div className={s.detailActions}>
         {money ? <button type="button" className={s.main} onClick={action(agenda.receive)}>
           <Icon name="wallet" size={18} />Внести задаток
-        </button> : <button type="button" className={s.main} onClick={toggle} disabled={saving || !!agenda.busy}>
-          <Icon name={done ? 'back' : 'check'} size={18} />{done ? 'Вернуть в работу' : meeting ? 'Завершить' : 'Выполнить'}
+        </button> : linkedEvent ? null : <button type="button" className={s.main} onClick={toggle} disabled={saving || !!agenda.busy}>
+          <Icon name={done ? 'back' : 'check'} size={18} />{done ? 'Вернуть в работу' : personalEvent ? 'Завершить' : 'Выполнить'}
         </button>}
         {!done && <button type="button" onClick={action(agenda.move)}><Icon name="reschedule" size={18} />
           {row.date ? 'Перенести' : 'Выбрать срок'}</button>}

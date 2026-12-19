@@ -4,7 +4,10 @@ import SwipeableCard from '@components/SwipeableCard'
 import Icon from '@components/CabinetIcon'
 import menu from '@components/CardButtons.module.css'
 import formatDateTime from '@helpers/formatDateTime'
-import { isAdditionalEventOverdue } from '@helpers/additionalEvents'
+import {
+  isAdditionalEventEvent,
+  isAdditionalEventOverdue,
+} from '@helpers/additionalEvents'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import styles from './AdditionalEvent.module.css'
 
@@ -71,11 +74,14 @@ const AdditionalEventCard = ({
 }) => {
   const [isToggleSaving, setIsToggleSaving] = useState(false)
   const isClickable = typeof onOpen === 'function'
-  const title = item?.title || `Событие #${index + 1}`
+  const isEvent = isAdditionalEventEvent(item)
+  const done = !isEvent && Boolean(item?.done)
+  const title = item?.title || (isEvent ? `Событие #${index + 1}` : `Задача #${index + 1}`)
   const displayDate =
-    item?.displayDate ?? (item?.done ? item?.doneAt : item?.date)
+    item?.displayDate ?? (done ? item?.doneAt : item?.date)
   const displayDateLabel =
-    item?.displayDateLabel || (item?.done ? 'Выполнено' : '')
+    item?.displayDateLabel || (done ? 'Выполнено' : '')
+  const typeLabel = isEvent ? 'Событие' : 'Задача'
 
   const handleToggleDoneClick = async () => {
     if (isToggleSaving) return
@@ -87,7 +93,7 @@ const AdditionalEventCard = ({
     }
   }
 
-  const toggleLabel = item?.done ? 'Отметить как не выполнено' : 'Отметить как выполнено'
+  const toggleLabel = done ? 'Отметить как не выполнено' : 'Отметить как выполнено'
   return (
     <SwipeableCard
       onSwipeLeft={onEdit ? () => onEdit(index) : null}
@@ -96,7 +102,8 @@ const AdditionalEventCard = ({
     >
       <div role={isClickable ? 'group' : undefined}
         className={styles.card + ' additional-event-list-card'}
-        data-state={item?.done ? 'done' : isAdditionalEventOverdue(item) ? 'late' : 'open'}
+        data-kind={isEvent ? 'event' : 'task'}
+        data-state={done ? 'done' : isAdditionalEventOverdue(item) ? 'late' : 'open'}
         onClick={onOpen}>
         <div className={styles.copy}>
           {isClickable ? (
@@ -105,20 +112,27 @@ const AdditionalEventCard = ({
             </button>
           ) : <strong>{title}</strong>}
           <div className={styles.when}>
-            <Icon name={item?.done ? 'check' : 'clock'} size={15} />
-            <span>{displayDateLabel && displayDateLabel + ' · '}{formatDateTime(displayDate) || 'Без даты'}</span>
+            <Icon name={done ? 'check' : isEvent ? 'date' : 'clock'} size={15} />
+            <span>
+              <b className={styles.kind}>{typeLabel}</b>
+              {' · '}
+              {displayDateLabel && displayDateLabel + ' · '}
+              {formatDateTime(displayDate) || 'Без даты'}
+            </span>
           </div>
           {item?.description && <p>{item.description}</p>}
           {children && <div className="mt-1">{children}</div>}
         </div>
-        <button type="button" disabled={isToggleSaving} aria-busy={isToggleSaving}
-          className={styles.toggle} aria-pressed={Boolean(item?.done)}
-          onClick={e => { e.stopPropagation(); handleToggleDoneClick() }}
-          title={isToggleSaving ? 'Сохраняем' : toggleLabel}
-          aria-label={isToggleSaving ? 'Сохраняем изменение' : toggleLabel}>
-          <span>{isToggleSaving ? <Icon name="sync" size={15} /> :
-            item?.done && <Icon name="check" size={15} />}</span>
-        </button>
+        {!isEvent && (
+          <button type="button" disabled={isToggleSaving} aria-busy={isToggleSaving}
+            className={styles.toggle} aria-pressed={done}
+            onClick={e => { e.stopPropagation(); handleToggleDoneClick() }}
+            title={isToggleSaving ? 'Сохраняем' : toggleLabel}
+            aria-label={isToggleSaving ? 'Сохраняем изменение' : toggleLabel}>
+            <span>{isToggleSaving ? <Icon name="sync" size={15} /> :
+              done && <Icon name="check" size={15} />}</span>
+          </button>
+        )}
         <TaskMenu {...{onOpenEvent,onEdit,onDelete,index}} />
       </div>
     </SwipeableCard>

@@ -146,8 +146,13 @@ const openEventAdditionalEventViewModal = ({
   onOpenEvent,
 }) => {
   if (!modalsFunc?.add || !item) return
-  const displayDate = item?.done ? item?.doneAt ?? item?.date : item?.date
-  const displayDateLabel = item?.done ? 'Дата выполнения' : 'Дата и время'
+  const isEventKind = item?.kind === 'event'
+  const displayDate = isEventKind
+    ? item?.date
+    : item?.done ? item?.doneAt ?? item?.date : item?.date
+  const displayDateLabel = isEventKind
+    ? 'Дата и время'
+    : item?.done ? 'Дата выполнения' : 'Дата и время'
 
   const AdditionalEventViewContent = ({ closeModal, setTopLeftComponent }) => {
     const { data: clients = [], isPending: areClientsPending } =
@@ -179,8 +184,8 @@ const openEventAdditionalEventViewModal = ({
           }}
           onDelete={() =>
             modalsFunc.confirm({
-              title: 'Удаление задачи',
-              text: 'Удалить эту задачу?',
+              title: isEventKind ? 'Удаление события' : 'Удаление задачи',
+              text: isEventKind ? 'Удалить это событие?' : 'Удалить эту задачу?',
               onConfirm: async () => {
                 await onDelete?.(index)
                 closeModal?.()
@@ -195,16 +200,22 @@ const openEventAdditionalEventViewModal = ({
       <div className={styles.detail}>
         <dl className={styles.info}>
           <div className={styles.line}>
+            <dt>Тип</dt>
+            <dd>{isEventKind ? 'Событие' : 'Задача'}</dd>
+          </div>
+          <div className={styles.line}>
             <dt>{displayDateLabel}</dt>
             <dd>{formatDateTime(displayDate) || 'Без даты'}</dd>
           </div>
-          <div className={styles.line}>
-            <dt>Статус</dt>
-            <dd className={styles.badge} data-done={Boolean(item?.done)}>
-              <Icon name={item?.done ? 'check' : 'clock'} size={15} />
-              {item?.done ? 'Выполнено' : 'Активно'}
-            </dd>
-          </div>
+          {!isEventKind && (
+            <div className={styles.line}>
+              <dt>Статус</dt>
+              <dd className={styles.badge} data-done={Boolean(item?.done)}>
+                <Icon name={item?.done ? 'check' : 'clock'} size={15} />
+                {item?.done ? 'Выполнено' : 'Активно'}
+              </dd>
+            </div>
+          )}
           {item?.description && <div className={styles.note}>
             <dt>Описание</dt><dd>{item.description}</dd>
           </div>}
@@ -222,11 +233,19 @@ const openEventAdditionalEventViewModal = ({
 
   modalsFunc.add({
     contentClassName: 'cabinet-task-detail',
-    title: item?.title || `Событие #${index + 1}`,
-    confirmButtonName: item?.done ? 'Возобновить' : 'Выполнено',
-    declineButtonName: 'Закрыть',
-    showDecline: true,
-    onConfirm: () => onToggleDone?.(index),
+    title: item?.title || (isEventKind ? `Событие #${index + 1}` : `Задача #${index + 1}`),
+    ...(isEventKind
+      ? {
+          confirmButtonName: 'Закрыть',
+          showDecline: false,
+          onConfirm: true,
+        }
+      : {
+          confirmButtonName: item?.done ? 'Возобновить' : 'Выполнено',
+          declineButtonName: 'Закрыть',
+          showDecline: true,
+          onConfirm: () => onToggleDone?.(index),
+        }),
     Children: AdditionalEventViewContent,
   })
 }

@@ -115,6 +115,7 @@ export type Event = {
   }>
   additionalEvents?: Array<{
     _id?: string
+    kind?: 'task' | 'event'
     title?: string
     description?: string
     date?: string | null

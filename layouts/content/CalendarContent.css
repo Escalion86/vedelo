@@ -267,7 +267,8 @@ body.theme-dark .vedelo-calendar {
 .vedelo-calendar [data-cal-kind='lead'] {
   --c-type: var(--c-lead);
 }
-.vedelo-calendar [data-cal-kind='personal'] {
+.vedelo-calendar [data-cal-kind='personal'],
+.vedelo-calendar [data-cal-kind='event'] {
   --c-type: var(--c-personal);
 }
 .vedelo-calendar [data-cal-kind='task'] {
@@ -295,7 +296,8 @@ body.theme-dark .vedelo-calendar {
   width: 5px;
   border-radius: 50%;
 }
-.vedelo-calendar .vc-mark[data-cal-kind='personal'] {
+.vedelo-calendar .vc-mark[data-cal-kind='personal'],
+.vedelo-calendar .vc-mark[data-cal-kind='event'] {
   height: 6px;
   width: 6px;
   transform: rotate(45deg);
@@ -1088,7 +1090,8 @@ body.theme-dark .vedelo-calendar {
   width: 5px;
   border-radius: 50%;
 }
-.vedelo-calendar .kc-mark .vc-mark[data-cal-kind='personal'] {
+.vedelo-calendar .kc-mark .vc-mark[data-cal-kind='personal'],
+.vedelo-calendar .kc-mark .vc-mark[data-cal-kind='event'] {
   width: 6px;
   height: 6px;
   border-radius: 1px;
@@ -1208,7 +1211,8 @@ body.theme-dark .vedelo-calendar {
   .vedelo-calendar .kc-mark .kc-time {
     font-size: 11.5px;
   }
-  .vedelo-calendar .kc-mark .vc-mark[data-cal-kind='personal'] {
+  .vedelo-calendar .kc-mark .vc-mark[data-cal-kind='personal'],
+  .vedelo-calendar .kc-mark .vc-mark[data-cal-kind='event'] {
     width: 5px;
     height: 5px;
     margin-inline: 0;

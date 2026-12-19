@@ -16,7 +16,9 @@ import Notice from '@components/Notice'
 import EventClientReview from '@components/EventClientReview'
 import { paymentSummary } from '@helpers/paymentSummary.mjs'
 import EventOzonPayments from '@components/EventOzonPayments'
+import DocumentsEditor from '@components/DocumentsEditor'
 import EventPublishedProposals from '@components/EventPublishedProposals'
+import { mergeLegacyEventDocuments } from '@helpers/eventDocuments'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
@@ -29,7 +31,10 @@ import getPersonFullName from '@helpers/getPersonFullName'
 import { getEventTransferDisplay } from '@helpers/eventTransferDisplay'
 import Image from 'next/image'
 import sanitizeHtml from '@helpers/sanitizeHtml'
-import { getAdditionalEventsDisplayGroups } from '@helpers/additionalEvents'
+import {
+  getAdditionalEventsDisplayGroups,
+  isAdditionalEventEvent,
+} from '@helpers/additionalEvents'
 import { useEffect, useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
@@ -651,7 +656,7 @@ const eventViewFunc = (eventId, options = {}) => {
         ? event.additionalEvents
         : []
       const target = sourceItems[index]
-      if (!target) return
+      if (!target || isAdditionalEventEvent(target)) return
       const nextItems = sourceItems.map((item, idx) =>
         idx === index
           ? {
@@ -679,8 +684,12 @@ const eventViewFunc = (eventId, options = {}) => {
         : []
       if (!sourceItems[index]) return
       modalsFunc.confirm({
-        title: 'Удаление задачи',
-        text: 'Удалить эту задачу?',
+        title: isAdditionalEventEvent(sourceItems[index])
+          ? 'Удаление события'
+          : 'Удаление задачи',
+        text: isAdditionalEventEvent(sourceItems[index])
+          ? 'Удалить это событие?'
+          : 'Удалить эту задачу?',
         onConfirm: async () => {
           await deleteAdditionalEvent(index)
         },
@@ -750,9 +759,11 @@ const eventViewFunc = (eventId, options = {}) => {
             ? 'Финансы и Документы'
             : name,
       })
-    const canPropose = canUseProposalBuilder(
-      getUserTariffAccess(loggedUser, tariffs)
-    )
+    const tariffAccess = getUserTariffAccess(loggedUser, tariffs)
+    const canUseDocuments = Boolean(tariffAccess?.allowDocuments)
+    const canPropose = canUseProposalBuilder(tariffAccess)
+    const isClosed = event.status === 'closed'
+    const closedDocuments = isClosed ? mergeLegacyEventDocuments(event) : []
     const contactRows = [
       {
         client: mainClient,
@@ -990,7 +1001,7 @@ const eventViewFunc = (eventId, options = {}) => {
           }
         >
           {!additionalEventGroups.length && (
-            <p className={styles.muted}>Задач пока нет</p>
+            <p className={styles.muted}>Задач и событий пока нет</p>
           )}
           <div className={styles.taskGroups}>
             {additionalEventGroups.map((group) => {
@@ -1040,6 +1051,28 @@ const eventViewFunc = (eventId, options = {}) => {
           </SectionBlock>
         ) : null}
         <ImageGallery images={event?.images} />
+        {isClosed && (
+          <SectionBlock title="Файлы и документы">
+            {canUseDocuments ? (
+              closedDocuments.length ? (
+                <DocumentsEditor
+                  documents={closedDocuments}
+                  readOnly
+                  showHeading={false}
+                  noMargin
+                  entityType="events"
+                  entityId={event._id}
+                />
+              ) : (
+                <p className={styles.muted}>Документов пока нет</p>
+              )
+            ) : (
+              <Notice tone="warning">
+                Файлы и документы недоступны на текущем тарифе.
+              </Notice>
+            )}
+          </SectionBlock>
+        )}
         <div className={styles.resources}>
           {editable && (
             <button
@@ -1087,10 +1120,12 @@ const eventViewFunc = (eventId, options = {}) => {
                   )}
                 </dd>
               </div>
-              <div>
-                <dt>ID</dt>
-                <dd>{event._id}</dd>
-              </div>
+              {loggedUser?.role === 'dev' && (
+                <div>
+                  <dt>ID</dt>
+                  <dd>{event._id}</dd>
+                </div>
+              )}
               {serviceTitles.length > 0 && (
                 <div>
                   <dt>Услуги</dt>
@@ -1140,7 +1175,13 @@ const eventViewFunc = (eventId, options = {}) => {
             </dl>
           </details>
         </div>
-        {canPropose && <EventPublishedProposals eventId={event._id} />}
+        {canPropose && (
+          <EventPublishedProposals
+            eventId={event._id}
+            readOnly={isClosed}
+            includeAll={isClosed}
+          />
+        )}
         <EventClientReview event={event} />
       </div>
     )

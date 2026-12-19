@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { getAdditionalEventsDisplayGroups, isWaitingForDeposit, getWaitingDepositEvents, getSoonNoDepositEvents } from './additionalEvents.js'
+import {
+  getAdditionalEventsDisplayGroups,
+  isWaitingForDeposit,
+  getWaitingDepositEvents,
+  getSoonNoDepositEvents,
+  isAdditionalEventDone,
+  isAdditionalEventEvent,
+  getAdditionalEventsListBySegments,
+} from './additionalEvents.js'
 
 test('deposit reminders include future dates and drafts, exclude actual payments and closed work', () => {
   const event = { _id: 'event', status: 'active', waitDeposit: true, depositDueAt: '2026-10-22T12:00:00Z' }
@@ -73,6 +81,32 @@ test('getAdditionalEventsDisplayGroups sorts events by date and keeps original i
       },
     ]
   )
+})
+
+test('event kind is never completed even if a legacy done flag is set', () => {
+  const now = new Date('2026-06-22T12:00:00+07:00')
+  const legacyEvent = {
+    title: 'Встреча гостей',
+    kind: 'event',
+    date: '2026-06-22T14:00:00+07:00',
+    done: true,
+    doneAt: '2026-06-22T11:30:00+07:00',
+  }
+  const task = { title: 'Позвонить', date: '2026-06-22T14:00:00+07:00', done: true, doneAt: '2026-06-22T11:30:00+07:00' }
+  assert.equal(isAdditionalEventEvent(legacyEvent), true)
+  assert.equal(isAdditionalEventDone(legacyEvent), false)
+  assert.equal(isAdditionalEventDone(task), true)
+  const groups = getAdditionalEventsDisplayGroups([legacyEvent, task], now)
+  assert.deepEqual(groups.map((group) => group.key), ['today', 'completed'])
+  assert.equal(groups[0].items[0].kind, 'event')
+  assert.equal(groups[0].items[0].displayDateLabel, '')
+  assert.equal(groups[0].items[0].displayDate, legacyEvent.date)
+  assert.equal(groups[1].items[0].title, 'Позвонить')
+
+  const segments = getAdditionalEventsListBySegments([{ _id: 'e', additionalEvents: [legacyEvent, task] }], now)
+  assert.equal(segments.today.length, 1)
+  assert.equal(segments.today[0].kind, 'event')
+  assert.equal(segments.today[0].title, 'Встреча гостей')
 })
 
 test('getAdditionalEventsDisplayGroups moves done events to completed group with done date', () => {

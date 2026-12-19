@@ -58,8 +58,8 @@ export const taskRows = (personal, events, scope) => {
           event,
           task,
           date: task.date,
-          done: task.done,
-          doneAt: task.doneAt,
+          done: task.kind === 'event' ? false : task.done,
+          doneAt: task.kind === 'event' ? null : task.doneAt,
         })
       })
     }

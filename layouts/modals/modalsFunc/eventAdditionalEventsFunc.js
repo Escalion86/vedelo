@@ -7,7 +7,10 @@ import Icon from '@components/CabinetIcon'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import styles from './AdditionalEvent.module.css'
 import AppButton from '@components/AppButton'
-import { getAdditionalEventsDisplayGroups } from '@helpers/additionalEvents'
+import {
+  getAdditionalEventsDisplayGroups,
+  isAdditionalEventEvent,
+} from '@helpers/additionalEvents'
 import openEventAdditionalEventEditorModal from './eventAdditionalEventEditorModal'
 import AdditionalEventCard, {
   AdditionalEventCardSkeleton,
@@ -95,7 +98,7 @@ const eventAdditionalEventsFunc = (eventId) => {
         ? event.additionalEvents
         : []
       const target = sourceItems[index]
-      if (!target) return
+      if (!target || isAdditionalEventEvent(target)) return
       const nextItems = sourceItems.map((item, idx) =>
         idx === index
           ? {
@@ -123,8 +126,12 @@ const eventAdditionalEventsFunc = (eventId) => {
       const target = sourceItems[index]
       if (!target) return
       modalsFunc?.confirm?.({
-        title: 'Удаление задачи',
-        text: 'Удалить эту задачу?',
+        title: isAdditionalEventEvent(target)
+          ? 'Удаление события'
+          : 'Удаление задачи',
+        text: isAdditionalEventEvent(target)
+          ? 'Удалить это событие?'
+          : 'Удалить эту задачу?',
         onConfirm: async () => {
           await deleteAdditionalEvent(index)
         },
@@ -169,14 +176,14 @@ const eventAdditionalEventsFunc = (eventId) => {
             className={styles.create}
             onClick={handleCreateAdditionalEvent}
           >
-            <Icon name="add" size={17} />Создать задачу
+            <Icon name="add" size={17} />Создать задачу или событие
           </AppButton>
         </div>
         {pendingAdditionalEvent?.type === 'create' ? (
           <AdditionalEventCardSkeleton />
         ) : null}
         {additionalEvents.length === 0 && !pendingAdditionalEvent ? (
-          <p className={styles.empty}>Задач пока нет</p>
+          <p className={styles.empty}>Задач и событий пока нет</p>
         ) : additionalEvents.length > 0 ? (
           <div className="flex flex-col gap-3">
             {additionalEventGroups.map((group) => (

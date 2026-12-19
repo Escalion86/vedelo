@@ -46,7 +46,7 @@ function amounts(text, correction = false) {
   for (const m of text.matchAll(money)) {
     const before = text.slice(0, m.index)
     const after = text.slice(m.index + m[0].length)
-    if (/(?:цена|стоимость|бюджет|сумма договора) $/u.test(before)) continue
+    if (/(?:цена|стоимость|бюджет|договорн\p{L}*\s+сумм\p{L}*|сумм\p{L}*\s+(?:по\s+)?договор\p{L}*)\s*$/u.test(before)) continue
     if (!m[3] && !m[4]) {
       if (/^(?:-го| (?:янв|фев|мар|апр|ма[йя]|ию[нл]|авг|сен|окт|ноя|дек|час|минут|дн|числ|год))/u.test(after) ||
         /^\d{1,2}\.\d{1,2}$/u.test(m[0]) || (/^\d{1,2}$/u.test(m[0]) && subject.exec(after)?.index === 1)) continue

@@ -35,7 +35,7 @@ const duration = (n) =>
     .join(' ')
 
 function ScheduleRow({ row, labels, open }) {
-  const eventTask = row.kind === 'task' && row.event
+  const eventTask = Boolean(row.task && row.event)
   const sub = [
     eventTask
       ? row.name
@@ -88,6 +88,7 @@ export default function CalendarContent({ selectedDate }) {
     book: terms.labelCapitalized,
     lead: 'Заявка',
     personal: 'Событие',
+    event: 'Событие',
     task: 'Задача',
   }
   const now = useAgendaNow()
@@ -151,7 +152,7 @@ export default function CalendarContent({ selectedDate }) {
   const close = () => setSheet(null)
   const open = (row) => {
     close()
-    if (row.kind === 'task') openTaskPanel(agenda, row)
+    if (row.kind === 'task' || row.kind === 'event') openTaskPanel(agenda, row)
     else if (row.personal || row.task) agenda.edit(row)
     else agenda.view(row)
   }

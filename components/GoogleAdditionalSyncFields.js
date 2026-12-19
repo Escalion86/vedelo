@@ -10,7 +10,7 @@ const modes = [
 ]
 export default function GoogleAdditionalSyncFields({ mode, onModeChange, duration, onDurationChange, paused, authorized }) {
   return <div className="flex min-w-0 flex-col gap-2">
-    <ComboBox label="В Google (тест)" items={modes} value={mode} onChange={onModeChange} fullWidth noMargin />
+    <ComboBox label="Синхронизация с Google" items={modes} value={mode} onChange={onModeChange} fullWidth noMargin />
     {mode === 'event' ? (
       <Input
         label="Длительность события"

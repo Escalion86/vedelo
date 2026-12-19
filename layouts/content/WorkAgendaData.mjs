@@ -55,8 +55,14 @@ export const buildAgenda = ({ personal, events, contacts, transactions, now }) =
     return {
       ...row, ...lookup(event, row.personal),
       eventDay: linkedEventDay(event, now),
-      kind: row.personal?.kind === 'event' ? 'event' : 'task',
-      title: clean(source.title) || 'Задача', note: clean(source.description),
+      kind:
+        row.personal?.kind === 'event' || (!row.personal && row.task?.kind === 'event')
+          ? 'event'
+          : 'task',
+      title:
+        clean(source.title) ||
+        (row.task?.kind === 'event' ? 'Событие' : 'Задача'),
+      note: clean(source.description),
       index: event?.additionalEvents.indexOf(source), end: row.personal?.endAt,
     }
   })

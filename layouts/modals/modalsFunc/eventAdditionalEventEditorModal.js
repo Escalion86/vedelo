@@ -7,6 +7,7 @@ import { isGoogleTasksDeveloper } from '@helpers/googleTasksBeta.mjs'
 import GoogleAdditionalSyncFields from '@components/GoogleAdditionalSyncFields'
 import DateTimePicker from '@components/DateTimePicker'
 import QuickActionButtons from '@components/QuickActionButtons'
+import ComboBox from '@components/ComboBox'
 import Input from '@components/Input'
 import Textarea from '@components/Textarea'
 import IconCheckBox from '@components/IconCheckBox'
@@ -14,6 +15,7 @@ import Notice from '@components/Notice'
 import styles from './AdditionalEvent.module.css'
 
 const buildDefaultAdditionalEvent = () => ({
+  kind: 'task',
   title: '',
   description: '',
   date: new Date().toISOString(),
@@ -41,18 +43,19 @@ const openEventAdditionalEventEditorModal = ({
   const stateRef = {
     current: {
       _id: initialSource?._id,
+      kind: initialSource?.kind === 'event' ? 'event' : 'task',
       googleSyncMode: initialSource?.googleSyncMode,
       googleDurationMinutes: initialSource?.googleDurationMinutes ?? 30,
       title: initialSource?.title ?? '',
       description: initialSource?.description ?? '',
       date: initialSource?.date ?? null,
-      done: Boolean(initialSource?.done),
-      doneAt: initialSource?.doneAt ?? null,
+      done: initialSource?.kind === 'event' ? false : Boolean(initialSource?.done),
+      doneAt: initialSource?.kind === 'event' ? null : initialSource?.doneAt ?? null,
       googleCalendarEventId: initialSource?.googleCalendarEventId ?? '',
     },
   }
 
-  const AdditionalEventModal = ({ setOnConfirmFunc, closeModal, setDisableConfirm }) => {
+  const AdditionalEventModal = ({ setOnConfirmFunc, closeModal, setDisableConfirm, setTitle }) => {
     const user = useAtomValue(loggedUserAtom)
     const developer = isGoogleTasksDeveloper(user)
     const { data: google, isLoading: googleLoading } = useQuery({
@@ -72,6 +75,7 @@ const openEventAdditionalEventEditorModal = ({
       setDisableConfirm?.(Boolean(developer && googleLoading) || Boolean(showGoogle && effectiveMode === 'event' &&
         (!Number.isInteger(Number(duration)) || Number(duration) < 5 || Number(duration) > 1440)))
     }, [developer, googleLoading, showGoogle, effectiveMode, duration, setDisableConfirm])
+    const [kind, setKind] = useState(stateRef.current.kind)
     const [localTitle, setLocalTitle] = useState(stateRef.current.title)
     const [description, setDescription] = useState(stateRef.current.description)
     const [date, setDate] = useState(stateRef.current.date)
@@ -79,13 +83,36 @@ const openEventAdditionalEventEditorModal = ({
     const [saveError, setSaveError] = useState('')
 
     useEffect(() => {
+      if (title || !setTitle) return
+      setTitle(
+        `${index !== null ? 'Редактирование' : 'Создание'} ${
+          kind === 'event' ? 'события' : 'задачи'
+        }`
+      )
+    }, [kind, setTitle])
+
+    const changeKind = (nextKind) => {
+      const next = nextKind === 'event' ? 'event' : 'task'
+      setKind(next)
+      if (next === 'event') {
+        setDone(false)
+        stateRef.current = {
+          ...stateRef.current,
+          kind: next,
+          done: false,
+          doneAt: null,
+        }
+      }
+    }
+
+    useEffect(() => {
       if (!requireScheduled) return
       setOnConfirmFunc(async () => {
         if (
           !localTitle.trim() || !date ||
-          Number.isNaN(new Date(date).getTime()) || done
+          Number.isNaN(new Date(date).getTime()) || (kind !== 'event' && done)
         ) {
-          setSaveError('Укажите название и дату невыполненной задачи.')
+          setSaveError('Укажите название и дату.')
           return
         }
         setSaveError('')
@@ -103,7 +130,7 @@ const openEventAdditionalEventEditorModal = ({
           setSaveError(error?.message || 'Не удалось сохранить задачу.')
         }
       })
-    }, [closeModal, date, description, done, localTitle, setOnConfirmFunc])
+    }, [closeModal, date, description, done, kind, localTitle, setOnConfirmFunc])
 
     const parseDateSafe = (value) => {
       if (!value) return null
@@ -135,15 +162,16 @@ const openEventAdditionalEventEditorModal = ({
     useEffect(() => {
       stateRef.current = {
         ...stateRef.current,
+        kind,
         googleSyncMode: effectiveMode,
         googleDurationMinutes: Number(duration),
         title: localTitle,
         description,
         date,
-        done,
-        doneAt: done ? stateRef.current.doneAt ?? new Date().toISOString() : null,
+        done: kind === 'event' ? false : done,
+        doneAt: kind === 'event' ? null : done ? stateRef.current.doneAt ?? new Date().toISOString() : null,
       }
-    }, [date, description, done, localTitle, effectiveMode, duration])
+    }, [date, description, done, kind, localTitle, effectiveMode, duration])
 
     return (
       <div className={styles.editor}>
@@ -155,6 +183,17 @@ const openEventAdditionalEventEditorModal = ({
             {introText}
           </Notice>
         ) : null}
+        <ComboBox
+          label="Тип"
+          items={[
+            { value: 'task', name: 'Задача' },
+            { value: 'event', name: 'Событие' },
+          ]}
+          value={kind}
+          onChange={changeKind}
+          fullWidth
+          noMargin
+        />
         <div className={styles.field}>
           <Input label="Заголовок" value={localTitle} onChange={setLocalTitle}
             placeholder="Например, отправить смету" noMargin fullWidth />
@@ -193,38 +232,46 @@ const openEventAdditionalEventEditorModal = ({
         />
         {showGoogle ? <GoogleAdditionalSyncFields mode={effectiveMode} onModeChange={setSyncMode}
           duration={duration} onDurationChange={setDuration} paused={!google.enabled} authorized={google.tasksBeta.authorized} /> : null}
-        <IconCheckBox
-          checked={done}
-          onClick={() => setDone((prev) => !prev)}
-          label="Сделано"
-          help={fieldHelp['event.taskDone']}
-          wrapperClassName={styles.completed}
-          checkedIconColor="var(--cabinet-primary)"
-          uncheckedIconColor="var(--cabinet-muted)"
-          noMargin
-        />
+        {kind !== 'event' && (
+          <IconCheckBox
+            checked={done}
+            onClick={() => setDone((prev) => !prev)}
+            label="Сделано"
+            help={fieldHelp['event.taskDone']}
+            wrapperClassName={styles.completed}
+            checkedIconColor="var(--cabinet-primary)"
+            uncheckedIconColor="var(--cabinet-muted)"
+            noMargin
+          />
+        )}
       </div>
     )
   }
 
   modalsFunc.add({
     contentClassName: 'cabinet-task-detail',
-    title: title ?? `${index !== null ? 'Редактирование' : 'Создание'} задачи`,
+    title:
+      title ??
+      `${index !== null ? 'Редактирование' : 'Создание'} ${
+        initialSource?.kind === 'event' ? 'события' : 'задачи'
+      }`,
     confirmButtonName,
     declineButtonName,
     showDecline: true,
     onConfirm: async () => {
       const nextItem = {
         _id: stateRef.current._id,
+        kind: stateRef.current.kind,
         googleSyncMode: stateRef.current.googleSyncMode,
         googleDurationMinutes: stateRef.current.googleDurationMinutes,
         title: stateRef.current.title?.trim() ?? '',
         description: stateRef.current.description?.trim() ?? '',
         date: stateRef.current.date ?? null,
-        done: Boolean(stateRef.current.done),
-        doneAt: stateRef.current.done
-          ? stateRef.current.doneAt ?? new Date().toISOString()
-          : null,
+        done: stateRef.current.kind === 'event' ? false : Boolean(stateRef.current.done),
+        doneAt:
+          stateRef.current.kind !== 'event' && stateRef.current.done
+            ? stateRef.current.doneAt ?? new Date().toISOString()
+            : null,
         googleCalendarEventId: stateRef.current.googleCalendarEventId ?? '',
       }
       if (typeof onConfirm === 'function') {

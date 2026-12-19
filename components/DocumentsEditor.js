@@ -36,6 +36,7 @@ const formatFileSize = (size) => {
 const DocumentsEditor = ({
   documents = [],
   onChange,
+  readOnly = false,
   entityType = 'events',
   entityId,
   entityLabel = 'заявку или заказ',
@@ -256,23 +257,27 @@ const DocumentsEditor = ({
         </Notice>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {showHeading ? (
-          <div className="text-sm font-semibold text-gray-800">
-            Файлы и документы · {safeDocuments.length}
-          </div>
-        ) : null}
-        {help ? <FieldHelp text={help} label="Файлы и документы" /> : null}
-        <AddIconButton
-          onClick={() => openAddDocumentModal()}
-          title="Добавить документ"
-          label="Добавить документ"
-          size="sm"
-          className="ml-auto px-3"
-        />
-      </div>
+      {(showHeading || help || !readOnly) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {showHeading ? (
+            <div className="text-sm font-semibold text-gray-800">
+              Файлы и документы · {safeDocuments.length}
+            </div>
+          ) : null}
+          {help ? <FieldHelp text={help} label="Файлы и документы" /> : null}
+          {!readOnly && (
+            <AddIconButton
+              onClick={() => openAddDocumentModal()}
+              title="Добавить документ"
+              label="Добавить документ"
+              size="sm"
+              className="ml-auto px-3"
+            />
+          )}
+        </div>
+      )}
 
-      {missingReceipts.length ? (
+      {!readOnly && missingReceipts.length ? (
         <Notice tone="info">
           <div>
             К {missingReceipts.length} оплатам ещё не привязан чек. Если чек уже
@@ -331,23 +336,26 @@ const DocumentsEditor = ({
                       : ''}
                   </button>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <IconActionButton
-                    icon={faPencilAlt}
-                    title="Редактировать документ"
-                    size="sm"
-                    onClick={() => openEditDocumentModal(document)}
-                  />
-                  <IconActionButton
-                    icon={faTrashAlt}
-                    title="Удалить документ"
-                    variant="danger"
-                    size="sm"
-                    onClick={() => removeDocument(document)}
-                  />
-                </div>
+                {!readOnly && (
+                  <div className="flex shrink-0 items-center gap-2">
+                    <IconActionButton
+                      icon={faPencilAlt}
+                      title="Редактировать документ"
+                      size="sm"
+                      onClick={() => openEditDocumentModal(document)}
+                    />
+                    <IconActionButton
+                      icon={faTrashAlt}
+                      title="Удалить документ"
+                      variant="danger"
+                      size="sm"
+                      onClick={() => removeDocument(document)}
+                    />
+                  </div>
+                )}
               </div>
-              {entityType === 'events' &&
+              {!readOnly &&
+              entityType === 'events' &&
               entityId &&
               document.type === 'receipt' &&
               (onOpenPayment || document.transactionId || payments.some(isReceiptPayment)) ? (

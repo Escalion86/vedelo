@@ -525,6 +525,51 @@ test('event view shows only published proposals and hides an empty section', asy
   assert.equal(empty.textContent, '')
 })
 
+test('closed event proposal list shows all versions read-only with an empty state', async (t) => {
+  const previousHook = mocks['@helpers/useEventProposalsQuery']
+  const previousCard = mocks['@components/SurfaceCard']
+  t.after(() => {
+    mocks['@helpers/useEventProposalsQuery'] = previousHook
+    mocks['@components/SurfaceCard'] = previousCard
+  })
+  mocks['@components/SurfaceCard'] = Box
+  let data = [
+    { _id: 'published', title: 'Опубликованное КП', status: 'published', version: 2, packages: [] },
+    { _id: 'draft', title: 'Черновик КП', status: 'draft', version: 1 },
+    { _id: 'revoked', title: 'Отозванное КП', status: 'revoked', version: 1 },
+  ]
+  mocks['@helpers/useEventProposalsQuery'] = {
+    useEventProposalsQuery: () => ({ data, isError: false }),
+  }
+  const View = load('components/EventPublishedProposals.js').default
+  const element = await mount(t, View, {
+    eventId: 'closed-event',
+    readOnly: true,
+    includeAll: true,
+  })
+  assert.match(element.textContent, /Опубликованное КП/)
+  assert.match(element.textContent, /Черновик КП/)
+  assert.match(element.textContent, /Отозванное КП/)
+  assert.match(element.textContent, /Черновик · Версия 1/)
+  assert.match(element.textContent, /Отозвано · Версия 1/)
+  assert.equal(
+    element.querySelectorAll('button[title="Редактировать предложение"]').length,
+    0
+  )
+  const openButtons = [...element.querySelectorAll('button')]
+    .filter((button) => button.textContent === 'Открыть предложение')
+  assert.equal(openButtons.length, 1)
+
+  data = []
+  const empty = await mount(t, View, {
+    eventId: 'closed-event-empty',
+    readOnly: true,
+    includeAll: true,
+  })
+  assert.match(empty.textContent, /Коммерческие предложения/)
+  assert.match(empty.textContent, /Коммерческих предложений пока нет/)
+})
+
 test('proposal loading stays visible until templates and list finish; refetch retains cards', async (t) => {
   const actualQuery = require('@tanstack/react-query')
   const client = new actualQuery.QueryClient({

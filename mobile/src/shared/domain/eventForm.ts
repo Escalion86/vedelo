@@ -63,6 +63,7 @@ export const validateEventDates = ({
 
 export const serializeEventTasks = (tasks: EventTaskDraft[]) => tasks.map((task) => ({
   ...(task._id ? { _id: task._id } : {}),
+  ...(task.kind ? { kind: task.kind } : {}),
   title: task.title?.trim() || '',
   description: task.description?.trim() || '',
   date: parseEventDateInput(task.dateInput) ?? null,

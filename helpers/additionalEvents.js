@@ -16,6 +16,13 @@ const hasDepositByTransactions = (eventId, transactions) => {
   })
 }
 
+export const getAdditionalEventKind = (item) =>
+  item?.kind === 'event' ? 'event' : 'task'
+export const isAdditionalEventEvent = (item) =>
+  getAdditionalEventKind(item) === 'event'
+export const isAdditionalEventDone = (item) =>
+  !isAdditionalEventEvent(item) && Boolean(item?.done)
+
 export const isWaitingForDeposit = (event, transactions = []) =>
   Boolean(event?.waitDeposit) &&
   !['canceled', 'closed'].includes(event?.status) &&
@@ -51,7 +58,7 @@ export const getRequestsWithoutNextStep = (events) =>
         event?.status === 'draft' &&
         !(
           Array.isArray(event.additionalEvents) ? event.additionalEvents : []
-        ).some((item) => item && !item.done && toDate(item.date))
+        ).some((item) => item && !isAdditionalEventDone(item) && toDate(item.date))
     )
     .sort(
       (a, b) =>
@@ -69,7 +76,7 @@ const ADDITIONAL_EVENTS_DISPLAY_GROUPS = Object.freeze([
 ])
 
 const getAdditionalEventDisplayGroupKey = (item, now = new Date()) => {
-  if (item?.done) return 'completed'
+  if (isAdditionalEventDone(item)) return 'completed'
   const dateValue = item?.date
   const date = toDate(dateValue)
   if (!date) return 'withoutDate'
@@ -113,7 +120,7 @@ export const getAdditionalEventsSummary = (events, now = new Date()) => {
   ;(Array.isArray(events) ? events : []).forEach((event) => {
     ;(Array.isArray(event?.additionalEvents) ? event.additionalEvents : []).forEach(
       (item) => {
-        if (item?.done) return
+        if (isAdditionalEventDone(item)) return
         const segment = getAdditionalEventSegment(item?.date, now)
         if (segment) summary[segment] += 1
       }
@@ -138,7 +145,7 @@ export const getInAppReminderSummary = (events, now = new Date()) => {
     if (event?.status === 'canceled' || event?.status === 'closed') return
     ;(Array.isArray(event?.additionalEvents) ? event.additionalEvents : []).forEach(
       (item) => {
-        if (item?.done) return
+        if (isAdditionalEventDone(item)) return
         const date = toDate(item?.date)
         if (!date) return
         const dateMs = date.getTime()
@@ -159,7 +166,7 @@ export const eventHasAdditionalSegment = (event, segment, now = new Date()) => {
     ? event.additionalEvents
     : []
   return additionalEvents.some(
-    (item) => !item?.done && getAdditionalEventSegment(item?.date, now) === segment
+    (item) => !isAdditionalEventDone(item) && getAdditionalEventSegment(item?.date, now) === segment
   )
 }
 
@@ -194,7 +201,7 @@ export const getAdditionalEventsListBySegments = (events, now = new Date()) => {
   ;(Array.isArray(events) ? events : []).forEach((event) => {
     ;(Array.isArray(event?.additionalEvents) ? event.additionalEvents : []).forEach(
       (item, index) => {
-        if (item?.done) return
+        if (isAdditionalEventDone(item)) return
         const segment = getAdditionalEventSegment(item?.date, now)
         if (!segment) return
         segments[segment].push({
@@ -205,6 +212,7 @@ export const getAdditionalEventsListBySegments = (events, now = new Date()) => {
           eventAddress: event?.address ?? null,
           eventTown: event?.address?.town ?? '',
           eventDescription: event?.description ?? '',
+          kind: getAdditionalEventKind(item),
           title: item?.title ?? '',
           description: item?.description ?? '',
           date: item?.date ?? null,
@@ -237,12 +245,13 @@ export const getAdditionalEventsDisplayGroups = (
   ;(Array.isArray(additionalEvents) ? additionalEvents : []).forEach(
     (item, originalIndex) => {
       const key = getAdditionalEventDisplayGroupKey(item, now)
-      const isDone = Boolean(item?.done)
+      const isDone = isAdditionalEventDone(item)
       const displayDate = isDone
         ? item?.doneAt ?? item?.date ?? null
         : item?.date ?? null
       grouped[key].push({
         ...item,
+        kind: getAdditionalEventKind(item),
         displayDate,
         displayDateLabel: isDone ? 'Выполнено' : '',
         originalIndex,
@@ -263,7 +272,7 @@ export const getAdditionalEventsDisplayGroups = (
 }
 
 export const isAdditionalEventOverdue = (item, now = new Date()) => {
-  if (!item || item?.done) return false
+  if (!item || isAdditionalEventDone(item)) return false
   const date = toDate(item?.date)
   if (!date) return false
   return date.getTime() < now.getTime()

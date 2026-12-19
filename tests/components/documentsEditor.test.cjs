@@ -102,6 +102,51 @@ test('document actions keep edit before delete to the right of title and descrip
   container.remove()
 })
 
+test('read-only document list only opens files and hides editing actions', async () => {
+  const baseMocks = {
+    ...mocks,
+    '@helpers/documentWorkflow': {
+      getPaymentsWithoutReceipts: () => [
+        { _id: 'payment-1', amount: 5000, date: '2026-12-01' },
+      ],
+    },
+  }
+  const DocumentsEditor = load('components/DocumentsEditor.js', baseMocks).default
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  try {
+    await React.act(async () => {
+      root.render(
+        React.createElement(DocumentsEditor, {
+          readOnly: true,
+          showHeading: false,
+          documents: [
+            {
+              id: 'brief',
+              type: 'other',
+              customTypeName: 'Бриф',
+              title: 'Бриф клиента',
+              url: 'https://example.test/brief',
+            },
+          ],
+        })
+      )
+    })
+    assert.equal(container.querySelector('button[title="Добавить документ"]'), null)
+    assert.equal(container.querySelector('button[title="Редактировать документ"]'), null)
+    assert.equal(container.querySelector('button[title="Удалить документ"]'), null)
+    assert.doesNotMatch(container.textContent, /привязан чек/)
+    const openButton = [...container.querySelectorAll('button')]
+      .find((button) => button.textContent.includes('example.test/brief'))
+    assert.ok(openButton, 'документ должен оставаться кликабельным для открытия')
+    assert.equal(openButton.disabled, false)
+  } finally {
+    await React.act(async () => root.unmount())
+    container.remove()
+  }
+})
+
 test('чек показывает долю заказа, открывает весь платёж и привязывает только подходящие поступления', async (t) => {
   const { QueryClient, QueryClientProvider, useQuery, skipToken } = require('@tanstack/react-query')
   const { queryKeys } = load('helpers/queryKeys.js')

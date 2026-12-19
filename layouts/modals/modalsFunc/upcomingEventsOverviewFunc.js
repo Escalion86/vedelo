@@ -23,6 +23,8 @@ import {
   getAdditionalEventsListBySegments,
   getWaitingDepositEvents,
   getUpcomingEventsByDays,
+  isAdditionalEventDone,
+  isAdditionalEventEvent,
 } from '@helpers/additionalEvents'
 import {
   getServerSyncQueueSummary,
@@ -257,7 +259,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
         ? event.additionalEvents
         : []
       ).forEach((item, index) => {
-        if (!item?.done) return
+        if (!isAdditionalEventDone(item)) return
         const doneToday = isSameDay(item?.doneAt, now)
         let segment = getAdditionalEventSegment(item?.date, now)
         if (!segment || !(segment in doneBySegment)) {
@@ -397,7 +399,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
       eventId,
       additionalEventIndex
     )
-    if (!sourceItem) return
+    if (!sourceItem || isAdditionalEventEvent(sourceItem)) return
 
     const nextAdditionalEvents = additionalEvents.map((item, idx) =>
       idx === additionalEventIndex
@@ -453,8 +455,12 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
     )
     if (!sourceItem) return
     modalsFunc.confirm({
-      title: 'Удаление задачи',
-      text: 'Удалить эту задачу?',
+      title: isAdditionalEventEvent(sourceItem)
+        ? 'Удаление события'
+        : 'Удаление задачи',
+      text: isAdditionalEventEvent(sourceItem)
+        ? 'Удалить это событие?'
+        : 'Удалить эту задачу?',
       onConfirm: async () => {
         await deleteAdditionalEvent(eventId, additionalEventIndex)
       },
@@ -682,7 +688,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
                         item.reminderType === 'additional_done'
                           ? 'Выполнено'
                           : '',
-                      title: normalizeText(item.title, 'Задача'),
+                      title: normalizeText(item.title, item.kind === 'event' ? 'Событие' : 'Задача'),
                       description: normalizeText(item.description),
                     }}
                     index={item.index}

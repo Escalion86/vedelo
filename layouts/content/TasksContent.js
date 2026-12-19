@@ -33,7 +33,7 @@ function TaskRow({ row, selected, agenda, onSelect, group }) {
   const { kind, title, personal, event, date, name, done } = row
   const task = kind === 'task'
   const money = kind === 'deposit'
-  const tag = money ? 'Ожидается' : task ? '' : 'Событие'
+  const tag = money ? 'Ожидается' : task ? 'Задача' : 'Событие'
   const desc = [name, personal ? 'Личное' : event?.eventType || ''].filter(Boolean).join(' · ')
   const stamp = date && (['today', 'tomorrow'].includes(group) ? '' : prettyDay(date) + ' · ') + dueTime(row)
   const open = () => {
