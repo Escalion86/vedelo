@@ -50,7 +50,9 @@ function Alerts({ notices, counts, completed, select }) {
     ['sync', 'sync', 'Синхронизация', counts.sync],
     ['dates', 'gift', 'Даты клиентов', counts.dates],
     ['completed', 'task', 'Выполнено', completed.length],
-  ].filter(([, , , count]) => count > 0)
+  ]
+    .map(([key, icon, label, count]) => [key, icon, label, Number.isInteger(count) && count > 0 ? count : 0])
+    .filter(([, , , count]) => count > 0)
 
   if (!entries.length && picked !== 'messages') return null
   const all = picked === 'all'
@@ -61,7 +63,7 @@ function Alerts({ notices, counts, completed, select }) {
         <button key={key} type="button" aria-expanded={picked === key}
           onClick={() => toggle(key)} aria-label={label + (Number.isInteger(count) ? ' · ' + count : '')}>
           <Icon name={icon} size={16} /><span>{label}</span>
-          {Number.isInteger(count) && (key === 'messages' || count > 1) && <b>{count}</b>}
+          {Number.isInteger(count) && count > 0 && <b>{count}</b>}
         </button>
       )}
       {entries.length > 2 && <button type="button" aria-label={all ? 'Свернуть уведомления' : 'Все важные уведомления'}

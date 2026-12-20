@@ -185,7 +185,7 @@
 }
 .prompts button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .prompts button svg { color: var(--cabinet-accent); flex-shrink: 0; }
-.prompts button:first-child, .prompts button[aria-expanded=true] { color: var(--cabinet-accent); background: var(--cabinet-selected); }
+.prompts button[aria-expanded=true] { color: var(--cabinet-accent); background: var(--cabinet-selected); }
 .prompts button.rest { margin-left: auto; color: var(--cabinet-accent); background: transparent; padding-right: 3px; }
 .noticeDetail { margin: 5px 0 12px; padding: 4px 10px 10px; border: 1px solid var(--cabinet-divider); border-radius: 14px; }
 .noticeDetail > .link { display: flex; margin-left: auto; }
