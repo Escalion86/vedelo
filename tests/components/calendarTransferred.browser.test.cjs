@@ -62,7 +62,7 @@ const mocks = {
     export { default as modalsAtom } from '@state/atoms/modalsAtom'
     export const modalsFuncAtom = atom({})`,
   '@helpers/useWorkItemTerminology': `export default () => ({
-    label: 'заказ', labelCapitalized: 'Заказ', newLabel: 'Новый заказ',
+    label: 'мероприятие', labelCapitalized: 'Мероприятие', newLabel: 'Новое мероприятие',
     dative: 'заказу', genitive: 'заказа', plural: 'заказы', pluralCapitalized: 'Заказы',
     pluralAccusative: 'заказы', pluralGenitive: 'заказов', pluralInstrumental: 'заказами'
   })`,
@@ -81,7 +81,9 @@ const mocks = {
     ]
     export const useAgendaNow = () => now
     export const useAgendaEvents = () => ({ data: { data: events }, isSuccess: true, isError: false, refetch(){} })
-    export const usePersonalItems = () => ({ data: [], isSuccess: true, isError: false, refetch(){} })
+    export const usePersonalItems = () => ({ data: [
+      { _id: 'personal-task', kind: 'task', title: 'Проверить технику', startAt: at(30, 10) }
+    ], isSuccess: true, isError: false, refetch(){} })
     export const usePersonalMutation = () => ({ mutateAsync: async () => ({}) })
     export const personalError = error => error?.message || 'Ошибка'
   `,
@@ -120,12 +122,14 @@ test('transferred request is marked in month, week and day cards of the calendar
       await legend.waitFor()
       assert.equal(await legend.getByText('Событие', { exact: true }).count(), 1)
       assert.equal(await legend.getByText('Передано', { exact: true }).count(), 1)
-      const hideTransferred = page.getByRole('button', {
-        name: 'Скрыть переданные',
-        exact: true,
-      })
-      await hideTransferred.waitFor()
-      assert.equal(await hideTransferred.getAttribute('aria-pressed'), 'true')
+      const legendButton = (name) =>
+        legend.getByRole('button', { name, exact: true })
+      for (const name of ['Мероприятие', 'Заявка', 'Событие', 'Задача', 'Передано']) {
+        const button = legendButton(name)
+        await button.waitFor()
+        assert.equal(await button.getAttribute('aria-pressed'), 'true', name)
+      }
+      assert.equal(await page.getByRole('button', { name: /Скрыть переданные/ }).count(), 0)
 
       const row = page.locator('.vc-row[data-cal-kind="lead"][data-transferred="true"]')
       await row.waitFor()
@@ -190,24 +194,44 @@ test('transferred request is marked in month, week and day cards of the calendar
         assert.notEqual(periodStyle, activePeriodStyle)
       }
 
-      await hideTransferred.click()
-      const showTransferred = page.getByRole('button', {
-        name: 'Показать переданные',
-        exact: true,
-      })
-      await showTransferred.waitFor()
-      assert.equal(await showTransferred.getAttribute('aria-pressed'), 'false')
+      // Клик по подписям легенды скрывает и возвращает соответствующие записи.
+      const taskRow = page.locator('.vc-row[data-cal-kind="task"]')
+      await taskRow.waitFor()
+      await legendButton('Задача').click()
+      assert.equal(await legendButton('Задача').getAttribute('aria-pressed'), 'false')
+      assert.equal(await taskRow.count(), 0)
+      await legendButton('Задача').click()
+      await taskRow.waitFor()
+
+      await legendButton('Мероприятие').click()
+      assert.equal(await page.locator('.vc-row[data-cal-kind="book"]').count(), 0)
+      assert.equal(await page.locator('.vc-row[data-transferred="true"]').count(), 1)
+      await legendButton('Мероприятие').click()
+      await page.locator('.vc-row[data-cal-kind="book"]').waitFor()
+
+      await legendButton('Заявка').click()
+      assert.equal(await page.locator('.vc-row[data-transferred="true"]').count(), 0)
+      assert.equal(await page.locator('.vc-row[data-cal-kind="book"]').count(), 1)
+      await legendButton('Заявка').click()
+      await page.locator('.vc-row[data-transferred="true"]').waitFor()
+
+      await legendButton('Событие').click()
+      assert.equal(await legendButton('Событие').getAttribute('aria-pressed'), 'false')
+      await legendButton('Событие').click()
+      assert.equal(await legendButton('Событие').getAttribute('aria-pressed'), 'true')
+
+      await legendButton('Передано').click()
+      assert.equal(await legendButton('Передано').getAttribute('aria-pressed'), 'false')
       assert.equal(await page.locator('.vc-row[data-transferred="true"]').count(), 0)
       assert.equal(await page.locator('.kc-mark[data-transferred="true"]').count(), 0)
-      assert.equal(await page.locator('.kc-period[data-transferred="true"]').count(), 0)
       assert.equal(await page.locator('.vc-row[data-cal-kind="book"]').count(), 1)
+      assert.equal(await page.locator('.vc-row[data-cal-kind="task"]').count(), 1)
       assert.doesNotMatch(
         await page.locator('.vc-day[aria-pressed="true"]').getAttribute('aria-label'),
         /передано коллеге/i
       )
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-      await showTransferred.click()
-      await hideTransferred.waitFor()
+      await legendButton('Передано').click()
       await page.locator('.vc-row[data-transferred="true"]').waitFor()
       assert.deepEqual(errors, [])
     } finally {

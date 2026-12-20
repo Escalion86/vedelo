@@ -104,7 +104,13 @@ export default function CalendarContent({ selectedDate }) {
   const [week, setWeek] = useState(false)
   const [sheet, setSheet] = useState(null)
   const [hours, setHours] = useState(defaultHours)
-  const [showTransferred, setShowTransferred] = useState(true)
+  const [shownKinds, setShownKinds] = useState({
+    book: true,
+    lead: true,
+    personal: true,
+    task: true,
+    transferred: true,
+  })
   const container = useRef(null)
   useEffect(() => {
     const size = new ResizeObserver(([entry]) =>
@@ -124,28 +130,30 @@ export default function CalendarContent({ selectedDate }) {
   const events = useAgendaEvents()
   const personal = usePersonalItems()
   const clients = useClientsQuery()
-  const eventItems = events.data?.data ?? empty
-  const visibleEvents = useMemo(
-    () =>
-      showTransferred
-        ? eventItems
-        : eventItems.filter((event) => !event?.isTransferred),
-    [eventItems, showTransferred]
-  )
   const agenda = useWorkAgenda({
-    events: visibleEvents,
+    events: events.data?.data ?? empty,
     personal: personal.data ?? empty,
     clients: clients.data ?? empty,
     now,
   })
+  const rows = useMemo(() => {
+    const kindOf = (row) =>
+      row.kind === 'event'
+        ? 'personal'
+        : row.kind === 'deposit'
+          ? 'task'
+          : row.kind
+    return [...agenda.jobs, ...agenda.tasks].filter((row) => {
+      const kind = kindOf(row)
+      if (shownKinds[kind] === false) return false
+      if (row.event?.isTransferred && shownKinds.transferred === false)
+        return false
+      return true
+    })
+  }, [agenda.jobs, agenda.tasks, shownKinds])
   const entries = useMemo(
-    () =>
-      calendarIndex(
-        [...agenda.jobs, ...agenda.tasks],
-        days[0],
-        dayStart(selected, 60)
-      ),
-    [agenda.jobs, agenda.tasks, days, selected]
+    () => calendarIndex(rows, days[0], dayStart(selected, 60)),
+    [rows, days, selected]
   )
   const items = entries.get(+selected) ?? empty
   const pairs = calendarConflicts(items)
@@ -410,8 +418,10 @@ export default function CalendarContent({ selectedDate }) {
       week={showWeek}
       toggle={toggle}
       step={step}
-      showTransferred={showTransferred}
-      onToggleTransferred={() => setShowTransferred((value) => !value)}
+      visible={shownKinds}
+      onToggleVisible={(kind) =>
+        setShownKinds((current) => ({ ...current, [kind]: !current[kind] }))
+      }
     />
   )
   return (

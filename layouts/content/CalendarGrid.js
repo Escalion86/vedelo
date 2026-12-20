@@ -181,8 +181,8 @@ export default function CalendarGrid({
   step,
   choose,
   labels,
-  showTransferred = true,
-  onToggleTransferred,
+  visible = {},
+  onToggleVisible,
 }) {
   const rows = days.length / 7
   const legendEntries = Object.entries(labels).filter(
@@ -209,30 +209,29 @@ export default function CalendarGrid({
     swiped.current = true
     step(dx < 0 ? 1 : -1)
   }
+  const legendButton = (kind, label, transferred = false) => {
+    const shown = visible[kind] !== false
+    return (
+      <button
+        key={kind}
+        type="button"
+        className="vc-key-item"
+        aria-pressed={shown}
+        title={`${shown ? 'Скрыть' : 'Показать'} «${label}»`}
+        onClick={() => onToggleVisible?.(kind)}
+      >
+        <Mark
+          kind={transferred ? 'lead' : kind}
+          transferred={transferred}
+        />
+        {label}
+      </button>
+    )
+  }
   const legend = (
     <div className={wide ? 'vc-key kc-key' : 'vc-key'}>
-      {legendEntries.map(([kind, label]) => (
-        <span key={kind}>
-          <Mark kind={kind} />
-          {label}
-        </span>
-      ))}
-      <span>
-        <Mark kind="lead" transferred />
-        Передано
-      </span>
-      <button
-        type="button"
-        className="vc-transfer-toggle"
-        aria-pressed={showTransferred}
-        aria-label={
-          showTransferred ? 'Скрыть переданные' : 'Показать переданные'
-        }
-        title={showTransferred ? 'Скрыть переданные' : 'Показать переданные'}
-        onClick={onToggleTransferred}
-      >
-        {showTransferred ? 'Скрыть переданные' : 'Показать переданные'}
-      </button>
+      {legendEntries.map(([kind, label]) => legendButton(kind, label))}
+      {legendButton('transferred', 'Передано', true)}
       {wide ? (
         <span className="kc-key-alert">
           <Icon name="warn" />

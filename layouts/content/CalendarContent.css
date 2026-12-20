@@ -337,28 +337,32 @@ body.theme-dark .vedelo-calendar {
   color: var(--v-ink);
   border-radius: 12px;
 }
-.vedelo-calendar .vc-key .vc-transfer-toggle {
+.vedelo-calendar .vc-key .vc-key-item {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   width: auto;
   min-width: 0;
-  padding: 2px 8px;
-  border: 1px solid var(--v-line);
-  border-radius: 999px;
-  background: var(--v-paper);
-  color: var(--v-ink);
+  padding: 2px 5px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--v-muted);
   font: inherit;
-  line-height: 1.2;
+  line-height: 1.17;
   letter-spacing: inherit;
   cursor: pointer;
 }
-.vedelo-calendar .vc-key .vc-transfer-toggle:hover {
-  border-color: var(--v-accent);
-  color: var(--v-accent);
+.vedelo-calendar .vc-key .vc-key-item:hover {
+  background: var(--v-tint);
+  color: var(--v-ink);
 }
-.vedelo-calendar .vc-key .vc-transfer-toggle:focus-visible {
+.vedelo-calendar .vc-key .vc-key-item:focus-visible {
   outline: 2px solid var(--v-gold);
   outline-offset: 1px;
+}
+.vedelo-calendar .vc-key .vc-key-item[aria-pressed='false'] {
+  opacity: 0.45;
+  text-decoration: line-through;
 }
 .vedelo-calendar .vc-key svg {
   height: 18px;
@@ -1224,6 +1228,9 @@ body.theme-dark .vedelo-calendar {
     transparent 40% 60%,
     var(--c-lead) 60%
   );
+}
+.vedelo-calendar .kc-key .vc-mark[data-transferred] {
+  background: var(--c-transferred);
 }
 .vedelo-calendar .kc-key .vc-mark[data-cal-kind='task'] {
   width: 6px;
