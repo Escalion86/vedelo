@@ -181,8 +181,14 @@ export default function CalendarGrid({
   step,
   choose,
   labels,
+  showTransferred = true,
+  onToggleTransferred,
 }) {
   const rows = days.length / 7
+  const legendEntries = Object.entries(labels).filter(
+    ([, label], index, all) =>
+      all.findIndex(([, otherLabel]) => otherLabel === label) === index
+  )
   const desktopWeek = wide && week
   const folded = !wide && week
   const selectedRow = Math.floor(days.findIndex((day) => +day === +selected) / 7)
@@ -205,12 +211,28 @@ export default function CalendarGrid({
   }
   const legend = (
     <div className={wide ? 'vc-key kc-key' : 'vc-key'}>
-      {Object.entries(labels).map(([kind, label]) => (
+      {legendEntries.map(([kind, label]) => (
         <span key={kind}>
           <Mark kind={kind} />
           {label}
         </span>
       ))}
+      <span>
+        <Mark kind="lead" transferred />
+        Передано
+      </span>
+      <button
+        type="button"
+        className="vc-transfer-toggle"
+        aria-pressed={showTransferred}
+        aria-label={
+          showTransferred ? 'Скрыть переданные' : 'Показать переданные'
+        }
+        title={showTransferred ? 'Скрыть переданные' : 'Показать переданные'}
+        onClick={onToggleTransferred}
+      >
+        {showTransferred ? 'Скрыть переданные' : 'Показать переданные'}
+      </button>
       {wide ? (
         <span className="kc-key-alert">
           <Icon name="warn" />

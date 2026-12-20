@@ -100,9 +100,9 @@ const mocks = {
 test('transferred request is marked in month, week and day cards of the calendar', { timeout: 180000 }, async (t) => {
   const harness = await startHarness(entry, mocks, '#root{height:calc(100dvh - 68px);margin:0}')
   t.after(() => harness.close())
-  for (const width of [390, 1365]) {
+  for (const width of [320, 390, 1365]) {
     const page = await harness.browser.newPage({
-      viewport: { width, height: width === 390 ? 844 : 900 },
+      viewport: { width, height: width < 624 ? 844 : 900 },
       timezoneId: 'Asia/Krasnoyarsk',
       hasTouch: width < 624,
       reducedMotion: 'reduce',
@@ -115,6 +115,17 @@ test('transferred request is marked in month, week and day cards of the calendar
       const selected = page.locator('.vc-day[aria-pressed="true"]')
       await selected.waitFor()
       assert.match(await selected.getAttribute('aria-label'), /передано коллеге/i)
+
+      const legend = page.locator('.vc-key')
+      await legend.waitFor()
+      assert.equal(await legend.getByText('Событие', { exact: true }).count(), 1)
+      assert.equal(await legend.getByText('Передано', { exact: true }).count(), 1)
+      const hideTransferred = page.getByRole('button', {
+        name: 'Скрыть переданные',
+        exact: true,
+      })
+      await hideTransferred.waitFor()
+      assert.equal(await hideTransferred.getAttribute('aria-pressed'), 'true')
 
       const row = page.locator('.vc-row[data-cal-kind="lead"][data-transferred="true"]')
       await row.waitFor()
@@ -178,6 +189,26 @@ test('transferred request is marked in month, week and day cards of the calendar
         const activePeriodStyle = await page.locator('.kc-period[data-cal-kind="book"]').first().evaluate((el) => getComputedStyle(el).color)
         assert.notEqual(periodStyle, activePeriodStyle)
       }
+
+      await hideTransferred.click()
+      const showTransferred = page.getByRole('button', {
+        name: 'Показать переданные',
+        exact: true,
+      })
+      await showTransferred.waitFor()
+      assert.equal(await showTransferred.getAttribute('aria-pressed'), 'false')
+      assert.equal(await page.locator('.vc-row[data-transferred="true"]').count(), 0)
+      assert.equal(await page.locator('.kc-mark[data-transferred="true"]').count(), 0)
+      assert.equal(await page.locator('.kc-period[data-transferred="true"]').count(), 0)
+      assert.equal(await page.locator('.vc-row[data-cal-kind="book"]').count(), 1)
+      assert.doesNotMatch(
+        await page.locator('.vc-day[aria-pressed="true"]').getAttribute('aria-label'),
+        /передано коллеге/i
+      )
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await showTransferred.click()
+      await hideTransferred.waitFor()
+      await page.locator('.vc-row[data-transferred="true"]').waitFor()
       assert.deepEqual(errors, [])
     } finally {
       await page.close()

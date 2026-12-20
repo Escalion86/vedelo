@@ -104,6 +104,7 @@ export default function CalendarContent({ selectedDate }) {
   const [week, setWeek] = useState(false)
   const [sheet, setSheet] = useState(null)
   const [hours, setHours] = useState(defaultHours)
+  const [showTransferred, setShowTransferred] = useState(true)
   const container = useRef(null)
   useEffect(() => {
     const size = new ResizeObserver(([entry]) =>
@@ -123,8 +124,16 @@ export default function CalendarContent({ selectedDate }) {
   const events = useAgendaEvents()
   const personal = usePersonalItems()
   const clients = useClientsQuery()
+  const eventItems = events.data?.data ?? empty
+  const visibleEvents = useMemo(
+    () =>
+      showTransferred
+        ? eventItems
+        : eventItems.filter((event) => !event?.isTransferred),
+    [eventItems, showTransferred]
+  )
   const agenda = useWorkAgenda({
-    events: events.data?.data ?? empty,
+    events: visibleEvents,
     personal: personal.data ?? empty,
     clients: clients.data ?? empty,
     now,
@@ -401,6 +410,8 @@ export default function CalendarContent({ selectedDate }) {
       week={showWeek}
       toggle={toggle}
       step={step}
+      showTransferred={showTransferred}
+      onToggleTransferred={() => setShowTransferred((value) => !value)}
     />
   )
   return (

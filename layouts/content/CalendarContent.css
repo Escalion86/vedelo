@@ -317,6 +317,8 @@ body.theme-dark .vedelo-calendar {
 }
 .vedelo-calendar .vc-key {
   justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 5px;
   font-size: 12px;
   line-height: 1.17;
   color: var(--v-muted);
@@ -334,6 +336,29 @@ body.theme-dark .vedelo-calendar {
   width: 40px;
   color: var(--v-ink);
   border-radius: 12px;
+}
+.vedelo-calendar .vc-key .vc-transfer-toggle {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-width: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-paper);
+  color: var(--v-ink);
+  font: inherit;
+  line-height: 1.2;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.vedelo-calendar .vc-key .vc-transfer-toggle:hover {
+  border-color: var(--v-accent);
+  color: var(--v-accent);
+}
+.vedelo-calendar .vc-key .vc-transfer-toggle:focus-visible {
+  outline: 2px solid var(--v-gold);
+  outline-offset: 1px;
 }
 .vedelo-calendar .vc-key svg {
   height: 18px;
