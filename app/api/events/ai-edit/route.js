@@ -51,7 +51,8 @@ export async function POST(req) {
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > 12000) return NextResponse.json({ error: 'Введите запрос до 12000 символов' }, { status: 400 })
     if (body.mode === 'create' && !body.eventId) {
-      if (aiAssistantTarget(text) || explicitAiEventRequestKind(text, { allowQuestion: false }) === 'edit')
+      const kind = explicitAiEventRequestKind(text, { allowQuestion: false })
+      if (aiAssistantTarget(text) || aiActionTarget(text)?.chain || ['edit', 'clarify'].includes(kind))
         return NextResponse.json({ intent: 'question', question: 'Здесь заполняется новая заявка для выбранного клиента. Для других действий откройте помощника через «+» или из нужной карточки.' })
       return processEventAiDraft({
         text, tenantId: context.tenantId, userId: context.user._id,

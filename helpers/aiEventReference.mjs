@@ -1,7 +1,24 @@
-import { getZonedParts, localDateTimeToIso } from './aiEventDraftHints.mjs'
+import { getAiDraftToday, getZonedParts, localDateTimeToIso } from './aiEventDraftHints.mjs'
 
 const months = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ')
 const workDate = /(?:^|[^\p{L}])(?:мероприяти[еяюи]|мероприятием|заказ(?:а|у|е|ом)?|заявк[аеиу]|свадьб[аеуы]|юбиле[йяюе]|корпоратив[ауе]?)\s*,?\s*(?:(?:котор(?:ое|ый|ая)\s+)?(?:прош[её]л|прошл[оа]|состоял(?:ся|ось|ась)|был[оа]?|будет|пройд[её]т)\s+)?(?:от\s+|на\s+)?(?:(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)|(\d{1,2})[./](\d{1,2}))(?:[./\s]+(20\d{2})(?:\s+года)?)?(?![\p{L}\d])(?:\s*,?\s*(?:в\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d))?/iu
+
+const offsets = { позавчера: -2, вчера: -1, сегодня: 0, сейчас: 0, завтра: 1, послезавтра: 2 }
+
+export function paymentDayMentioned(date, source, event, timeZone, now) {
+  const instant = new Date(date)
+  const local = getAiDraftToday(instant, timeZone)
+  if (/в (?:тот же день|день (?:работы|мероприятия|заказа))/iu.test(source) && local === getAiDraftToday(new Date(event.eventDate), timeZone)) return true
+  for (const [word, offset] of Object.entries(offsets)) {
+    if (!new RegExp('(?<!\\p{L})' + word + '(?!\\p{L})', 'iu').test(source)) continue
+    const target = new Date(getAiDraftToday(now, timeZone))
+    target.setUTCDate(target.getUTCDate() + offset)
+    if (target.toISOString().slice(0, 10) === local) return true
+  }
+  const { year, month, day } = getZonedParts(instant, timeZone)
+  const pattern = '(?<!\\d)0?' + day + '(?:[./]0?' + month + '|\\s+' + months[month - 1] + ')(?:[./ ](20\\d\\d))?(?![\\p{L}\\d])'
+  return source.includes(local) || [...source.matchAll(new RegExp(pattern, 'giu'))].some(match => !match[1] || Number(match[1]) === year)
+}
 
 export function aiTimeZone(value) {
   try {

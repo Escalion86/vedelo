@@ -211,7 +211,7 @@ const EventOzonPayments = ({
       {showForm && enabled && canCreate ? (
         <form className={`${styles.form} space-y-3`} onSubmit={create} aria-busy={working === 'create' || undefined}>
           <Notice tone="info">
-            Создайте ссылку на оплату оказанной услуги. После оплаты Ozon Банк отправит чек на указанный email.
+            Создайте ссылку на оплату оказанной услуги. Если подключены «Онлайн-чеки», банк отправит чек на указанную почту. Для НПД оформите и передайте клиенту чек через «Мой налог», если это не сделано автоматически.
           </Notice>
           <div className="grid min-w-0 grid-cols-1 gap-3 tablet:grid-cols-2">
             <Input

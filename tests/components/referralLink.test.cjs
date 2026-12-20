@@ -50,6 +50,11 @@ function compile(name) {
   return compiledModule.exports
 }
 function load() {
+  mocks['./FieldHelp'] = () => null
+  mocks['./InputWrapper'] = compile('../../components/InputWrapper.js')
+  mocks['./ClipboardActionButton'] = compile('../../components/ClipboardActionButton.js')
+  mocks['@helpers/copyToClipboard'] = compile('../../helpers/copyToClipboard.js')
+  mocks['@components/CopyField'] = compile('../../components/CopyField.js')
   mocks['./CabinetServices'] = compile('CabinetServices.js')
   return compile('ReferralsContent.js').default
 }
@@ -64,8 +69,9 @@ test('Web: показ, копирование и QR используют /regist
     await React.act(async () => { root.render(React.createElement(load())); await new Promise((resolve) => setTimeout(resolve, 30)) })
     const expected = `https://vedelo.ru/register?ref=${ref}`
     assert.match(container.textContent, /12,5\s%/)
-    assert.ok(container.textContent.includes(expected), `Отображается короткая ссылка: ${container.textContent}`)
-    const button = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Скопировать ссылку')
+    const field = container.querySelector('input[aria-label="Реферальная ссылка"]')
+    assert.equal(field?.value, expected)
+    const button = field.parentElement.querySelector('button[aria-label="Скопировать ссылку"]')
     assert.ok(button)
     await React.act(async () => { button.click() })
     assert.equal(copied, expected)

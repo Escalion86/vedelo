@@ -28,7 +28,7 @@ test('assistant action plans on isolated standalone MongoDB', {
     } },
     '@server/aiRecordDraft': {}, '@server/eventAiDraft': {},
     '@server/activityHistory': { recordActivityHistory: async input => history.push(input.entityType) },
-    '@server/googleCalendarSyncRequest': {},
+    '@server/googleCalendarSyncRequest': { queueSavedEventCalendarSync: async () => {} },
     '@server/googleCalendarSyncQueue': { getGoogleCalendarSyncCreateFields: () => ({}) },
     '@server/acquisitionFunnel': { recordCrmItemCreated: async () => {} },
     '@server/personalCalendarSync': { personalCalendarJob: async () => null, schedulePersonalCalendarSync() {} },
@@ -108,6 +108,87 @@ test('assistant action plans on isolated standalone MongoDB', {
     assert.equal(event.additionalEvents.length, 1)
     assert.equal(await Clients.countDocuments({ tenantId }), 1)
     assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, clientId: event.clientId }), 2)
+  })
+
+  await t.test('вложенная транзакция: предварительный просмотр, создание без клиента и повтор без дубля', async () => {
+    const eventType = 'Праздник'
+    answer = { event: { eventType, eventDate: '2026-12-27T18:00:00+07:00', status: 'draft', contractSum: 50000 }, transactions: [income] }
+    const text = 'Создай мероприятие Праздник 27 декабря 2026 в 18:00, стоимость 50 тысяч. Создай в нём транзакцию на 20 тысяч переводом 19 декабря 2026.'
+    const preview = await post({ text })
+    assert.equal(preview.actionPlan, true, JSON.stringify(preview))
+    assert.deepEqual(preview.steps.map(step => step.entity), ['event', 'transaction'])
+    assert.equal(preview.steps[0].changes.find(c => c.field === 'status').after, 'active')
+    assert.equal(preview.transactionSummary.income, 20000)
+    assert.equal(await Events.countDocuments({ tenantId, eventType }), 0)
+    assert.equal((await apply(preview)).done, true)
+    assert.equal((await apply(preview)).done, true)
+    const saved = await Events.find({ tenantId, eventType })
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].status, 'active')
+    assert.equal(saved[0].contractSum, 50000)
+    const rows = await Transactions.find({ tenantId, eventId: saved[0]._id })
+    assert.deepEqual(rows.map(row => row.amount), [20000])
+  })
+
+  await t.test('оплата существующей заявки: выбор, подтверждение после записи денег и восстановление после сбоя', async () => {
+    const fields = { status: 'draft', eventDate: '2026-12-26T17:00:00+07:00', waitDeposit: true, depositExpectedAmount: 20000 }
+    const work = await Events.create({ tenantId, ...fields })
+    await Events.create({ tenantId: foreign, ...fields })
+    const text = 'Внеси задаток 20000 переводом 19 декабря 2026 к заявке на 26 декабря 2026 в 17:00'
+    const matches = await post({ text, inputSource: 'voice' }, 200, native)
+    assert.deepEqual(matches.candidates.map(item => item.id), [String(work._id)])
+    const args = { text, eventId: String(work._id) }
+    const row = { ...income, category: 'deposit' }
+    answer = { actions: [{ entity: 'transaction', operation: 'create', patch: row }] }
+    const preview = await post(args)
+    assert.ok(preview.planId, JSON.stringify(preview))
+    assert.deepEqual(preview.steps.map(step => step.entity), ['transaction', 'event'])
+    assert.equal(preview.eventPatch.status, 'active')
+    assert.equal(preview.steps[1].changes.find(c => c.field === 'status').label, 'Статус')
+    const filter = { tenantId, eventId: work._id }
+    const status = async () => (await Events.findOne({ tenantId, _id: work._id })).status
+    assert.equal(await status(), 'draft')
+    assert.equal(await Transactions.countDocuments(filter), 0)
+    context.tenantId = foreign
+    await apply(preview, 404)
+    context.tenantId = tenantId
+    const update = Events.findOneAndUpdate
+    try {
+      Events.findOneAndUpdate = () => { throw new Error('injected loss') }
+      await apply(preview, 502)
+    } finally { Events.findOneAndUpdate = update }
+    assert.equal(await status(), 'draft')
+    assert.equal(await Transactions.countDocuments(filter), 1)
+    assert.equal((await apply(preview)).done, true)
+    assert.equal((await apply(preview)).done, true)
+    assert.equal(await status(), 'active')
+    assert.equal(await Transactions.countDocuments(filter), 1)
+    assert.equal((await Events.findOne({ tenantId, _id: work._id })).waitDeposit, false)
+  })
+
+  await t.test('отдельная форма клиента не должна открывать черновик без запрошенной транзакции', async () => {
+    const reply = await post({ mode: 'create', text: 'Создай мероприятие на 25 декабря и добавь к нему транзакцию 5000 сегодня наличными' })
+    assert.equal(reply.intent, 'question')
+    assert.match(reply.question, /«\+»/)
+    assert.equal(reply.fields, undefined)
+  })
+
+  await t.test('без фактической операции и её собственной даты заявка остаётся заявкой', async () => {
+    const noDate = await Events.create({ tenantId, status: 'draft', eventDate: null })
+    const text = 'Внеси оплату 20000 переводом 19 декабря 2026'
+    assert.match((await post({ eventId: String(noDate._id), text })).question, /дат/)
+    const draft = await Events.create({ tenantId, status: 'draft', eventDate: income.date })
+    const eventId = String(draft._id)
+    const setRow = patch => { answer = { actions: [{ entity: 'transaction', operation: 'create', patch }] } }
+    setRow(income)
+    const noPaymentDate = 'Внеси оплату 20000 переводом к Заявке на 19 декабря 2026'
+    assert.match((await post({ text: noPaymentDate, eventId })).question, /дату каждой операции/)
+    setRow({ ...income, paymentMethod: 'obligation' })
+    assert.ok((await post({ text: 'Внеси транзакцию на 20000 в долг 19 декабря 2026', eventId })).question)
+    setRow({ ...income, amount: 50000 })
+    assert.ok((await post({ text, eventId })).question)
+    assert.equal((await Events.findOne({ tenantId, _id: draft._id })).status, 'draft')
+    assert.equal(await Transactions.countDocuments({ tenantId, eventId }), 0)
   })
 
   await t.test('existing work revision keeps selected event, new amount, invalidates the first plan', async () => {

@@ -7,7 +7,7 @@ import ComboBox from '@components/ComboBox'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
 import { apiJson } from '@helpers/apiClient'
-import copyToClipboard from '@helpers/copyToClipboard'
+import CopyField from '@components/CopyField'
 import useSnackbar from '@helpers/useSnackbar'
 
 const settingsUrl = '/api/integrations/ozon-pay'
@@ -100,15 +100,6 @@ const OzonPaySettings = ({ tenantId, settingsQuery }) => {
     }
   }
 
-  const copy = async (url) => {
-    try {
-      await copyToClipboard(url)
-      snackbar.info('Адрес скопирован')
-    } catch {
-      snackbar.error('Не удалось скопировать адрес')
-    }
-  }
-
   return (
     <form className="flex flex-col gap-3" onSubmit={save} aria-busy={saving || undefined}>
       <p className="text-sm text-gray-600">
@@ -121,18 +112,7 @@ const OzonPaySettings = ({ tenantId, settingsQuery }) => {
           { label: 'URL уведомлений об оплате', url: settings.webhookUrl },
           { label: 'URL возврата после успешной или неуспешной оплаты', url: settings.returnUrl },
         ].filter(({ url }) => url).map(({ label, url }) => (
-          <div className="flex min-w-0 flex-col items-start gap-1" key={label}>
-            <p className="text-sm font-medium">{label}</p>
-            <p className="break-all text-sm text-gray-600">{url}</p>
-            <AppButton
-              variant="secondary"
-              size="sm"
-              onClick={() => copy(url)}
-              aria-label={`Скопировать ${label.toLowerCase()}`}
-            >
-              Скопировать адрес
-            </AppButton>
-          </div>
+          <CopyField key={label} label={label} value={url} copyLabel={`Скопировать ${label.toLowerCase()}`} />
         ))}
       </div>
       <div className="grid min-w-0 gap-3 tablet:grid-cols-2">

@@ -16,7 +16,7 @@ import { buildAiEditSteps, AI_EDIT_FIELDS, editError } from '@helpers/aiEditCont
 import { resetClientMessengerAvailability } from '@helpers/clientMessengerAvailability'
 import { findClientByAiContacts } from '@helpers/aiEventDraftContacts.mjs'
 import { aiIntentQuestion, aiReadOnlyQuestion, asksAboutPayments, explicitAiEventRequestKind } from '@helpers/aiEventRequestKind.mjs'
-import { aiDebtMonth, aiEventReference, aiTimeZone } from '@helpers/aiEventReference.mjs'
+import { aiDebtMonth, aiEventReference, aiTimeZone, paymentDayMentioned } from '@helpers/aiEventReference.mjs'
 import { parseAiTransactionRequest, paymentMethodsInText } from '@helpers/aiTransactionRequest.mjs'
 import { addMoney, eventPayments, paymentSummary } from '@helpers/paymentSummary.mjs'
 
@@ -104,12 +104,10 @@ export async function searchAiEditEvents({ tenantId, userId, text, clientPhone =
     .select('_id clientId eventType eventDate description status').sort({ updatedAt: -1 }).limit(200).lean()
   if (reference && summary && !events.length)
     return { candidates: [], question: `На ${reference.label} совпадений нет. Уточните дату и время начала.` }
-  if (reference && !summary && !events.some(event => event.status === 'active')) {
-    const question = events.some(event => event.status === 'draft')
-      ? 'Найдена заявка. Для внесения транзакций подтвердите её или оформите получение задатка в карточке.'
-      : events.length
-        ? 'Найдены только закрытые или отменённые записи. Добавить к ним транзакции через помощника нельзя.'
-        : `На ${reference.label} совпадений нет. Проверьте дату и время начала или откройте нужную карточку.`
+  if (reference && !summary && !events.some(event => ['active', 'draft'].includes(event.status))) {
+    const question = events.length
+      ? 'Найдены только закрытые или отменённые записи. Добавить к ним транзакции через помощника нельзя.'
+      : `На ${reference.label} совпадений нет. Проверьте дату и время начала или откройте нужную карточку.`
     return { candidates: [], question }
   }
   const clients = await Clients.find({ tenantId, _id: { $in: events.map((event) => event.clientId).filter(Boolean) } })
@@ -118,7 +116,7 @@ export async function searchAiEditEvents({ tenantId, userId, text, clientPhone =
   const phoneClientIds = new Set(clientPhone ? clients.filter((client) =>
     findClientByAiContacts([client], { phone: clientPhone })).map((client) => String(client._id)) : [])
   const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone, dateStyle: 'short', timeStyle: 'short' })
-  const candidates = events.filter(event => summary || !reference || event.status === 'active').map((event) => ({
+  const candidates = events.filter(event => summary || !reference || ['active', 'draft'].includes(event.status)).map((event) => ({
     id: String(event._id), client: names.get(String(event.clientId)) || 'Клиент не указан',
     title: event.eventType || 'Без названия', date: event.eventDate,
     localDateLabel: event.eventDate ? dateFormat.format(new Date(event.eventDate)) : '',
@@ -170,10 +168,11 @@ export async function prepareAiEdit({ tenantId, userId, eventId, text, inputSour
   if (explicit === 'question') return { intent: 'question', question: aiReadOnlyQuestion }
   if (explicit === 'create' || explicit === 'clarify') return { intent: 'clarify', question: aiIntentQuestion }
   const payment = parseAiTransactionRequest(text)
-  if (payment.requested && event.status !== 'active')
-    return { question: event.status === 'draft'
-      ? 'Это заявка. Для внесения транзакций подтвердите её или оформите получение задатка в карточке.'
-      : 'Закрытые и отменённые записи недоступны для добавления транзакций.' }
+  const confirmDraft = payment.requested && event.status === 'draft'
+  if (confirmDraft && !event.eventDate)
+    return { question: 'У заявки нет даты начала. Укажите её в карточке перед внесением транзакции.' }
+  if (payment.requested && !confirmDraft && event.status !== 'active')
+    return { question: 'Закрытые и отменённые записи недоступны для добавления транзакций.' }
   const [client, transactions, services, settings] = await Promise.all([
     event.clientId ? Clients.findOne({ _id: event.clientId, tenantId }).select(`${projection('client')} max telegramPhone telegramPhoneUnavailable maxPhoneUnavailable`).lean() : null,
     Transactions.find({ tenantId, ...transactionEventFilter(eventId) })
@@ -214,7 +213,7 @@ event/client разрешают только update. transaction/task — create
 Изменяй только указанные поля. Не очищай остальное. Адрес частичный. Список servicesIds — полный итоговый набор, сохрани остальные услуги.
 Не меняй статусы, не удаляй записи, не создавай клиентов, не правь документы и КП. Если это требуется, верни question с объяснением и без actions.
 Клиент — общая карточка, её изменения касаются всех заказов.
-Транзакции запрещены в draft. Не путай ожидаемый задаток с фактом получения денег.
+${confirmDraft ? 'Для заявки подготовь запрошенные transaction/create. При фактической операции сервер сам предложит подтверждение заявки. Не меняй статус сам.' : 'Транзакции запрещены в draft.'} Не путай ожидаемый задаток с фактом получения денег.
 Отдельная транзакция на каждый доход и расход в порядке перечисления. Не объединяй суммы и не меняй стоимость работы из-за оплаты.
 Дата, по которой нашли запись, относится к началу работы. Для даты операции используй только сведения об операции или явное подтверждение пользователя.
 После «Вопрос помощника» приведён контекст диалога. Ответы после «Уточнение» дополняют первоначальное поручение. Сохрани остальные данные и учти последние исправления конкретной строки.
@@ -246,7 +245,13 @@ event/client разрешают только update. transaction/task — create
     const payments = built.steps.filter(step => step.entity === 'transaction' && step.operation === 'create')
     if (payments.some(step => !methods.includes(step.patch.paymentMethod)))
       return { question: 'Уточните способ оплаты для каждой операции. В предложении есть способ, которого нет в запросе.' }
-    if (payments.length !== built.steps.length && !/(?:поменяй|исправь|обнови|измени|перенеси|задач|напомни|комментари|заметк)/iu.test(spoken))
+    if (confirmDraft) {
+      const operationText = reference ? spoken.toLowerCase().replace(reference.date, '') : spoken
+      if (payments.some(step => !paymentDayMentioned(step.patch.date, operationText, event, timeZone, new Date())))
+        return { question: 'Укажите дату каждой операции отдельно от даты начала или скажите «в день мероприятия».' }
+    }
+    // The automatic, server-generated status change is not an extra model action.
+    if (payments.length !== proposal.actions.length && !/(?:поменяй|исправь|обнови|измени|перенеси|задач|напомни|комментари|заметк)/iu.test(spoken))
       return { question: 'Помимо транзакций предложены другие изменения. Уточните, какие записи должны измениться.' }
   }
   for (const step of built.steps) {
@@ -295,7 +300,7 @@ export function planDto(plan) {
         ? `${step.before.amount} ₽ · ${new Date(step.before.date).toLocaleDateString('ru-RU')}` : '',
       changes: Object.entries(step.patch).map(([field, after]) => ({
         field, label: AI_EDIT_FIELDS[step.entity][field] || ({
-          max: 'Контакт MAX, связанный со старым телефоном',
+          status: 'Статус', max: 'Контакт MAX, связанный со старым телефоном',
           telegramPhone: 'Прежний телефон Telegram',
           telegramPhoneUnavailable: 'Telegram недоступен по телефону',
           maxPhoneUnavailable: 'MAX недоступен по телефону',

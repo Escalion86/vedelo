@@ -2,7 +2,7 @@
 // route. A price, an expected deposit or a request for information cannot.
 const command = /(?<!\p{L})(?:создай(?:те)?|создать|добав(?:ь|ьте|ить|им)|внес(?:и|ите|ти|ем)|запи(?:ши(?:те)?|сать)|зафиксируй(?:те)?|оформи(?:те)?|заведи(?:те)?|проведи(?:те)?|учти(?:те)?|отрази(?:те)?|сделай(?:те)?)(?!\p{L})/gu
 const subject = /(?<![\p{L}\d])(?:(\d{1,2})\s+)?(?:нов(?:ую|ые|ых|ый)\s+)?(тран[зс]акци(?:ю|и|й)|платеж(?:а|и|ей)?|оплат(?:у|ы)?|операци(?:ю|и|й)|поступлени(?:е|я|й)|доход(?:а|ы|ов)?|расход(?:а|ы|ов)?|задаток|предоплату|аванс)(?!\p{L})/u
-const reference = /(?<!\p{L})(?:к|ко|для|в|по|на)\s+(?:(?:этому|это|этого|существующ\p{L}+|прошедш\p{L}+)\s+)?(?:мероприяти[еияю]|заказ[ауе]?|заявк[уеия]|юбиле[йеюя]|свадьб[аеуы]|корпоратив[ауе]?|нему|ней|нему же)(?!\p{L})/u
+const reference = /(?<!\p{L})(?:к|ко|для|в|по|на)\s+(?:(?:этому|это|этого|существующ\p{L}+|прошедш\p{L}+)\s+)?(?:мероприяти[еияю]|заказ[ауе]?|заявк[уеия]|юбиле[йеюя]|свадьб[аеуы]|корпоратив[ауе]?|нему|ней|нем|него|нее)(?!\p{L})/u
 const unrelated = /(?<!\p{L})(?:задач\p{L}*|напоминани\p{L}*|комментари\p{L}*|заметк\p{L}*|срок|ожидани\p{L}*|ссылк\p{L}*|счет|клиента|договор|нов(?:ое|ый|ую))(?!\p{L})/u
 const question = /^(?:(?:подскажи|скажи|пожалуйста)[, ]+)*(?:сколько|как|какие|какая|какой|где|когда|почему|зачем|можно ли|есть ли|покажи|расскажи|объясни|научи|нужно ли|напомни|что)(?!\p{L})/u
 
@@ -27,9 +27,11 @@ function findInstruction(text) {
     const match = subject.exec(tail)
     if (!match) continue
     const prefix = tail.slice(0, match.index)
+    if (/^(?:(?:подтвержденн|активн)\p{L}+ )?(?:мероприятие|заказ|заявку)(?!\p{L})/u.test(prefix)) continue
     if (unrelated.test(prefix) || /[!?;]|\.(?!\d)/u.test(prefix)) continue
     if (prefix && !reference.test(prefix) && !/^(?:(?:пожалуйста|мне|еще|сюда|туда|сегодня|вчера|денежные|следующие)[, ]+|[, ]+)$/u.test(prefix)) continue
-    return { text: tail.slice(match.index), count: Number(match[1]) || null, noun: match[2] }
+    const when = before.match(/(?:позавчера|сегодня|вчера|завтра|сейчас)\s*$/u)?.[0] || ''
+    return { text: tail.slice(match.index), count: Number(match[1]) || null, noun: match[2], source: when + tail }
   }
   // Short voice commands, e.g. «доход 20 тысяч и расход 4 тысячи по заказу».
   if (/^(?:доход|расход|по заказу|по мероприятию) /u.test(text) && reference.test(text) &&
@@ -51,7 +53,7 @@ function amounts(text, correction = false) {
       if (/^(?:-го| (?:янв|фев|мар|апр|ма[йя]|ию[нл]|авг|сен|окт|ноя|дек|час|минут|дн|числ|год))/u.test(after) ||
         /^\d{1,2}\.\d{1,2}$/u.test(m[0]) || (/^\d{1,2}$/u.test(m[0]) && subject.exec(after)?.index === 1)) continue
       if (/^20\d{2}$/u.test(m[0]) && /(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря) $/u.test(before)) continue
-      if (!correction && !/(?:доход|расход|получил[аи]?|потратил[аи]?|оплат[уы]|задаток|платеж[аи]?|тран[зс]акци[ию]|первая|вторая|на|по|[—–:,-]|и|без (?:привязки|мероприятия|заказа)) $/u.test(before)) continue
+      if (!correction && !/(?:доход|расход|получил[аи]?|потратил[аи]?|оплат[ауые]|задаток|предоплат[ау]|аванс|поступление|платеж[аи]?|тран[зс]акци[ию]|первая|вторая|на сумму|на|по|[—–:,-]|и|без (?:привязки|мероприятия|заказа)) $/u.test(before)) continue
     }
     const amount = Number(m[1].replace(/ /g, '') + '.' + (m[2] || '0')) * (m[3] ? 1000 : 1)
     result.push(Math.round(amount * 100) / 100)
@@ -63,6 +65,14 @@ export const mentionedAmounts = text => amounts(normalize(text), true)
 
 const direction = /(?<!\p{L})(доход|расход|поступление|получил[аи]?|потратил[аи]?)(?!\p{L})/gu
 const directionOf = (word) => /^(?:расход|потратил)/u.test(word) ? 'expense' : 'income'
+
+// Use the very same command boundary for amount, date and method checks.
+export function paymentInstructionSource(original) {
+  const request = findInstruction(normalize(original))
+  return request?.source ?? request?.text ?? ''
+}
+
+export const paymentNotReceived = /обеща|ожида|должен|должна|оплатит|перевед[её]т|внес[её]т|планиру(?:ю|ем|ется)|не\s+(?:получ|оплач|оплат|вн[её]с|поступ|перев|приш)|жду\s+(?:задат|аванс|предоплат)/iu
 
 const methodHints = {
   cash: /(?<!\p{L})нал(?:ичн|ичк|ом)/iu,

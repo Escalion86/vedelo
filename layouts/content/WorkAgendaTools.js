@@ -65,6 +65,21 @@ export function useWorkAgenda({ events, personal, clients, transactions, now }) 
     } else await patchTask(row, fields)
   }
 
+  const cancelDeposit = async row => {
+    if (writing.current || row.kind !== 'deposit') return false
+    writing.current = true
+    setBusy(row.key)
+    try {
+      if (current(row).depositExpectedAmount !== row.event.depositExpectedAmount) throw new Error(changed)
+      await save(row, { waitDeposit: false, depositDueAt: null, depositExpectedAmount: null })
+      toast.success('Ожидание задатка отменено')
+      return true
+    } catch (error) {
+      toast.error(error.message)
+      return false
+    } finally { writing.current = false; setBusy('') }
+  }
+
   const toggle = async row => {
     if (writing.current) return false
     if (row.kind === 'event' && !row.personal) return false
@@ -131,5 +146,5 @@ export function useWorkAgenda({ events, personal, clients, transactions, now }) 
   const create = (kind, date) => openPersonalItem(modals, { kind, initialDate: date })
   const view = row => modals.event.view(row.event._id)
   const locked = row => row.event && ['closed', 'canceled'].includes(row.event.status)
-  return { ...data, contacts, modals, busy, toggle, edit, move, remove, receive, create, view, schedule, locked }
+  return { ...data, contacts, modals, busy, toggle, edit, move, remove, receive, cancelDeposit, create, view, schedule, locked }
 }

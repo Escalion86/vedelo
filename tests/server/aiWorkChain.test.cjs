@@ -155,12 +155,12 @@ test('incomplete or inconsistent chains never return any steps, even on a model 
   }
 })
 
-test('draft and promised deposits cannot silently become receipts. Actual receipt permits visible active status', async () => {
+test('фактическая операция подтверждает заявку, обещанный задаток не считается полученным', async () => {
   const h = await harness()
   const deposit = { ...income, category: 'deposit' }
-  const incomplete = await h.prepare({ event, transactions: [income] },
+  const withIncome = await h.prepare({ event, transactions: [income] },
     'Создай заявку на 25 декабря 2026, внеси доход 20000 переводом 19 декабря 2026')
-  assert.match(incomplete.question, /заявк/)
+  assert.equal(withIncome.steps?.[0].patch.status, 'active', withIncome.question)
   const promised = await h.prepare({ client, event, transactions: [deposit] },
     'Создай клиента Анну и заказ на 25 декабря 2026. Обещала внести задаток 20 тысяч переводом 19 декабря 2026')
   assert.ok(promised.question)
@@ -172,6 +172,72 @@ test('draft and promised deposits cannot silently become receipts. Actual receip
   const duplicate = await h.prepare({ event, transactions: [income, income] },
     'Создай подтверждённый заказ на 25 декабря 2026 и внеси два платежа по 20000 переводом 19 декабря 2026')
   assert.match(duplicate.question, /одинаковые транзакции/)
+})
+
+test('связанная операция не теряется из-за формулировки или статуса от модели', async () => {
+  const h = await harness()
+  const draft = { ...event, status: 'draft', contractSum: 50000, waitDeposit: true, depositExpectedAmount: 20000 }
+  const start = 'Создай мероприятие 25 декабря 2026 в 18:00, договорная сумма 50 тысяч'
+  for (const [phrase, category] of [
+    ['. Создай в нём транзакцию на 20000 переводом 19 декабря 2026', 'final_payment'],
+    [' и добавь к нему оплату 20 тысяч переводом 19 декабря 2026', 'final_payment'],
+    [' и транзакцию на 20000 переводом 19 декабря 2026', 'final_payment'],
+    [', клиент внёс предоплату 20000 переводом 19 декабря 2026', 'deposit'],
+    [', предоплата 20 тысяч получена переводом 19 декабря 2026', 'deposit'],
+    [', получил оплату 20 тысяч переводом 19 декабря 2026', 'final_payment'],
+    [', клиент оплатил 20000 переводом 19 декабря 2026', 'final_payment'],
+    ['.\nДобавь в него транзакцию на сумму 20000 переводом 19 декабря 2026', 'final_payment'],
+  ]) {
+    const text = start + phrase
+    assert.equal(h.isAiWorkChain(text), true, text)
+    const preview = await h.prepare({ event: draft, transactions: [{ ...income, category }] }, text)
+    assert.deepEqual(preview.steps?.map(step => step.entity), ['event', 'transaction'], phrase + ': ' + preview.question)
+    assert.equal(preview.steps[0].patch.status, 'active')
+    assert.equal(preview.steps[0].patch.contractSum, 50000)
+    assert.equal(preview.steps[1].patch.amount, 20000)
+    if (category === 'deposit') {
+      assert.equal(preview.steps[0].patch.waitDeposit, false)
+      assert.equal(preview.steps[0].patch.depositExpectedAmount, null)
+    }
+  }
+})
+
+test('нельзя сохранить только мероприятие, принять обещание за деньги или придумать реквизиты платежа', async () => {
+  const h = await harness()
+  const draft = { ...event, status: 'draft' }
+  const start = 'Создай мероприятие 25 декабря 2026. '
+  const instruction = 'Добавь в него оплату 20000 переводом 19 декабря 2026'
+  for (const [text, work, rows] of [
+    [instruction, draft, []], [instruction, { ...draft, eventDate: null }, [income]],
+    [instruction, draft, [{ ...income, amount: 50000 }]],
+    ['Внеси оплату 20000 переводом', draft, [{ ...income, date: event.eventDate }]],
+    ['и добавь в него транзакцию на 20000 переводом', draft, [{ ...income, date: event.eventDate }]],
+    ['Внеси оплату 20000 переводом 19 декабря 2026, но не подтверждай заявку', draft, [income]],
+    ['Добавь обязательство, клиент обещал перевод 20000 19 декабря 2026', draft, [income]],
+    ['Внеси транзакцию на 20000 в долг 19 декабря 2026', draft, [{ ...income, paymentMethod: 'obligation' }]],
+  ]) {
+    const preview = await h.prepare({ event: work, transactions: rows }, start + text)
+    assert.ok(preview.question, text)
+    assert.equal(preview.steps, undefined)
+  }
+  for (const text of ['Стоимость 20 тысяч, жду предоплату', 'Клиент ещё не внёс предоплату 20000', 'Не добавляй транзакцию', 'Поставь задачу получить аванс'])
+    assert.equal(h.isAiWorkChain(start + text), false, text)
+})
+
+test('сумма операции не становится ценой, а обязательство не подтверждает работу', async () => {
+  const h = await harness()
+  const start = 'Создай мероприятие 25 декабря 2026 в 18:00 и '
+  const text = start + 'добавь в него транзакцию на сумму 20000 переводом 19 декабря 2026'
+  for (const [command, work, row] of [
+    [text, { ...event, contractSum: 20000 }, income],
+    [start + 'внеси транзакцию на 20000 в долг 19 декабря 2026', event, { ...income, paymentMethod: 'obligation' }],
+    [start + 'клиент оплатил 20000 переводом 19 декабря 2026', event, { ...expense, amount: 20000, paymentMethod: 'transfer' }],
+    [start + 'внеси в него оплату 20000 переводом', event, { ...income, date: event.eventDate }],
+  ]) {
+    const result = await h.prepare({ event: work, transactions: [row] }, command)
+    assert.ok(result.question, command)
+    assert.equal(result.steps, undefined)
+  }
 })
 
 test('work dates and task deadlines are not evidence of payment dates', async () => {

@@ -200,6 +200,20 @@ test('Важное различает сроки задач и даты зака
         }
         assert.equal(await button(/^17:00 · Забрать объектив/).locator('[data-agenda-event-date]').count(),0)
         await shot('plan')
+        const beforeCancel = await last()
+        await button(/^14:00 · Жду задаток/).click()
+        await button('Внести задаток').waitFor()
+        await button('Отменить ожидание').waitFor()
+        await shot('deposit')
+        await button('Отменить ожидание').click()
+        await button('Оставить').click()
+        assert.deepEqual(await last(), beforeCancel)
+        await button('Отменить ожидание').click()
+        await button('Да, отменить').click()
+        await page.locator('.cabinet-dialog').waitFor({state:'detached'})
+        assert.deepEqual(await last(), ['save', {
+          _id:'money', waitDeposit:false, depositDueAt:null, depositExpectedAmount:null,
+        }])
         await button(/Взять белый костюм/).click()
         assert.deepEqual(await last(),['view','day'])
         await warning.click()

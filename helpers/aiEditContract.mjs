@@ -1,4 +1,4 @@
-import { aiTransactionQuestion } from './aiTransactionRequest.mjs'
+import { aiTransactionQuestion, parseAiTransactionRequest, paymentNotReceived } from './aiTransactionRequest.mjs'
 
 // This contract is shared by the preview and server. Unknown fields fail closed.
 export const AI_EDIT_FIELDS = {
@@ -104,6 +104,16 @@ export function validateAiTransactionFields(patch, before = null) {
     throw editError('Категория не соответствует доходу или расходу')
 }
 
+// Only the server can propose this transition. Status is never a model-editable field.
+export function aiPaymentConfirmation(rows, source) {
+  const actual = rows.filter(row => row?.paymentMethod && row.paymentMethod !== 'obligation')
+  if (!actual.length) return null
+  if (paymentNotReceived.test(source) || /не\s+подтверж|не\s+подтверди|оставь\s+(?:как\s+)?(?:заявк|черновик)/iu.test(source))
+    throw editError('Уточните, прошла ли операция и нужно ли подтвердить заявку.')
+  const received = actual.some(row => row.type === 'income' && ['deposit', 'final_payment'].includes(row.category))
+  return { status: 'active', ...(received && { waitDeposit: false, depositExpectedAmount: null, depositDueAt: null }) }
+}
+
 export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toISOString(), text = '') {
   exactKeys(proposal, ['actions', 'question'])
   if (proposal.question) return { question: string(proposal.question, 1000), steps: [] }
@@ -155,7 +165,7 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
     }
     if (entity === 'transaction') {
       if (before?.sharedPayment) throw editError('Общий платёж можно изменить только в редакторе транзакции')
-      if (event.status === 'draft') throw editError('Транзакции недоступны для заявки. Сначала подтвердите её в обычной форме')
+      if (event.status === 'draft' && operation !== 'create') throw editError('Для заявки можно только внести новую операцию с подтверждением')
       validateAiTransactionFields(normalized, before)
       if (operation === 'create') {
         // Same fields and UTC day as the unique aiEditPaymentFingerprint index.
@@ -170,6 +180,16 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
       }
     }
     if (Object.keys(normalized).length) steps.push({ entity, operation, id: before?._id || newId(), before, patch: normalized })
+  }
+  if (event.status === 'draft' && newPayments.length) {
+    const request = parseAiTransactionRequest(text)
+    if (!request.requested) throw editError('Для подтверждения заявки явно укажите операцию')
+    const spoken = text.split(/\nУточнение:\s*/iu).map(part => part.split(/\nВопрос помощника:/iu)[0]).join('\n')
+    const confirmation = aiPaymentConfirmation(newPayments, spoken)
+    if (!confirmation || !event.eventDate || request.items.length !== newPayments.length || request.items.some(item => !item.amount))
+      return { question: 'Для подтверждения заявки нужны дата начала и сумма каждой фактической операции.', steps: [] }
+    // Save the payment first, like the quick deposit flow. The event update runs last.
+    Object.assign(eventPatch, confirmation)
   }
   if (tasks) eventPatch.additionalEvents = tasks
   if (Object.keys(eventPatch).length) {

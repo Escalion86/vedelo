@@ -4,11 +4,11 @@ import { getTenantAiSettings } from '@server/aiSettings'
 import { requestAiChatCompletion } from '@server/aiChatCompletion'
 import { normalizeDepositExpectedAmount } from '@server/eventApiNormalization'
 import { personalItemFields, PersonalItemInputError } from '@server/personalItems'
-import { aiEventReference, aiTimeZone } from '@helpers/aiEventReference.mjs'
-import { getAiDraftToday, getZonedParts } from '@helpers/aiEventDraftHints.mjs'
+import { aiEventReference, aiTimeZone, paymentDayMentioned } from '@helpers/aiEventReference.mjs'
+import { getAiDraftToday } from '@helpers/aiEventDraftHints.mjs'
 import { parseClipboardPhone } from '@helpers/aiAssistantClipboard.mjs'
-import { AI_EDIT_FIELDS, buildAiEditSteps, editError, validateAiEditPatch } from '@helpers/aiEditContract.mjs'
-import { parseAiTransactionRequest, paymentMethodsInText } from '@helpers/aiTransactionRequest.mjs'
+import { AI_EDIT_FIELDS, aiPaymentConfirmation, buildAiEditSteps, editError, validateAiEditPatch } from '@helpers/aiEditContract.mjs'
+import { parseAiTransactionRequest, paymentInstructionSource, paymentMethodsInText, paymentNotReceived } from '@helpers/aiTransactionRequest.mjs'
 import {
   buildAiClientPayload, extractAiClientContacts, findClientByAiContacts,
   hasAiClientContacts, keepAiContactsPresentInText, mergeAiClientContacts,
@@ -21,9 +21,26 @@ const create = /(?<!\p{L})(?:создай(?:те)?|создать|заведи(?
 const work = /^(?:(?:нов\p{L}+|подтвержд[её]нн\p{L}+|активн\p{L}+|для (?:него|не[её])|ему|ей)\s+)*(?:заказ|мероприятие|заявку)(?!\p{L})/iu
 const newClient = /^(?:нов\p{L}+\s+)?(?:клиент[ау]|клиентку|заказчика)(?!\p{L})/iu
 const task = /(?<!\p{L})(?:напомни(?:те)?|(?:создай|поставь|назначь|добавь|запиши|запланируй|и)\s+(?:(?:для\s+(?:него|не[её])|ему|ей|в\s+(?:н[её]м|ней|заказе|мероприятии|заявке))\s+)?(?:(\d{1,2}|одну|две|три|четыре|пять)\s+)?(?:задач[уи]?|напоминани[еяй]))(?!\p{L})/giu
-const paidDeposit = /(?:получил[аи]?|получен[ао]?|вн[её]с(?:л[аи])?|перев[её]л[аи]?|приш[её]л|поступил[ао]?)(?:\s+\S+){0,4}\s+(?:задаток|предоплат[ау]|аванс)|(?:задаток|предоплата|аванс)(?:\s+\S+){0,4}\s+(?:получен[ао]?|поступил[ао]?|внес[её]н[ао]?)/iu
-const paymentStart = /(?<!\p{L})(?:внеси(?:те)?|запиши(?:те)?|зафиксируй|создай|добавь(?:те)?|проведи|оформи|учти|отрази)\s+(?:(?:\d{1,2}|одну|две|два|три|четыре|пять|сегодня|вчера|нов\p{L}*|ему|ей|к нему|к ней)\s+)*(?:тран[зс]акц|оплат|плат[её]ж|расход|доход|поступлени|операци|задаток|аванс|предоплат)/iu
-const promise = /(?:обеща|ожида|должен|должна|оплатит|перевед[её]т|не (?:получ|оплач|внес)|жду\s+(?:задат|аванс|предоплат))/iu
+const receipt = /(?<!\p{L})(?:получил[аи]?|получен[ао]?|вн[её]с(?:л[аи])?|внес[её]н[ао]?|перев[её]л[аи]?|приш(?:[её]л|ла)|поступил[ао]?)(?:\s+[^,;!?\s]+){0,4}?\s+(задаток|предоплат[ау]|аванс|оплат[ау])|(?<!\p{L})(задаток|предоплата|аванс|оплата)(?:\s+[^,;!?\s]+){0,4}?\s+(?:получен[ао]?|поступил[ао]?|внес[её]н[ао]?|получил[аи]?)/iu
+
+// A second verb is optional in «создай мероприятие и транзакцию». A bare
+// price or deposit expectation is not permission to record money.
+function workPaymentText(original) {
+  if (parseAiTransactionRequest(original).requested) return original
+  if (paymentNotReceived.test(original)) return ''
+  const linked = /(?<!\p{L})(?:и\s+(?=(?:(?:одну|две|три|\d+)\s+)?тран[зс]акци[июй])|с\s+тран[зс]акцией)/iu
+  if (linked.test(original)) return original.replace(linked, part => /^и/iu.test(part) ? 'внеси ' : 'внеси транзакцию')
+  const match = receipt.exec(original)
+  if (!match) {
+    const paid = /(?<!\p{L})(?:клиент(?:ка)?|заказчик|заказчица)\s+оплатил[аи]?(?!\p{L})/iu
+    return paid.test(original) ? original.replace(paid, 'внеси доход') : ''
+  }
+  // Retain numbers and methods between the noun and verb («аванс 5000 получен»).
+  const noun = match[1] || match[2]
+  const rest = match[0].split(/\s+/u).slice(1, -1).join(' ')
+  const command = /^оплат/iu.test(noun) ? 'внеси доход' : 'внеси задаток'
+  return original.replace(match[0], command + (rest ? ' ' + rest : ''))
+}
 const userParts = text => text.split(/\nУточнение:\s*/iu).map(part => part.split(/\nВопрос помощника:/iu)[0].trim())
 const makeStep = (entity, patch) => ({ entity, operation: 'create', patch })
 const requireFields = (value, allowed) => {
@@ -48,8 +65,7 @@ export function isAiWorkChain(text) {
   const [original] = userParts(text)
   if (/^(?:(?:пожалуйста|подскажи)[, ]+)*(?:как|можно ли|покажи|расскажи|сколько|что|где)(?!\p{L})/iu.test(original)) return false
   const { client, hasWork, kind } = commands(original)
-  return Boolean(kind || (hasWork && (client || parseAiTransactionRequest(original).requested ||
-    (paidDeposit.test(original) && !promise.test(original)))))
+  return Boolean(kind || (hasWork && (client || workPaymentText(original))))
 }
 
 const contactFields = ['phone', 'whatsapp', 'viber', 'email', 'telegram', 'instagram', 'vk']
@@ -148,14 +164,15 @@ function tasksFrom(rows, source) {
   })
 }
 
-function workFrom(raw, source, timeZone, paid) {
-  const { status, additionalEvents = [], ...fields } = raw
-  if (!['draft', 'active'].includes(status) || Object.hasOwn(fields, 'servicesIds'))
+function workFrom(raw, source, timeZone, confirmation, hasOperations) {
+  const { status: proposed, additionalEvents = [], ...fields } = raw
+  const status = confirmation?.status ?? proposed
+  if (!['draft', 'active'].includes(proposed ?? status) || Object.hasOwn(fields, 'servicesIds'))
     throw editError('Уточните статус новой записи. Доступны заявка и подтверждённая запись.')
   const active = /подтвержд[её]нн|подтверждаю|подтверди(?:ть|те)?(?!\p{L})|активн\p{L}* (?:заказ|мероприяти)/iu.test(source) && !/не подтверж|не подтверди/iu.test(source)
-  if (status === 'active' && !paid && !active && /(?:заявк[уа]|черновик)/iu.test(source))
-    throw editError('В запросе указана заявка. Подтвердить её для внесения оплаты?')
-  if (status !== 'active' && (active || paid)) throw editError('Проверьте статус. Нужно создать подтверждённую запись с датой начала?')
+  if (status === 'active' && !confirmation && !active && (hasOperations || /(?:заявк[уа]|черновик)/iu.test(source)))
+    throw editError('Подтвердить заявку? Фактическая оплата не указана.')
+  if (status !== 'active' && active) throw editError('Проверьте статус. Нужно создать подтверждённую запись с датой начала?')
   if (fields.depositExpectedAmount === null) delete fields.depositExpectedAmount
   const patch = validateAiEditPatch('event', fields)
   if (patch.depositExpectedAmount !== undefined) patch.depositExpectedAmount = normalizeDepositExpectedAmount(patch.depositExpectedAmount)
@@ -167,41 +184,18 @@ function workFrom(raw, source, timeZone, paid) {
   const reference = !moved && aiEventReference(original, timeZone)
   if (reference && (reference.question || !patch.eventDate || new Date(patch.eventDate) < reference.start || new Date(patch.eventDate) >= reference.end))
     throw editError(reference.question || 'Дата или время начала отличается от запроса. Уточните начало.')
-  if (patch.contractSum && !/(?:бюджет|стоимост|гонорар|цен[ау]|договорн\p{L}*\s+сумм\p{L}*|сумм\p{L}*\s+(?:по\s+)?договор\p{L}*|за \d|на сумму)/iu.test(source))
+  // «Транзакция на сумму …» не задаёт стоимость самой работы.
+  const price = /(?:бюджет|стоимост|гонорар|цен[ау]|договорн\p{L}*\s+сумм\p{L}*|сумм\p{L}*\s+(?:по\s+)?договор\p{L}*)/iu
+  const beforePayment = source.split(/(?<!\p{L})(?:тран[зс]акци|оплат|плат[её]ж|расход|доход|поступлени|операци|задат|аванс|предоплат)/iu)[0]
+  if (patch.contractSum && !price.test(source) && !/(?:за \d|на сумму)/iu.test(beforePayment))
     throw editError('Уточните стоимость работы отдельно от суммы платежа.')
-  if (paid) {
-    patch.waitDeposit = false
-    patch.depositExpectedAmount = null
-    patch.depositDueAt = null
-  }
-  return { ...patch, status, additionalEvents: tasksFrom(additionalEvents, source) }
+  return { ...patch, status, ...confirmation, additionalEvents: tasksFrom(additionalEvents, source) }
 }
 
-const months = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ')
-const offsets = { позавчера: -2, вчера: -1, сегодня: 0, сейчас: 0, завтра: 1, послезавтра: 2 }
-
-function paymentDayMentioned(date, source, event, timeZone, now) {
-  const instant = new Date(date)
-  const local = getAiDraftToday(instant, timeZone)
-  if (/в (?:тот же день|день (?:работы|мероприятия|заказа))/iu.test(source) && local === getAiDraftToday(new Date(event.eventDate), timeZone)) return true
-  for (const [word, offset] of Object.entries(offsets)) {
-    if (!new RegExp('(?<!\\p{L})' + word + '(?!\\p{L})', 'iu').test(source)) continue
-    const target = new Date(getAiDraftToday(now, timeZone))
-    target.setUTCDate(target.getUTCDate() + offset)
-    if (target.toISOString().slice(0, 10) === local) return true
-  }
-  const { year, month, day } = getZonedParts(instant, timeZone)
-  const pattern = '(?<!\\d)0?' + day + '(?:[./]0?' + month + '|\\s+' + months[month - 1] + ')(?:[./ ](20\\d\\d))?(?![\\p{L}\\d])'
-  return source.includes(local) || [...source.matchAll(new RegExp(pattern, 'giu'))].some(match => !match[1] || Number(match[1]) === year)
-}
-
-function paymentsFrom(rows, event, parts, text, paid, timeZone, now) {
-  if (!Array.isArray(rows)) throw editError('Перечислите операции по одной.')
-  const paymentText = paid && !parseAiTransactionRequest(text).requested ? text.replace(paidDeposit, 'внеси задаток') : text
+function paymentsFrom(rows, event, parts, paymentText, timeZone, now) {
   const request = parseAiTransactionRequest(paymentText)
-  const expected = request.requested || paid
-  if (!expected && rows.length) throw editError('Нужно ли вносить транзакцию? Уточните сумму, дату и способ оплаты.')
-  if (expected && !rows.length) throw editError('Нужны данные каждой транзакции. Укажите сумму, дату и способ оплаты.')
+  if (!request.requested && rows.length) throw editError('Нужно ли вносить транзакцию? Уточните сумму, дату и способ оплаты.')
+  if (request.requested && !rows.length) throw editError('Нужны данные каждой транзакции. Укажите сумму, дату и способ оплаты.')
   if (!rows.length) return []
   if (event.status !== 'active') throw editError('Для транзакций нужна подтверждённая запись. Подтвердить заявку?')
   const actions = rows.map(row => makeStep('transaction', row))
@@ -210,20 +204,16 @@ function paymentsFrom(rows, event, parts, text, paid, timeZone, now) {
   if (rows.length > request.items.length || request.items.some(item => !item.amount))
     throw editError('Уточните сумму каждой операции отдельно от стоимости работы.')
   // A work date or a task deadline must not become the payment date.
-  const [original, ...answers] = parts
-  const index = paid ? original.search(paidDeposit) : original.search(paymentStart)
-  const preceding = original.slice(0, index).match(/(?:сегодня|вчера|завтра|сейчас)\s*$/iu)?.[0] || ''
-  const clause = index >= 0 ? original.slice(index) : ''
+  const [, ...answers] = parts
+  const clause = paymentInstructionSource(paymentText.split(/\nУточнение:/iu)[0])
   const end = clause.search(task)
-  const source = [preceding + (end < 0 ? clause : clause.slice(0, end)), ...answers].join('\n')
+  const source = [end < 0 ? clause : clause.slice(0, end), ...answers].join('\n')
   const methods = paymentMethodsInText(source)
   if (result.steps.some(step => !methods.includes(step.patch.paymentMethod)))
     throw editError('Каким способом прошла каждая операция?')
-  if (promise.test(parts.join('\n')) && !rows.some(row => row.paymentMethod === 'obligation'))
-    throw editError('В запросе есть обещание оплаты. Уточните, получены ли деньги или нужно записать обязательство.')
   if (result.steps.some(step => !paymentDayMentioned(step.patch.date, source, event, timeZone, now)))
     throw editError('Укажите дату каждой операции. Если она совпадает с началом работы, скажите «в день мероприятия».')
-  if (paid && !rows.some(row => row.category === 'deposit' && row.type === 'income' && row.paymentMethod !== 'obligation'))
+  if (/(?:задаток|предоплат[ау]|аванс)(?!\p{L})/iu.test(clause) && !rows.some(row => row.category === 'deposit' && row.type === 'income' && row.paymentMethod !== 'obligation'))
     throw editError('Укажите сумму, дату и способ получения задатка.')
   return result.steps.map(({ patch }) => makeStep('transaction', patch))
 }
@@ -256,7 +246,7 @@ export async function prepareAiWorkChain({ text, tenantId, userId, clientPhone =
 client только при наличии клиента в запросе, иначе null. Укажи только явно названные clientName (ФИО), phone, whatsapp, viber, email, telegram, instagram, vk.
 event: status (draft для заявки, active для подтверждённой работы с датой), eventType, eventDate, dateEnd, description, address (town, street, house, entrance, floor, flat, comment), contractSum (стоимость работы, не сумма оплаты), waitDeposit, depositExpectedAmount, depositDueAt, isByContract, financeComment. Связанные задачи только в event.additionalEvents, поля title, description, date или null.
 transactions: для каждой отдельной операции amount в рублях, type (income, expense), category (deposit, final_payment, referral_in, referral_out, tips, refund, organizer, travel, taxes, expense, other), date, paymentMethod (cash, transfer, account, barter, obligation), comment.
-Для фактических платежей нужен active. Реально полученный задаток означает active и доход deposit. Не превращай ожидание в факт. Не придумывай дату или способ оплаты. Даты работы, задач и платежей независимы. Неуказанные поля опускай. Все даты ISO с часовым поясом. Сейчас ${now.toISOString()}, местная дата ${getAiDraftToday(now, timeZone)}, часовой пояс ${timeZone}.` },
+Для каждой запрошенной транзакции обязательно заполни отдельный элемент transactions, даже если пользователь назвал работу заявкой. При фактической операции укажи active, не спрашивай о статусе. Реально полученный задаток означает доход deposit. Не превращай ожидание в факт. Не придумывай дату или способ оплаты. Даты работы, задач и платежей независимы. Неуказанные поля опускай. Все даты ISO с часовым поясом. Сейчас ${now.toISOString()}, местная дата ${getAiDraftToday(now, timeZone)}, часовой пояс ${timeZone}.` },
       { role: 'user', content: JSON.stringify({ request: text, previousSteps: previousSteps.map(previewFields) }) },
     ],
   })
@@ -276,9 +266,13 @@ transactions: для каждой отдельной операции amount в 
       steps.push(makeStep('personalItem', personal))
     } else {
       if (!proposal.event) throw editError('Уточните данные новой работы.')
-      const paid = paidDeposit.test(source) && !promise.test(source)
-      const event = workFrom(proposal.event, source, timeZone, paid)
-      const payments = paymentsFrom(proposal.transactions ?? [], event, parts, text, paid, timeZone, now)
+      const rows = proposal.transactions ?? []
+      if (!Array.isArray(rows)) throw editError('Перечислите операции по одной.')
+      const instruction = workPaymentText(parts[0])
+      const paymentText = [instruction, ...parts.slice(1)].join('\nУточнение: ')
+      const confirmation = instruction ? aiPaymentConfirmation(rows, source) : null
+      const event = workFrom(proposal.event, source, timeZone, confirmation, rows.length > 0)
+      const payments = paymentsFrom(rows, event, parts, paymentText, timeZone, now)
       title = event.eventType || (event.status === 'draft' ? 'Новая заявка' : 'Новая подтверждённая запись')
       steps.push(makeStep('event', event), ...payments)
     }

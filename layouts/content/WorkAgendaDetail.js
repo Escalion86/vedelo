@@ -32,6 +32,36 @@ export function openTaskPanel(agenda, row) {
   })
 }
 
+function DepositActions({ row, agenda, action, closeModal }) {
+  const [confirming, setConfirming] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const cancel = async () => {
+    if (saving) return
+    setSaving(true)
+    if (await agenda.cancelDeposit(row)) closeModal?.()
+    setSaving(false)
+  }
+  if (confirming) return <>
+    <p className={s.cancelPrompt} role="status">
+      Отменить ожидание задатка? Срок и ожидаемая сумма будут очищены. Платежи не изменятся.
+    </p>
+    <button type="button" className={s.cancelDeposit} disabled={saving} onClick={cancel}>
+      {saving ? 'Отменяем…' : 'Да, отменить'}
+    </button>
+    <button type="button" disabled={saving} onClick={() => setConfirming(false)}>Оставить</button>
+  </>
+  return <>
+    <button type="button" className={s.main} onClick={action(agenda.receive)}>
+      <Icon name="wallet" size={18} />Внести задаток
+    </button>
+    <button type="button" onClick={action(agenda.move)}><Icon name="reschedule" size={18} />
+      {row.date ? 'Перенести' : 'Выбрать срок'}</button>
+    <button type="button" className={s.cancelWait} onClick={() => setConfirming(true)}>
+      <Icon name="close" size={18} />Отменить ожидание
+    </button>
+  </>
+}
+
 export default function TaskDetail({ row, agenda, onSelect, closeModal, now = new Date() }) {
   const terms = useWorkItemTerminology()
   const router = useRouter()
@@ -86,12 +116,10 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
       {note && <p className={s.note}>{note}</p>}
       {personal?.remindAt && <p className={s.reminder}>Напоминание · {dateLine({ date: personal.remindAt }, now)}</p>}
       {!locked && <div className={s.detailActions}>
-        {money ? <button type="button" className={s.main} onClick={action(agenda.receive)}>
-          <Icon name="wallet" size={18} />Внести задаток
-        </button> : linkedEvent ? null : <button type="button" className={s.main} onClick={toggle} disabled={saving || !!agenda.busy}>
+        {money ? <DepositActions key={row.key} row={row} agenda={agenda} action={action} closeModal={closeModal} /> : linkedEvent ? null : <button type="button" className={s.main} onClick={toggle} disabled={saving || !!agenda.busy}>
           <Icon name={done ? 'back' : 'check'} size={18} />{done ? 'Вернуть в работу' : personalEvent ? 'Завершить' : 'Выполнить'}
         </button>}
-        {!done && <button type="button" onClick={action(agenda.move)}><Icon name="reschedule" size={18} />
+        {!money && !done && <button type="button" onClick={action(agenda.move)}><Icon name="reschedule" size={18} />
           {row.date ? 'Перенести' : 'Выбрать срок'}</button>}
         {meeting && row.date && <button type="button" onClick={action(() => router.push('/cabinet/eventsUpcoming?view=calendar&date=' + dayKey(new Date(row.date))))}>
           <Icon name="date" size={18} />В календаре</button>}

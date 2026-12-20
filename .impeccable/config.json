@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "layouts/content/CalendarContent.css"
+        ],
+        "createdAt": "2026-12-19T17:34:32.677Z",
+        "reason": "project design (pre-existing calendar): side stripes and kc-period border-left encode event kind (order/lead/personal/task) as calendar color legend, not AI card decoration; predates this session"
+      }
+    ]
+  }
+}

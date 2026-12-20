@@ -1,9 +1,4 @@
-import { faCopy } from '@fortawesome/free-solid-svg-icons/faCopy'
-import { faPaste } from '@fortawesome/free-solid-svg-icons/faPaste'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { textColorClassCalc } from '@helpers/calcLuminance'
-import copyToClipboard from '@helpers/copyToClipboard'
-import pasteFromClipboard from '@helpers/pasteFromClipboard'
 import cn from 'classnames'
 import { HexColorPicker } from 'react-colorful'
 import DropDown from './DropDown'
@@ -56,25 +51,15 @@ const ColorPicker = ({
       >
         <div className="flex flex-col gap-y-2 w-[200px]">
           <HexColorPicker color={value} onChange={onChange} />
-          <div className="flex items-center justify-between gap-x-2 w-[200px]">
-            <Input
-              value={value}
-              onChange={onChange}
-              paddingY={false}
-              noMargin
-              className="max-w-[132px]"
-            />
-            <FontAwesomeIcon
-              className="w-5 h-5 duration-200 transform cursor-pointer text-general hover:scale-110"
-              icon={faCopy}
-              onClick={() => copyToClipboard(value)}
-            />
-            <FontAwesomeIcon
-              className="w-5 h-5 duration-200 transform cursor-pointer text-general hover:scale-110"
-              icon={faPaste}
-              onClick={() => pasteFromClipboard(onChange)}
-            />
-          </div>
+          <Input
+            ariaLabel="Код цвета"
+            value={value}
+            onChange={onChange}
+            inputClassName="min-w-0"
+            copyPasteButtons
+            fullWidth
+            noMargin
+          />
         </div>
       </DropDown>
     </InputWrapper>

@@ -1,6 +1,7 @@
 'use client'
 
 import Button from '@components/Button'
+import CopyField from '@components/CopyField'
 import LoadingSpinner from '@components/LoadingSpinner'
 import { ServiceRow, ServiceTabs, ServiceWorkspace } from './CabinetServices'
 import styles from './CabinetServices.module.css'
@@ -12,7 +13,7 @@ import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { useAtomValue } from 'jotai'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 const getUserName = (user) => {
   const name = [user?.secondName, user?.firstName, user?.thirdName]
@@ -146,16 +147,6 @@ const ReferralsContent = () => {
     }
   }, [qrServiceBaseUrl, referralLink])
 
-  const copyLink = useCallback(async () => {
-    if (!referralLink) return
-    try {
-      await navigator.clipboard.writeText(referralLink)
-      snackbar.success('Реферальная ссылка скопирована')
-    } catch {
-      snackbar.error('Не удалось скопировать ссылку')
-    }
-  }, [referralLink, snackbar])
-
   if (!loggedUserId) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -178,11 +169,12 @@ const ReferralsContent = () => {
     onClose={() => setSelected(null)} backLabel="К приглашениям"
     list={<>
       <div className={styles.box + ' ' + styles.stack}>
-        <span className={styles.link}>{referralLink}</span>
-        <div className={styles.bar}>
-          <Button name="Скопировать ссылку" onClick={copyLink} disabled={!referralLink} />
-          {origin && typeof navigator.share === 'function' && <Button name="Поделиться" onClick={share} disabled={!referralLink} />}
-        </div>
+        <CopyField label="Реферальная ссылка" value={referralLink} copyLabel="Скопировать ссылку" />
+        {origin && typeof navigator.share === 'function' && (
+          <div className={styles.bar}>
+            <Button name="Поделиться" onClick={share} disabled={!referralLink} />
+          </div>
+        )}
         <p className={styles.note}>
           {percent === 0
             ? 'Сейчас за пополнения бонусы не начисляются (0 %).'

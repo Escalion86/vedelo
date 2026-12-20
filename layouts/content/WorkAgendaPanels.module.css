@@ -455,6 +455,9 @@
 .detailActions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 9px; margin-top: 17px; padding-bottom: 18px; border-bottom: 1px solid var(--cabinet-divider); }
 .detailActions button { min-height: 44px; padding: 0 7px; background: var(--cabinet-paper); border-radius: 13px; }
 .detailActions .main { background: var(--cabinet-primary); }
+.detailActions .cancelWait, .cancelPrompt { grid-column: 1 / -1; }
+.detailActions .cancelWait, .detailActions .cancelDeposit { color: var(--cabinet-danger); }
+.cancelPrompt { margin: 0; font-size: 14px; line-height: 1.4; }
 .detailActions button svg { flex: none; }
 .contact { gap: 9px; min-height: 59px; padding: 8px 11px; border-radius: 13px; border: 1px solid var(--cabinet-divider); }
 .contact + .contact { margin-top: 5px; }
