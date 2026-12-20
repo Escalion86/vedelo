@@ -35,6 +35,7 @@ const mocks = {
   '@server/telegramConversationReply': {},
   '@models/SiteSettings': {},
   '@models/Calls': {},
+  '@server/pushNotifications': { sendPushToTenant: async () => ({}) },
 }
 const company = 82,
   vk = 12,
@@ -101,6 +102,9 @@ test(
       { type: 'avito', connection_id: 15 },
       { type: 'telegram', connection_id: 16 },
       { type: 'max_bot', connection_id: 17 },
+      { type: 'whatsapp', connection_id: 18 },
+      { type: 'waba', connection_id: 19 },
+      { type: 'telegram_bot', connection_id: 20 },
     ]
     const original = global.fetch
     t.after(() => {
@@ -243,11 +247,14 @@ test(
         assert.equal(await settings.countDocuments(), 0)
         const cfg = await data(call('connect', { apiKey: key }))
         assert.deepEqual(cfg.sources.map((s) => s.kind).sort(), [
+          'avito',
           'max_personal',
+          'telegram',
           'vk_direct',
+          'whatsapp',
         ])
         assert.equal(hooks.size, 0)
-        for (const source of [14, 15, 16, 17])
+        for (const source of [14, 17, 19, 20])
           assert.equal((await call('enable', { source })).ok, false)
         assert.equal(
           (await call('connect', { apiKey: key, companyId: 77 })).ok,
@@ -531,6 +538,29 @@ test(
         )
       }
     )
+    await t.test('Правила, личное исключение и сводка без вызовов поставщика', async () => {
+      await data(call('connect', { apiKey: key }))
+      const state = await data(call('enable', { source: max, rules: { preset: 'work' } }))
+      assert.deepEqual(state.sources.find((s) => s.id === max).rules, {
+        preset: 'work', autoClient: false, autoLead: false, keepUnknown: true,
+        allowReply: true, history: true, notify: 'all',
+      })
+      const privateId = state.threads.find((s) => s.source === max).id
+      await data(call('update', { id: privateId, allowReply: true }))
+      const before = routes.length
+      const overview = await data(summary.GET(request({})))
+      assert.equal(overview.radistEnabled, true)
+      assert.equal(overview.hasChatIntegration, true)
+      assert.equal(overview.radistUnassignedCount, 0)
+      assert.equal(routes.length, before)
+      const count = await messages.countDocuments()
+      await data(call('private', { id: privateId }))
+      assert.equal((await data(messenger.GET(request({}), params()))).conversations.some((c) => c._id === privateId), false)
+      assert.equal((await call('update', { id: privateId, allowReply: true })).ok, false)
+      await webhook(max, 22, message(22))
+      assert.equal(await messages.countDocuments(), count)
+      await data(call('disconnect'))
+    })
     await t.test(
       'Отозванный ключ: остановить сразу все источники и не заявлять об удалении в Радисте',
       async () => {

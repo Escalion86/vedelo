@@ -24,6 +24,9 @@ test('API: MAX сохраняется/очищается, нормализует
  'next/server':{NextResponse},'@models/Users':{findOne:async()=>existing,findOneAndUpdate:async(q,u)=>{saved={q,u};return {...existing,...u}}},
  '@models/Histories':{},'@models/Tariffs':{},'@models/Payments':{},'@models/Events':{aggregate:async()=>[]},'@server/dbConnect':async()=>{},'@server/getTenantContext':async()=>ctx,
  '@helpers/userEventStats':{applyUserEventStats:u=>u},'@helpers/tariffAccess':{isRegistrationOfferTariff:()=>false},'@helpers/maxContact':load('helpers/maxContact.js'),
+ '@helpers/personalTariffs.mjs':load('helpers/personalTariffs.mjs'),
+ '@helpers/protectedAuthFields.mjs':load('helpers/protectedAuthFields.mjs'),
+ '@server/personalTariffs':{change:()=>assert.fail('При обновлении контакта МАКС тариф не должен меняться')},
  })
  const put=(max,id='own')=>route.PUT(new Request('http://localhost',{method:'PUT',body:JSON.stringify({max})}),{params:Promise.resolve({id})})
  for(const [input,want] of [['8 (999) 123-45-67','+79991234567'],['max.ru/u/test','https://max.ru/u/test'],['','']]){

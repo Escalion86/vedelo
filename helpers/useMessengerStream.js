@@ -33,9 +33,10 @@ export function useMessengerStream({
   const position = useRef(null)
   const acknowledged = useRef(new Set())
   const queryClient = useQueryClient()
-  const rememberPosition = useCallback(() => {
+  const rememberPosition = useCallback((unlessAtBottom = false) => {
     const node = stream.current
     if (!node) return
+    if (unlessAtBottom && node.scrollHeight - node.clientHeight - node.scrollTop < 24) return
     const top = node.getBoundingClientRect().top
     const first = [...node.querySelectorAll('[data-message]')].find(
       (row) => row.getBoundingClientRect().bottom > top

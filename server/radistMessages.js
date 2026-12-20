@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import Conversations from '@models/RadistConversations'
 import Messages from '@models/RadistMessages'
 import Clients from '@models/Clients'
@@ -6,6 +7,10 @@ import { radistLabel, radistOwner } from '@helpers/radistAccess'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { createPublicLeadDraftEvent } from '@server/publicLeadService'
 import { refreshUnread, withThread } from '@server/messengerState'
+import { sendPushToTenant } from '@server/pushNotifications'
+import { resolveRadistPeer } from './radistContacts'
+import { replyAllowed } from './radistRules'
+import { directConflict, directSettings } from './radistRouting'
 import {
   api,
   configs,
@@ -19,6 +24,33 @@ import {
 
 export const threadKey = (company, source, chat) =>
   JSON.stringify([company, source, chat])
+
+export const radistClientId = (tenantId, ...operation) =>
+  createHash('sha256').update(JSON.stringify(['radist-client', String(tenantId), ...operation])).digest('hex').slice(0, 24)
+
+export const radistChatClientId = (tenantId, key, source, chat) =>
+  radistClientId(tenantId, 'chat', key, source.kind, source.accountId || '', String(chat.source_chat_id))
+
+// Повтор после ошибки сохранения ветки использует ту же карточку, не меняя её поля.
+export async function ensureRadistClient(tenantId, _id, fields) {
+  const scope = { tenantId, _id }
+  const existing = await Clients.findOne(scope).select('_id archive').lean()
+  if (existing) return existing.archive ? null : existing._id
+  try {
+    return (await Clients.create({ ...fields, ...scope }))._id
+  } catch (error) {
+    if (error.code !== 11000) throw error
+    const saved = await Clients.findOne(scope).select('_id archive').lean()
+    if (!saved) throw error
+    return saved.archive ? null : saved._id
+  }
+}
+
+export const radistDraftFilter = (thread) => ({
+  tenantId: thread.tenantId,
+  'clientData.lead.radistThread': String(thread._id),
+})
+
 const delivery = {
   'messages.delivery.read': 'read',
   'messages.delivery.delivered': 'delivered',
@@ -70,11 +102,7 @@ async function ensureDraft(thread) {
   const reference = String(_id)
   const name = radistLabel(thread.kind) + ' · личный аккаунт'
   const draft =
-    (await Events.findOne({
-      tenantId,
-      clientId,
-      'clientData.lead.radistThread': reference,
-    })
+    (await Events.findOne(radistDraftFilter(thread))
       .select('_id')
       .lean()) ||
     (await createPublicLeadDraftEvent({
@@ -101,12 +129,13 @@ async function save(thread, m, live = false) {
   if (!validId(m?.message_id) || !['inbound', 'outbound'].includes(m.direction))
     return null
   const sentAt = new Date(m.created_at)
-  if (!Number.isFinite(sentAt.getTime())) return null
+  if (!Number.isFinite(sentAt.getTime()) ||
+      (thread.historySince && sentAt < thread.historySince)) return null
   const incoming = m.direction === 'inbound'
   const scope = scopeFor(thread, m.message_id),
     text = textOf(m)
   const status = incoming ? 'received' : statusOf(m)
-  const row = await Messages.findOneAndUpdate(
+  const { value: row, lastErrorObject } = await Messages.findOneAndUpdate(
     scope,
     {
       $setOnInsert: {
@@ -119,7 +148,7 @@ async function save(thread, m, live = false) {
         unread: incoming && live,
       },
     },
-    { upsert: true, returnDocument: 'after', timestamps: false }
+    { upsert: true, returnDocument: 'after', timestamps: false, includeResultMetadata: true }
   ).lean()
   if (!incoming) await advance(thread, m.message_id, status)
   const filter = { tenantId: thread.tenantId, _id: thread._id }
@@ -132,7 +161,7 @@ async function save(thread, m, live = false) {
     },
     { $set: { lastMessageAt: sentAt, lastMessageText: text } }
   )
-  return row
+  return row && { ...row, inserted: !lastErrorObject.updatedExisting }
 }
 
 const activeThread = async (tenantId, key, source) => {
@@ -142,15 +171,34 @@ const activeThread = async (tenantId, key, source) => {
     kind: source.kind,
     status: 'open',
   }).lean()
-  if (!thread || !(await Clients.exists({ tenantId, _id: thread.clientId })))
+  if (!thread || !(await Clients.exists({ tenantId, _id: thread.clientId, archive: { $ne: true } })))
     return null
   return thread
 }
+async function openIncoming(cfg, source, chat, key, receiveSince, peer) {
+  const tenantId = cfg._id
+  const rules = source.rules
+  if (!rules || (!peer.clientId && !rules.autoClient && !rules.autoLead && !rules.keepUnknown)) return null
+  const name = String(chat.name || 'Без имени').trim().slice(0, 100)
+  const clientId = peer.clientId || (!peer.needsManualClient && rules.autoClient
+    ? await ensureRadistClient(tenantId, radistChatClientId(tenantId, key, source, chat), {
+      firstName: name,
+      ...(peer.phone ? { phone: Number(peer.phone.slice(1)) } : {}),
+    }) : null)
+  if (!clientId && rules.autoClient && !rules.autoLead && !rules.keepUnknown) return null
+  return (await Conversations.create({
+    tenantId, threadKey: key, companyId: cfg.companyId, connectionId: source.id,
+    kind: source.kind, accountId: source.accountId, sourceName: source.name, chatId: chat.chat_id,
+    sourceChatId: String(chat.source_chat_id), clientName: name, clientId, eventId: peer.eventId,
+    needsManualClient: peer.needsManualClient,
+    status: 'open', allowReply: true, selectedAt: receiveSince, historySince: source.historySince || source.switchedAt,
+  })).toObject()
+}
+
 export async function receiveRadist(secret, body) {
   const digest = hookDigest(secret)
   const cfg = await configs().findOne(
-    { 'sources.digest': digest },
-    { projection: { credentials: 0 } }
+    { 'sources.digest': digest }
   )
   if (!cfg) throw problem('Нет доступа', 401)
   const event = body?.event,
@@ -176,23 +224,20 @@ export async function receiveRadist(secret, body) {
   const tenantId = cfg._id,
     key = threadKey(cfg.companyId, source.id, chatId)
   if (
-    !(await Conversations.exists({ tenantId, threadKey: key, status: 'open' }))
+    !source.rules && !(await Conversations.exists({ tenantId, threadKey: key, status: 'open' }))
   )
     return
   const access = await getUserTariffAccess(tenantId)
   if (!radistOwner(access?.user, tenantId)) return
-  await withThread(tenantId, 'radist', key, async () => {
-    const thread = await activeThread(tenantId, key, source)
-    if (
-      !thread ||
-      !(await configs().findOne(
-        { _id: tenantId, sources: { $elemMatch: { digest, active: true } } },
-        { projection: { _id: 1 } }
-      ))
-    )
-      return
+  await withThread(tenantId, 'radist-admin', 'config', () => withThread(tenantId, 'radist', key, async () => {
+    const fresh = await configs().findOne({ _id: tenantId, companyId: cfg.companyId })
+    const source = sourceFor(fresh, event.connection_id)
+    if (!source?.active || source.digest !== digest || !radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId)) return
+    let thread = await Conversations.findOne({ tenantId, threadKey: key }).lean()
+    if (thread && (thread.status !== 'open' || thread.kind !== source.kind)) return
+    if (!source.rules && (!thread || !(await Clients.exists({ tenantId, _id: thread.clientId })))) return
     if (type !== 'messages.create')
-      return advance(thread, event.message_id, delivery[type])
+      return thread && advance(thread, event.message_id, delivery[type])
     const m = event.message
     if (
       !validId(m?.message_id) ||
@@ -200,35 +245,80 @@ export async function receiveRadist(secret, body) {
     )
       return
     const time = Date.parse(m.created_at)
-    if (!Number.isFinite(time) || time < thread.selectedAt.getTime() - 1000)
-      return
+    // Сравниваем с началом разрешённого приёма, а не с первым доставленным сообщением.
+    const receiveSince = Math.max(0, ...[
+      source.receivingSince, source.historySince, source.switchedAt, thread?.historySince,
+      thread ? thread.selectedAt : source.rulesSince,
+    ].filter(Boolean).map(Number))
+    if (!Number.isFinite(time) || time < receiveSince) return
+    let needsManualClient = false
+    if (source.rules || source.accountId) {
+      if (!source.switchedAt && directConflict(await directSettings(tenantId), source)) return
+      const chat = await verifyChat(fresh, source, chatId, thread).catch((error) => {
+        if (error.status === 409) return null
+        throw error
+      })
+      if (!chat || (m.chat_id != null && ![String(chatId), String(chat.source_chat_id)].includes(String(m.chat_id)))) return
+      if (source.rules && (thread || m.direction === 'inbound')) {
+        const peer = await resolveRadistPeer(fresh, source, chat)
+        needsManualClient = peer.needsManualClient === true
+        if (peer.excluded || (peer.conflict && (!needsManualClient || m.direction !== 'inbound' ||
+          source.rules.preset !== 'work' || source.rules.keepUnknown !== true))) return
+        if (!thread)
+          thread = await openIncoming(fresh, source, chat, key, receiveSince ? new Date(receiveSince) : undefined, peer)
+        else if (needsManualClient && !thread.needsManualClient)
+          await Conversations.updateOne({ tenantId, _id: thread._id, clientId: null, status: 'open' }, { $set: { needsManualClient: true } })
+      }
+    }
+    if (!thread) return
     if (
       m.chat_id != null &&
       ![String(chatId), thread.sourceChatId].includes(String(m.chat_id))
     )
       return
+    const accountLead = source.rules?.autoLead && (!source.rulesSince || time >= source.rulesSince.getTime())
+    const chatLead = thread.autoLead && (!thread.leadSince || time >= thread.leadSince.getTime())
     if (
-      thread.autoLead &&
+      (accountLead || chatLead) &&
+      !needsManualClient &&
       !thread.eventId &&
       m.direction === 'inbound' &&
-      time >= thread.leadSince?.getTime() - 1000 &&
       !(await Messages.exists(scopeFor(thread, m.message_id)))
     )
       await ensureDraft(thread)
-    await save(thread, m, true)
+    const row = await save(thread, m, true)
     await refreshUnread(Conversations, Messages, thread)
-  })
+    const audience = source.rules?.notify
+    if (row?.inserted && m.direction === 'inbound' &&
+        (audience === 'all' || (audience === 'clients' && thread.clientId) || (audience === 'unknown' && !thread.clientId)) &&
+        !(thread.clientId && await Clients.exists({ tenantId, _id: thread.clientId, messengerPushMuted: true })) &&
+        radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId) &&
+        (await configs().findOne({ _id: tenantId, companyId: cfg.companyId, sources: { $elemMatch: { digest, active: true } } }, { projection: { _id: 1 } }))) {
+      await sendPushToTenant({ tenantId, userId: tenantId, source: 'messenger_radist', payload: {
+        title: 'Новое сообщение', body: 'Откройте переписку в Ведело',
+        data: { url: thread.clientId ? `/cabinet/clients?openMessenger=${thread.clientId}` : '/cabinet/clients' },
+      } }).catch(() => {})
+    }
+  }))
 }
 
-export async function syncRecent(cfg, source, thread) {
+export async function syncRecent(cfg, source, thread, { older = false } = {}) {
+  if (source.rules?.history === false || thread.status !== 'open' || (older && thread.historyExhausted)) return { hasMore: false, added: 0 }
   await verifyChat(cfg, source, thread.chatId, thread)
+  const earliest = older && await Messages.findOne({ tenantId: thread.tenantId, conversationId: thread._id }).sort({ sentAt: 1, _id: 1 }).select('sentAt').lean()
+  const until = earliest?.sentAt
   const rows = await api(
     cfg,
-    `messaging/messages/?chat_id=${thread.chatId}&limit=20`
+    `messaging/messages/?chat_id=${thread.chatId}&limit=20${until ? `&until=${encodeURIComponent(until.toISOString())}` : ''}`
   )
   if (!Array.isArray(rows))
     throw problem('Не удалось получить историю чата.', 502)
+  let added = 0, progressed = false
+  const boundary = source.historySince || source.switchedAt
+  const since = boundary && (!thread.historySince || boundary > thread.historySince) ? boundary : thread.historySince
   for (const row of rows.slice(0, 20).reverse()) {
+    const time = Date.parse(row?.created_at)
+    if (!Number.isFinite(time) || (until && time > until.getTime()) || (since && time < since.getTime())) continue
     if (
       row?.chat_id != null &&
       ![String(thread.chatId), thread.sourceChatId].includes(
@@ -236,9 +326,15 @@ export async function syncRecent(cfg, source, thread) {
       )
     )
       continue
-    await save(thread, row)
+    const saved = await save(thread, row)
+    if (saved?.inserted) added += 1
+    if (saved && (!until || time < until.getTime())) progressed = true
   }
   await refreshUnread(Conversations, Messages, thread)
+  const hasMore = rows.length >= 20 && progressed
+  if (older || thread.historyExhausted !== true)
+    await Conversations.updateOne({ tenantId: thread.tenantId, _id: thread._id, status: 'open' }, { $set: { historyExhausted: !hasMore } })
+  return { hasMore, added }
 }
 
 export async function sendRadist(thread, text) {
@@ -249,7 +345,7 @@ export async function sendRadist(thread, text) {
     const current =
       source?.active && (await activeThread(tenantId, thread.threadKey, source))
     if (
-      !current?.allowReply ||
+      !replyAllowed(source, current) ||
       String(thread.clientId) !== String(current.clientId) ||
       String(current._id) !== String(thread._id)
     )
@@ -257,7 +353,20 @@ export async function sendRadist(thread, text) {
         'Ответы отключены. Проверьте разрешения чата в Радисте.',
         403
       )
+    return deliverRadist(cfg, source, current, text)
+  })
+}
+
+export async function deliverRadist(cfg, source, current, text) {
     await verifyChat(cfg, source, current.chatId, current)
+    const tenantId = String(current.tenantId)
+    if (!radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId) ||
+        (!source.switchedAt && directConflict(await directSettings(tenantId), source))) throw problem('Ответы отключены.', 403)
+    const fresh = await configs().findOne({ _id: tenantId, companyId: cfg.companyId })
+    const enabled = sourceFor(fresh, source.id)
+    const thread = await activeThread(tenantId, current.threadKey, source)
+    if (!replyAllowed(enabled, thread) || enabled.digest !== source.digest || !thread ||
+        String(thread.clientId) !== String(current.clientId)) throw problem('Ответы отключены.', 403)
     let response
     try {
       response = await api(cfg, 'messaging/messages/', {
@@ -273,6 +382,7 @@ export async function sendRadist(thread, text) {
       response?.chat?.id !== current.chatId ||
       response.chat.is_group ||
       m?.direction !== 'outbound' ||
+      (m.chat_id != null && ![String(current.chatId), current.sourceChatId].includes(String(m.chat_id))) ||
       !validId(m?.message_id)
     )
       throw new Error('send_unconfirmed')
@@ -280,5 +390,4 @@ export async function sendRadist(thread, text) {
     if (saved?.status === 'failed')
       throw problem('Радист сообщил об ошибке отправки. Проверьте чат.', 409)
     return saved
-  })
 }

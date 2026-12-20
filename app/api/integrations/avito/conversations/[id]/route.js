@@ -1,5 +1,7 @@
 import AvitoMessages from '@models/AvitoMessages'
 import { acknowledge, validMessageIds } from '@server/messengerState'
+import { configs } from '@server/radistApi'
+import { archivedDirect } from '@server/radistRouting'
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
 import AvitoConversations from '@models/AvitoConversations'
@@ -70,6 +72,14 @@ export const PATCH = async (req, { params }) => {
   )
     return jsonError('Проверьте список сообщений', 400, 'bad_receipt')
   const scope = { _id: id, tenantId }
+  if (Object.keys(update).length || body.markRead === true) {
+    const [thread, cfg] = await Promise.all([
+      AvitoConversations.findOne(scope).lean(),
+      configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } }),
+    ])
+    if (thread && archivedDirect(cfg?.sources, 'avito', thread))
+      return jsonError('Прямой канал в архиве.', 409, 'archived')
+  }
   let conversation = Object.keys(update).length
     ? await AvitoConversations.findOneAndUpdate(
         scope,

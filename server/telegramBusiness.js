@@ -1,4 +1,5 @@
 import { withThread, prepareUnread, refreshUnread } from '@server/messengerState'
+import { telegramDirectSwitched, withDirectRadistRoute } from '@server/radistRouting'
 import { normalizeTelegramPushAudience } from '@helpers/telegramPushAudience.mjs'
 import { siteSettingsCustomPaths } from '@helpers/siteSettingsCustom.mjs'
 import crypto from 'crypto'
@@ -266,14 +267,24 @@ export const deleteTelegramWebhook = ({ botToken }) =>
     body: { drop_pending_updates: false },
   })
 
-export const sendTelegramBusinessMessage = ({
+const telegramBusinessRequest = (tenantId, options) => {
+  if (!tenantId) return telegramRequest(options)
+  return withDirectRadistRoute(tenantId, 'telegram', async () => {
+    if (await telegramDirectSwitched(tenantId, options.body.business_connection_id))
+      throw Object.assign(new Error('Прямой канал в архиве.'), { status: 409, code: 'account_changed' })
+    return telegramRequest(options)
+  })
+}
+
+export const sendTelegramBusinessMessage = async ({
+  tenantId,
   botToken,
   businessConnectionId,
   chatId,
   text,
   replyMarkup,
-}) =>
-  telegramRequest({
+}) => {
+  return telegramBusinessRequest(tenantId, {
     botToken,
     method: 'sendMessage',
     body: {
@@ -283,6 +294,7 @@ export const sendTelegramBusinessMessage = ({
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     },
   })
+}
 
 export const answerTelegramCallbackQuery = ({ botToken, callbackQueryId, text }) =>
   telegramRequest({
@@ -291,7 +303,8 @@ export const answerTelegramCallbackQuery = ({ botToken, callbackQueryId, text })
     body: { callback_query_id: callbackQueryId, ...(text ? { text } : {}) },
   })
 
-export const sendTelegramBusinessMedia = ({
+export const sendTelegramBusinessMedia = async ({
+  tenantId,
   botToken,
   businessConnectionId,
   chatId,
@@ -301,7 +314,7 @@ export const sendTelegramBusinessMedia = ({
   if (!items.length) return Promise.resolve([])
   if (items.length === 1) {
     const item = items[0]
-    return telegramRequest({
+    return telegramBusinessRequest(tenantId, {
       botToken,
       method: item.type === 'video' ? 'sendVideo' : 'sendPhoto',
       body: {
@@ -311,7 +324,7 @@ export const sendTelegramBusinessMedia = ({
       },
     }).then((message) => [message])
   }
-  return telegramRequest({
+  return telegramBusinessRequest(tenantId, {
     botToken,
     method: 'sendMediaGroup',
     body: {
@@ -432,6 +445,7 @@ export const removeTelegramBusinessMessages = async ({ tenantId, deleted }) => {
   const conn = deleted.business_connection_id
   if (!conn || !deleted.message_ids?.length) return
   return withThread(tenantId, 'telegram', chatId, async () => {
+    if (await telegramDirectSwitched(tenantId, conn)) return
     const scope = {
       tenantId,
       telegramChatId: chatId,
@@ -463,8 +477,9 @@ export const removeTelegramBusinessMessages = async ({ tenantId, deleted }) => {
 
 export const saveTelegramBusinessMessage = async (params) => {
   if (!params.tenantId || !params.message?.chat?.id) return null
+  // Сначала очередь чата, затем маршрут; отправка и вызовы опроса сюда не входят.
   return withThread(params.tenantId, 'telegram', params.message.chat.id, () =>
-    saveLocked(params)
+    withDirectRadistRoute(params.tenantId, 'telegram', () => saveLocked(params))
   )
 }
 
@@ -479,6 +494,7 @@ const saveLocked = async ({
   const messageId = String(message?.message_id || '')
   const connectionId = String(message?.business_connection_id || '')
   if (!chatId || !messageId || !connectionId) return null
+  if (await telegramDirectSwitched(tenantId, connectionId, settings?.businessAccountUserId)) return null
 
   const direction = getTelegramBusinessMessageDirection({
     message,

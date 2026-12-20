@@ -35,7 +35,7 @@ const ClientChatButton = ({
     ? summary?.avitoUnreadByEventId?.[avitoEventId]
     : summary?.unreadCount
   const unreadCount = Math.max(0, Number(count || 0))
-  if (!clientId || conversationCount === 0) return null
+  if (!clientId || (!conversationCount && !data?.hasChatIntegration)) return null
 
   const preferred = preferredChannel === 'avito' && summary?.hasAvito
   const label = avitoEventId

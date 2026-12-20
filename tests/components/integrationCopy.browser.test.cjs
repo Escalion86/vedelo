@@ -197,12 +197,14 @@ test('Радист: только владелец dev, приватное под
         const body=route.request().postDataJSON()||{}
         calls.push(body.action||'get')
         if(body.action==='connect')cfg={configured:true,sources:[source],threads:[]}
-        if(body.action==='enable')source.active=true
-        if(body.action==='attach'){
-          assert.equal(body.createClient,true);assert.ok(!body.allowReply&&!body.autoLead)
+        if(body.action==='enable'){
+          assert.equal(body.source, 9)
+          assert.deepEqual(body.rules,{preset:'personal',autoClient:false,autoLead:false,keepUnknown:false,allowReply:true,history:true,notify:'clients'})
+          source.active=true
+          source.rules=body.rules
           cfg.threads=[{id:'dialog',source:9,chatId:51,clientId:'client',name:'Тестовый контакт',active:true}]
         }
-        await route.fulfill({json:{success:true,data:body.action==='chats'?{chats:[{id:51,name:'Тестовый контакт'}]}:cfg}})
+        await route.fulfill({json:{success:true,data:cfg}})
       })
       const btn=name=>page.getByRole('button',{name,exact:typeof name==='string'})
       for(const role of ['user','admin','dev-archive','dev-as']){
@@ -251,21 +253,115 @@ test('Радист: только владелец dev, приватное под
       assert.deepEqual(await page.evaluate(() => window.copies), [])
       assert.deepEqual(calls, ['get'])
       await btn('Подключить').click()
-      await btn('Включить МАКС').click()
+      await btn('Настроить аккаунт').click()
       assert.equal(await key.count(),0)
       assert.equal((await page.content()).includes('test-only-not-a-real-key'),false)
-      await btn('Выбрать чат').click()
-      await btn(/Тестовый контакт/).click()
-      assert.equal(await page.locator('input[type=checkbox]:checked').count(),0)
+      assert.equal(await page.getByLabel('Создавать клиента автоматически').isChecked(),false)
+      assert.equal(await page.getByLabel('Создавать заявку автоматически').isChecked(),false)
+      assert.equal(await page.getByLabel('Сохранять диалоги неизвестных').isChecked(),false)
       await capture(page,'radist-choice-'+width)
-      await page.getByLabel('Создать нового клиента').check()
-      await btn('Подключить чат').click()
-      await btn('Открыть чат').waitFor()
+      await btn('Сохранить и включить').click()
+      await page.getByText('Включён',{exact:true}).waitFor()
+      assert.equal(await btn('Выбрать чат').count(),0)
+      assert.equal(await page.getByText('Тестовый контакт',{exact:true}).count(),0)
       await capture(page,'radist-ready-'+width)
-      assert.deepEqual(calls,['get','connect','enable','chats','attach'])
+      await btn('Проверить подключение').click()
+      await page.getByText(/Проверка завершена/).waitFor()
+      assert.deepEqual(calls,['get','connect','enable','refresh'])
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       assert.deepEqual(errors,[])
       await page.close()
     }
   } finally {await h.close()}
+})
+
+test('Радист: подпись уведомлений, сохранение новых диалогов и разрешение для поиска', async t => {
+  const h = await startHarness(entry.replace("role:'user'", "role:'dev'"), mocks)
+  async function inSettings(dark, check) {
+    const page = await h.browser.newPage({viewport:{width:320,height:830}})
+    page.setDefaultTimeout(2800)
+    const errors = [], writes = []
+    page.on('pageerror', e => errors.push(e.message))
+    const source = {id:9,kind:'max_personal',name:'Рабочий профиль',active:true,
+      rules:{preset:'personal',autoClient:false,autoLead:false,keepUnknown:false,allowReply:true,history:true,notify:'clients'}}
+    try {
+      await page.route('**/*', route => new URL(route.request().url()).origin === h.origin
+        ? route.continue() : route.abort())
+      await page.route('**/api/integrations/radist', async route => {
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON()
+          writes.push(body)
+          source.rules = body.rules
+        }
+        await route.fulfill({json:{success:true,data:{configured:true,sources:[source],threads:[]}}})
+      })
+      await page.goto(h.origin)
+      await page.evaluate(dark => document.body.classList.toggle('theme-dark', dark), dark)
+      await page.getByRole('button',{name:/^Радист/}).click()
+      const settings = page.getByRole('region',{name:/Рабочий профиль/})
+      await settings.waitFor()
+      await check(page, settings, writes)
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+  try {
+    for (const dark of [false, true]) {
+      await t.test(`Уведомления при 320 пкс: ${dark ? 'тёмная' : 'светлая'} тема`, () => inSettings(dark, async (page, settings, writes) => {
+        await settings.getByRole('button',{name:'Настроить аккаунт'}).click()
+        const select = settings.getByRole('combobox',{name:'Уведомления о новых сообщениях'})
+        await select.selectOption('unknown')
+        await page.evaluate(() => document.fonts.ready)
+        const { text, width, available, inViewport } = await select.evaluate(el => {
+          const style = getComputedStyle(el)
+          const canvas = document.createElement('canvas').getContext('2d')
+          canvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+          canvas.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
+          const text = el.selectedOptions[0].text
+          const rect = el.getBoundingClientRect()
+          // Место под нативную стрелку выбора в Chromium.
+          const available = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 20
+          return { text, width: canvas.measureText(text).width, available, inViewport: rect.left >= 0 && rect.right <= innerWidth }
+        })
+        assert.ok(inViewport && width <= available, `«${text}»: ${width.toFixed(1)} пкс при доступных ${available} пкс`)
+        assert.match(text, /^(Только от|От) неизвестных$/)
+        await settings.getByRole('button',{name:'Сохранить правила'}).click()
+        await settings.getByRole('button',{name:'Настроить аккаунт'}).waitFor()
+        assert.equal(writes[0].rules.notify, 'unknown')
+      }))
+    }
+    await t.test('Каждое автоматическое действие сохраняет диалог даже без отдельной галочки', () => inSettings(false, async (_page, settings, writes) => {
+      const edit = settings.getByRole('button',{name:'Настроить аккаунт'})
+      const save = settings.getByRole('button',{name:'Сохранить правила'})
+      const keep = settings.getByLabel('Сохранять диалоги неизвестных')
+      const client = settings.getByLabel('Создавать клиента автоматически')
+      const lead = settings.getByLabel('Создавать заявку автоматически')
+      assert.match(await settings.innerText(), /неизвестны[хе].*не сохраняются/i)
+      for (const [enabled, disabled, field, effect] of [
+        [client, lead, 'autoClient', 'клиента'], [lead, client, 'autoLead', 'заявки'],
+      ]) {
+        await edit.click()
+        await disabled.uncheck()
+        await enabled.check()
+        assert.equal(await keep.isChecked(), false)
+        const expected = new RegExp(`новые диалоги с неизвестными контактами сохраняются при автоматическом создании ${effect}`, 'i')
+        assert.match(await settings.innerText(), expected)
+        assert.doesNotMatch(await settings.innerText(), /неизвестны[хе].*не сохраняются/i)
+        const before = writes.length
+        assert.equal(before, field === 'autoClient' ? 0 : 1)
+        await save.click()
+        await edit.waitFor()
+        assert.equal(writes.length, before + 1)
+        assert.equal(writes.at(-1).action, 'rules')
+        assert.equal(writes.at(-1).rules[field], true)
+        assert.equal(writes.at(-1).rules.keepUnknown, false)
+        assert.match(await settings.innerText(), expected)
+        assert.doesNotMatch(await settings.innerText(), /автоклиенты|автозаявки|неизвестны[хе].*не сохраняются/i)
+      }
+    }))
+    await t.test('Инструкция называет разрешение к контактам для поиска по телефону', () => inSettings(false, async page => {
+      await page.getByText('Как подключить',{exact:true}).click()
+      const step = page.getByRole('listitem').filter({hasText:'Скопируйте ключ, а не номер интеграции'})
+      assert.match(await step.innerText(), /доступ к контактам.*поиск[а-я]* по телефону|поиск[а-я]* по телефону.*доступ к контактам/i)
+    }))
+  } finally { await h.close() }
 })

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import mongoose from 'mongoose'
 import { sendRadist } from '@server/radistMessages'
+import { directSwitched, telegramDirectSwitched, withDirectRadistRoute } from '@server/radistRouting'
 import SiteSettings from '@models/SiteSettings'
 import { channelStore } from '@server/messengerChannels'
 import {
@@ -98,6 +99,7 @@ async function once(
 const adapters = {
   async avito(custom, thread, text) {
     const settings = normalizeAvitoSettings(custom)
+    if (await directSwitched(thread.tenantId, 'avito', settings.userId)) throw changed()
     if (!settings.enabled || !settings.clientId || !settings.clientSecret)
       throw fail(403, 'not_connected', 'Авито не подключён')
     if (!settings.userId)
@@ -117,11 +119,14 @@ const adapters = {
       throw fail(400, 'auth_error', 'Не удалось получить доступ к Авито')
     }
     return async () => {
-      const result = await sendAvitoMessage({
-        accessToken: token.access_token,
-        userId: settings.userId,
-        chatId: thread.avitoChatId,
-        text,
+      const result = await withDirectRadistRoute(thread.tenantId, 'avito', async () => {
+        if (await directSwitched(thread.tenantId, 'avito', settings.userId)) throw changed()
+        return sendAvitoMessage({
+          accessToken: token.access_token,
+          userId: settings.userId,
+          chatId: thread.avitoChatId,
+          text,
+        })
       })
       return {
         result,
@@ -183,6 +188,7 @@ export async function replyToThread({
   const scope = {
     _id: conversationId,
     tenantId,
+    ...(provider === 'radist' ? { status: { $ne: 'private' } } : {}),
     ...(clientId ? { clientId } : {}),
     ...(eventId ? { eventId } : {}),
   }
@@ -192,13 +198,15 @@ export async function replyToThread({
     { tenantId, provider, thread, text, requestId, Messages },
     async () => {
       if (provider === 'radist') return sendRadist(thread, text)
-      if (provider === 'telegram')
+      if (provider === 'telegram') {
+        if (await telegramDirectSwitched(tenantId, thread.businessConnectionId)) throw changed()
         return sendTelegramConversationReply({
           tenantId,
           conversationId,
           clientId,
           text,
         })
+      }
       const settings = await SiteSettings.findOne({ tenantId }).lean()
       const send = await adapters[provider](settings?.custom, thread, text)
       const { result, fields } = await send()

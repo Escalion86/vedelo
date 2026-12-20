@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { isValidAvitoContactUrl, normalizeAvitoContactUrl } from '@helpers/avitoContact.mjs'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
@@ -9,6 +9,8 @@ import { buildTenantSafeUpdate } from '@server/tenantSafeUpdate'
 import { resetClientMessengerAvailability } from '@helpers/clientMessengerAvailability'
 import { recordActivityHistory } from '@server/activityHistory'
 import getUserTariffAccess from '@server/getUserTariffAccess'
+import { radistOwner } from '@helpers/radistAccess'
+import { discoverRadistClientHistory, newRadistPhones } from '@server/radistClientHistory'
 import {
   entityHasDocuments,
   getDocumentStorageKeys,
@@ -103,6 +105,11 @@ export const PUT = async (req, { params }) => {
     before: existingClient,
     after: client.toJSON?.() ?? client,
   })
+
+  if (radistOwner(context.session?.user, tenantId) && radistOwner(context.user, tenantId)) {
+    const phones = newRadistPhones(client, existingClient)
+    if (phones.length) after(() => discoverRadistClientHistory(context, client._id, phones).catch(() => {}))
+  }
 
   return NextResponse.json({ success: true, data: client }, { status: 200 })
 }

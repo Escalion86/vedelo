@@ -109,6 +109,7 @@ export const POST = async (req, { params }) => {
     if (retryFailedOnly && latestDelivery.get('text') === 'sent')
       throw Object.assign(new Error('skip_text'), { skip: true })
     const sentText = await sendTelegramBusinessMessage({
+      tenantId,
       botToken: settings.botToken,
       businessConnectionId: settings.businessConnectionId,
       chatId: conversation.telegramChatId,
@@ -148,6 +149,7 @@ export const POST = async (req, { params }) => {
   if (media.length) {
     try {
       const sentItems = await sendTelegramBusinessMedia({
+        tenantId,
         botToken: settings.botToken,
         businessConnectionId: settings.businessConnectionId,
         chatId: conversation.telegramChatId,
@@ -172,6 +174,7 @@ export const POST = async (req, { params }) => {
       for (const item of media) {
         try {
           const [sentMessage] = await sendTelegramBusinessMedia({
+            tenantId,
             botToken: settings.botToken,
             businessConnectionId: settings.businessConnectionId,
             chatId: conversation.telegramChatId,

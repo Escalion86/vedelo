@@ -19,5 +19,9 @@ export const canUseRadist = (context, access) =>
     radistOwner(access?.user, context.tenantId)
   )
 
-export const radistLabel = (kind) =>
-  kind === 'max_personal' ? 'МАКС' : kind === 'vk_direct' ? 'ВК' : ''
+const labels = new Map([
+  ['max_personal', 'МАКС'], ['vk_direct', 'ВК'], ['telegram', 'Телеграм'],
+  ['whatsapp', 'WhatsApp'], ['avito', 'Авито'],
+])
+export const radistKinds = [...labels.keys()]
+export const radistLabel = (kind) => labels.get(kind) || ''

@@ -149,8 +149,12 @@ export async function connectAccount(tenantId, { apiKey, companyId }) {
   cfg.sources = await personalSources(cfg)
   if (!cfg.sources.length)
     throw problem(
-      'Подключите в Радисте личный ВК или МАКС и предоставьте доступ интеграции.'
+      'Подключите поддерживаемый аккаунт и предоставьте доступ интеграции.'
     )
+  for (const source of cfg.sources) {
+    const accountId = await accountIdentity(cfg, source).catch(() => null)
+    if (accountId) source.accountId = accountId
+  }
   return cfg
 }
 export async function personalSources(cfg) {
@@ -165,15 +169,31 @@ export async function personalSources(cfg) {
       name: String(s.name || '')
         .trim()
         .slice(0, 90),
+      capabilities: {
+        phone: s.create_chat?.with_phone === true,
+        user_name: s.create_chat?.with_username === true,
+        chat_id: s.create_chat?.with_chat_id === true,
+      },
     }))
 }
 export const sourceFor = (cfg, id) =>
-  cfg?.sources.find((s) => s.id === id && radistLabel(s.kind))
+  cfg?.sources?.find((s) => s.id === id && radistLabel(s.kind))
+
+export async function accountIdentity(cfg, source) {
+  if (!['telegram', 'avito'].includes(source.kind)) return null
+  const row = await api(cfg, `connections/${source.id}`)
+  const value = row?.params?.user_id
+  if (row?.id !== source.id || row.type !== source.kind ||
+      !['number', 'string'].includes(typeof value) || !/^[1-9]\d{0,19}$/.test(String(value))) return null
+  return String(value)
+}
 export const unchanged = () =>
   problem('Изменился аккаунт или диалог. Проверьте подключение Радиста.', 409)
 export async function verifyChat(cfg, source, chatId, thread) {
   if (!positive(chatId) || !source?.active)
     throw problem('Выберите подключённый личный аккаунт.')
+  if (['telegram', 'avito'].includes(source.kind) &&
+      (!source.accountId || source.accountId !== await accountIdentity(cfg, source))) throw unchanged()
   const ch = await api(cfg, `messaging/chats/${chatId}`)
   if (
     ch?.chat_id !== chatId ||
@@ -183,7 +203,8 @@ export async function verifyChat(cfg, source, chatId, thread) {
     (thread &&
       (thread.kind !== source.kind ||
         cfg.companyId !== thread.companyId ||
-        thread.sourceChatId !== String(ch.source_chat_id)))
+        thread.sourceChatId !== String(ch.source_chat_id) ||
+        (thread.accountId && thread.accountId !== source.accountId)))
   )
     throw unchanged()
   return ch

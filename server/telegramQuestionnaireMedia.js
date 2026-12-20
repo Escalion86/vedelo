@@ -112,6 +112,7 @@ export const sendTelegramQuestionnaireMedia = async ({ tenantId, settings, chatI
     url: id ? buildPrivateMediaUrl({ tenantId, id, settings }) : url,
   }))
   const sent = await sendTelegramBusinessMedia({
+    tenantId,
     botToken: settings.botToken,
     businessConnectionId: settings.businessConnectionId,
     chatId,

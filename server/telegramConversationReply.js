@@ -17,7 +17,7 @@ export const sendTelegramConversationReply = async ({ tenantId, conversationId, 
   if (telegram.rights?.can_reply === false) throw fail(403, 'reply_not_allowed', 'Боту не выдано право отвечать на сообщения')
   let sent
   try {
-    sent = await sendTelegramBusinessMessage({ botToken: telegram.botToken, businessConnectionId: telegram.businessConnectionId, chatId: conversation.telegramChatId, text })
+    sent = await sendTelegramBusinessMessage({ tenantId, botToken: telegram.botToken, businessConnectionId: telegram.businessConnectionId, chatId: conversation.telegramChatId, text })
   } catch {
     throw fail(400, 'send_failed', 'Telegram не принял сообщение. Проверьте подключение и окно ответа.')
   }

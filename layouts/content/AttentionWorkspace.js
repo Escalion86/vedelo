@@ -42,7 +42,7 @@ function Alerts({ notices, counts, completed, select }) {
     return () => window.removeEventListener('hashchange', showMessages)
   }, [])
   const entries = [
-    ['messages', 'chat', 'Без ответа', counts.messages],
+    ['messages', 'chat', counts.radistEnabled ? 'Переписки' : 'Без ответа', counts.messages],
     ['expired', 'file', 'Истекло КП', canSeeProposals && (expired.data?.length || expired.isError)],
     ['past', 'note', 'Прошедшие заявки', counts.past],
     ['close', 'check', 'К закрытию', counts.close],
@@ -52,7 +52,7 @@ function Alerts({ notices, counts, completed, select }) {
     ['completed', 'task', 'Выполнено', completed.length],
   ]
     .map(([key, icon, label, count]) => [key, icon, label, Number.isInteger(count) && count > 0 ? count : 0])
-    .filter(([, , , count]) => count > 0)
+    .filter(([key, , , count]) => count > 0 || (key === 'messages' && counts.radistEnabled))
 
   if (!entries.length && picked !== 'messages') return null
   const all = picked === 'all'
@@ -61,7 +61,7 @@ function Alerts({ notices, counts, completed, select }) {
     <div className={s.prompts} role="group" aria-label="Важные уведомления">
       {entries.slice(0, all ? entries.length : 2).map(([key, icon, label, count]) =>
         <button key={key} type="button" aria-expanded={picked === key}
-          onClick={() => toggle(key)} aria-label={label + (Number.isInteger(count) ? ' · ' + count : '')}>
+          onClick={() => toggle(key)} aria-label={label + (count > 0 ? ' · ' + count : '')}>
           <Icon name={icon} size={16} /><span>{label}</span>
           {Number.isInteger(count) && count > 0 && <b>{count}</b>}
         </button>

@@ -2,6 +2,10 @@ import { canUseRadist, radistLabel } from '@helpers/radistAccess'
 import { replyToThread, replyError } from '@server/messengerReply'
 import { channelStore, channelsFor } from '@server/messengerChannels'
 import { historyPage, parseBefore } from '@server/messengerHistory'
+import { configs, sourceFor } from '@server/radistApi'
+import { radistSourcesForClient } from '@server/radistContacts'
+import { replyAllowed, sourceLabel } from '@server/radistRules'
+import { archivedDirect } from '@server/radistRouting'
 import { acknowledge, validMessageIds } from '@server/messengerState'
 import {
   isMessenger,
@@ -11,6 +15,7 @@ import {
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
 import Calls from '@models/Calls'
+import Clients from '@models/Clients'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
@@ -23,22 +28,30 @@ import { isTelegramReplyWindowOpen } from '@server/telegramBusiness'
 const isObjectId = (value) =>
   Boolean(value && mongoose.Types.ObjectId.isValid(String(value)))
 
+const isAvitoEvent = (provider, eventId) =>
+  ['avito', 'radist'].includes(provider) && isObjectId(eventId)
+
 const jsonError = (message, status = 400, code = 'messenger_error') =>
   NextResponse.json(
     { success: false, error: { code, type: 'messenger', message } },
     { status }
   )
 
-const channelName = (provider, item) =>
+const channelName = (provider, item, cfg) =>
   provider === 'radist'
-    ? `${radistLabel(item.kind)} · Радист`
+    ? sourceLabel(radistLabel(item.kind), sourceFor(cfg, item.connectionId), cfg?.sources || [])
     : messengerChannels[provider].label
 
-const normalizeConversation = (provider, conversation) => ({
+const normalizeConversation = (provider, conversation, cfg) => {
+  const archived = archivedDirect(cfg?.sources, provider, conversation)
+  const source = cfg?.companyId === conversation.companyId ? sourceFor(cfg, conversation.connectionId) : null
+  return ({
   _id: String(conversation._id),
   provider,
-  providerLabel: channelName(provider, conversation),
-  ...(provider === 'radist' ? { itemTitle: conversation.clientName } : {}),
+  providerLabel: channelName(provider, conversation, cfg),
+  ...(provider === 'radist' ? { itemTitle: conversation.clientName, kind: conversation.kind, source: conversation.connectionId,
+    canLoadMore: Boolean(source?.active && source.rules?.history !== false && conversation.status === 'open' && !conversation.historyExhausted) } : {}),
+  ...(archived ? { archived } : {}),
   clientId: conversation.clientId ? String(conversation.clientId) : '',
   ...(provider === 'avito'
     ? {
@@ -53,24 +66,25 @@ const normalizeConversation = (provider, conversation) => ({
   lastMessageText: conversation.lastMessageText || '',
   lastMessageAt: conversation.lastMessageAt || null,
   unreadCount: conversation.unreadCount || 0,
-  canReply:
+  canReply: !archived && (
     provider === 'radist'
-      ? conversation.status === 'open' && conversation.allowReply === true
+      ? replyAllowed(source, conversation)
       : provider !== 'telegram' ||
-        isTelegramReplyWindowOpen(conversation.lastIncomingAt),
+        isTelegramReplyWindowOpen(conversation.lastIncomingAt)),
   replyWindowClosesAt:
     provider === 'telegram' && conversation.lastIncomingAt
       ? new Date(
           new Date(conversation.lastIncomingAt).getTime() + 24 * 60 * 60 * 1000
         )
       : null,
-})
+  })
+}
 
-const normalizeMessage = (provider, message) => ({
+const normalizeMessage = (provider, message, label) => ({
   _id: String(message._id),
   conversationId: String(message.conversationId),
   provider,
-  providerLabel: channelName(provider, message),
+  providerLabel: label || channelName(provider, message),
   direction: message.direction,
   unread: message.unread,
   text: message.text || '',
@@ -141,10 +155,15 @@ const loadClientMessenger = async ({
   before,
   eventId,
 }) => {
+  const [cfg, client] = await Promise.all([
+    configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1, companyId: 1 } }),
+    radistAllowed ? Clients.findOne({ tenantId, _id: clientId, archive: { $ne: true } }).lean() : null,
+  ])
+  const radistSources = radistAllowed && !eventId ? radistSourcesForClient(cfg, client) : []
   const channels = channelsFor(
     (integration) => hasIntegrationAccess(access, integration),
     radistAllowed
-  ).filter((store) => !provider || store.provider === provider)
+  ).filter((store) => !provider || store.provider === provider || (eventId && !before && provider === 'avito' && store.provider === 'radist'))
   const groups = await Promise.all(
     channels.map(async (store) => ({
       ...store,
@@ -152,9 +171,12 @@ const loadClientMessenger = async ({
         tenantId,
         clientId,
         ...(eventId ? { eventId } : {}),
+        ...(store.provider === 'radist'
+          ? eventId ? { kind: 'avito', status: 'open' } : { status: { $ne: 'private' } }
+          : {}),
       })
         .select(
-          'clientId eventId lastMessageText lastMessageAt lastIncomingAt unreadCount avitoItemTitle avitoItemId kind clientName status allowReply'
+          'clientId eventId lastMessageText lastMessageAt lastIncomingAt unreadCount avitoItemTitle avitoItemId avitoAccountId raw.payload.value.user_id raw.value.user_id businessConnectionId businessAccountUserId kind clientName status allowReply connectionId companyId historyExhausted'
         )
         .sort({ lastMessageAt: -1, _id: -1 })
         .lean(),
@@ -174,7 +196,7 @@ const loadClientMessenger = async ({
 
   const conversations = [
     ...groups.flatMap((group) =>
-      group.threads.map((item) => normalizeConversation(group.provider, item))
+      group.threads.map((item) => normalizeConversation(group.provider, item, cfg))
     ),
     callConversation,
   ]
@@ -189,6 +211,7 @@ const loadClientMessenger = async ({
     return {
       conversations,
       messages: [],
+      radistSources,
       defaultConversationId: conversations[0]?._id || '',
       defaultProvider: conversations[0]?.provider || '',
     }
@@ -213,9 +236,10 @@ const loadClientMessenger = async ({
   const older = Object.fromEntries(
     pages.filter((p) => p.before).map((p) => [p.provider, p.before])
   )
+  const labels = new Map(conversations.map((c) => [c._id, c.providerLabel]))
   const messages = [
     ...pages.flatMap((page) =>
-      page.messages.map((m) => normalizeMessage(page.provider, m))
+      page.messages.map((m) => normalizeMessage(page.provider, m, labels.get(String(m.conversationId))))
     ),
     ...calls.map((item) => normalizeCallMessage(item, clientId)),
   ].sort(orderMessages)
@@ -228,6 +252,7 @@ const loadClientMessenger = async ({
   return {
     conversations,
     messages,
+    radistSources,
     older,
     defaultConversationId:
       lastIncoming?.conversationId ||
@@ -256,7 +281,7 @@ export const GET = async (req, { params }) => {
   const summary = searchParams.get('summary') === '1'
   const provider = searchParams.get('provider')
   const eventId = searchParams.get('eventId')
-  if (eventId !== null && (provider !== 'avito' || !isObjectId(eventId)))
+  if (eventId !== null && !isAvitoEvent(provider, eventId))
     return jsonError('Проверьте заявку Авито', 400, 'bad_event')
   let before
   try {
@@ -323,6 +348,9 @@ export const PATCH = async (req, { params }) => {
     !validMessageIds(messageIds)
   )
     return jsonError('Не указаны прочитанные сообщения', 400, 'bad_receipt')
+  const eventId = new URL(req.url).searchParams.get('eventId')
+  if (eventId !== null && !isAvitoEvent(provider, eventId))
+    return jsonError('Проверьте заявку Авито', 400, 'bad_event')
   if (provider === 'radist' && !radistAllowed)
     return jsonError('Нет доступа', 403, 'forbidden')
   if (provider !== 'radist' && !hasIntegrationAccess(access, provider))
@@ -331,9 +359,23 @@ export const PATCH = async (req, { params }) => {
       403,
       'tariff_required'
     )
+  const scope = {
+    tenantId, clientId, _id: conversationId,
+    ...(eventId ? { eventId } : {}),
+    ...(provider === 'radist'
+      ? eventId ? { kind: 'avito', status: 'open' } : { status: { $ne: 'private' } }
+      : {}),
+  }
+  if (['telegram', 'avito'].includes(provider)) {
+    const [thread, cfg] = await Promise.all([
+      channelStore(provider).Conversations.findOne(scope).lean(),
+      configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } }),
+    ])
+    if (thread && archivedDirect(cfg?.sources, provider, thread)) return jsonError('Прямой канал в архиве.', 409, 'archived')
+  }
   const thread = await acknowledge({
     ...channelStore(provider),
-    scope: { tenantId, clientId, _id: conversationId },
+    scope,
     messageIds,
   })
   if (!thread) return jsonError('Переписка не найдена', 404, 'not_found')
@@ -359,7 +401,7 @@ export const POST = async (req, { params }) => {
     .toLowerCase()
   const conversationId = String(body?.conversationId || '').trim()
   const eventId = new URL(req.url).searchParams.get('eventId')
-  if (eventId !== null && (provider !== 'avito' || !isObjectId(eventId)))
+  if (eventId !== null && !isAvitoEvent(provider, eventId))
     return jsonError('Проверьте заявку Авито', 400, 'bad_event')
   const text = typeof body?.text === 'string' ? body.text.trim() : ''
 
@@ -385,6 +427,9 @@ export const POST = async (req, { params }) => {
   }
 
   try {
+    if (eventId && provider === 'radist' && !(await channelStore('radist').Conversations.exists({
+      tenantId, clientId, eventId, _id: conversationId, kind: 'avito', status: 'open',
+    }))) return jsonError('Переписка не найдена', 404, 'not_found')
     const message = await replyToThread({
       radistAllowed,
       tenantId,
@@ -401,7 +446,7 @@ export const POST = async (req, { params }) => {
       clientId,
       access,
       eventId,
-      provider: eventId ? provider : null,
+      provider: eventId ? 'avito' : null,
     })
     return NextResponse.json(
       { success: true, data: { ...data, sentMessageId: String(message._id) } },

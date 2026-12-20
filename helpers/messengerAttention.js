@@ -38,6 +38,11 @@ export const mergeUnreadConversations = (providerGroups = []) => {
       }
       current.unreadCount += unreadCount
       if (!current.providers.includes(provider)) current.providers.push(provider)
+      if (conversation.providerLabel) {
+        current.providerLabels ??= {}
+        const labels = (current.providerLabels[provider] ??= [])
+        if (!labels.includes(conversation.providerLabel)) labels.push(conversation.providerLabel)
+      }
 
       const eventId = String(conversation?.eventId || '')
       if (eventId && !current.eventIds.includes(eventId)) {

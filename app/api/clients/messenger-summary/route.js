@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
-import { canUseRadist } from '@helpers/radistAccess'
+import { canUseRadist, radistLabel } from '@helpers/radistAccess'
 import { channelsFor } from '@server/messengerChannels'
+import RadistConversations from '@models/RadistConversations'
+import { configs } from '@server/radistApi'
+import { hasActiveDirectChat } from '@server/radistRouting'
 import Calls from '@models/Calls'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
@@ -16,39 +19,56 @@ import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { hasIntegrationAccess } from '@server/integrationAccess'
 
-const conversationPipeline = (tenantId, provider) => [
-  { $match: { tenantId, clientId: { $ne: null } } },
-  {
-    $group: {
-      _id: '$clientId',
-      conversationCount: { $sum: 1 },
-      ...(provider === 'avito'
-        ? {
-            pendingEvents: {
-              $push: {
-                $cond: [
-                  {
-                    $and: [
-                      { $gt: ['$unreadCount', 0] },
-                      { $ne: ['$eventId', null] },
-                    ],
-                  },
-                  { eventId: '$eventId', count: '$unreadCount' },
-                  '$$REMOVE',
-                ],
-              },
+const directIsUnreadEligible = (provider, sources) => {
+  if (!['avito', 'telegram'].includes(provider)) return true
+  const switched = sources.filter((s) => s.kind === provider && s.active && s.switchedAt)
+  if (!switched.length) return true
+
+  // Те же признаки архива, что в archivedDirect, включая старые записи Авито.
+  const accounts = switched.map((s) => s.accountId).filter(Boolean)
+  if (provider === 'telegram') {
+    const connections = switched.map((s) => s.directConnection).filter(Boolean)
+    return { $not: [{ $or: [
+      { $in: ['$businessAccountUserId', accounts] },
+      { $in: ['$businessConnectionId', connections] },
+    ] }] }
+  }
+  const account = { $first: { $filter: {
+    input: ['$avitoAccountId', '$raw.payload.value.user_id', '$raw.value.user_id'],
+    cond: { $not: [{ $in: ['$$this', [null, '', 0, false]] }] },
+  } } }
+  return { $not: [{ $in: [
+    { $convert: { input: account, to: 'string', onNull: '', onError: '' } }, accounts,
+  ] }] }
+}
+
+const conversationPipeline = (tenantId, provider, unreadEligible) => {
+  const avito = provider === 'avito' ? true : { $eq: ['$kind', 'avito'] }
+  return [
+    { $match: { tenantId, clientId: { $ne: null }, ...(provider === 'radist' ? { status: { $ne: 'private' } } : {}) } },
+    {
+      $group: {
+        _id: '$clientId',
+        conversationCount: { $sum: 1 },
+        hasAvito: { $max: avito },
+        ...(['avito', 'radist'].includes(provider) ? {
+          pendingEvents: {
+            $push: {
+              $cond: [
+                { $and: [avito, unreadEligible, { $gt: ['$unreadCount', 0] }, { $ne: ['$eventId', null] }] },
+                { eventId: '$eventId', count: '$unreadCount' },
+                '$$REMOVE',
+              ],
             },
-          }
-        : {}),
-      unreadCount: {
-        $sum:
-          provider === 'radist'
-            ? { $cond: [{ $eq: ['$status', 'open'] }, '$unreadCount', 0] }
-            : { $ifNull: ['$unreadCount', 0] },
+          },
+        } : {}),
+        unreadCount: {
+          $sum: { $cond: [unreadEligible, { $ifNull: ['$unreadCount', 0] }, 0] },
+        },
       },
     },
-  },
-]
+  ]
+}
 
 const callsPipeline = (tenantId) => [
   {
@@ -76,23 +96,23 @@ const unreadConversationQuery = (tenantId) => ({
 const loadUnreadConversations = (
   Model,
   tenantId,
-  { linkedClientsOnly = false } = {}
+  unreadEligible,
+  linkedClientsOnly = false
 ) =>
   Model.find({
     ...unreadConversationQuery(tenantId),
+    ...(unreadEligible === true ? {} : { $expr: unreadEligible }),
     ...(linkedClientsOnly ? { clientId: { $ne: null } } : {}),
   })
     .select(
-      '_id clientId eventId clientName unreadCount lastMessageText lastMessageAt'
+      '_id clientId eventId clientName unreadCount lastMessageText lastMessageAt kind'
     )
     .sort({ lastMessageAt: -1 })
     .limit(100)
     .lean()
 
-const loadUnreadConversationsForExistingClients = async (Model, tenantId) => {
-  const conversations = await loadUnreadConversations(Model, tenantId, {
-    linkedClientsOnly: true,
-  })
+const loadUnreadConversationsForExistingClients = async (Model, tenantId, unreadEligible) => {
+  const conversations = await loadUnreadConversations(Model, tenantId, unreadEligible, true)
   const clientObjectIds = toObjectIds(
     conversations.map((conversation) => String(conversation?.clientId || ''))
   )
@@ -189,6 +209,7 @@ const enrichUnreadItems = async ({ tenantObjectId, groups }) => {
       }),
       unreadCount: item.unreadCount,
       providers: item.providers,
+      ...(item.providerLabels ? { providerLabels: item.providerLabels } : {}),
       lastMessageText: item.lastMessageText,
       lastMessageAt: item.lastMessageAt,
       event: event
@@ -215,37 +236,53 @@ export const GET = async (req) => {
 
   await dbConnect()
   const access = await getUserTariffAccess(tenantId)
+  const radistAllowed = canUseRadist(context, access)
+  const cfg = await configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1, companyId: 1 } })
+  const active = radistAllowed ? (cfg?.sources || []).filter((s) => s.active) : []
+  const radistEnabled = active.length > 0
   const tenantObjectId = mongoose.Types.ObjectId.createFromHexString(tenantId)
-  const [groups, calls] = await Promise.all([
+  const [groups, calls, directEnabled, radistUnassignedCount] = await Promise.all([
     Promise.all(
       channelsFor(
         (integration) => hasIntegrationAccess(access, integration),
-        canUseRadist(context, access)
+        radistAllowed
       ).map(async ({ provider, Conversations }) => {
+        const unreadEligible = provider === 'radist'
+          ? { $and: [
+              { $eq: ['$status', 'open'] },
+              { $eq: ['$companyId', cfg?.companyId ?? null] },
+              { $in: ['$connectionId', active.map((s) => s.id)] },
+            ] }
+          : directIsUnreadEligible(provider, cfg?.sources || [])
         const loadUnread =
           provider === 'telegram' || provider === 'radist'
             ? loadUnreadConversationsForExistingClients
             : loadUnreadConversations
         const [counts, items] = await Promise.all([
           Conversations.aggregate(
-            conversationPipeline(tenantObjectId, provider)
+            conversationPipeline(tenantObjectId, provider, unreadEligible)
           ),
-          loadUnread(Conversations, tenantObjectId),
+          loadUnread(Conversations, tenantObjectId, unreadEligible),
         ])
-        return { provider, counts, items }
+        return { provider, counts, items: provider === 'radist'
+          ? items.map((item) => ({ ...item, providerLabel: radistLabel(item.kind) }))
+          : items }
       })
     ),
     hasIntegrationAccess(access, 'telephony')
       ? Calls.aggregate(callsPipeline(tenantObjectId))
       : [],
+    hasActiveDirectChat(tenantId, (provider) => hasIntegrationAccess(access, provider), cfg?.sources),
+    radistEnabled ? RadistConversations.countDocuments({ tenantId, companyId: cfg.companyId,
+      connectionId: { $in: active.map((s) => s.id) }, clientId: null, status: 'open' }) : 0,
   ])
   const unreadItems = await enrichUnreadItems({ tenantObjectId, groups })
   const byClientId = mergeMessengerUnreadGroups([
     ...groups.map((group) => group.counts),
     calls,
   ])
-  for (const entry of groups.find((group) => group.provider === 'avito')
-    ?.counts || []) {
+  for (const entry of groups.flatMap((group) => group.counts)) {
+    if (!entry.hasAvito) continue
     const item = byClientId[String(entry._id)]
     if (!item) continue
     item.hasAvito = true
@@ -264,6 +301,9 @@ export const GET = async (req) => {
       data: {
         byClientId,
         unreadItems,
+        hasChatIntegration: radistEnabled || directEnabled,
+        radistEnabled,
+        radistUnassignedCount,
       },
     },
     { status: 200, headers: { 'Cache-Control': 'private, no-store' } }

@@ -2,137 +2,54 @@
 
 import { useId, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAtomValue } from 'jotai'
-import { modalsFuncAtom } from '@state/atoms'
-import { useClientsQuery } from '@helpers/useClientsQuery'
+import { radistOwner } from '@helpers/radistAccess'
+import { accountLabel, radistRequest, radistSettingsKey, supportedRadist } from '@helpers/radistWeb'
 import { queryKeys } from '@helpers/queryKeys'
-import getPersonFullName from '@helpers/getPersonFullName'
-import { radistLabel, radistOwner } from '@helpers/radistAccess'
 import useSnackbar from '@helpers/useSnackbar'
 import AppButton from '@components/AppButton'
 import ClipboardActionButton from '@components/ClipboardActionButton'
 import Notice from '@components/Notice'
-import { ServiceRow } from '@layouts/content/CabinetServices'
 import styles from '@layouts/content/CabinetServices.module.css'
 
-async function request(payload, signal) {
-  const response = await fetch('/api/integrations/radist', {
-    cache: 'no-store',
-    redirect: 'error',
-    signal,
-    ...(payload
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }
-      : {}),
-  })
-  const result = await response.json().catch(() => null)
-  if (!response.ok || !result?.success)
-    throw new Error(
-      result?.error?.message ||
-        'Ведело не получило подтверждение. Проверьте подключение.'
-    )
-  return result.data
-}
+const activeSource = (source) => source.active && !source.pending && !source.missing
+
 export function useRadistStatus(user) {
   const allowed = radistOwner(user)
-  const queryKey = ['radist-settings', allowed ? String(user._id) : null]
+  const queryKey = radistSettingsKey(allowed ? user._id : null)
   const query = useQuery({
     queryKey,
     enabled: allowed,
-    queryFn: ({ signal }) => request(null, signal),
+    queryFn: ({ signal }) => radistRequest(null, signal),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   })
-  const data = query.data
-  const active = data?.sources.some((s) => s.active)
-  const warning =
-    query.isError ||
-    (data?.configured &&
-      (!active ||
-        data.sources.some((s) => s.pending) ||
-        !data.threads.some((t) => t.active)))
-  const reason = query.isError
-    ? 'Проверить доступ'
-    : data?.sources.some((s) => s.pending)
-      ? 'Проверить подписку'
-      : active
-        ? 'Выбрать рабочие чаты'
-        : 'Включить личный ВК или МАКС'
+  const sources = (query.data?.sources || []).filter(supportedRadist)
+  const connected = sources.some(activeSource)
+  const needsCheck = sources.some((s) => s.pending || s.missing)
   return {
-    allowed,
-    queryKey,
-    query,
-    connected: !!active,
-    warning: !!warning,
-    reason,
+    allowed, queryKey, query, connected,
+    warning: query.isError || Boolean(query.data?.configured && (!connected || needsCheck)),
+    reason: query.isError ? 'Проверить доступ' : needsCheck ? 'Проверить подключение' : 'Настроить аккаунты',
   }
 }
 
 export function RadistGuide() {
   return (
     <ol className="list-decimal space-y-3 pl-5">
-      <li>
-        В Радисте откройте «Подключения». Подключите «VK Мессенджер» для личного
-        ВК или «MAX» для личного МАКС. Проверьте входящие в разделе чатов.
-        Тарифы и пробный период определяет Радист.
-      </li>
-      <li>
-        В «Настройках» Радиста откройте «Интеграции» → «API». Разрешите доступ к
-        подключениям, сообщениям и вебхукам. Включите интеграцию и скопируйте
-        ключ. Номер интеграции вместо ключа не подходит.
-      </li>
-      <li>
-        Вставьте ключ в Ведело и нажмите «Подключить». Если компаний несколько,
-        выберите нужную. Включите нужный аккаунт. Адрес для уведомлений Ведело
-        зарегистрирует самостоятельно.
-      </li>
-      <li>
-        Нажмите «Выбрать чат». Найдите собеседника и привяжите его к клиенту или
-        создайте карточку. Без выбора чата Ведело не сохраняет переписку. Группы
-        и боты не подключаются.
-      </li>
-      <li>
-        По умолчанию доступны только новые сообщения и только чтение. Отдельно
-        можно разрешить ответы, создать черновик при следующем входящем или
-        вручную загрузить последние 20 сообщений.
-      </li>
-      <li>
-        Попросите собеседника написать вам. Откройте чат клиента в Ведело и
-        обновите сообщения. Если включены ответы, убедитесь, что выбран нужный
-        канал. При сомнении проверьте отправку в мессенджере до повтора.
-      </li>
-      <li>
-        «Пауза» останавливает один чат. «Отключить Радист» удаляет подписки
-        Ведело и сохранённый ключ, но оставляет импортированную историю. Чтобы
-        сменить ключ, сначала отключите Радист в Ведело.
-      </li>
+      <li>В Радисте подключите нужные аккаунты: МАКС, ВК, личный Телеграм, WhatsApp или Авито. Группы, боты и WhatsApp Business API не поддерживаются.</li>
+      <li>В «Настройках» Радиста откройте «Интеграции» → «API». Разрешите доступ к подключениям, сообщениям и вебхукам. Для поиска по телефону разрешите доступ к контактам. Скопируйте ключ, а не номер интеграции.</li>
+      <li>Вставьте ключ в Ведело, нажмите «Подключить» и при необходимости выберите компанию. Это не включает аккаунты и не загружает переписку.</li>
+      <li>Настройте и включите каждый нужный аккаунт отдельно. Для личного аккаунта по умолчанию сохраняется переписка с известными клиентами, для рабочего — также неразобранные диалоги. Автосоздание выключено в обоих наборах.</li>
+      <li>Привязать чат можно в переписке клиента. Диалоги без клиента открываются в «Переписки → Неразобранные». Авито позволяет отвечать только в чате объявления.</li>
+      <li>Проверьте входящие и нужный аккаунт ответа на согласованном тестовом диалоге. Подтверждённое подключение не гарантирует доставку. Если ответ не подтверждён, сначала сверяйте историю.</li>
+      <li>Отключение сохраняет историю. Чтобы сменить ключ, сначала отключите Радист в Ведело.</li>
     </ol>
   )
 }
 
 const Button = ({ primary, children, ...props }) => (
-  <AppButton
-    variant={primary ? 'primary' : 'secondary'}
-    className="min-h-11 max-w-full whitespace-normal"
-    {...props}
-  >
-    {children}
-  </AppButton>
-)
-const Check = ({ children, value, onChange }) => (
-  <label className="flex min-h-11 cursor-pointer items-center gap-3 py-1">
-    <input
-      type="checkbox"
-      className="h-5 w-5 shrink-0 accent-(--cabinet-primary)"
-      checked={!!value}
-      onChange={(e) => onChange(e.target.checked)}
-    />
-    {children}
-  </label>
+  <AppButton variant={primary ? 'primary' : 'secondary'} className="min-h-11 max-w-full whitespace-normal" {...props}>{children}</AppButton>
 )
 
 function Connect({ act }) {
@@ -148,10 +65,7 @@ function Connect({ act }) {
     try {
       const text = (await navigator.clipboard.readText()).trim()
       if (key.current !== input || input.matches(':disabled') || input.value !== previous) return
-      if (!text) {
-        snackbar.info('Буфер обмена пуст')
-        return
-      }
+      if (!text) return snackbar.info('Буфер обмена пуст')
       input.value = text
       setCompanies([])
     } catch {
@@ -161,370 +75,153 @@ function Connect({ act }) {
     }
   }
   const connect = async (companyId) => {
-    const result = await act('connect', {
-      apiKey: key.current.value.trim(),
-      companyId,
-    })
+    const result = await act('connect', { apiKey: key.current.value.trim(), companyId })
     if (result?.companies) setCompanies(result.companies)
-    else if (key.current) key.current.value = ''
+    else if (result?.configured && key.current) key.current.value = ''
   }
   return (
-    <form
-      className={styles.box + ' ' + styles.stack}
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!companies.length) connect()
-      }}
-    >
+    <form className={styles.box + ' ' + styles.stack} onSubmit={(e) => { e.preventDefault(); if (!companies.length) void connect() }}>
       <div className="flex flex-col gap-2 font-semibold">
         <label htmlFor={keyId}>Ключ API Радиста</label>
         <div className="relative flex min-w-0">
-          <input
-            id={keyId}
-            required
-            type="password"
-            autoComplete="off"
-            ref={key}
-            spellCheck={false}
-            onChange={() => setCompanies([])}
-            className={styles.integrationSearch + ' ' + styles.radistKey}
-            placeholder="Вставьте ключ"
-          />
+          <input id={keyId} required type="password" autoComplete="off" ref={key} spellCheck={false}
+            onChange={() => setCompanies([])} className={styles.integrationSearch + ' ' + styles.radistKey} placeholder="Вставьте ключ" />
           <div className="absolute inset-y-0 right-1 flex items-center">
-            <ClipboardActionButton
-              action="paste"
-              title="Вставить ключ Радиста"
-              onClick={pasteKey}
-              large
-              disabled={pasting}
-              loading={pasting}
-            />
+            <ClipboardActionButton action="paste" title="Вставить ключ Радиста" onClick={pasteKey} large disabled={pasting} loading={pasting} />
           </div>
         </div>
       </div>
-      <p className={styles.note}>
-        Ключ хранится на сервере в зашифрованном виде. Подключение само по себе
-        не импортирует переписку.
-      </p>
+      <p className={styles.note}>Ключ хранится на сервере в зашифрованном виде. Подключение само по себе не импортирует переписку.</p>
       {companies.length ? (
         <div className={styles.stack}>
           <b>Выберите компанию в Радисте</b>
-          {companies.map((id) => (
-            <Button key={id} onClick={() => connect(id)}>
-              Компания №{id}
-            </Button>
-          ))}
+          {companies.map((id) => <Button key={id} onClick={() => connect(id)}>Компания №{id}</Button>)}
         </div>
-      ) : (
-        <Button primary type="submit">
-          Подключить
-        </Button>
-      )}
+      ) : <Button primary type="submit">Подключить</Button>}
     </form>
   )
 }
 
-function Permissions({ chat, thread, save, cancel }) {
-  const { data: clients = [], isError } = useClientsQuery()
-  const [clientId, setClientId] = useState('')
-  const [createClient, setCreate] = useState(false)
-  const [allowReply, setReply] = useState(!!thread?.allowReply)
-  const [autoLead, setLead] = useState(!!thread?.autoLead)
-  const profile = clients.find((c) => c._id === thread?.clientId)
-  return (
-    <div className={styles.stack}>
-      <div>
-        <h4 className="font-semibold">{chat.name}</h4>
-        {thread && (
-          <p className={styles.note}>
-            Клиент: {getPersonFullName(profile, { fallback: thread.name })}
-          </p>
-        )}
-      </div>
-      {!thread && (
-        <div>
-          <label className="flex flex-col gap-2">
-            Клиент в Ведело
-            <select
-              className={styles.integrationSearch}
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              disabled={createClient}
-            >
-              <option value="">Выберите клиента</option>
-              {clients.map((c) => (
-                <option key={c._id} value={c._id}>
-                  {getPersonFullName(c, { fallback: 'Без имени' })}
-                  {c.phone ? ` · …${String(c.phone).slice(-4)}` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {isError && (
-            <Notice tone="error">Не удалось загрузить список клиентов.</Notice>
-          )}
-          <Check
-            value={createClient}
-            onChange={(enabled) => {
-              setCreate(enabled)
-              setClientId('')
-            }}
-          >
-            Создать нового клиента
-          </Check>
-          <p className={styles.note}>
-            Выберите клиента из списка или создайте нового. Переписка останется
-            в этой карточке. Карточка и заявки доступны по обычным правам
-            кабинета.
-          </p>
-        </div>
-      )}
-      <div>
-        <Check value={allowReply} onChange={setReply}>
-          Разрешить ответы из Ведело
-        </Check>
-        {thread?.hasLead ? (
-          <p className={styles.note}>Черновик уже создан.</p>
-        ) : (
-          <Check value={autoLead} onChange={setLead}>
-            Создать черновик заявки при следующем входящем
-          </Check>
-        )}
-        <p className={styles.note}>
-          Только выбранный диалог. Старые сообщения не загружаются
-          автоматически.
-        </p>
-      </div>
-      <div className={styles.bar}>
-        <Button
-          primary
-          disabled={!thread && !createClient && !clientId}
-          onClick={() =>
-            save({
-              allowReply,
-              autoLead,
-              ...(!thread ? { createClient, clientId } : {}),
-            })
-          }
-        >
-          {thread
-            ? thread.active
-              ? 'Сохранить'
-              : 'Возобновить'
-            : 'Подключить чат'}
-        </Button>
-        <Button onClick={cancel}>Отмена</Button>
-      </div>
-    </div>
-  )
+const presetRules = (preset = 'personal') => ({
+  preset, autoClient: false, autoLead: false, keepUnknown: preset === 'work', allowReply: true, history: true,
+  notify: preset === 'work' ? 'all' : 'clients',
+})
+const flags = {
+  autoClient: 'Создавать клиента автоматически',
+  autoLead: 'Создавать заявку автоматически',
+  keepUnknown: 'Сохранять диалоги неизвестных',
+  allowReply: 'Разрешить ответы из Ведело',
+  history: 'Загружать историю',
+}
+const notifications = { all: 'От всех', clients: 'Только от клиентов', unknown: 'Только от неизвестных', none: 'Не уведомлять' }
+
+const unknownChatsSummary = ({ autoClient, autoLead, keepUnknown }) => {
+  if (keepUnknown) return 'новые диалоги с неизвестными контактами сохраняются'
+  const actions = [autoClient && 'клиента', autoLead && 'заявки'].filter(Boolean)
+  return actions.length
+    ? `новые диалоги с неизвестными контактами сохраняются при автоматическом создании ${actions.join(' или ')}`
+    : 'новые диалоги неизвестных контактов не сохраняются'
 }
 
-function Picker({ source, threads, act, close, initial }) {
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(initial)
-  const [chosen, setChosen] = useState(null)
-  const search = async (cursor) => {
-    const result = await act('chats', { source: source.id, query, cursor })
-    if (result) setPage(result)
+function Source({ source, act }) {
+  const [draft, setDraft] = useState(null)
+  const [confirm, setConfirm] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const formId = useId()
+  const label = accountLabel(source)
+  const active = activeSource(source)
+  const updates = { source: source.id }
+  const save = async (switchDirect) => {
+    if (!active && !switchDirect && (source.directConflict || conflict)) {
+      setConfirm('switch')
+      return
+    }
+    const result = await act(active ? 'rules' : 'enable', {
+      ...updates, rules: draft, ...(switchDirect ? { switchDirect: true } : {}),
+    }, (error, fresh) => {
+      // 409 бывает и при других ошибках. Подтверждаем переход только если сервер сообщил о конфликте подключения.
+      if (!switchDirect && !active && error.status === 409 && (
+        fresh?.sources?.some((item) => item.id === source.id && item.directConflict) ||
+        /прям[а-яё]*\s+(подключ|интеграци)/i.test(error.message)
+      )) {
+        setConflict(true)
+        setConfirm('switch')
+      }
+    })
+    if (!result) return
+    const saved = result.sources?.find((item) => item.id === source.id)
+    if (saved?.rules) setDraft(null)
+    setConflict(false)
+    setConfirm('')
   }
-  if (chosen)
-    return (
-      <Permissions
-        chat={chosen}
-        cancel={() => setChosen(null)}
-        save={async (options) => {
-          if (
-            await act('attach', {
-              source: source.id,
-              chatId: chosen.id,
-              ...options,
-            })
-          )
-            close()
-        }}
-      />
-    )
-  const chats = page.chats.filter(
-    (c) => !threads.some((t) => t.chatId === c.id)
-  )
+  const rules = draft ?? source.rules
   return (
-    <div className={styles.stack}>
-      <form
-        className={styles.bar}
-        onSubmit={(e) => {
-          e.preventDefault()
-          search()
-        }}
-      >
-        <input
-          type="search"
-          className={styles.integrationSearch + ' min-w-0 flex-1 basis-40'}
-          maxLength={128}
-          value={query}
-          placeholder="Имя собеседника"
-          aria-label="Поиск в Радисте"
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <Button type="submit">Найти</Button>
-      </form>
-      {!chats.length ? (
-        <p className={styles.note}>
-          Новых личных чатов не найдено. Попробуйте поиск по имени.
-        </p>
-      ) : (
-        <div className={styles.menu}>
-          {chats.map((c) => (
-            <ServiceRow
-              title={c.name}
-              key={c.id}
-              onClick={() => setChosen(c)}
-            />
-          ))}
-        </div>
-      )}
-      <div className={styles.bar}>
-        {!!page.cursor && (
-          <Button onClick={() => search(page.cursor)}>Дальше</Button>
-        )}
-        <Button onClick={close}>Закрыть список</Button>
+    <section className={styles.box + ' ' + styles.stack + ' min-w-0 [overflow-wrap:anywhere]'} aria-label={label}>
+      <div className={styles.between}>
+        <h3 className={styles.heading}>{label}</h3>
+        <span className={styles.badge} data-tone={active ? 'ok' : 'quiet'}>
+          {active ? 'Включён' : source.missing || source.pending ? 'Проверить' : 'Выключен'}
+        </span>
       </div>
-    </div>
-  )
-}
-
-function Thread({ thread, act }) {
-  const modals = useAtomValue(modalsFuncAtom)
-  const [edit, setEdit] = useState(false)
-  const id = thread.id
-  if (edit)
-    return (
-      <Permissions
-        chat={thread}
-        thread={thread}
-        cancel={() => setEdit(false)}
-        save={async (options) => {
-          if (await act('update', { id, ...options })) setEdit(false)
-        }}
-      />
-    )
-  return (
-    <div className="flex flex-col gap-2 border-t border-(--cabinet-divider) pt-3">
-      <div>
-        <b>{thread.name}</b>
-        <p className={styles.note}>
-          {!thread.active
-            ? 'На паузе'
-            : thread.allowReply
-              ? 'Можно отвечать'
-              : 'Только чтение'}
-          {thread.autoLead ? ' · Создастся заявка' : ''}
-          {thread.unreadCount > 0 ? ` · Новых: ${thread.unreadCount}` : ''}
-        </p>
-      </div>
-      <div className={styles.bar}>
-        <Button
-          primary
-          onClick={() =>
-            modals.client?.messenger(thread.clientId, { radistThreadId: id })
-          }
-        >
-          Открыть чат
-        </Button>
-        <Button onClick={() => setEdit(true)}>
-          {thread.active ? 'Настроить' : 'Снять с паузы'}
-        </Button>
-        {thread.active && (
-          <>
-            <Button onClick={() => act('pause', { id })}>Пауза</Button>
-            <Button onClick={() => act('sync', { id })}>
-              Загрузить последние 20 сообщений
-            </Button>
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function Source({ source, threads, act }) {
-  const [picker, setPicker] = useState(null)
-  const [confirm, setConfirm] = useState(false)
-  const label = radistLabel(source.kind)
-  const args = { source: source.id }
-  const open = async () => {
-    const result = await act('chats', args)
-    if (result) setPicker(result)
-  }
-  return (
-    <section className={styles.box + ' ' + styles.stack} aria-label={label}>
-      <div>
-        <div className={styles.between}>
-          <h3 className={styles.heading}>{label} · личный аккаунт</h3>
-          <span
-            className={styles.badge}
-            data-tone={source.active ? 'ok' : 'quiet'}
-          >
-            {source.active
-              ? 'Включён'
-              : source.pending
-                ? 'Проверить'
-                : 'Выключен'}
-          </span>
-        </div>
-        {source.name && <p className={styles.note}>{source.name}</p>}
-      </div>
-      {source.missing && (
+      {rules ? (
+        <p className={styles.note}>{draft && 'После сохранения: '}{[
+          rules.preset === 'work' ? 'Рабочий' : 'Личный',
+          rules.autoClient && 'автоматическое создание клиента', rules.autoLead && 'автоматическое создание заявки',
+          unknownChatsSummary(rules),
+          rules.allowReply ? 'можно отвечать' : 'только чтение',
+          rules.history ? 'с историей' : 'без загрузки истории',
+          notifications[rules.notify],
+        ].filter(Boolean).join(' · ')}</p>
+      ) : active && <p className={styles.note}>Прежний режим: только ранее выбранные чаты, пока вы не сохраните правила.</p>}
+      {source.missing && <Notice tone="warning">Аккаунт не найден в Радисте. Проверьте подключение.</Notice>}
+      {(source.directConflict || conflict) && !active && <p className={styles.note}>Найдена прямая интеграция. Переход потребует отдельного подтверждения.</p>}
+      {source.switched && <p className={styles.note}>Прежние сообщения доступны в карточках. Прямой обмен остановлен.</p>}
+      {confirm === 'switch' && (
         <Notice tone="warning">
-          Аккаунт не найден в Радисте. Проверьте его подключение.
+          <p>Перейти на Радист для аккаунта «{label}»? Прямой обмен остановится, прежние сообщения останутся в Ведело.</p>
+          <div className={styles.bar}>
+            <Button primary onClick={() => save(true)}>Подтвердить переход</Button>
+            <Button onClick={() => setConfirm('')}>Отмена перехода</Button>
+          </div>
         </Notice>
       )}
-      {source.active &&
-        threads.map((thread) => (
-          <Thread key={thread.id} thread={thread} act={act} />
-        ))}
-      {source.active && picker ? (
-        <Picker
-          source={source}
-          initial={picker}
-          threads={threads}
-          act={act}
-          close={() => setPicker(null)}
-        />
-      ) : confirm ? (
-        <div className={styles.stack}>
-          <p>
-            Остановить обмен для всех чатов этого аккаунта? История останется в
-            карточках.
-          </p>
+      {confirm === 'disable' && (
+        <Notice tone="warning">
+          <p>{source.switched ? 'Отключить обмен через Радист и вернуть прежний способ подключения?' : 'Остановить обмен для этого аккаунта?'} История останется в карточках.</p>
           <div className={styles.bar}>
-            <Button
-              onClick={async () => {
-                if (await act('disable', args)) setConfirm(false)
-              }}
-            >
-              Отключить канал
-            </Button>
-            <Button onClick={() => setConfirm(false)}>Отмена</Button>
+            <Button variant="danger" onClick={async () => { if (await act('disable', updates)) { setConfirm(''); setDraft(null) } }}>Отключить канал</Button>
+            <Button onClick={() => setConfirm('')}>Отмена</Button>
           </div>
-        </div>
-      ) : (
-        <div className={styles.bar}>
-          {source.active ? (
-            <Button primary={!threads.length} onClick={open}>
-              Выбрать чат
-            </Button>
-          ) : (
-            !source.missing && (
-              <Button primary onClick={() => act('enable', args)}>
-                {source.pending ? 'Проверить подписку' : `Включить ${label}`}
-              </Button>
-            )
-          )}
-          {(source.active || source.pending) && (
-            <Button onClick={() => setConfirm(true)}>Отключить {label}</Button>
-          )}
-        </div>
+        </Notice>
       )}
+      {draft && !confirm && <div id={formId} className={styles.stack}>
+        <label className="flex flex-col gap-1">Тип аккаунта
+          <select className={styles.integrationSearch + ' cursor-pointer'} value={draft.preset} onChange={(e) => setDraft(presetRules(e.target.value))}>
+            <option value="personal">Личный</option><option value="work">Рабочий</option>
+          </select>
+        </label>
+        <div>
+          {Object.entries(flags).map(([field, title]) => (
+            <label key={field} className="flex min-h-11 cursor-pointer items-center gap-3 py-1">
+              <input type="checkbox" className="h-5 w-5 shrink-0 accent-(--cabinet-primary)" checked={!!draft[field]}
+                onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })} />{title}
+            </label>
+          ))}
+        </div>
+        <label className="flex flex-col gap-1">Уведомления о новых сообщениях
+          <select className={styles.integrationSearch + ' cursor-pointer'} value={draft.notify} onChange={(e) => setDraft({ ...draft, notify: e.target.value })}>
+            {Object.entries(notifications).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
+        <div className={styles.bar}>
+          <Button primary onClick={() => save(false)}>{active ? 'Сохранить правила' : 'Сохранить и включить'}</Button>
+          <Button onClick={() => setDraft(null)}>Отмена</Button>
+        </div>
+      </div>}
+      {!draft && !confirm && <div className={styles.bar}>
+        {!source.missing && <Button aria-expanded={false} aria-controls={formId} onClick={() => setDraft(rules ? { ...rules } : presetRules())}>Настроить аккаунт</Button>}
+        {(source.active || source.pending || source.switched) && <Button onClick={() => setConfirm('disable')}>{source.switched ? 'Вернуть прямое подключение' : 'Отключить аккаунт'}</Button>}
+      </div>}
     </section>
   )
 }
@@ -532,12 +229,12 @@ function Source({ source, threads, act }) {
 export default function RadistSettings({ status }) {
   const { query, queryKey } = status
   const cache = useQueryClient()
+  const lock = useRef(false)
+  const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
-  const [busy, setBusy] = useState(false),
-    lock = useRef(false)
-  const [error, setError] = useState(''),
-    [note, setNote] = useState('')
-  const act = async (action, options = {}) => {
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const act = async (action, options = {}, onError) => {
     if (lock.current) return
     lock.current = true
     setBusy(true)
@@ -545,113 +242,56 @@ export default function RadistSettings({ status }) {
     setNote('')
     try {
       await cache.cancelQueries({ queryKey })
-      const result = await request({ action, ...options })
+      const result = await radistRequest({ action, ...options })
       if (result.configured !== undefined) {
         cache.setQueryData(queryKey, result)
-        if (action === 'attach')
-          cache.invalidateQueries({ queryKey: ['clients'] })
-        cache.invalidateQueries({ queryKey: queryKeys.messengerSummary })
+        void cache.invalidateQueries({ queryKey: queryKeys.messengerSummary })
         setConfirm(false)
       }
-      if (action === 'sync') setNote('История обновлена. Откройте чат клиента.')
-      if (action === 'refresh') setNote('Подключения проверены.')
+      if (action === 'refresh') setNote('Проверка завершена. Состояние указано у каждого аккаунта.')
       return result
     } catch (e) {
-      setError(
-        e instanceof TypeError
-          ? 'Нет связи с Ведело. Проверьте настройки перед повтором.'
-          : e.message
-      )
-      await query.refetch()
+      setError(e instanceof TypeError ? 'Нет связи с Ведело. Проверьте настройки перед повтором.' : e.message)
+      const fresh = await query.refetch()
+      onError?.(e, fresh.data)
     } finally {
       lock.current = false
       setBusy(false)
     }
   }
-  if (query.isError)
-    return (
-      <div className={styles.stack}>
-        <Notice role="alert" tone="error">
-          Настройки Радиста недоступны.
-        </Notice>
-        <Button onClick={() => query.refetch()}>Повторить загрузку</Button>
-      </div>
-    )
+  if (!status.allowed) return null
+  if (!query.data && query.isError) return (
+    <div className={styles.stack}>
+      <Notice role="alert" tone="error">Настройки Радиста недоступны.</Notice>
+      <Button onClick={() => query.refetch()}>Повторить загрузку</Button>
+    </div>
+  )
   if (!query.data) return <p role="status">Проверяем подключение…</p>
-  const { configured, sources, threads } = query.data
+  const { configured, sources = [] } = query.data
+  const accounts = sources.filter(supportedRadist)
   return (
-    <fieldset
-      disabled={busy}
-      aria-busy={busy}
-      className={styles.stack + ' min-w-0'}
-    >
-      <p className={styles.note}>
-        Только для разработчика. Ведело сохраняет сообщения только из выбранных
-        чатов. Авито, Telegram и сообщества ВК подключаются напрямую.
-      </p>
-      {error && (
-        <Notice role="alert" tone="error">
-          {error}
-        </Notice>
-      )}
-      {(busy || note) && (
-        <p role="status" className={styles.note}>
-          {busy ? 'Обновляем…' : note}
-        </p>
-      )}
-      {!configured ? (
-        <Connect act={act} />
-      ) : (
-        <>
-          {!sources.length && (
-            <p>
-              В Радисте нет доступных личных аккаунтов. Добавьте аккаунт и
-              проверьте подключение.
-            </p>
-          )}
-          {sources.map((s) => (
-            <Source
-              key={s.id}
-              source={s}
-              threads={threads.filter((t) => t.source === s.id)}
-              act={act}
-            />
-          ))}
-          {confirm ? (
-            <div className={styles.box + ' ' + styles.stack}>
-              <p>
-                Удалить ключ и подписки Ведело? Уже загруженная история
-                останется в чате клиента.
-              </p>
-              <div className={styles.bar}>
-                <Button onClick={() => act('disconnect')}>
-                  Удалить подключение
-                </Button>
-                <Button onClick={() => setConfirm(false)}>Отмена</Button>
-              </div>
-              {error && sources.every((s) => !s.active) && (
-                <>
-                  <Notice tone="warning">
-                    Приём в Ведело остановлен. Удаление подписок в Радисте не
-                    подтверждено. Если ключ отозван, удалите вебхуки в самом
-                    Радисте.
-                  </Notice>
-                  <Button onClick={() => act('forget', { confirmed: true })}>
-                    Удалить ключ только из Ведело
-                  </Button>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className={styles.bar}>
-              <Button onClick={() => act('refresh')}>
-                Проверить подключение
-              </Button>
-              <Button onClick={() => setConfirm(true)}>Отключить Радист</Button>
-            </div>
-          )}
-        </>
-      )}
+    <fieldset disabled={busy} aria-busy={busy} className={styles.stack + ' min-w-0 [--tile:var(--cabinet-paper)]'}>
+      <p className={styles.note}>Правила действуют отдельно для каждого аккаунта. Рабочие чаты открываются в карточках клиентов, непривязанные — в разделе «Переписки».</p>
+      {error && <Notice role="alert" tone="error">{error}</Notice>}
+      {(busy || note) && <p role="status" className={styles.note}>{busy ? 'Обновляем…' : note}</p>}
+      {!configured ? <Connect act={act} /> : <>
+        {!accounts.length && <p>Нет доступных аккаунтов. Добавьте аккаунт в Радисте и проверьте подключение.</p>}
+        {accounts.map((source) => <Source key={source.id} source={source} act={act} />)}
+        {confirm ? <div className={styles.box + ' ' + styles.stack}>
+          <p>Удалить ключ и подписки Ведело? Уже загруженная история останется в чате клиента.</p>
+          <div className={styles.bar}>
+            <Button variant="danger" onClick={() => act('disconnect')}>Удалить подключение</Button>
+            <Button onClick={() => setConfirm(false)}>Отмена</Button>
+          </div>
+          {error && accounts.every((s) => !s.active) && <>
+            <Notice tone="warning">Приём в Ведело остановлен. Удаление подписок в Радисте не подтверждено. Если ключ отозван, удалите вебхуки в самом Радисте.</Notice>
+            <Button onClick={() => act('forget', { confirmed: true })}>Удалить ключ только из Ведело</Button>
+          </>}
+        </div> : <div className={styles.bar}>
+          <Button onClick={() => act('refresh')}>Проверить подключение</Button>
+          <Button onClick={() => setConfirm(true)}>Отключить Радист</Button>
+        </div>}
+      </>}
     </fieldset>
   )
 }

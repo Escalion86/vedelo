@@ -137,6 +137,7 @@ const releaseDelivery = (session, values = {}) => TelegramQuestionnaires.updateO
 
 const sendQuestionnaireText = async ({ session, settings, text, replyMarkup }) => {
   const sent = await sendTelegramBusinessMessage({
+    tenantId: session.tenantId,
     botToken: settings.botToken, businessConnectionId: session.businessConnectionId,
     chatId: session.telegramChatId, text, replyMarkup,
   })

@@ -321,6 +321,7 @@ test('webhook передаёт в опрос нажатия и новые вхо
     '@server/integrationAccess': loadIntegrationAccess(),
     '@server/getUserTariffAccess': async id => ({ allowTelegramIntegration: id === tenantId, user: { role: ownerRole } }),
     '@server/rateLimit': { checkRateLimit: async () => ({ ok: true }) },
+    '@server/radistRouting': { telegramDirectSwitched: async () => false },
     '@server/telegramBusiness': {
       buildTelegramWebhookUrl: () => 'https://example.test/callback',
       normalizeTelegramSettings: () => ({ enabled: true, webhookSecret: 'secret', businessConnectionId: 'connection', businessAccountUserId: '7' }),
@@ -373,6 +374,10 @@ test('исходящее приветствие перед первым вход
   const ids = new Set()
   const { saveTelegramBusinessMessage } = load('server/telegramBusiness.js', {
     '@server/messengerState':{withThread:(_,__,___,run)=>run(),prepareUnread:async()=>{},refreshUnread:async (_,__,value)=>value},
+    '@server/radistRouting': {
+      telegramDirectSwitched: async () => false,
+      withDirectRadistRoute: (_tenant, _kind, run) => run(),
+    },
     crypto: require('node:crypto'), dns: require('node:dns'),
     undici: { Agent: class {}, ProxyAgent: class {}, Socks5ProxyAgent: class {} },
     '@helpers/siteSettingsCustom.mjs': await import('../../helpers/siteSettingsCustom.mjs'),

@@ -7,6 +7,8 @@ import styles from './RecordDetails.module.css'
 import EventCalendarSyncIndicator from '@components/EventCalendarSyncIndicator'
 import AppButton from '@components/AppButton'
 import AvitoDraftChat from '@components/AvitoDraftChat'
+import RadistInbox from '@components/RadistInbox'
+import { radistOwner } from '@helpers/radistAccess'
 import Chip from '@components/Chips/Chip'
 import cn from 'classnames'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
@@ -958,6 +960,11 @@ const eventViewFunc = (eventId, options = {}) => {
               )
             })}
             <AvitoDraftChat event={event} allowed={tariffAccess?.allowAvitoIntegration} />
+            {event.clientData?.lead?.source === 'radist' && event.clientData.lead.radistThread && (
+              event.clientId ? (
+                radistOwner(loggedUser) && <AppButton variant="secondary" onClick={() => modalsFunc.client.messenger(event.clientId, { radistThreadId: event.clientData.lead.radistThread })}>Открыть чат по заявке</AppButton>
+              ) : <RadistInbox enabled focusThreadId={event.clientData.lead.radistThread} onLinked={() => queryClient.invalidateQueries({ queryKey: queryKeys.event(eventId) })} />
+            )}
           </div>
         </SectionBlock>
         {showFinances &&

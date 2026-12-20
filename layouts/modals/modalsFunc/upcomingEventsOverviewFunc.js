@@ -3,6 +3,9 @@ import DepositReminderCard from '@components/DepositReminderCard'
 import receiveDepositFunc from './receiveDepositFunc'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
+import RadistInbox from '@components/RadistInbox'
+import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import { radistOwner } from '@helpers/radistAccess'
 import PersonalItemCard from '@components/PersonalItemCard'
 import { useAgendaEvents, useAgendaNow, useAgendaTransactions, usePersonalItems } from '@helpers/usePersonalItems'
 import { personalAttentionRows } from '@helpers/personalItems.mjs'
@@ -174,6 +177,8 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
     isError: isMessengerSummaryError,
     refetch: retryMessages,
   } = useMessengerSummaryQuery()
+  const loggedUser = useAtomValue(loggedUserAtom)
+  const radistEnabled = !!messengerSummary?.radistEnabled && radistOwner(loggedUser)
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const itemsFunc = useAtomValue(itemsFuncAtom)
   const router = useRouter()
@@ -845,7 +850,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
       <ModalSection
         id="attention-messages"
         className="attention-section attention-section--messages"
-        title="Неотвеченные сообщения"
+        title={radistEnabled ? 'Переписки' : 'Неотвеченные сообщения'}
         titleClassName="card-title"
         titleRight={
           <StatusChip tone={totalUnreadMessages > 0 ? 'overdue' : 'upcoming'}>
@@ -853,6 +858,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
           </StatusChip>
         }
       >
+        <RadistInbox enabled={radistEnabled} count={messengerSummary?.radistUnassignedCount}>
         {isMessengerSummaryLoading && unreadItems.length === 0 ? (
           <div className={taskStyles.muted + ' mt-2'}>
             Проверяем входящие сообщения...
@@ -869,8 +875,8 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
         ) : (
           <div className="mt-2 flex flex-col gap-2">
             {unreadItems.slice(0, 20).map((item) => {
-              const providerNames = (item.providers || [])
-                .map((provider) => PROVIDER_LABELS[provider] || provider)
+              const providerNames = [...new Set((item.providers || [])
+                .flatMap((provider) => item.providerLabels?.[provider] || [PROVIDER_LABELS[provider] || provider]))]
                 .join(', ')
               const canOpenClientMessenger = Boolean(item.clientId)
               const openCardMessenger = (event) => {
@@ -989,6 +995,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
             })}
           </div>
         )}
+        </RadistInbox>
       </ModalSection>
     ),
     sync: renderAlert(
@@ -1089,7 +1096,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
     <AttentionWorkspace events={events} personal={personal.data ?? []} clients={clients}
       transactions={transactionsError ? null : transactions} now={now}
       prompt={prompt} tip={tip} notices={notices} openTasks={openTasks}
-      counts={{ messages: totalUnreadMessages || Number(isMessengerSummaryError),
+      counts={{ messages: totalUnreadMessages || Number(isMessengerSummaryError), radistEnabled,
         past: pastRequests.length || Number(eventsError), close: pastClosableCount,
         sync: queueSummary.total, dates: clientEvents.length }}
       failures={failures} />

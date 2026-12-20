@@ -2,10 +2,16 @@ import { randomBytes } from 'node:crypto'
 import mongoose from 'mongoose'
 import Clients from '@models/Clients'
 import Conversations from '@models/RadistConversations'
-import { radistLabel } from '@helpers/radistAccess'
+import { radistLabel, radistOwner } from '@helpers/radistAccess'
+import Events from '@models/Events'
+import getUserTariffAccess from '@server/getUserTariffAccess'
 import { withThread } from '@server/messengerState'
-import { syncRecent, threadKey } from './radistMessages'
+import { ensureRadistClient, radistChatClientId, radistClientId, radistDraftFilter, syncRecent, threadKey } from './radistMessages'
+import { startRadist } from './radistStart'
+import { confirmSwitch, directConflict, directSettings, withDirectRadistRoute } from './radistRouting'
+import { normalizeRadistRules, sourceLabel } from './radistRules'
 import {
+  accountIdentity,
   api,
   configs,
   connectAccount,
@@ -27,7 +33,8 @@ export async function radistStatus(tenantId) {
     { projection: { credentials: 0 } }
   )
   if (!cfg) return { configured: false, sources: [], threads: [] }
-  const list = await Conversations.find({ tenantId, companyId: cfg.companyId })
+  const custom = await directSettings(tenantId)
+  const list = await Conversations.find({ tenantId, companyId: cfg.companyId, status: { $ne: 'private' } })
     .sort({ lastMessageAt: -1 })
     .lean()
   return {
@@ -40,10 +47,13 @@ export async function radistStatus(tenantId) {
       active: !!s.active,
       pending: !!s.hookId && !s.active,
       missing: !!s.missing,
+      ...(s.rules ? { rules: s.rules } : {}),
+      directConflict: directConflict(custom, s),
+      switched: Boolean(s.active && s.switchedAt),
     })),
     threads: list.map((t) => ({
       id: String(t._id),
-      clientId: String(t.clientId),
+      clientId: t.clientId ? String(t.clientId) : '',
       source: t.connectionId,
       chatId: t.chatId,
       name: t.clientName,
@@ -79,11 +89,19 @@ const confirmed = (source, rows) =>
       h.has_secret === true &&
       hookEvents.every((e) => h.events?.includes(e))
   )
-async function enable(cfg, source) {
+async function enable(cfg, source, input) {
   const fresh = (await personalSources(cfg)).find(
     (s) => s.id === source.id && s.kind === source.kind
   )
   if (!fresh) throw unchanged()
+  const rules = input.rules === undefined ? source.rules : normalizeRadistRules(input.rules)
+  const accountId = await accountIdentity(cfg, source)
+  if (source.accountId && accountId !== source.accountId) throw unchanged()
+  const route = confirmSwitch(await directSettings(cfg._id), { ...source, accountId }, input.switchDirect === true)
+  if (['telegram', 'avito'].includes(source.kind) && !accountId) throw unchanged()
+  if (accountId && cfg.sources.some((s) => s.id !== source.id && s.active && s.kind === source.kind && s.accountId === accountId))
+    throw problem('Этот аккаунт уже включён в Ведело.', 409)
+  Object.assign(source, { capabilities: fresh.capabilities, ...(accountId ? { accountId } : {}) })
   source.missing = false
   const url = hookUrl()
   const existing = await listHooks(cfg)
@@ -113,8 +131,20 @@ async function enable(cfg, source) {
     // При сбое чтения можно проверить или удалить именно нашу подписку, не создавая вторую.
     await persist(cfg)
   }
-  source.active = source.url === url && confirmed(source, await listHooks(cfg))
-  await persist(cfg)
+  const subscriptionOk = source.url === url && confirmed(source, await listHooks(cfg))
+  const activate = async () => {
+    const switched = subscriptionOk ? confirmSwitch(await directSettings(cfg._id), source, input.switchDirect === true) : null
+    if (Boolean(switched) !== Boolean(route) && subscriptionOk) throw unchanged()
+    if (subscriptionOk && !source.active) source.receivingSince = new Date()
+    source.active = subscriptionOk
+    if (source.active) {
+      if (rules) Object.assign(source, { rules, rulesSince: source.rulesSince || new Date() })
+      if (switched) Object.assign(source, switched, { historySince: switched.switchedAt })
+    }
+    await persist(cfg)
+  }
+  if (['telegram', 'avito'].includes(source.kind)) await withDirectRadistRoute(cfg._id, source.kind, activate)
+  else await activate()
   if (!source.active)
     throw problem(
       'Радист не подтвердил защищённую подписку. Отключите канал и включите его снова.',
@@ -131,6 +161,8 @@ async function pause(thread) {
 async function stop(cfg, source) {
   if (source.active) {
     source.active = false
+    delete source.switchedAt
+    delete source.directConnection
     await persist(cfg)
   }
   const open = await Conversations.find({
@@ -167,7 +199,15 @@ async function refresh(cfg) {
   for (const s of cfg.sources) {
     const next = fresh.find((v) => v.id === s.id && v.kind === s.kind)
     s.missing = !next
-    if (next) s.name = next.name
+    if (next) {
+      s.name = next.name
+      s.capabilities = next.capabilities
+      if (['telegram', 'avito'].includes(s.kind)) {
+        const accountId = await accountIdentity(cfg, s).catch(() => null)
+        if (s.active && s.accountId !== accountId) await stop(cfg, s)
+        if (!s.accountId && accountId) s.accountId = accountId
+      }
+    }
     if (s.active && (!next || s.url !== hookUrl() || !confirmed(s, rows)))
       await stop(cfg, s)
     if (s.hookId && !rows.some((h) => h.id === s.hookId)) {
@@ -195,7 +235,7 @@ async function listChats(cfg, source, input) {
   )
     params.set('cursor', input.cursor)
   const response = await api(cfg, 'messaging/chats/with_contacts/?' + params)
-  const chats = new Map()
+  const chats = new Map(), peers = new Map()
   for (const contact of response.data || []) {
     if (contact.is_group) continue
     for (const chat of contact.chats || []) {
@@ -212,10 +252,14 @@ async function listChats(cfg, source, input) {
           100
         ),
       })
+      if (chat.source_chat_id) peers.set(chat.chat_id, String(chat.source_chat_id))
     }
   }
+  const taken = await Conversations.distinct('chatId', { tenantId: cfg._id, companyId: cfg.companyId, connectionId: source.id, chatId: { $in: [...chats.keys()] } })
+  const used = new Set(taken)
+  const usedPeers = new Set(await Conversations.distinct('sourceChatId', { tenantId: cfg._id, companyId: cfg.companyId, connectionId: source.id, sourceChatId: { $in: [...peers.values()] } }))
   return {
-    chats: [...chats.values()],
+    chats: [...chats.values()].filter((row) => !used.has(row.id) && !usedPeers.has(peers.get(row.id))),
     cursor: response.response_metadata?.next_cursor || '',
   }
 }
@@ -237,6 +281,7 @@ async function attach(cfg, source, input) {
         409
       )
     const chat = await verifyChat(cfg, source, chatId)
+    if (await Conversations.exists({ tenantId, companyId: cfg.companyId, connectionId: source.id, sourceChatId: String(chat.source_chat_id) })) throw unchanged()
     const name =
       String(chat.name || '')
         .trim()
@@ -246,35 +291,82 @@ async function attach(cfg, source, input) {
       (create && clientId) ||
       (!create &&
         (!mongoose.isObjectIdOrHexString(clientId) ||
-          !(await Clients.exists({ tenantId, _id: clientId }))))
+          !(await Clients.exists({ tenantId, _id: clientId, archive: { $ne: true } }))))
     )
       throw problem('Выберите клиента из своего кабинета или создайте нового.')
     const now = new Date()
-    const client = create
-      ? await Clients.create({
-          tenantId,
+    const linkedClientId = create
+      ? await ensureRadistClient(tenantId, radistChatClientId(tenantId, key, source, chat), {
           firstName: name,
           preferredContactChannel: 'other',
           preferredContactChannelOther:
             radistLabel(source.kind) + ' · личный чат',
         })
-      : null
-    await Conversations.create({
+      : clientId
+    if (!linkedClientId) throw unchanged()
+    const saved = await Conversations.create({
       ...scope,
       companyId: cfg.companyId,
       connectionId: source.id,
       kind: source.kind,
+      sourceName: source.name,
+      accountId: source.accountId,
+      historySince: source.historySince || source.switchedAt,
       chatId,
       sourceChatId: String(chat.source_chat_id),
       clientName: name,
-      clientId: client?._id || clientId,
+      clientId: linkedClientId,
       status: 'open',
       selectedAt: now,
       leadSince: input.autoLead === true ? now : null,
       ...flags(input),
     })
+    if (input.loadHistory === true) await syncRecent(cfg, source, saved)
   })
 }
+
+async function bindThread(tenantId, scope, thread, input) {
+  const create = input.createClient === true
+  if (create ? input.clientId != null : !mongoose.isObjectIdOrHexString(input.clientId) ||
+      !(await Clients.exists({ tenantId, _id: input.clientId, archive: { $ne: true } })))
+    throw problem('Выберите клиента из своего кабинета.')
+  const target = create ? radistClientId(tenantId, 'bind', String(thread._id)) : String(input.clientId).toLowerCase()
+  if (thread.clientId && String(thread.clientId) !== target) throw unchanged()
+  const clientId = create && !thread.clientId
+    ? await ensureRadistClient(tenantId, target, { firstName: thread.clientName || 'Без имени' })
+    : thread.clientId || target
+  if (!clientId || (create && thread.clientId && !(await Clients.exists({ tenantId, _id: clientId, archive: { $ne: true } }))))
+    throw unchanged()
+
+  const open = { ...scope, status: 'open' }
+  let { eventId, bindDraftVersion } = thread
+  if (bindDraftVersion === undefined) {
+    // Черновик мог сохраниться до записи eventId. Не трогаем чужого клиента или изменённый статус.
+    const draft = await Events.findOne({
+      ...(eventId ? { tenantId, _id: eventId } : radistDraftFilter(thread)),
+      clientId: null,
+      status: 'draft',
+      // Для старой уже связанной ветки восстанавливаем только нетронутый черновик.
+      ...(thread.clientId ? { syncVersion: { $in: [null, 0, 1] } } : {}),
+    }).select('_id syncVersion').lean()
+    bindDraftVersion = draft ? draft.syncVersion ?? 0 : null
+    if (draft) eventId = draft._id
+    const linked = await Conversations.updateOne({ ...open, clientId: thread.clientId }, {
+      $set: { clientId, bindDraftVersion, ...(eventId ? { eventId, autoLead: false } : {}) },
+    })
+    if (!linked.matchedCount) throw unchanged()
+  }
+  if (eventId && bindDraftVersion != null) {
+    await Events.updateOne({
+      tenantId, _id: eventId, clientId: null, status: 'draft',
+      syncVersion: bindDraftVersion === 0 ? { $in: [null, 0] } : bindDraftVersion,
+    }, { $set: { clientId }, $inc: { syncVersion: 1 } })
+    // При повторе исходная версия не совпадёт, если запись уже прошла или её изменили вручную.
+    await Conversations.updateOne({ ...open, clientId, eventId, bindDraftVersion }, { $set: { bindDraftVersion: null } })
+  }
+  return { clientId: String(clientId), threadId: input.id }
+}
+
 async function changeThread(cfg, input) {
   const tenantId = cfg._id,
     scope = { tenantId, _id: input.id, companyId: cfg.companyId }
@@ -282,19 +374,29 @@ async function changeThread(cfg, input) {
     throw problem('Выберите чат.')
   const item = await Conversations.findOne(scope).lean()
   if (!item) throw problem('Чат не найден.', 404)
-  await withThread(tenantId, 'radist', item.threadKey, async () => {
+  return withThread(tenantId, 'radist', item.threadKey, async () => {
     const thread = await Conversations.findOne(scope).lean()
+    if (!thread || thread.status === 'private') throw problem('Чат не найден.', 404)
+    if (input.action === 'private') {
+      await Conversations.updateOne(scope, { $set: { status: 'private', allowReply: false, autoLead: false, unreadCount: 0 } })
+      return
+    }
     if (input.action === 'pause') return pause(thread)
     const source = sourceFor(cfg, thread.connectionId)
+    if (input.action === 'bind') {
+      if (!source?.active || thread.status !== 'open') throw unchanged()
+      await verifyChat(cfg, source, thread.chatId, thread)
+      return bindThread(tenantId, scope, thread, input)
+    }
     if (
       !source?.active ||
       !(await Clients.exists({ tenantId, _id: thread.clientId }))
     )
       throw problem('Проверьте подключение и привязку клиента.', 409)
-    if (input.action === 'sync') {
+    if (input.action === 'sync' || input.action === 'older') {
       if (thread.status !== 'open')
         throw problem('Сначала возобновите приём сообщений.', 409)
-      return syncRecent(cfg, source, thread)
+      return syncRecent(cfg, source, thread, { older: input.action === 'older' })
     }
     await verifyChat(cfg, source, thread.chatId, thread)
     const options = flags(input)
@@ -308,6 +410,7 @@ async function changeThread(cfg, input) {
 }
 export function changeRadist(tenantId, input) {
   return withThread(tenantId, 'radist-admin', 'config', async () => {
+    if (!radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId)) throw problem('Нет доступа', 403)
     const cfg = await configs().findOne({ _id: tenantId })
     const action = input?.action
     if (action === 'connect') {
@@ -323,7 +426,11 @@ export function changeRadist(tenantId, input) {
     else if (action === 'refresh') await refresh(cfg)
     else if (action === 'disconnect') {
       // Локальный запрет сразу для всех подписок, даже если ключ уже отозван.
-      for (const s of cfg.sources) s.active = false
+      for (const s of cfg.sources) {
+        s.active = false
+        delete s.switchedAt
+        delete s.directConnection
+      }
       await persist(cfg)
       for (const s of cfg.sources) await stop(cfg, s)
       for (const s of cfg.sources) await removeSubscription(cfg, s)
@@ -340,16 +447,29 @@ export function changeRadist(tenantId, input) {
       )
         throw problem('Сначала отключите все каналы.', 409)
       await configs().deleteOne({ _id: tenantId, companyId: cfg.companyId })
-    } else if (['update', 'pause', 'sync'].includes(action))
-      await changeThread(cfg, input)
+    } else if (action === 'inbox') {
+      const threads = await Conversations.find({ tenantId, companyId: cfg.companyId, clientId: null, status: 'open', connectionId: { $in: cfg.sources.filter((s) => s.active).map((s) => s.id) } }).sort({ lastMessageAt: -1 }).lean()
+      return { threads: threads.map((t) => ({ id: String(t._id), source: t.connectionId, chatId: t.chatId,
+        kind: t.kind, name: t.clientName, label: sourceLabel(radistLabel(t.kind), sourceFor(cfg, t.connectionId), cfg.sources),
+        unreadCount: t.unreadCount, lastMessageText: t.lastMessageText || '', lastMessageAt: t.lastMessageAt || null })) }
+    } else if (['update', 'pause', 'sync', 'older', 'bind', 'private'].includes(action)) {
+      const result = await changeThread(cfg, input)
+      if (['older', 'bind'].includes(action)) return result
+    }
     else {
       const source = sourceFor(cfg, input.source)
-      if (!source) throw problem('Выберите личный ВК или МАКС.')
-      if (action === 'enable') await enable(cfg, source)
+      if (!source) throw problem('Выберите аккаунт.')
+      if (action === 'enable') await enable(cfg, source, input)
       else if (action === 'disable') {
         await stop(cfg, source)
         await removeSubscription(cfg, source)
       } else if (!source.active) throw problem('Сначала включите канал.')
+      else if (action === 'rules') {
+        source.rules = normalizeRadistRules(input.rules)
+        source.rulesSince = new Date()
+        await persist(cfg)
+      }
+      else if (action === 'start') return startRadist(cfg, source, input)
       else if (action === 'chats') return listChats(cfg, source, input)
       else if (action === 'attach') await attach(cfg, source, input)
       else throw problem('Неизвестная команда.')

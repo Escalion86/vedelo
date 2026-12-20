@@ -667,7 +667,7 @@ const integrationIcons = {
   coach: 'voice', ai: 'sparks', radist: 'chat',
 }
 const aliases = {
-  radist: 'radist радист вк вконтакте личная страница профиль мессенджер макс max vk dev разработчик',
+  radist: 'radist радист вк вконтакте личный профиль макс max vk телеграм телеграмм telegram whatsapp ватсап вацап авито avito dev разработчик',
   telegram: 'телеграм телеграмм бизнес', 'vk-group': 'вк вконтакте группа', avito: 'авито объявления',
   'ozon-pay': 'озон оплата платежи эквайринг', 'public-leads': 'формы тильда сайт',
   'google-calendar': 'гугл календарь расписание', telephony: 'новофон звонки', ai: 'ии анализ',
@@ -1640,7 +1640,7 @@ const IntegrationsContent = () => {
             serviceId="radist"
             title="Радист"
             devOnly
-            description="Личные аккаунты ВК и МАКС. Вы сами выбираете рабочие чаты."
+            description="МАКС, ВК, личный Телеграм, WhatsApp и Авито. Правила задаются отдельно для каждого аккаунта."
             guide={RadistGuide}
             loading={radist.query.isLoading}
             connected={radist.connected}

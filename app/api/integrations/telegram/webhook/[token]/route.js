@@ -13,6 +13,7 @@ import {
   updateTelegramCustom,
 } from '@server/telegramBusiness'
 import { notifyIncomingClientMessage } from '@server/messengerPush'
+import { telegramDirectSwitched } from '@server/radistRouting'
 import {
   TELEGRAM_QUESTIONNAIRE_PREFIX,
   handleTelegramQuestionnaireCallback,
@@ -93,6 +94,9 @@ export const POST = async (req, { params }) => {
     })
     return NextResponse.json({ ok: true })
   }
+
+  if (await telegramDirectSwitched(tenantId, settings.businessConnectionId, settings.businessAccountUserId))
+    return NextResponse.json({ ok: true })
 
   if (body?.callback_query) {
     const data = body.callback_query.data

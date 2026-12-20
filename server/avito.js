@@ -1,6 +1,7 @@
 import Clients from '@models/Clients'
 import { recordActivityHistory } from '@server/activityHistory'
 import { receiveLead } from '@server/messengerIntake'
+import { directSwitched, withDirectRadistRoute } from '@server/radistRouting'
 import { withThread } from '@server/messengerState'
 import crypto from 'crypto'
 import SiteSettings from '@models/SiteSettings'
@@ -465,12 +466,14 @@ const notifyAvitoMessage = async ({
     return null
   })
 
-const createOrUpdateAvitoLead = async ({ tenantId, siteSettings, body }) => {
+const createOrUpdateAvitoLead = ({ tenantId, siteSettings, body }) => withDirectRadistRoute(tenantId, 'avito', async () => {
   const normalized = normalizeAvitoWebhookPayload(body)
   const settings = normalizeAvitoSettings(siteSettings?.custom)
   const account = normalized.avitoAccountId || settings.userId
   if (settings.userId && account !== settings.userId)
     return { ok: false, status: 409, error: 'account_changed' }
+  if (await directSwitched(tenantId, 'avito', account))
+    return { ok: true, created: false, normalized: {} }
   normalized.avitoAccountId = account
   if (
     (body?.payload?.type && body.payload.type !== 'message') ||
@@ -495,7 +498,7 @@ const createOrUpdateAvitoLead = async ({ tenantId, siteSettings, body }) => {
     append: appendMessageToExistingEvent,
     notify: notifyAvitoMessage,
   })
-}
+})
 
 // user_id — владелец, author_id — собеседник. Старое avitoUserId неоднозначно.
 export function avitoAccountMatches(thread, account, authorId) {
@@ -513,6 +516,8 @@ export function avitoAccountMatches(thread, account, authorId) {
 }
 
 export async function linkAvitoDraft({ tenantId, eventId, account }) {
+  if (await directSwitched(tenantId, 'avito', account))
+    throw Object.assign(new Error('Прямой канал в архиве.'), { status: 409, code: 'account_changed' })
   const query = {
     _id: eventId,
     tenantId,
