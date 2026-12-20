@@ -46,43 +46,10 @@ const emailCopy = (email) =>
   email ? { value: email, message: 'Электронная почта скопирована' } : null
 
 const cabinetContactIcons = new Map([
-  [
-    faTelegramPlane,
-    <CabinetIcon
-      key="telegram"
-      name="send"
-      size={17}
-      fill="currentColor"
-      style={{ color: 'var(--cabinet-info)' }}
-    />,
-  ],
-  [
-    faWhatsapp,
-    <CabinetIcon
-      key="whatsapp"
-      name="whatsapp"
-      size={17}
-      style={{ color: 'var(--cabinet-success)' }}
-    />,
-  ],
-  [
-    faSms,
-    <CabinetIcon
-      key="sms"
-      name="chat"
-      size={17}
-      style={{ color: 'var(--cabinet-accent)' }}
-    />,
-  ],
-  [
-    faEnvelope,
-    <CabinetIcon
-      key="mail"
-      name="mail"
-      size={17}
-      style={{ color: 'var(--cabinet-accent)' }}
-    />,
-  ],
+  [faTelegramPlane, { name: 'send', fill: 'currentColor', color: 'var(--cabinet-info)' }],
+  [faWhatsapp, { name: 'whatsapp', color: 'var(--cabinet-success)' }],
+  [faSms, { name: 'chat', color: 'var(--cabinet-accent)' }],
+  [faEnvelope, { name: 'mail', color: 'var(--cabinet-accent)' }],
 ])
 
 const ContactIconBtn = ({
@@ -95,9 +62,11 @@ const ContactIconBtn = ({
   title,
   onAfterOpen,
   preferred = false,
+  unconfirmed = false,
   copy = null,
 }) => {
   const { longPressProps, guardClick } = useLongPressCopy(copy)
+  const cabinetIcon = cabinetIcons ? cabinetContactIcons.get(icon) : null
   const handleClick = guardClick((event) => {
     event.stopPropagation()
     window.open(url)
@@ -118,7 +87,16 @@ const ContactIconBtn = ({
         title={actionTitle}
         data-preferred-contact={preferred ? 'true' : undefined}
       >
-        {(cabinetIcons && cabinetContactIcons.get(icon)) || (
+        {cabinetIcon ? (
+          <CabinetIcon
+            name={cabinetIcon.name}
+            size={17}
+            fill={cabinetIcon.fill || 'none'}
+            style={{
+              color: unconfirmed ? 'var(--cabinet-danger)' : cabinetIcon.color,
+            }}
+          />
+        ) : (
           <FontAwesomeIcon className={cn('h-5 w-5', className)} icon={icon} />
         )}
       </button>
@@ -209,7 +187,9 @@ const MaxContactButton = ({
       <CabinetIcon
         name="max"
         size={17}
-        style={{ color: 'var(--cabinet-info)' }}
+        style={{
+          color: unconfirmed ? 'var(--cabinet-danger)' : 'var(--cabinet-info)',
+        }}
       />
     ) : (
       <span
@@ -466,6 +446,7 @@ const ContactsIconsButtons = ({
             cabinetIcons={cabinetIcons}
             icon={faWhatsapp}
             className="text-red-400"
+            unconfirmed
             url={`https://wa.me/${user.phone}${
               message ? `?text=${encodedMessage}` : ''
             }`}
@@ -522,6 +503,7 @@ const ContactsIconsButtons = ({
               cabinetIcons={cabinetIcons}
               icon={faTelegramPlane}
               className="text-red-400"
+              unconfirmed
               url={`tg://resolve?phone=${user.phone}`}
               title={'+' + user.phone}
               preferred={preferredChannel === 'telegram'}
