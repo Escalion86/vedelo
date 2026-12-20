@@ -608,3 +608,64 @@ test('event view contacts have no phone line or channel expander, menu has no du
     await React.act(async () => root.unmount())
   }
 })
+
+test('transferred request shows a visible transfer badge and colleague contact in event view', async () => {
+  const eventId = 'transferred-request-view'
+  const eventViewFunc = loadComponent('layouts/modals/modalsFunc/eventViewFunc.js').default
+  const View = eventViewFunc(eventId).Children
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const initialQueryState = queryState
+  const initialModals = atoms.modalsFuncAtom
+  emptyList.length = 0
+  emptyList.push({ _id: 'client-1', firstName: 'Наталья', secondName: 'Клиентова' })
+  emptyList.push({ _id: 'colleague-1', firstName: 'Платон', secondName: 'Коллегов' })
+  atoms.modalsFuncAtom = {
+    event: { edit() {}, statusEdit() {}, view() {} },
+    client: { view() {} },
+    confirm() {},
+    custom() {},
+  }
+  const event = {
+    _id: eventId,
+    eventType: 'Корпоратив',
+    status: 'draft',
+    eventDate: '2099-12-26T11:00:00.000Z',
+    clientId: 'client-1',
+    isTransferred: true,
+    colleagueId: 'colleague-1',
+    otherContacts: [],
+  }
+  try {
+    queryState = { data: event, isPending: false, isError: false }
+    eventTransactionsState = emptyTransactionsState
+    await React.act(async () => root.render(React.createElement(View)))
+
+    const badge = [...container.querySelectorAll('[role="status"]')]
+      .find((node) => /Передано коллеге/.test(node.textContent))
+    assert.ok(badge, 'в просмотре должна быть видимая отметка о передаче')
+    assert.match(badge.textContent, /Передано коллеге: Платон Коллегов/)
+    assert.ok(badge.firstElementChild, 'у отметки есть значок')
+    const contactsTitle = [...container.querySelectorAll('h3')]
+      .find((title) => title.textContent === 'Клиент и контакты')
+    const contacts = contactsTitle?.closest('section')
+    assert.match(contacts.textContent, /Платон Коллегов/)
+    assert.match(contacts.textContent, /Передано коллеге/)
+
+    queryState = {
+      ...queryState,
+      data: { ...event, colleagueId: 'missing-colleague' },
+    }
+    await React.act(async () => root.render(React.createElement(View)))
+    const missingBadge = [...container.querySelectorAll('[role="status"]')]
+      .find((node) => /Передано коллеге/.test(node.textContent))
+    assert.ok(missingBadge, 'отметка остаётся, даже если коллега не найден')
+    assert.equal(missingBadge.textContent.trim(), 'Передано коллеге')
+  } finally {
+    queryState = initialQueryState
+    atoms.modalsFuncAtom = initialModals
+    emptyList.length = 0
+    eventTransactionsState = emptyTransactionsState
+    await React.act(async () => root.unmount())
+  }
+})

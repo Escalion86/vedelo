@@ -816,7 +816,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
             aria-label="Приоритетный канал"
             value={preferredContactChannel}
             onChange={(event) => setPreferredContactChannel(event.target.value)}
-            className="min-h-11 w-full cursor-pointer rounded-xl bg-transparent px-2 text-[var(--cabinet-ink)] focus-visible:outline-2 focus-visible:outline-[var(--cabinet-primary)]"
+            className="min-h-11 w-full cursor-pointer rounded-xl bg-transparent px-2 text-[var(--cabinet-ink)] outline-none"
           >
             {CONTACT_CHANNELS.map((item) => (
               <option

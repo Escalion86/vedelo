@@ -92,7 +92,11 @@ export const calendarIndex = (rows, firstDay, lastDay) => {
 export const calendarConflicts = (items) => {
   const pairs = []
   const timed = items.filter(
-    (item) => !item.unknown && item.b > item.a && item.kind !== 'task'
+    (item) =>
+      !item.unknown &&
+      item.b > item.a &&
+      item.kind !== 'task' &&
+      !item.event?.isTransferred
   )
   for (let i = 0; i < timed.length; i++) {
     const left = timed[i]
@@ -121,7 +125,7 @@ export const freeWindows = (items, day, now, hours = defaultHours) => {
     if (end - cursor >= length) gaps.push({ a: cursor, b: end })
   }
   for (const row of items) {
-    if (row.kind === 'task' || row.b <= cursor) continue
+    if (row.kind === 'task' || row.event?.isTransferred || row.b <= cursor) continue
     if (row.a >= to) break
     addUntil(row.a)
     cursor = Math.max(cursor, row.b)

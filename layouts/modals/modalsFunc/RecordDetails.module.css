@@ -12,6 +12,21 @@
   --record-pad: clamp(13px, 2.8cqi, 20px);
   padding: 0 var(--record-pad) 18px;
 }
+.transfer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--cabinet-selected);
+  color: var(--cabinet-accent);
+  font-size: 0.875rem;
+  font-weight: 570;
+  line-height: 1.3;
+}
+.transfer svg {
+  flex: none;
+}
 .bar {
   position: sticky;
   inset-block-start: 0;

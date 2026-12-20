@@ -227,6 +227,18 @@ test(
             await dialog
               .getByRole('textbox', { name: 'Комментарий', exact: true })
               .waitFor()
+            const preferred = dialog.getByRole('combobox', {
+              name: 'Приоритетный канал',
+              exact: true,
+            })
+            await preferred.focus()
+            assert.equal(
+              await preferred.evaluate(
+                (el) => getComputedStyle(el).outlineStyle
+              ),
+              'none',
+              'фокус поля приоритетного канала не должен давать вторую рамку'
+            )
             const phone = field(dialog, 'Телефон')
             await checkField(phone, editing ? '+7' : '', true)
             const verify = dialog.getByRole('button', {

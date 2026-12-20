@@ -77,6 +77,7 @@ body.theme-dark .vedelo-calendar {
   --c-lead: light-dark(#a36a13, #e8ba6e);
   --c-personal: light-dark(#835da2, #c7a6df);
   --c-task: light-dark(#72736b, #bdbcb6);
+  --c-transferred: light-dark(#2f7668, #8bd3c4);
   --c-soft: color-mix(in srgb, var(--v-paper) 72%, var(--v-bg));
 }
 .vedelo-calendar .vd-page.vc-page {
@@ -273,6 +274,9 @@ body.theme-dark .vedelo-calendar {
 }
 .vedelo-calendar [data-cal-kind='task'] {
   --c-type: var(--c-task);
+}
+.vedelo-calendar [data-transferred] {
+  --c-type: var(--c-transferred);
 }
 .vedelo-calendar .vc-mark {
   display: inline-block;
@@ -541,6 +545,16 @@ body.theme-dark .vedelo-calendar {
   font-size: 13px;
   color: var(--v-muted);
   overflow-wrap: anywhere;
+}
+.vedelo-calendar .vc-row .vc-label .vc-transfer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--c-transferred);
+  font-weight: 560;
+}
+.vedelo-calendar .vc-row .vc-label .vc-transfer svg {
+  flex: none;
 }
 .vedelo-calendar .vc-row .vc-label .vc-event {
   display: flex;
@@ -1068,6 +1082,13 @@ body.theme-dark .vedelo-calendar {
 .vedelo-calendar .kc-mark[data-cal-kind='lead'] {
   color: var(--v-accent);
 }
+.vedelo-calendar .kc-mark[data-transferred] {
+  color: var(--c-transferred);
+  background: color-mix(in srgb, var(--c-transferred) 12%, var(--v-bg));
+}
+.vedelo-calendar .kc-mark[data-transferred] .vc-mark {
+  background: var(--c-transferred);
+}
 .vedelo-calendar .kc-mark .vc-mark {
   height: 10px;
   width: 3px;
@@ -1084,6 +1105,9 @@ body.theme-dark .vedelo-calendar {
     transparent 40% 60%,
     var(--c-lead) 60%
   );
+}
+.vedelo-calendar .kc-mark[data-transferred] .vc-mark[data-cal-kind='lead'] {
+  background: var(--c-transferred);
 }
 .vedelo-calendar .kc-mark .vc-mark[data-cal-kind='task'] {
   height: 5px;
@@ -1102,6 +1126,18 @@ body.theme-dark .vedelo-calendar {
   letter-spacing: -0.026em;
   white-space: nowrap;
   font-weight: 555;
+}
+.vedelo-calendar .kc-mark .kc-transfer {
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+.vedelo-calendar .kc-period .kc-transfer {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 11px;
+  height: 11px;
 }
 .vedelo-calendar .kc-time > span {
   display: none;
@@ -1342,6 +1378,9 @@ body.theme-dark .vedelo-calendar {
 .vedelo-calendar .kc-period[data-cal-kind='lead'] {
   border-left-style: dashed;
   color: var(--v-accent);
+}
+.vedelo-calendar .kc-period[data-transferred] {
+  color: var(--c-transferred);
 }
 .vedelo-calendar .kc-period.kc-uncertain {
   background: repeating-linear-gradient(
@@ -1869,6 +1908,9 @@ body.theme-dark .vedelo-calendar {
     var(--c-lead) 0 2px,
     transparent 2px 3px
   );
+}
+.vedelo-calendar .kc-ruler i[data-transferred] {
+  background: var(--c-transferred);
 }
 .vedelo-calendar .kc-ruler .kc-red {
   background: var(--v-alert);

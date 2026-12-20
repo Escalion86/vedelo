@@ -5,7 +5,13 @@ import { calendarConflicts, timeLabel } from '@helpers/cabinetCalendar.mjs'
 const weekNames = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const hours = Array.from({ length: 9 }, (_, i) => i * 3)
 const pct = (n) => n / 14.4 + '%'
-const Mark = ({ kind }) => <i className="vc-mark" data-cal-kind={kind} />
+const Mark = ({ kind, transferred }) => (
+  <i
+    className="vc-mark"
+    data-cal-kind={kind}
+    data-transferred={transferred || undefined}
+  />
+)
 
 export function DayScale({ items, pairs, small, findSlot }) {
   const lo = small
@@ -31,6 +37,7 @@ export function DayScale({ items, pairs, small, findSlot }) {
         <i
           key={item.key}
           data-cal-kind={item.kind}
+          data-transferred={item.event?.isTransferred || undefined}
           data-uncertain={item.unknown || undefined}
           style={style(item)}
         />
@@ -78,6 +85,8 @@ function WeekLane({ items, pairs }) {
           <span
             className="kc-period"
             data-cal-kind={item.kind}
+            data-transferred={item.event?.isTransferred || undefined}
+            title={item.event?.isTransferred ? 'Передано коллеге' : undefined}
             key={item.key}
             style={{
               top: pct(item.a),
@@ -86,6 +95,9 @@ function WeekLane({ items, pairs }) {
             }}
           >
             <span>{timeLabel(item.a)}</span>
+            {item.event?.isTransferred && (
+              <Icon name="share" size={10} className="kc-transfer" />
+            )}
             <small>
               {item.title}
               <em>{item.name}</em>
@@ -131,8 +143,16 @@ function DesktopDay({ day, items, pairs, week, index, rows }) {
       {head}
       <span className="kc-stamps">
         {items.slice(0, limit).map((item) => (
-          <span className="kc-mark" data-cal-kind={item.kind} key={item.key}>
-            <Mark kind={item.kind} />
+          <span
+            className="kc-mark"
+            data-cal-kind={item.kind}
+            data-transferred={item.event?.isTransferred || undefined}
+            key={item.key}
+          >
+            <Mark kind={item.kind} transferred={item.event?.isTransferred} />
+            {item.event?.isTransferred && (
+              <Icon name="share" size={10} className="kc-transfer" />
+            )}
             <span className="kc-time">
               {timeLabel(item.a)}
               {!item.unknown && item.b > item.a && (
@@ -273,7 +293,13 @@ export default function CalendarGrid({
                 aria-label={[
                   dateLabel,
                   pairs.length ? 'Есть пересечение' : '',
-                  ...items.map((item) => timeLabel(item.a) + ' ' + item.title),
+                  ...items.map(
+                    (item) =>
+                      timeLabel(item.a) +
+                      ' ' +
+                      item.title +
+                      (item.event?.isTransferred ? ' — передано коллеге' : '')
+                  ),
                 ]
                   .filter(Boolean)
                   .join(', ')}
@@ -289,7 +315,11 @@ export default function CalendarGrid({
                     <b>{day.getDate()}</b>
                     <span className="vc-signs">
                       {items.slice(0, 4).map((row) => (
-                        <Mark kind={row.kind} key={row.key} />
+                        <Mark
+                          kind={row.kind}
+                          transferred={row.event?.isTransferred}
+                          key={row.key}
+                        />
                       ))}
                       {items.length > 4 && <small>+</small>}
                     </span>

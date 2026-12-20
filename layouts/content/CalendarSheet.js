@@ -187,6 +187,12 @@ export default function CalendarSheet({
                 </span>
                 <span className="vc-label">
                   <b>{row.title || label}</b>
+                  {row.event?.isTransferred && (
+                    <small className="vc-transfer">
+                      <Icon name="share" size={13} />
+                      Передано коллеге
+                    </small>
+                  )}
                   <small>{row.name}</small>
                 </span>
                 <Icon name="next" />

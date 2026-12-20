@@ -796,6 +796,16 @@ const eventViewFunc = (eventId, options = {}) => {
           </div>
         )}
         <ImportantNote text={event?.importantNote} />
+        {transferDisplay.isTransferred && (
+          <div className={styles.transfer} role="status">
+            <CabinetIcon name="share" size={16} />
+            <span>
+              {transferDisplay.colleagueName
+                ? `Передано коллеге: ${transferDisplay.colleagueName}`
+                : 'Передано коллеге'}
+            </span>
+          </div>
+        )}
         {event.importedFromFile ? (
           <Notice tone={event.fileImportChecked ? 'neutral' : 'warning'}>
             <p>

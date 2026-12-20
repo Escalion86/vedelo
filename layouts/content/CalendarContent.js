@@ -36,6 +36,7 @@ const duration = (n) =>
 
 function ScheduleRow({ row, labels, open }) {
   const eventTask = Boolean(row.task && row.event)
+  const transferred = Boolean(row.event?.isTransferred)
   const sub = [
     eventTask
       ? row.name
@@ -53,6 +54,7 @@ function ScheduleRow({ row, labels, open }) {
     <button
       className="vc-row"
       data-cal-kind={row.kind}
+      data-transferred={transferred || undefined}
       onClick={() => open(row)}
     >
       <span className="vc-times">
@@ -63,6 +65,12 @@ function ScheduleRow({ row, labels, open }) {
       </span>
       <span className="vc-label">
         <b>{row.title || labels[row.kind]}</b>
+        {transferred && (
+          <small className="vc-transfer">
+            <Icon name="share" size={13} />
+            Передано коллеге
+          </small>
+        )}
         {sub && <small>{sub}</small>}
         {eventLine && (
           <small className="vc-event">
@@ -238,7 +246,9 @@ export default function CalendarContent({ selectedDate }) {
       <Icon name="next" />
     </button>
   )
-  const unknown = items.find((row) => row.unknown)
+  const unknown = items.find(
+    (row) => row.unknown && !row.event?.isTransferred
+  )
   const schedule = (
     <>
       {!!items.length && (

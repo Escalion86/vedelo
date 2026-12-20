@@ -78,3 +78,66 @@ test('Соседние интервалы разрешены. Задачи не 
   assert.deepEqual(freeWindows(rows, day, at(14, 30)), [{ a: 870, b: 960 }])
   assert.deepEqual(freeWindows(rows, day, at(25)), [])
 })
+
+test('Переданные заявки выделены отдельно, не считаются накладкой и не занимают время в поиске окон', () => {
+  const rows = calendarIndex(
+    [
+      {
+        kind: 'lead',
+        event: { status: 'draft', isTransferred: true },
+        date: at(10),
+        end: at(12),
+      },
+      {
+        kind: 'lead',
+        event: { status: 'draft', isTransferred: true },
+        date: at(11),
+        end: at(13),
+      },
+      {
+        kind: 'book',
+        event: { status: 'active' },
+        date: at(11),
+        end: at(14),
+      },
+      {
+        kind: 'lead',
+        event: { status: 'draft', isTransferred: true },
+        date: at(15),
+      },
+    ],
+    day,
+    day
+  ).get(+day)
+  assert.deepEqual(calendarConflicts(rows), [])
+  assert.deepEqual(freeWindows(rows, day, at(8)), [
+    { a: 540, b: 660 },
+    { a: 840, b: 1260 },
+  ])
+
+  const withRealOverlap = calendarIndex(
+    [
+      { kind: 'book', event: { status: 'active' }, date: at(10), end: at(12) },
+      { kind: 'book', event: { status: 'active' }, date: at(11), end: at(13) },
+      {
+        kind: 'lead',
+        event: { status: 'draft', isTransferred: true },
+        date: at(10, 30),
+        end: at(12, 30),
+      },
+    ],
+    day,
+    day
+  ).get(+day)
+  const pairs = calendarConflicts(withRealOverlap)
+  assert.deepEqual(
+    pairs.map((pair) => ({
+      a: pair.a,
+      b: pair.b,
+      transferred:
+        Boolean(pair.left.event?.isTransferred) ||
+        Boolean(pair.right.event?.isTransferred),
+    })),
+    [{ a: 660, b: 720, transferred: false }]
+  )
+})
