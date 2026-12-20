@@ -92,7 +92,14 @@ export function useWorkAgenda({ events, personal, clients, transactions, now }) 
     },
   })
   const edit = row => row.personal ? openPersonalItem(modals, { item: row.personal })
-    : openLinkedEditor({ modalsFunc: modals, index: row.index, sourceItem: row.task, onConfirm: next => patchTask(row, next) })
+    : openLinkedEditor({
+        modalsFunc: modals,
+        index: row.index,
+        sourceItem: row.task,
+        parentEvent: row.event,
+        clientName: row.name,
+        onConfirm: next => patchTask(row, next),
+      })
 
   const move = row => openAgendaMove(modals, row, async next => {
     const date = next.toISOString()

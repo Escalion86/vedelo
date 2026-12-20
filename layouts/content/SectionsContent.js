@@ -228,7 +228,6 @@ export default function SectionsContent() {
   const tails = {
     calls: canUseCallCoachFeature ? 'Журнал и помощник' : 'Журнал',
     documents: 'Шаблоны',
-    proposals: 'Бета',
     feedback: support.data?.data?.unreadCount || null,
     'billing-operations': receipts.data?.data?.count || null,
   }

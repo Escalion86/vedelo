@@ -49,6 +49,7 @@ test('Настройки автоответчика Telegram на узком э�
       `,
     },
     bundle: true,
+    outfile: 'questionnaire.js',
     write: false,
     jsx: 'automatic',
     loader: { '.js': 'jsx' },
@@ -65,7 +66,7 @@ test('Настройки автоответчика Telegram на узком э�
   const cssPath = path.resolve('app/globals.css')
   const css = (await require('postcss')([require('@tailwindcss/postcss')()])
     .process(await fs.readFile(cssPath, 'utf8'), { from: cssPath })).css
-  const html = `<!doctype html><html lang="ru"><head><title>Интеграции</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${result.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`
+  const html = `<!doctype html><html lang="ru"><head><title>Интеграции</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}\n${result.outputFiles.find(file => file.path.endsWith('.css'))?.text || ''}</style></head><body><div id="root"></div><script>${result.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`
   const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     response.end(html)
@@ -123,6 +124,12 @@ test('Настройки автоответчика Telegram на узком э�
       await page.goto(url)
       await page.evaluate((enabled) => document.body.classList.toggle('theme-dark', enabled), dark)
       assert.equal(await page.title(), 'Интеграции')
+      const heading = page.getByRole('heading', { name: 'Автоответчик', exact: true })
+      await heading.waitFor({ timeout: 4000 })
+      const badge = heading.locator('..').getByText('Только для разработчика', { exact: true })
+      assert.equal(await badge.isVisible(), true, 'Видна отметка ограничения доступа')
+      assert.equal(await badge.locator('svg').isVisible(), true)
+      assert.equal(await badge.evaluate(el => el.getBoundingClientRect().right <= innerWidth), true)
       const dismissToast = async (message) => {
         await page.getByText(message).waitFor()
         await page.getByRole('button', { name: 'Закрыть уведомление' }).last().click()

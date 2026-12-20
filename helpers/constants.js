@@ -703,7 +703,7 @@ export const pages = [
   {
     id: 44,
     group: 6,
-    name: 'Коммерческие предложения (beta)',
+    name: 'Коммерческие предложения',
     href: 'proposals',
     icon: faFileLines,
   },

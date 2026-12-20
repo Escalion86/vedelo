@@ -120,7 +120,7 @@ export const CONTENTS = Object.freeze({
   },
   proposals: {
     Component: ProposalsContent,
-    name: 'Коммерческие предложения (beta)',
+    name: 'Коммерческие предложения',
   },
   lists: {
     Component: ListsContent,

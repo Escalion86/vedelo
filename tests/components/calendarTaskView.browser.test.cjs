@@ -8,7 +8,7 @@ process.env.PERIOD_QA_DIR ||= path.join(require('node:os').tmpdir(), 'vedelo-cal
 if (process.platform === 'win32') {
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||= 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 }
-const { startHarness } = require('./periodPickerHarness.cjs')
+const { startHarness, capture } = require('./periodPickerHarness.cjs')
 
 const entry = `
   import { useSyncExternalStore } from 'react'
@@ -58,7 +58,7 @@ const entry = `
     const date = useSyncExternalStore(subscribe, selectedDate)
     return <main className="cabinet-canvas" style={{ height: '100%' }}><CalendarContent selectedDate={date} /></main>
   }
-  if (innerWidth === 320) document.body.classList.add('theme-dark')
+  if (innerWidth === 390) document.body.classList.add('theme-dark')
   createRoot(document.querySelector('#root')).render(
     <Provider store={store}><QueryClientProvider client={new QueryClient()}>
       <SnackbarProvider><Page /><ModalsPortal /></SnackbarProvider>
@@ -111,12 +111,11 @@ const mocks = {
   )`,
   '@layouts/modals/modalsFunc/personalItemFunc': `export default () => {}
     export const openAgendaMove = () => {}`,
-  '@layouts/modals/modalsFunc/eventAdditionalEventEditorModal':
-    "export default params => window.actions.push(['editLinked', params.index])",
+
   '@layouts/modals/modalsFunc/receiveDepositFunc': 'export default () => ({})',
 }
 
-test('Карточка задачи в календаре показывает мероприятие с датой, а клик открывает просмотр задачи', { timeout: 180000 }, async (t) => {
+test('Календарь: сначала просмотр задачи или события, затем редактор с привязкой к заказу', { timeout: 180000 }, async (t) => {
   const harness = await startHarness(entry, mocks, '#root{height:calc(100dvh - 68px);margin:0}')
   t.after(() => harness.close())
   for (const width of [390, 1365]) {
@@ -165,9 +164,29 @@ test('Карточка задачи в календаре показывает �
       )
       assert.ok(await dialog.getByTestId('task-event-card').waitFor().then(() => true))
 
-      await dialog.getByRole('button', { name: /Редактировать/ }).click()
-      await page.waitForFunction(() => window.actions.some(([kind]) => kind === 'editLinked'))
-      await page.locator('.cabinet-dialog').waitFor({ state: 'detached' })
+      const checkEditor = async (parent, when, title) => {
+        await dialog.getByRole('button', { name: /Редактировать/ }).click()
+        await page.locator('.cabinet-dialog[aria-modal="false"]').waitFor({ state: 'detached' })
+        const context = dialog.getByLabel('Связанная запись', { exact: true })
+        await context.waitFor()
+        const text = await context.innerText()
+        assert.match(text, parent)
+        assert.match(text, when)
+        assert.match(text, /Анна Петрова/)
+        assert.equal(await dialog.locator('input').evaluateAll((fields, title) => fields.filter(field => field.value === title).length, title), 1)
+        assert.equal(await context.evaluate(el => el.scrollWidth <= el.clientWidth), true)
+        await capture(page, `editor-${width}-${title === 'Сценический выход' ? 'event' : 'task'}`)
+        await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
+        await dialog.waitFor({ state: 'detached' })
+      }
+      await checkEditor(/Корпоратив/, /31.*12:00/, 'Купить свечи')
+      await linkedEvent.click()
+      await dialog.waitFor()
+      assert.match(await dialog.innerText(), /Событие по заказу/)
+      assert.match(await dialog.innerText(), /18:15.*18:45/)
+      assert.match(await dialog.getByTestId('task-event-card').innerText(), /Свадьба Анны/)
+      await checkEditor(/Свадьба Анны/, /30.*15:00/, 'Сценический выход')
+      assert.equal(await page.evaluate(() => window.actions.some(([kind]) => kind === 'save')), false)
 
       await personalRow.click()
       await page.locator('.cabinet-dialog').waitFor()
@@ -177,6 +196,16 @@ test('Карточка задачи в календаре показывает �
       assert.equal(await page.locator('.cabinet-dialog').getByTestId('task-event-card').count(), 0)
       await page.locator('.cabinet-dialog').getByRole('button', { name: 'Закрыть', exact: true }).click()
       await page.locator('.cabinet-dialog').waitFor({ state: 'detached' })
+      await linkedEvent.click()
+      await dialog.getByRole('button', { name: /Редактировать/ }).click()
+      await page.locator('.cabinet-dialog[aria-modal="false"]').waitFor({ state: 'detached' })
+      await dialog.getByLabel('Связанная запись').waitFor()
+      await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+      const saves = await page.evaluate(() => window.actions.filter(([kind]) => kind === 'save'))
+      assert.equal(saves.length, 1)
+      assert.equal(saves[0][1]._id, 'wedding')
+      assert.deepEqual(saves[0][1].additionalEvents.map(item => item._id), ['t1', 'ev1'])
       assert.deepEqual(errors, [])
     } finally {
       await page.close()

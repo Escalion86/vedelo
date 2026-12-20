@@ -1,4 +1,7 @@
 import fieldHelp from '@helpers/fieldHelp.json'
+import formatDateTime from '@helpers/formatDateTime'
+import { getEventTitle } from '@helpers/upcomingEventsOverview'
+import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import { useEffect, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQuery } from '@tanstack/react-query'
@@ -15,6 +18,19 @@ import IconCheckBox from '@components/IconCheckBox'
 import Notice from '@components/Notice'
 import styles from './AdditionalEvent.module.css'
 
+function ParentSummary({ event, clientName }) {
+  const terms = useWorkItemTerminology()
+  const label = event.status === 'draft' ? 'Заявка' : terms.labelCapitalized
+  const date = formatDateTime(event.eventDate) || 'Без даты'
+  return (
+    <div role="group" aria-label="Связанная запись"
+      className="min-w-0 rounded-lg bg-(--cabinet-paper) px-3 py-2 text-sm text-(--cabinet-ink) [overflow-wrap:anywhere]">
+      <div className="font-semibold">{label} · {getEventTitle(event, event.number ? `№ ${event.number}` : 'Без названия')}</div>
+      <div className="text-xs text-(--cabinet-muted)">{[date, clientName].filter(Boolean).join(' · ')}</div>
+    </div>
+  )
+}
+
 const buildDefaultAdditionalEvent = () => ({
   kind: 'task',
   title: '',
@@ -29,6 +45,8 @@ const openEventAdditionalEventEditorModal = ({
   modalsFunc,
   index = null,
   sourceItem,
+  parentEvent,
+  clientName,
   onConfirm,
   title,
   confirmButtonName = 'Сохранить',
@@ -233,6 +251,7 @@ const openEventAdditionalEventEditorModal = ({
 
     return (
       <div className={styles.editor}>
+        {parentEvent && <ParentSummary event={parentEvent} clientName={clientName} />}
         {saveError || rangeError ? (
           <Notice tone="error" role="alert">{saveError || rangeError}</Notice>
         ) : null}

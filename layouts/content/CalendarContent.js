@@ -177,8 +177,9 @@ export default function CalendarContent({ selectedDate }) {
   const close = () => setSheet(null)
   const open = (row) => {
     close()
-    if (row.kind === 'task' || row.kind === 'event') openTaskPanel(agenda, row)
-    else if (row.personal || row.task) agenda.edit(row)
+    // В сетке события помечены как personal, в просмотре нужен исходный тип.
+    const item = agenda.tasks.find((task) => task.key === row.key)
+    if (item) openTaskPanel(agenda, item)
     else agenda.view(row)
   }
   const create = (start) => {

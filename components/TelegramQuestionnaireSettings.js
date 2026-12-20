@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { faTrashAlt } from '@fortawesome/free-solid-svg-icons/faTrashAlt'
 import AppButton from '@components/AppButton'
+import CabinetIcon from './CabinetIcon'
 import IconActionButton from '@components/IconActionButton'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
@@ -340,7 +341,13 @@ const TelegramQuestionnaireSettings = ({ connected, disabled }) => {
 
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3" aria-label="Автоответчик Telegram">
-      <h3 className="text-sm font-semibold">Автоответчик</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">Автоответчик</h3>
+        <span className="inline-flex items-center gap-1 rounded-full bg-(--cabinet-paper) px-2 py-1 text-xs font-medium text-(--cabinet-ink)">
+          <CabinetIcon name="lock" size={14} />
+          Только для разработчика
+        </span>
+      </div>
       {loadError ? (
         <div className="flex flex-col items-start gap-2">
           <Notice tone="error" role="alert">{loadError}</Notice>
