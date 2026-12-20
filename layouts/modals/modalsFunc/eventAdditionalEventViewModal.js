@@ -5,6 +5,7 @@ import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import styles from './AdditionalEvent.module.css'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
 import formatDateTime from '@helpers/formatDateTime'
+import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
 import { formatPhoneWithPlus } from '@helpers/phoneUi'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { useClientsQuery } from '@helpers/useClientsQuery'
@@ -153,6 +154,10 @@ const openEventAdditionalEventViewModal = ({
   const displayDateLabel = isEventKind
     ? 'Дата и время'
     : item?.done ? 'Дата выполнения' : 'Дата и время'
+  const displayWhen =
+    isEventKind && item?.dateEnd
+      ? formatEventDateRange(displayDate, item.dateEnd)
+      : formatDateTime(displayDate) || 'Без даты'
 
   const AdditionalEventViewContent = ({ closeModal, setTopLeftComponent }) => {
     const { data: clients = [], isPending: areClientsPending } =
@@ -205,7 +210,7 @@ const openEventAdditionalEventViewModal = ({
           </div>
           <div className={styles.line}>
             <dt>{displayDateLabel}</dt>
-            <dd>{formatDateTime(displayDate) || 'Без даты'}</dd>
+            <dd>{displayWhen}</dd>
           </div>
           {!isEventKind && (
             <div className={styles.line}>

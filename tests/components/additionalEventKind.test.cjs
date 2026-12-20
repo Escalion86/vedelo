@@ -102,6 +102,14 @@ test('task editor lets choose task or event, hides done for event and saves kind
       ),
     '@components/Notice': ({ children }) => React.createElement('div', null, children),
     '@components/GoogleAdditionalSyncFields': () => null,
+    '@helpers/additionalEvents': {
+      getAdditionalEventEnd: (item) => {
+        if (!item?.date) return null
+        const duration = Number(item.googleDurationMinutes)
+        const minutes = Number.isFinite(duration) && duration >= 5 && duration <= 1440 ? duration : 30
+        return new Date(Date.parse(item.date) + minutes * 60000)
+      },
+    },
   }).default
 
   const saved = []
@@ -159,10 +167,20 @@ test('task editor lets choose task or event, hides done for event and saves kind
       .filter((button) => button.textContent === 'Сделано')
     assert.equal(doneButtons.length, 0, 'у события не должно быть отметки «Сделано»')
     assert.equal(titleUpdate, 'Создание события')
+    const endButton = [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Дата и время окончания')
+    assert.ok(endButton, 'у события должно быть поле даты и времени окончания')
+    assert.equal(
+      [...container.querySelectorAll('button')]
+        .filter((button) => /Длительность события/.test(button.textContent)).length,
+      0,
+      'поля длительности события быть не должно'
+    )
 
     await React.act(async () => opened.onConfirm())
     assert.equal(saved.length, 1)
     assert.equal(saved[0].kind, 'event')
+    assert.equal(saved[0].dateEnd, '2026-12-20T10:30:00.000Z')
     assert.equal(saved[0].done, false)
     assert.equal(saved[0].doneAt, null)
   } finally {
@@ -178,6 +196,8 @@ test('task cards label task/event and hide the done toggle for events', async ()
     '@components/CabinetIcon': () => null,
     '@components/CardButtons.module.css': {},
     '@helpers/formatDateTime': () => '20 дек., 10:00',
+    '@helpers/formatEventDateRange.mjs': { formatEventDateRange: (start, end) =>
+      end ? '20 дек., 10:00 - 11:00' : '20 дек., 10:00' },
     '@helpers/useWorkItemTerminology': () => ({ accusative: 'заказ' }),
     '@helpers/additionalEvents': {
       isAdditionalEventEvent: (item) => item?.kind === 'event',
@@ -212,6 +232,7 @@ test('task cards label task/event and hide the done toggle for events', async ()
             title: 'Встреча гостей',
             kind: 'event',
             date: '2026-12-21T12:00:00.000Z',
+            dateEnd: '2026-12-21T13:00:00.000Z',
             done: true,
             doneAt: '2026-12-21T13:00:00.000Z',
           },
@@ -220,6 +241,7 @@ test('task cards label task/event and hide the done toggle for events', async ()
     })
     assert.match(container.textContent, /Событие/)
     assert.match(container.textContent, /Встреча гостей/)
+    assert.match(container.textContent, /10:00 - 11:00/)
     assert.doesNotMatch(container.textContent, /Выполнено/)
     assert.equal(
       container.querySelectorAll('button[aria-label="Отметить как выполнено"]').length,

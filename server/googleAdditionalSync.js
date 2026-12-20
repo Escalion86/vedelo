@@ -8,8 +8,9 @@ import dbConnect from '@server/dbConnect'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { getUserOAuthClient, getUserCalendarClient, normalizeCalendarReminders } from '@server/googleUserCalendarClient'
 import { getCanonicalBaseUrl } from '@helpers/brand.mjs'
+import { getAdditionalEventEnd } from '@helpers/additionalEvents.js'
 import { isGoogleTasksBeta, hasGoogleTasksScope, googleTaskDue,
-  normalizeGoogleTaskMode, normalizeGoogleTaskDuration } from '@helpers/googleTasksBeta.mjs'
+  normalizeGoogleTaskMode } from '@helpers/googleTasksBeta.mjs'
 
 const requestOptions = { timeout: 10000, retry: false }
 const isMissing = (error) => [404, 410].includes(Number(error?.code || error?.response?.status))
@@ -169,7 +170,7 @@ export const reconcileAdditionalLink = async ({ link, item, event, timeZone, cal
     summary: item.title || 'Доп. событие', description: notes,
     reminders: reminders || { useDefault: true },
     start: { dateTime: new Date(item.date).toISOString(), timeZone },
-    end: { dateTime: new Date(new Date(item.date).getTime() + normalizeGoogleTaskDuration(item.googleDurationMinutes) * 60000).toISOString(), timeZone },
+    end: { dateTime: getAdditionalEventEnd(item)?.toISOString() || new Date(item.date).toISOString(), timeZone },
   }
   const fingerprint = JSON.stringify(body)
   if (!link.remoteId) {

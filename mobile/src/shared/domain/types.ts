@@ -119,6 +119,7 @@ export type Event = {
     title?: string
     description?: string
     date?: string | null
+    dateEnd?: string | null
     done?: boolean
     doneAt?: string | null
     googleCalendarEventId?: string

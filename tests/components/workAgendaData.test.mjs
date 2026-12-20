@@ -86,3 +86,69 @@ test('Дата мероприятия доступна для поиска от�
   assert.equal(tasks.find(row => row.personal).eventDay, '')
   assert.equal(dayRows(tasks, now).find(row => row.kind === 'deposit').eventDay, '22 дек')
 })
+
+test('Связанное событие с длительностью получает окончание в расписании', () => {
+  const events = [
+    {
+      _id: 'corp',
+      status: 'active',
+      eventDate: date(18, 26),
+      additionalEvents: [
+        {
+          _id: 'linked-event',
+          kind: 'event',
+          title: 'Сценический выход',
+          date: date(18, 26),
+          dateEnd: new Date(2026, 11, 26, 18, 45).toISOString(),
+          googleDurationMinutes: 90,
+        },
+        {
+          _id: 'linked-event-default',
+          kind: 'event',
+          title: 'Встреча без длительности',
+          date: date(19, 26),
+        },
+        {
+          _id: 'linked-task',
+          title: 'Связанная задача',
+          date: date(18, 26),
+        },
+      ],
+    },
+  ]
+  const { tasks } = buildAgenda({ ...context, events })
+  assert.equal(
+    tasks.find((row) => row.title === 'Сценический выход').end,
+    new Date(2026, 11, 26, 18, 45).toISOString()
+  )
+  assert.equal(
+    tasks.find((row) => row.title === 'Встреча без длительности').end,
+    new Date(2026, 11, 26, 19, 30).toISOString()
+  )
+  assert.equal(tasks.find((row) => row.title === 'Связанная задача').end, null)
+
+  const personal = [
+    {
+      _id: 'personal-event',
+      kind: 'event',
+      title: 'Личная встреча',
+      startAt: date(18, 26),
+      endAt: new Date(2026, 11, 26, 18, 45).toISOString(),
+    },
+    {
+      _id: 'open-event',
+      kind: 'event',
+      title: 'Без окончания',
+      startAt: date(20, 26),
+    },
+  ]
+  const personalTasks = buildAgenda({ ...context, events: [], personal }).tasks
+  assert.equal(
+    personalTasks.find((row) => row.title === 'Личная встреча').end,
+    new Date(2026, 11, 26, 18, 45).toISOString()
+  )
+  assert.equal(
+    personalTasks.find((row) => row.title === 'Без окончания').end,
+    null
+  )
+})

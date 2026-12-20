@@ -60,10 +60,18 @@ test('additionalEvents preserve event kind when user has no Google tasks beta', 
       {
         _id: 'event-1',
         kind: 'event',
-        title: 'Встреча',
+        title: 'Встреча', 
         done: true,
         googleSyncMode: 'task',
         googleDurationMinutes: 90,
+        date: '2026-12-21T12:00:00.000Z',
+        dateEnd: '2026-12-21T13:30:00.000Z',
+      },
+      {
+        title: 'Задача со старым окончанием',
+        kind: 'task',
+        date: '2026-12-21T12:00:00.000Z',
+        dateEnd: '2026-12-21T13:30:00.000Z',
       },
     ],
     {
@@ -82,4 +90,7 @@ test('additionalEvents preserve event kind when user has no Google tasks beta', 
   assert.equal(items[0].done, false)
   assert.equal(items[0].googleSyncMode, 'event')
   assert.equal(items[0].googleDurationMinutes, 45)
+  assert.equal(items[0].dateEnd.toISOString(), '2026-12-21T13:30:00.000Z')
+  assert.equal(items[1].kind, 'task')
+  assert.equal(items[1].dateEnd, null)
 })

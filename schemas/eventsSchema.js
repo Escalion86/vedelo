@@ -51,6 +51,7 @@ const eventsSchema = {
         title: { type: String, default: '' },
         description: { type: String, default: '' },
         date: { type: Date, default: null },
+        dateEnd: { type: Date, default: null },
         kind: { type: String, enum: ['task', 'event'], default: 'task' },
         done: { type: Boolean, default: false },
         doneAt: { type: Date, default: null },

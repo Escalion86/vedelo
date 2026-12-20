@@ -4,6 +4,7 @@ import SwipeableCard from '@components/SwipeableCard'
 import Icon from '@components/CabinetIcon'
 import menu from '@components/CardButtons.module.css'
 import formatDateTime from '@helpers/formatDateTime'
+import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
 import {
   isAdditionalEventEvent,
   isAdditionalEventOverdue,
@@ -81,6 +82,10 @@ const AdditionalEventCard = ({
     item?.displayDate ?? (done ? item?.doneAt : item?.date)
   const displayDateLabel =
     item?.displayDateLabel || (done ? 'Выполнено' : '')
+  const displayWhen =
+    isEvent && item?.dateEnd
+      ? formatEventDateRange(displayDate, item.dateEnd)
+      : formatDateTime(displayDate)
   const typeLabel = isEvent ? 'Событие' : 'Задача'
 
   const handleToggleDoneClick = async () => {
@@ -117,7 +122,7 @@ const AdditionalEventCard = ({
               <b className={styles.kind}>{typeLabel}</b>
               {' · '}
               {displayDateLabel && displayDateLabel + ' · '}
-              {formatDateTime(displayDate) || 'Без даты'}
+              {displayWhen || 'Без даты'}
             </span>
           </div>
           {item?.description && <p>{item.description}</p>}

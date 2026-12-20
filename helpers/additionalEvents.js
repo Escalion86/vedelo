@@ -23,6 +23,19 @@ export const isAdditionalEventEvent = (item) =>
 export const isAdditionalEventDone = (item) =>
   !isAdditionalEventEvent(item) && Boolean(item?.done)
 
+// Конец связанного события: сохранённое окончание, а для старых записей —
+// длительность Google-синхронизации (по умолчанию 30 минут).
+export const getAdditionalEventEnd = (item) => {
+  const start = toDate(item?.date)
+  if (!start) return null
+  const end = toDate(item?.dateEnd)
+  if (end && end.getTime() > start.getTime()) return end
+  const minutes = Number(item?.googleDurationMinutes)
+  const duration =
+    Number.isFinite(minutes) && minutes >= 5 && minutes <= 1440 ? minutes : 30
+  return new Date(start.getTime() + duration * 60000)
+}
+
 export const isWaitingForDeposit = (event, transactions = []) =>
   Boolean(event?.waitDeposit) &&
   !['canceled', 'closed'].includes(event?.status) &&

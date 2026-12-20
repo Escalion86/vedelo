@@ -4,6 +4,7 @@ import { useAtomValue } from 'jotai'
 import { useQuery } from '@tanstack/react-query'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { isGoogleTasksDeveloper } from '@helpers/googleTasksBeta.mjs'
+import { getAdditionalEventEnd } from '@helpers/additionalEvents'
 import GoogleAdditionalSyncFields from '@components/GoogleAdditionalSyncFields'
 import DateTimePicker from '@components/DateTimePicker'
 import QuickActionButtons from '@components/QuickActionButtons'
@@ -40,15 +41,20 @@ const openEventAdditionalEventEditorModal = ({
   const initialSource = sourceItem
     ? { ...sourceItem }
     : buildDefaultAdditionalEvent()
+  const initialKind = initialSource?.kind === 'event' ? 'event' : 'task'
   const stateRef = {
     current: {
       _id: initialSource?._id,
-      kind: initialSource?.kind === 'event' ? 'event' : 'task',
+      kind: initialKind,
       googleSyncMode: initialSource?.googleSyncMode,
       googleDurationMinutes: initialSource?.googleDurationMinutes ?? 30,
       title: initialSource?.title ?? '',
       description: initialSource?.description ?? '',
       date: initialSource?.date ?? null,
+      dateEnd:
+        initialKind === 'event'
+          ? getAdditionalEventEnd(initialSource)?.toISOString() ?? null
+          : null,
       done: initialSource?.kind === 'event' ? false : Boolean(initialSource?.done),
       doneAt: initialSource?.kind === 'event' ? null : initialSource?.doneAt ?? null,
       googleCalendarEventId: initialSource?.googleCalendarEventId ?? '',
@@ -69,18 +75,23 @@ const openEventAdditionalEventEditorModal = ({
     })
     const showGoogle = developer && google?.connected && google?.tasksBeta?.enabled && google?.allowCalendarSync
     const [syncMode, setSyncMode] = useState(stateRef.current.googleSyncMode)
-    const [duration, setDuration] = useState(stateRef.current.googleDurationMinutes)
     const effectiveMode = syncMode || (index === null && !initialSource?._id && showGoogle ? google.tasksBeta.defaultMode : 'event')
-    useEffect(() => {
-      setDisableConfirm?.(Boolean(developer && googleLoading) || Boolean(showGoogle && effectiveMode === 'event' &&
-        (!Number.isInteger(Number(duration)) || Number(duration) < 5 || Number(duration) > 1440)))
-    }, [developer, googleLoading, showGoogle, effectiveMode, duration, setDisableConfirm])
     const [kind, setKind] = useState(stateRef.current.kind)
     const [localTitle, setLocalTitle] = useState(stateRef.current.title)
     const [description, setDescription] = useState(stateRef.current.description)
     const [date, setDate] = useState(stateRef.current.date)
+    const [dateEnd, setDateEnd] = useState(stateRef.current.dateEnd)
     const [done, setDone] = useState(stateRef.current.done)
     const [saveError, setSaveError] = useState('')
+    const rangeError =
+      kind === 'event' && date && dateEnd &&
+      Number.isFinite(Date.parse(date)) && Number.isFinite(Date.parse(dateEnd)) &&
+      Date.parse(dateEnd) <= Date.parse(date)
+        ? 'Окончание должно быть позже начала'
+        : ''
+    useEffect(() => {
+      setDisableConfirm?.(Boolean(developer && googleLoading) || Boolean(rangeError))
+    }, [developer, googleLoading, rangeError, setDisableConfirm])
 
     useEffect(() => {
       if (title || !setTitle) return
@@ -96,11 +107,25 @@ const openEventAdditionalEventEditorModal = ({
       setKind(next)
       if (next === 'event') {
         setDone(false)
+        setDateEnd((current) =>
+          current ||
+          getAdditionalEventEnd({
+            date,
+            dateEnd: null,
+            googleDurationMinutes: stateRef.current.googleDurationMinutes,
+          })?.toISOString() ||
+          null
+        )
         stateRef.current = {
           ...stateRef.current,
           kind: next,
           done: false,
           doneAt: null,
+        }
+      } else {
+        stateRef.current = {
+          ...stateRef.current,
+          kind: next,
         }
       }
     }
@@ -113,6 +138,13 @@ const openEventAdditionalEventEditorModal = ({
           Number.isNaN(new Date(date).getTime()) || (kind !== 'event' && done)
         ) {
           setSaveError('Укажите название и дату.')
+          return
+        }
+        if (
+          kind === 'event' && dateEnd &&
+          Date.parse(dateEnd) <= Date.parse(date)
+        ) {
+          setSaveError('Окончание должно быть позже начала.')
           return
         }
         setSaveError('')
@@ -130,7 +162,7 @@ const openEventAdditionalEventEditorModal = ({
           setSaveError(error?.message || 'Не удалось сохранить задачу.')
         }
       })
-    }, [closeModal, date, description, done, kind, localTitle, setOnConfirmFunc])
+    }, [closeModal, date, dateEnd, description, done, kind, localTitle, setOnConfirmFunc])
 
     const parseDateSafe = (value) => {
       if (!value) return null
@@ -149,14 +181,40 @@ const openEventAdditionalEventEditorModal = ({
     const applyPresetTime = (hours, minutes) => {
       const next = getBaseDate()
       next.setHours(hours, minutes, 0, 0)
-      setDate(next.toISOString())
+      changeDate(next.toISOString())
     }
     const applyPresetDateFromToday = (days) => {
       const base = getBaseDate()
       const next = new Date()
       next.setDate(next.getDate() + days)
       next.setHours(base.getHours(), base.getMinutes(), 0, 0)
-      setDate(next.toISOString())
+      changeDate(next.toISOString())
+    }
+    const changeDate = (value) => {
+      const next = value ?? null
+      setDate(next)
+      if (kind !== 'event' || !next) return
+      setDateEnd((current) => {
+        const currentMs = Date.parse(current)
+        const previousMs = Date.parse(date)
+        const nextMs = Date.parse(next)
+        if (
+          Number.isFinite(currentMs) &&
+          Number.isFinite(previousMs) &&
+          Number.isFinite(nextMs)
+        ) {
+          return new Date(currentMs + nextMs - previousMs).toISOString()
+        }
+        return (
+          current ||
+          getAdditionalEventEnd({
+            date: next,
+            dateEnd: null,
+            googleDurationMinutes: stateRef.current.googleDurationMinutes,
+          })?.toISOString() ||
+          null
+        )
+      })
     }
 
     useEffect(() => {
@@ -164,19 +222,19 @@ const openEventAdditionalEventEditorModal = ({
         ...stateRef.current,
         kind,
         googleSyncMode: effectiveMode,
-        googleDurationMinutes: Number(duration),
         title: localTitle,
         description,
         date,
+        dateEnd: kind === 'event' ? dateEnd : null,
         done: kind === 'event' ? false : done,
         doneAt: kind === 'event' ? null : done ? stateRef.current.doneAt ?? new Date().toISOString() : null,
       }
-    }, [date, description, done, kind, localTitle, effectiveMode, duration])
+    }, [date, dateEnd, description, done, kind, localTitle, effectiveMode])
 
     return (
       <div className={styles.editor}>
-        {saveError ? (
-          <Notice tone="error" role="alert">{saveError}</Notice>
+        {saveError || rangeError ? (
+          <Notice tone="error" role="alert">{saveError || rangeError}</Notice>
         ) : null}
         {introText ? (
           <Notice tone="info" className="rounded-md text-xs">
@@ -206,7 +264,7 @@ const openEventAdditionalEventEditorModal = ({
           />
         </div>
         <div className={styles.field}>
-          <DateTimePicker value={date ?? null} onChange={value => setDate(value ?? null)}
+          <DateTimePicker value={date ?? null} onChange={changeDate}
             label="Дата и время" noMargin fullWidth />
           <QuickActionButtons
             wrapperClassName={styles.presets + ' ' + styles.days}
@@ -223,6 +281,16 @@ const openEventAdditionalEventEditorModal = ({
             }))}
           />
         </div>
+        {kind === 'event' ? (
+          <DateTimePicker
+            value={dateEnd}
+            onChange={(value) => setDateEnd(value ?? null)}
+            label="Дата и время окончания"
+            error={rangeError || undefined}
+            fullWidth
+            noMargin
+          />
+        ) : null}
         <Textarea
           label="Описание"
           value={description}
@@ -231,7 +299,7 @@ const openEventAdditionalEventEditorModal = ({
           noMargin
         />
         {showGoogle ? <GoogleAdditionalSyncFields mode={effectiveMode} onModeChange={setSyncMode}
-          duration={duration} onDurationChange={setDuration} paused={!google.enabled} authorized={google.tasksBeta.authorized} /> : null}
+          paused={!google.enabled} authorized={google.tasksBeta.authorized} /> : null}
         {kind !== 'event' && (
           <IconCheckBox
             checked={done}
@@ -267,6 +335,10 @@ const openEventAdditionalEventEditorModal = ({
         title: stateRef.current.title?.trim() ?? '',
         description: stateRef.current.description?.trim() ?? '',
         date: stateRef.current.date ?? null,
+        dateEnd:
+          stateRef.current.kind === 'event'
+            ? stateRef.current.dateEnd ?? null
+            : null,
         done: stateRef.current.kind === 'event' ? false : Boolean(stateRef.current.done),
         doneAt:
           stateRef.current.kind !== 'event' && stateRef.current.done

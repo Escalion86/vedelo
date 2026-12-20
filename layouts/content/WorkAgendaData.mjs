@@ -1,5 +1,5 @@
 import { agendaDeposits, agendaTasks } from '../../helpers/agendaDue.mjs'
-import { getAdditionalEventsDisplayGroups, getRequestsWithoutNextStep } from '../../helpers/additionalEvents.js'
+import { getAdditionalEventsDisplayGroups, getAdditionalEventEnd, getRequestsWithoutNextStep } from '../../helpers/additionalEvents.js'
 import { eventPayments } from '../../helpers/paymentSummary.mjs'
 import { expandTransactions } from '../../helpers/transactionAllocations.mjs'
 import { isPastRequest } from '../../helpers/pastRequests.js'
@@ -52,18 +52,23 @@ export const buildAgenda = ({ personal, events, contacts, transactions, now }) =
   const tasks = agendaTasks(personal, events, now).map(row => {
     const source = row.personal || row.task
     const event = row.event
+    const isEventKind =
+      row.personal?.kind === 'event' ||
+      (!row.personal && row.task?.kind === 'event')
+    const linkedEnd =
+      row.task?.kind === 'event'
+        ? getAdditionalEventEnd(source)?.toISOString() ?? null
+        : null
     return {
       ...row, ...lookup(event, row.personal),
       eventDay: linkedEventDay(event, now),
-      kind:
-        row.personal?.kind === 'event' || (!row.personal && row.task?.kind === 'event')
-          ? 'event'
-          : 'task',
+      kind: isEventKind ? 'event' : 'task',
       title:
         clean(source.title) ||
         (row.task?.kind === 'event' ? 'Событие' : 'Задача'),
       note: clean(source.description),
-      index: event?.additionalEvents.indexOf(source), end: row.personal?.endAt,
+      index: event?.additionalEvents.indexOf(source),
+      end: row.personal?.endAt ?? linkedEnd,
     }
   })
   const entries = expandTransactions(transactions || [])

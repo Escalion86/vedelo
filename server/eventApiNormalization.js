@@ -39,12 +39,14 @@ const normalizeAdditionalEvents = (items, options = null) => {
           ? item.googleCalendarEventId.trim()
           : ''
       const kind = item.kind === 'event' ? 'event' : 'task'
+      const dateEnd = kind === 'event' ? parseDateValue(item.dateEnd) : null
       const done = kind === 'task' && Boolean(item.done)
       const doneAt = done ? parseDateValue(item.doneAt) : null
       return {
         title,
         description,
         date,
+        dateEnd,
         kind,
         done,
         doneAt,

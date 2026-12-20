@@ -67,6 +67,7 @@ export const serializeEventTasks = (tasks: EventTaskDraft[]) => tasks.map((task)
   title: task.title?.trim() || '',
   description: task.description?.trim() || '',
   date: parseEventDateInput(task.dateInput) ?? null,
+  ...(task.dateEnd !== undefined ? { dateEnd: task.dateEnd } : {}),
   done: Boolean(task.done),
   doneAt: task.doneAt || null,
 }))

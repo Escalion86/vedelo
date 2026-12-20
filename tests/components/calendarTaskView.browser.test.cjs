@@ -88,7 +88,8 @@ const mocks = {
     const events = [
       { _id: 'wedding', clientId: 'c1', status: 'active', eventType: 'Свадьба Анны',
         eventDate: at(30, 15), dateEnd: at(30, 18),
-        additionalEvents: [{ _id: 't1', title: 'Позвонить фотографу', date: at(30, 9, 30) }] },
+        additionalEvents: [{ _id: 't1', title: 'Позвонить фотографу', date: at(30, 9, 30) },
+          { _id: 'ev1', kind: 'event', title: 'Сценический выход', date: at(30, 18, 15), dateEnd: at(30, 18, 45) }] },
       { _id: 'corp', clientId: 'c1', status: 'active', eventType: 'Корпоратив',
         eventDate: at(31, 12), dateEnd: at(31, 14),
         additionalEvents: [{ _id: 't2', title: 'Купить свечи', date: at(30, 11), description: 'Заехать в магазин' }] },
@@ -143,6 +144,12 @@ test('Карточка задачи в календаре показывает �
       assert.match((await sameDay.locator('.vc-event').innerText()).replace(/\s+/g, ' '), /Свадьба Анны\s*·\s*30 дек/i)
       const personalRow = page.locator('.vc-row[data-cal-kind="task"]').filter({ hasText: 'Проверить технику' })
       assert.equal(await personalRow.locator('.vc-event').count(), 0)
+      const linkedEvent = page.locator('.vc-row[data-cal-kind="personal"]').filter({ hasText: 'Сценический выход' })
+      await linkedEvent.waitFor()
+      const linkedEventText = (await linkedEvent.innerText()).replace(/\s+/g, ' ')
+      assert.match(linkedEventText, /18:15\s+18:45/)
+      assert.doesNotMatch(linkedEventText, /18:15\s+—/)
+      assert.equal(await page.getByText(/Не указано время окончания/).count(), 0)
 
       await row.click()
       const dialog = page.locator('.cabinet-dialog')
