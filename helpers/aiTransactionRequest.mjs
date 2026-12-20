@@ -42,18 +42,20 @@ function findInstruction(text) {
 
 // Keep dates, times and counts out of the list of amounts. A bare number
 // needs an adjacent operation label, list separator or explicit correction.
-function amounts(text, correction = false) {
+const workPriceLabel = /(?<!\p{L})(?:цен[ау]|стоимость|бюджет|гонорар|договорн\p{L}*\s+сумм\p{L}*|сумм\p{L}*\s+(?:по\s+)?договор\p{L}*)(?:\s+(?:заказа|работы|мероприятия))?\s*(?:(?:[:—–-]|составляет)\s*)?$/u
+
+function amounts(text, { correction = false, price = false } = {}) {
   const result = []
   const money = /(?<![\d\p{L}./:])(\d{1,3}(?: \d{3})+|\d+)(?:[,.](\d{1,2}))?( *тыс(?:яч[аи]?)?\.?|[кk])?(?: *(руб(?:л(?:ей|я|ь))?\.?|р\.?|₽))?(?![\d\p{L}]|[.:/]\d)/gu
   for (const m of text.matchAll(money)) {
     const before = text.slice(0, m.index)
     const after = text.slice(m.index + m[0].length)
-    if (/(?:цена|стоимость|бюджет|договорн\p{L}*\s+сумм\p{L}*|сумм\p{L}*\s+(?:по\s+)?договор\p{L}*)\s*$/u.test(before)) continue
+    if (workPriceLabel.test(before) !== price) continue
     if (!m[3] && !m[4]) {
       if (/^(?:-го| (?:янв|фев|мар|апр|ма[йя]|ию[нл]|авг|сен|окт|ноя|дек|час|минут|дн|числ|год))/u.test(after) ||
         /^\d{1,2}\.\d{1,2}$/u.test(m[0]) || (/^\d{1,2}$/u.test(m[0]) && subject.exec(after)?.index === 1)) continue
       if (/^20\d{2}$/u.test(m[0]) && /(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря) $/u.test(before)) continue
-      if (!correction && !/(?:доход|расход|получил[аи]?|потратил[аи]?|оплат[ауые]|задаток|предоплат[ау]|аванс|поступление|платеж[аи]?|тран[зс]акци[ию]|первая|вторая|на сумму|на|по|[—–:,-]|и|без (?:привязки|мероприятия|заказа)) $/u.test(before)) continue
+      if (!correction && !price && !/(?:доход|расход|получил[аи]?|потратил[аи]?|оплат[ауые]|задаток|предоплат[ау]|аванс|поступление|платеж[аи]?|тран[зс]акци[ию]|первая|вторая|на сумму|на|по|[—–:,-]|и|без (?:привязки|мероприятия|заказа)) $/u.test(before)) continue
     }
     const amount = Number(m[1].replace(/ /g, '') + '.' + (m[2] || '0')) * (m[3] ? 1000 : 1)
     result.push(Math.round(amount * 100) / 100)
@@ -61,7 +63,10 @@ function amounts(text, correction = false) {
   return result
 }
 
-export const mentionedAmounts = text => amounts(normalize(text), true)
+export const mentionedAmounts = text => amounts(normalize(text), { correction: true })
+
+// Never substitute an adjacent payment for the quote, including on partial drafts.
+export const explicitWorkPrice = text => amounts(normalize(text), { price: true }).at(-1)
 
 const direction = /(?<!\p{L})(доход|расход|поступление|получил[аи]?|потратил[аи]?)(?!\p{L})/gu
 const directionOf = (word) => /^(?:расход|потратил)/u.test(word) ? 'expense' : 'income'
@@ -72,7 +77,7 @@ export function paymentInstructionSource(original) {
   return request?.source ?? request?.text ?? ''
 }
 
-export const paymentNotReceived = /обеща|ожида|должен|должна|оплатит|перевед[её]т|внес[её]т|планиру(?:ю|ем|ется)|не\s+(?:получ|оплач|оплат|вн[её]с|поступ|перев|приш)|жду\s+(?:задат|аванс|предоплат)/iu
+export const paymentNotReceived = /обеща|ожида|должен|должна|оплатит|перевед[её]т|внес[её]т|планиру(?:ю|ем|ется)|(?<!\p{L})не\s+(?:получ|оплач|оплат|вн[её]с|поступ|перев|приш)|жду\s+(?:задат|аванс|предоплат)/iu
 
 const methodHints = {
   cash: /(?<!\p{L})нал(?:ичн|ичк|ом)/iu,
@@ -95,14 +100,14 @@ export function paymentAmountCorrection(reply) {
   if (!ordinal || ordinal.index !== 0) return null
   const rest = text.slice(ordinal[0].length).trim()
   if (!/^(?:(?:тран[зс]акция|сумма|платеж|операция)\s*)?(?:[—–:-]\s*|на\s+)?\d[\d ]*(?:[.,]\d{1,2})?\s*(?:тыс(?:яч[аи]?)?\.?|[кk])?\s*(?:руб(?:л(?:ей|я|ь))?|р|₽)?[.!]?$/u.test(rest)) return null
-  const values = amounts(rest, true)
+  const values = amounts(rest, { correction: true })
   return values.length === 1 ? { index: ordinalRoots.indexOf(ordinal[1]), amount: values[0] } : null
 }
 
 function applyAnswer(items, text) {
   const ordinals = [...text.matchAll(ordinalPattern)]
   const update = (item, part, multiple = false) => {
-    const values = amounts(part, true)
+    const values = amounts(part, { correction: true })
     const types = [...part.matchAll(direction)]
     if (values.length === 1 && (!multiple || /(?:^| )по \d/u.test(part))) item.amount = values[0]
     if (types.length === 1) item.type = directionOf(types[0][0])

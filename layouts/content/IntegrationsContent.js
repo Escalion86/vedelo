@@ -3,6 +3,7 @@
 import fieldHelp from '@helpers/fieldHelp.json'
 import TelegramPushAudience from '@components/TelegramPushAudience'
 import TelegramQuestionnaireSettings from '@components/TelegramQuestionnaireSettings'
+import RadistSettings, { RadistGuide, useRadistStatus } from '@components/RadistSettings'
 import { normalizeTelegramPushAudience } from '@helpers/telegramPushAudience.mjs'
 
 import { ServiceRow, ServiceTabs, ServiceWorkspace } from './CabinetServices'
@@ -540,7 +541,9 @@ const AvitoGuide = () => (
     <p>Не публикуйте секретный ключ. Если он раскрыт, замените его в Авито, обновите во всех подключённых сервисах и нажмите «Переподключить» в Ведело.</p>
 
     <h3 className="font-semibold">4. Проверьте переписку в обе стороны</h3>
-    <p>Попросите человека, который ещё не писал вам, отправить сообщение по объявлению. Найдите в Ведело черновик с источником Avito, ответьте из переписки и уточните, пришёл ли ответ. Следующее сообщение ищите в том же диалоге.</p>
+    <p>Попросите человека, который ещё не писал вам, отправить сообщение по объявлению. Откройте новую заявку с источником Avito. В разделе «Клиент и контакты» нажмите значок чата, ответьте и уточните, пришёл ли ответ.</p>
+    <p>Ведело создаст карточку даже без телефона и ссылки на профиль. Основным каналом связи будет Авито, если вы ещё не выбрали другой. Если клиент написал по нескольким объявлениям, из заявки откроется чат по нужному объявлению.</p>
+    <p>Если в старой заявке нет клиента, нажмите «Привязать клиента и открыть чат Авито». Ведело проверит переписку и при необходимости создаст карточку. Само нажатие ничего не отправит.</p>
     <p><b>«Проверить» подтверждает доступ, но не доставку.</b> Если заявка не появилась, сверьте профиль и доступ к «API мессенджера». Если не удалось настроить получение сообщений, нажмите «Переподключить». При повторной ошибке обратитесь в поддержку Ведело. Если входящие есть, а ответ не отправляется, проверьте «Avito User ID».</p>
     <p>Чтобы остановить связь, нажмите «Отключить». Если адрес добавляли вручную, удалите и эту подписку в Авито.</p>
   </div>
@@ -651,17 +654,40 @@ const TelegramBusinessGuide = () => (
   </div>
 )
 
+const integrationGroups = [
+  { title: 'Переписка', ids: ['telegram', 'vk-group', 'avito', 'radist'] },
+  { title: 'Звонки и заявки', ids: ['telephony', 'coach', 'public-leads'] },
+  { title: 'Приём оплаты', ids: ['ozon-pay'] },
+  { title: 'Расписание', ids: ['google-calendar'] },
+  { title: 'Искусственный интеллект', ids: ['ai'] },
+]
 const integrationIcons = {
-  'Google Calendar': 'date', 'Ozon Банк': 'credit', 'Входящие заявки API': 'link',
-  Avito: 'chat', VK: 'chat', 'Telegram Business': 'send', 'Novofon IP-телефония': 'phone',
-  'Помощник разговора': 'voice', 'ИИ-провайдер': 'sparks',
+  'google-calendar': 'date', 'ozon-pay': 'credit', 'public-leads': 'link',
+  avito: 'chat', 'vk-group': 'chat', telegram: 'send', telephony: 'phone',
+  coach: 'voice', ai: 'sparks', radist: 'chat',
 }
-const connectionTabs = [{ value: false, name: 'Все' }, { value: true, name: 'Подключённые' }]
+const aliases = {
+  radist: 'radist радист вк вконтакте личная страница профиль мессенджер макс max vk dev разработчик',
+  telegram: 'телеграм телеграмм бизнес', 'vk-group': 'вк вконтакте группа', avito: 'авито объявления',
+  'ozon-pay': 'озон оплата платежи эквайринг', 'public-leads': 'формы тильда сайт',
+  'google-calendar': 'гугл календарь расписание', telephony: 'новофон звонки', ai: 'ии анализ',
+}
+const connectionTabs = [{ value: false, name: 'Все' }, { value: true, name: 'Мои' }]
+const normalizeSearch = text => text.toLowerCase().replaceAll('ё', 'е').trim()
 
-function IntegrationSection({ title, description, guide: Guide, children }) {
+function integrationTitle(title, devOnly) {
+  return devOnly ? <span className="inline-flex flex-wrap items-center gap-2">
+    {title}
+    <span title="Только для разработчика" className="inline-flex items-center gap-1 rounded-full bg-(--cabinet-selected) px-2 py-1 text-xs font-medium text-(--cabinet-ink)">
+      <CabinetIcon name="lock" size={14} /><span>dev</span><span className="sr-only"> · только для разработчика</span>
+    </span>
+  </span> : title
+}
+
+function IntegrationSection({ title, devOnly, description, guide: Guide, children }) {
   const modals = useAtomValue(modalsFuncAtom)
   return <section className={styles.stack}>
-    <div><h2 className={styles.title}>{title}</h2><p className={styles.note}>{description}</p></div>
+    <div><h2 className={styles.title}>{integrationTitle(title, devOnly)}</h2><p className={styles.note}>{description}</p></div>
     <InstructionButton onClick={() => modals.add({
       title: `Как подключить: ${title}`,
       showDecline: true,
@@ -681,43 +707,72 @@ function IntegrationDirectory({ children }) {
   const [selected, setSelected] = useState(null)
   const blocks = Children.toArray(children)
   const all = blocks.filter(item => item.type === IntegrationSection)
-  const ready = ({ connected, loading, warning }) => connected && !loading && !warning
-  const services = all.filter(item => !connectedOnly || ready(item.props))
-  const current = services.find(item => item.props.title === selected)
-  const first = services[0]?.props
-  return <ServiceWorkspace opened={Boolean(current)} paneKey={current?.props.title}
+  const [query, setQuery] = useState('')
+  const terms = normalizeSearch(query).split(/[^а-яa-z0-9]+/).filter(Boolean)
+  const byId = new Map(all.map(item => [item.props.serviceId, item]))
+  // Не размонтируем форму во время проверки или при фильтрации на широком экране.
+  const current = byId.get(selected)
+  const groups = integrationGroups.map(({ title, ids }) => ({
+    title,
+    items: ids.map(id => byId.get(id)).filter(item => {
+      if (!item) return false
+      const p = item.props
+      if (connectedOnly && !(p.connected || p.warning)) return false
+      const words = normalizeSearch([p.title, p.description, aliases[p.serviceId]].join(' ')).split(/[^а-яa-z0-9]+/)
+      return terms.every(term => words.some(word => word.startsWith(term)))
+    }),
+  })).filter(group => group.items.length)
+  const searching = Boolean(terms.length)
+  const showNotifications = !connectedOnly && (!searching || terms.every(term =>
+    ['уведомления', 'подписки', 'сводка'].some(word => word.startsWith(term))))
+  const attention = groups.flatMap(group => group.items).filter(item => item.props.warning)
+  return <ServiceWorkspace opened={Boolean(current)} paneKey={selected}
     onClose={() => setSelected(null)} backLabel="К интеграциям"
     list={<>
       <ServiceTabs value={connectedOnly} options={connectionTabs} label="Показать интеграции"
-        onChange={value => {
-          setConnectedOnly(value)
-          if (value && current && !ready(current.props)) setSelected(null)
-        }} />
-      {services.length ? <div className={styles.menu}>
-        {services.map(({ props }) => <ServiceRow key={props.title}
-          icon={integrationIcons[props.title]} title={props.title} caption={props.description}
-          value={props.loading ? 'Проверка…' : props.warning ? 'Настроить' : ready(props) ? 'Подключено' : null}
-          tone={props.warning ? 'gold' : props.loading ? 'quiet' : 'ok'}
-          selected={current?.props.title === props.title}
-          onClick={() => setSelected(props.title)} />)}
-      </div> : connectedOnly ? <div className={styles.box}>
-        <h2 className={styles.heading}>Нет подключений</h2>
-        <p className={styles.note}>Выберите сервис в общем списке.</p>
-        <AppButton className="mt-3" variant="secondary" onClick={() => setConnectedOnly(false)}>Все сервисы</AppButton>
-      </div> : null}
+        onChange={setConnectedOnly} />
+      <input type="search" className={styles.integrationSearch} aria-label="Поиск интеграций"
+        placeholder="Найти сервис или задачу" value={query} onChange={event => setQuery(event.target.value)} />
+      {groups.map(group => <section key={group.title} aria-label={group.title}>
+        <h2 className={styles.heading + ' mb-2'}>{group.title}</h2>
+        <div className={styles.menu}>
+          {group.items.map(({ props }) => <ServiceRow key={props.serviceId}
+            icon={integrationIcons[props.serviceId]} title={integrationTitle(props.title, props.devOnly)}
+            caption={props.warning && props.reason ? props.reason : props.description}
+            value={props.loading ? 'Проверка…' : props.warning ? 'Настроить' : props.connected ? 'Подключено' : null}
+            tone={props.loading ? 'quiet' : props.warning ? 'gold' : 'ok'}
+            selected={selected === props.serviceId}
+            onClick={() => setSelected(props.serviceId)} />)}
+        </div>
+      </section>)}
+      {!groups.length && !showNotifications && <div className={styles.box}>
+        <h2 className={styles.heading}>{searching ? 'Ничего не найдено' : connectedOnly ? 'Нет подключений' : 'Нет доступных интеграций'}</h2>
+        {searching && <AppButton className="mt-3" variant="secondary" onClick={() => setQuery('')}>Сбросить поиск</AppButton>}
+        {connectedOnly && <AppButton className="mt-3" variant="secondary" onClick={() => setConnectedOnly(false)}>Все сервисы</AppButton>}
+      </div>}
       {blocks.filter(item => item.type !== IntegrationSection)}
-      <div className={styles.menu}>
+      {showNotifications && <section>
+        <h2 className={styles.heading + ' mb-2'}>Другие настройки</h2>
+        <div className={styles.menu}>
         <Link className={styles.row} href="/cabinet/notifications">
           <span className={styles.icon}><CabinetIcon name="bell" size={19} /></span>
-          <span className={styles.copy}><b>Уведомления</b><small>Подписки устройств и ежедневная сводка</small></span>
+          <span className={styles.copy}><b>Уведомления</b><small>Устройства и сводка дня</small></span>
           <CabinetIcon name="next" size={16} />
         </Link>
-      </div>
+        </div>
+      </section>}
     </>}>
-    {current || (first && <div className={styles.stack}>
-      <h2 className={styles.title}>{first.title}</h2>
-      <p className={styles.note}>{first.description}</p>
-      <AppButton variant="secondary" onClick={() => setSelected(first.title)}>Открыть настройки</AppButton>
+    {current || (groups.length > 0 && <div className={styles.stack}>
+      <h2 className={styles.title}>Выберите интеграцию</h2>
+      <p className={styles.note}>В разделе «Мои» остаются и работающие подключения, и те, где нужно завершить настройку.</p>
+      {attention.length > 0 && <section>
+        <h3 className={styles.heading + ' mb-2'}>Требуют внимания</h3>
+        <div className={styles.menu}>
+          {attention.map(({ props }) => <ServiceRow key={props.serviceId}
+            title={integrationTitle(`Завершить настройку: ${props.title}`, props.devOnly)} caption={props.reason || props.description}
+            onClick={() => setSelected(props.serviceId)} />)}
+        </div>
+      </section>}
     </div>)}
   </ServiceWorkspace>
 }
@@ -794,6 +849,7 @@ const IntegrationsContent = () => {
   )
   const ozonPaySettings = useOzonPaySettings(ozonTenantId, canManageOzonPay)
   const isDeveloper = loggedUser?.role === 'dev'
+  const radist = useRadistStatus(loggedUser)
   const canManageLocalAi = Boolean(
     canUseAi && isDeveloper && loggedUser?._id &&
       String(loggedUser.tenantId || loggedUser._id) === String(loggedUser._id) &&
@@ -928,8 +984,8 @@ const IntegrationsContent = () => {
   )
 
   const avitoStatusText = (() => {
-    if (!avitoEnabled) return 'Отключено'
-    if (avitoStatus === 'connected') return 'Подключено'
+    if (!avitoEnabled && avitoStatus !== 'auth_error') return 'Отключено'
+    if (avitoStatus === 'connected') return avitoUserId.trim() ? 'Подключено' : 'Для ответов укажите номер профиля Авито'
     if (avitoStatus === 'webhook_manual') return 'Получение сообщений не настроено'
     if (avitoStatus === 'auth_error') return 'Ошибка авторизации'
     if (avitoStatus === 'disabled') return 'Отключено'
@@ -975,8 +1031,13 @@ const IntegrationsContent = () => {
     () => vkWebhookSecret || generateVkCallbackSecret(),
     [vkWebhookSecret]
   )
+  const vkConnectedAt = getCustomValue(customSettings, 'vkGroupConnectedAt')
+  const vkNeedsTest = vkEnabled && vkStatus === 'connected' && !(
+    Date.parse(vkLastWebhookAt) >= (vkConnectedAt ? Date.parse(vkConnectedAt) : 0)
+  )
   const vkStatusText = (() => {
-    if (!vkEnabled) return 'Отключено'
+    if (vkNeedsTest) return 'Доступ есть. Осталось проверить получение сообщений'
+    if (!vkEnabled && vkStatus !== 'auth_error') return 'Отключено'
     if (vkStatus === 'connected') return 'Подключено'
     if (vkStatus === 'auth_error') return 'Ошибка авторизации'
     if (vkStatus === 'disabled') return 'Отключено'
@@ -1458,6 +1519,7 @@ const IntegrationsContent = () => {
     <IntegrationDirectory key={loggedUser?._id || 'guest'}>
         {canUseCalendar ? (
           <IntegrationSection
+            serviceId="google-calendar"
             title="Google Calendar"
             guide={CalendarGuide}
             description="Синхронизация мероприятий, уведомления, цвета и состав данных."
@@ -1470,6 +1532,7 @@ const IntegrationsContent = () => {
 
         {canManageOzonPay ? (
           <IntegrationSection
+            serviceId="ozon-pay"
             title="Ozon Банк"
             guide={OzonGuide}
             description="Ссылки на оплату услуг и учёт поступлений в Ведело."
@@ -1482,6 +1545,7 @@ const IntegrationsContent = () => {
 
         {canUsePublicLeadApi ? (
           <IntegrationSection
+            serviceId="public-leads"
             title="Входящие заявки API"
             guide={IntegrationsApiGuide}
             description="Ключи для сайта, Tilda и других источников заявок."
@@ -1571,13 +1635,31 @@ const IntegrationsContent = () => {
           </IntegrationSection>
         ) : null}
 
+        {radist.allowed ? (
+          <IntegrationSection
+            serviceId="radist"
+            title="Радист"
+            devOnly
+            description="Личные аккаунты ВК и МАКС. Вы сами выбираете рабочие чаты."
+            guide={RadistGuide}
+            loading={radist.query.isLoading}
+            connected={radist.connected}
+            warning={radist.warning}
+            reason={radist.reason}
+          >
+            <RadistSettings status={radist} />
+          </IntegrationSection>
+        ) : null}
+
         {canUseAvito ? (
           <IntegrationSection
+            serviceId="avito"
             title="Avito"
             guide={AvitoGuide}
-            description="Персональная интеграция сообщений Avito в заявки CRM."
+            description="Переписка по объявлениям. Новый чат создаёт черновик заявки."
             connected={avitoEnabled && avitoStatus !== 'auth_error'}
-            warning={avitoEnabled && avitoStatus !== 'connected'}
+            warning={avitoStatus === 'auth_error' || (avitoEnabled && (avitoStatus !== 'connected' || !avitoUserId.trim()))}
+            reason={avitoStatusText}
             loading={avitoLoading}
           >
             <div className="flex flex-col gap-3">
@@ -1590,7 +1672,7 @@ const IntegrationsContent = () => {
               <Notice
                 tone={
                   avitoStatus === 'auth_error' ? 'error' :
-                  avitoEnabled && avitoStatus === 'webhook_manual' ? 'warning' :
+                  avitoEnabled && (avitoStatus === 'webhook_manual' || !avitoUserId.trim()) ? 'warning' :
                   avitoEnabled ? 'success' : 'neutral'
                 }
                 className="rounded"
@@ -1674,11 +1756,13 @@ const IntegrationsContent = () => {
 
         {canUseVk ? (
           <IntegrationSection
-            title="VK"
+            serviceId="vk-group"
+            title="VK — сообщество"
             guide={VkGuide}
-            description="Персональная интеграция сообщений группы VK в заявки CRM."
+            description="Ответы от имени сообщества, не с личной страницы."
             connected={vkEnabled && vkStatus !== 'auth_error'}
-            warning={vkEnabled && vkStatus !== 'connected'}
+            warning={vkNeedsTest || vkStatus === 'auth_error' || (vkEnabled && vkStatus !== 'connected')}
+            reason={vkStatusText}
             loading={vkLoading}
           >
             <div className="flex flex-col gap-3">
@@ -1690,7 +1774,7 @@ const IntegrationsContent = () => {
 
               <Notice
                 tone={
-                  vkEnabled && vkStatus !== 'auth_error'
+                  vkNeedsTest ? 'warning' : vkEnabled && vkStatus !== 'auth_error'
                     ? 'success'
                     : vkStatus === 'auth_error'
                       ? 'error'
@@ -1699,6 +1783,7 @@ const IntegrationsContent = () => {
                 className="rounded"
               >
                 Статус: {vkStatusText}
+                {vkNeedsTest && <span className="block">Попросите другого человека написать в сообщество, затем обновите страницу. Кнопка «Проверить» проверяет ключ, а не доставку.</span>}
                 {vkLastWebhookAt ? (
                   <span className="block text-xs">
                     Последнее событие:{' '}
@@ -1794,11 +1879,13 @@ const IntegrationsContent = () => {
 
         {canUseTelegram ? (
           <IntegrationSection
-            title="Telegram Business"
+            serviceId="telegram"
+            title="Telegram — личный аккаунт"
             guide={TelegramBusinessGuide}
-            description="Переписка с клиентами и ответы от имени вашего Telegram-аккаунта."
+            description="Через бота. Клиенты пишут вам, ответить можно в течение 24 часов."
             connected={telegramStatus === 'connected'}
-            warning={telegramEnabled && telegramStatus !== 'connected'}
+            warning={telegramStatus === 'auth_error' || (telegramEnabled && telegramStatus !== 'connected')}
+            reason={telegramStatusText}
             loading={telegramLoading}
           >
             <div className="flex flex-col gap-3">
@@ -1941,6 +2028,7 @@ const IntegrationsContent = () => {
 
         {canUseTelephony ? (
           <IntegrationSection
+            serviceId="telephony"
             title="Novofon IP-телефония"
             guide={NovofonGuide}
             description="Прием звонков в CRM и подготовка заявки после разговора."
@@ -1999,6 +2087,7 @@ const IntegrationsContent = () => {
         {canManageCoachLine ? (
           <IntegrationSection
             key={loggedUser._id}
+            serviceId="coach"
             title="Помощник разговора"
             guide={CoachGuide}
             description="Переадресация звонков Novofon на ваш мобильный и подсказки в приложении."
@@ -2017,6 +2106,7 @@ const IntegrationsContent = () => {
 
         {canUseAi ? (
           <IntegrationSection
+            serviceId="ai"
             title="ИИ-провайдер"
             guide={AIProviderGuide}
             description="ИИ Ведело с оплатой из баланса или ваш собственный AITunnel."

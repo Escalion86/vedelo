@@ -1,4 +1,5 @@
 const PROVIDER_LABELS = {
+  radist: 'Радист',
   avito: 'Avito',
   novofon: 'Телефония',
   telegram: 'Telegram',

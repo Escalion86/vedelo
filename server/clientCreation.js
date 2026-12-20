@@ -10,6 +10,7 @@ export const createClientOnce = async ({
   const {
     _id: ignoredId,
     webCreateFingerprint: ignoredFingerprint,
+    avitoIdentity: ignoredAvitoIdentity,
     aiEditReceipts: ignoredAiReceipts,
     aiEditPaymentFingerprint: ignoredAiPaymentFingerprint,
     ...fields

@@ -15,6 +15,9 @@ const clients = [
     secondName: 'Клиент',
     phone: '79990000001',
     telegram: 'qa_main',
+    email: 'main@example.test',
+    instagram: 'main',
+    vk: 'main',
   },
   {
     _id: 'qa-extra',
@@ -201,6 +204,8 @@ test(
           })
           assert.equal(result.background, original.background)
           assert.equal(result.border, original.border)
+          assert.ok(contrast(result.title, result.rgb) >= 4.5)
+          assert.ok(result.rect.left >= 0 && result.rect.right <= width)
           assert.equal(result.portal, true)
           assert.equal(result.overflow, false)
           results.push({ width, system, result, original })
@@ -214,3 +219,34 @@ test(
     )
   }
 )
+
+test('Меню всех способов связи сохраняет фон и рамку карточки в обеих темах', async () => {
+  for (const dark of [false, true]) {
+    const page = await openPage(390, dark ? 'light' : 'dark', dark)
+    try {
+      await page.keyboard.press('Escape')
+      await page
+        .getByRole('button', { name: 'Все способы связи', exact: true })
+        .click()
+      const menu = page.getByRole('menu')
+      await menu.waitFor()
+      const result = await menu.evaluate((node) => {
+        const style = getComputedStyle(node)
+        const reference = document.createElement('span')
+        reference.style.cssText =
+          'background-color:var(--cabinet-surface);border:1px solid var(--cabinet-divider)'
+        document.body.append(reference)
+        const theme = getComputedStyle(reference)
+        const colors = {
+          actual: [style.backgroundColor, style.borderTopColor],
+          expected: [theme.backgroundColor, theme.borderTopColor],
+        }
+        reference.remove()
+        return colors
+      })
+      assert.deepEqual(result.actual, result.expected)
+    } finally {
+      await page.close()
+    }
+  }
+})

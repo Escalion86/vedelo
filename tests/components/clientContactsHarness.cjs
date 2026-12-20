@@ -90,7 +90,10 @@ function load(file) {
 test.before(async () => loadBindings())
 test.after(() => dom.window.close())
 
-const mountClient = async ({ clientId, query = {}, options, create = false }) => {
+const mountClient = async ({ clientId, query = {}, options, create = false, actor = {role:'user'} }) => {
+  const user = mocks['@state/atoms/loggedUserAtom']
+  for(const key of Object.keys(user))delete user[key]
+  Object.assign(user,actor)
   Object.assign(state, { query, saved: null, errors: [], confirm: null, disabled: null })
   const container = document.createElement('div')
   document.body.append(container)

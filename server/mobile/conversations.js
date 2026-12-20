@@ -51,6 +51,7 @@ export const sanitizeMobileConversationPayload = (payload = {}) => {
     return {
       ...payload,
       data: {
+        ...(payload.data.before ? {before:payload.data.before} : {}),
         conversation: serializeMobileConversation(payload.data.conversation),
         messages: Array.isArray(payload.data.messages)
           ? payload.data.messages.map(serializeMobileConversationMessage)

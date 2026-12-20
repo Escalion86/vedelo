@@ -1,8 +1,12 @@
-/* Тема приложения важнее системной темы в меню дополнительных контактов. */
 .extraContactsMenu.extraContactsMenu.extraContactsMenu[role='menu'] {
   width: min(340px, calc(100vw - 24px));
   max-height: min(65dvh, 480px);
   overflow: auto;
+}
+
+/* Светлый кабинет не должен наследовать тёмную тему ОС.
+   В тёмном кабинете фон и рамку задаёт сам DropDown. */
+:global(body:not(.theme-dark)) .extraContactsMenu[role='menu'] {
   background-color: var(--cabinet-surface);
   border-color: var(--cabinet-divider);
 }

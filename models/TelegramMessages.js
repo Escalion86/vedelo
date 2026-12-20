@@ -16,5 +16,8 @@ TelegramMessagesSchema.index({
 })
 TelegramMessagesSchema.index({ tenantId: 1, clientId: 1, sentAt: -1 })
 
+TelegramMessagesSchema.index({ tenantId: 1, conversationId: 1, unread: 1, direction: 1 })
+TelegramMessagesSchema.index({ tenantId: 1, conversationId: 1, sentAt: -1, _id: -1 })
+
 export default mongoose.models.TelegramMessages ||
   mongoose.model('TelegramMessages', TelegramMessagesSchema)

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import SiteSettings from '@models/SiteSettings'
-import TelegramMessages from '@models/TelegramMessages'
 import dbConnect from '@server/dbConnect'
 import { isTelegramQuestionnaireTestStart } from '@helpers/telegramQuestionnaireBlocks.mjs'
 import getUserTariffAccess from '@server/getUserTariffAccess'
@@ -10,6 +9,7 @@ import {
   buildTelegramWebhookUrl,
   normalizeTelegramSettings,
   saveTelegramBusinessMessage,
+  removeTelegramBusinessMessages,
   updateTelegramCustom,
 } from '@server/telegramBusiness'
 import { notifyIncomingClientMessage } from '@server/messengerPush'
@@ -55,11 +55,16 @@ export const POST = async (req, { params }) => {
   if (!settings.webhookSecret || requestSecret !== settings.webhookSecret) {
     return jsonError('Forbidden', 403, 'bad_secret')
   }
-  if (!settings.enabled) return jsonError('Integration disabled', 403, 'disabled')
+  if (!settings.enabled)
+    return jsonError('Integration disabled', 403, 'disabled')
 
   const tariffAccess = await getUserTariffAccess(siteSettings.tenantId)
   if (!hasIntegrationAccess(tariffAccess, 'telegram')) {
-    return jsonError('Telegram integration is unavailable', 403, 'tariff_required')
+    return jsonError(
+      'Telegram integration is unavailable',
+      403,
+      'tariff_required'
+    )
   }
   const questionnaireAllowed = hasTelegramQuestionnaireAccess(tariffAccess)
 
@@ -91,15 +96,26 @@ export const POST = async (req, { params }) => {
 
   if (body?.callback_query) {
     const data = body.callback_query.data
-    if (questionnaireAllowed && typeof data === 'string' && data.startsWith(TELEGRAM_QUESTIONNAIRE_PREFIX)) {
+    if (
+      questionnaireAllowed &&
+      typeof data === 'string' &&
+      data.startsWith(TELEGRAM_QUESTIONNAIRE_PREFIX)
+    ) {
       const questionnaire = await readTelegramQuestionnaire(tenantId)
       const testRun = await readTelegramQuestionnaireTestRun({
-        tenantId, questionnaire, businessConnectionId: settings.businessConnectionId,
+        tenantId,
+        questionnaire,
+        businessConnectionId: settings.businessConnectionId,
         telegramChatId: body.callback_query.message?.chat?.id,
       })
       await handleTelegramQuestionnaireCallback({
         tenantId,
-        settings: { ...settings, webhookUrl: settings.webhookUrl || buildTelegramWebhookUrl({ req, token }), questionnaire },
+        settings: {
+          ...settings,
+          webhookUrl:
+            settings.webhookUrl || buildTelegramWebhookUrl({ req, token }),
+          questionnaire,
+        },
         callbackQuery: body.callback_query,
         testRun,
       })
@@ -109,7 +125,10 @@ export const POST = async (req, { params }) => {
 
   const message = body?.business_message || body?.edited_business_message
   if (message) {
-    if (settings.businessConnectionId && settings.businessConnectionId !== message.business_connection_id) {
+    if (
+      settings.businessConnectionId &&
+      settings.businessConnectionId !== message.business_connection_id
+    ) {
       return NextResponse.json({ ok: true })
     }
     const effectiveSettings = {
@@ -121,42 +140,82 @@ export const POST = async (req, { params }) => {
       tenantId,
       settings: effectiveSettings,
       message,
-      canStartQuestionnaire: questionnaireAllowed && Boolean(body.business_message),
-    })
-    const notify = () => notifyIncomingClientMessage({
-      tenantId,
-      provider: 'telegram',
-      messageId: String(message.message_id || ''),
-      messageText: result.message?.text || '',
-      clientId: result.client?._id || result.conversation?.clientId,
-      clientName: result.conversation?.clientName || '',
-      associatedEventId: result.conversation?.eventId,
-      conversationId: result.conversation?._id,
-      unreadCount: result.conversation?.unreadCount || 0,
+      edited: Boolean(body.edited_business_message),
+      canStartQuestionnaire:
+        questionnaireAllowed && Boolean(body.business_message),
     }).catch((error) => {
-      console.error('Не удалось отправить push о сообщении Telegram', error)
+      if (error.code === 'account_changed') return null
+      throw error
     })
-    if (result?.direction === 'incoming') {
-      const canHandle = questionnaireAllowed && body.business_message && settings.businessConnectionId === message.business_connection_id
-      const questionnaire = canHandle ? await readTelegramQuestionnaire(tenantId) : null
-      const testRun = questionnaire?.enabled ? await readTelegramQuestionnaireTestRun({
-        tenantId, questionnaire, businessConnectionId: settings.businessConnectionId, telegramChatId: message.chat?.id,
-      }) : null
+    if (!result) return NextResponse.json({ ok: true })
+    const notify = () =>
+      notifyIncomingClientMessage({
+        tenantId,
+        provider: 'telegram',
+        messageId: String(message.message_id || ''),
+        messageText: result.message?.text || '',
+        clientId: result.client?._id || result.conversation?.clientId,
+        clientName: result.conversation?.clientName || '',
+        associatedEventId: result.conversation?.eventId,
+        conversationId: result.conversation?._id,
+        unreadCount: result.conversation?.unreadCount || 0,
+      }).catch((error) => {
+        console.error('Не удалось отправить push о сообщении Telegram', error)
+      })
+    if (body.business_message && result?.direction === 'incoming') {
+      const canHandle =
+        questionnaireAllowed &&
+        body.business_message &&
+        settings.businessConnectionId === message.business_connection_id
+      const questionnaire = canHandle
+        ? await readTelegramQuestionnaire(tenantId)
+        : null
+      const testRun = questionnaire?.enabled
+        ? await readTelegramQuestionnaireTestRun({
+            tenantId,
+            questionnaire,
+            businessConnectionId: settings.businessConnectionId,
+            telegramChatId: message.chat?.id,
+          })
+        : null
       const isTestStart = isTelegramQuestionnaireTestStart(testRun, message)
-      if (result.isNewMessage && result.isFirstIncomingMessage && !isTestStart) await notify()
-      const outcome = questionnaire?.enabled ? await handleTelegramQuestionnaireMessage({
-        tenantId, settings: { ...settings, questionnaire }, message, result, testRun,
-      }) : null
+      if (result.isNewMessage && result.isFirstIncomingMessage && !isTestStart)
+        await notify()
+      const outcome = questionnaire?.enabled
+        ? await handleTelegramQuestionnaireMessage({
+            tenantId,
+            settings: { ...settings, questionnaire },
+            message,
+            result,
+            testRun,
+          })
+        : null
 
-      if (result.isNewMessage && !result.isFirstIncomingMessage && !outcome?.suppressMessagePush) await notify()
+      if (
+        result.isNewMessage &&
+        !result.isFirstIncomingMessage &&
+        !outcome?.suppressMessagePush
+      )
+        await notify()
     }
-    if (questionnaireAllowed && body.business_message && result?.direction === 'outgoing' && message.chat?.type === 'private' &&
-      settings.businessConnectionId && settings.businessAccountUserId &&
-      String(message.from?.id) === settings.businessAccountUserId && !message.sender_business_bot &&
-      !message.is_from_offline && Number.isSafeInteger(message.message_id) && message.message_id > 0) {
+    if (
+      questionnaireAllowed &&
+      body.business_message &&
+      result?.direction === 'outgoing' &&
+      message.chat?.type === 'private' &&
+      settings.businessConnectionId &&
+      settings.businessAccountUserId &&
+      String(message.from?.id) === settings.businessAccountUserId &&
+      !message.sender_business_bot &&
+      !message.is_from_offline &&
+      Number.isSafeInteger(message.message_id) &&
+      message.message_id > 0
+    ) {
       await pauseTelegramQuestionnaire({
-        tenantId, businessConnectionId: settings.businessConnectionId,
-        chatId: message.chat.id, messageId: message.message_id,
+        tenantId,
+        businessConnectionId: settings.businessConnectionId,
+        chatId: message.chat.id,
+        messageId: message.message_id,
       })
     }
     await updateTelegramCustom({
@@ -175,12 +234,15 @@ export const POST = async (req, { params }) => {
   }
 
   const deleted = body?.deleted_business_messages
-  if (deleted?.chat?.id && Array.isArray(deleted?.message_ids) &&
-    (!settings.businessConnectionId || settings.businessConnectionId === deleted.business_connection_id)) {
-    await TelegramMessages.deleteMany({
+  if (
+    deleted?.chat?.id &&
+    Array.isArray(deleted?.message_ids) &&
+    (!settings.businessConnectionId ||
+      settings.businessConnectionId === deleted.business_connection_id)
+  ) {
+    await removeTelegramBusinessMessages({
       tenantId: siteSettings.tenantId,
-      telegramChatId: String(deleted.chat.id),
-      telegramMessageId: { $in: deleted.message_ids.map(String) },
+      deleted,
     })
   }
   await updateTelegramCustom({

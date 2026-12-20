@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import CabinetIcon from '@components/CabinetIcon'
 import AppButton from '@components/AppButton'
@@ -13,8 +12,13 @@ import NovofonCallButton from '@components/NovofonCallButton'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
 import AudioPlayer from '@components/AudioPlayer'
 import Notice from '@components/Notice'
-import { queryKeys } from '@helpers/queryKeys'
-import { clearMessengerUnreadForClient } from '@helpers/messengerUnreadSummary'
+import { isMessenger } from '@helpers/messengerChannels'
+import {
+  messageKey,
+  mergePages,
+  useMessageSend,
+  useMessengerStream,
+} from '@helpers/useMessengerStream'
 import { modalsFuncAtom } from '@state/atoms'
 
 const PROVIDER_LABELS = {
@@ -60,7 +64,7 @@ const formatFileSize = (size) => {
   return `${(bytes / 1024 / 1024).toFixed(1)} МБ`
 }
 
-const MessageBubble = ({ message }) => {
+const MessageBubble = ({ message, label }) => {
   const audioAttachments = getAudioAttachments(message)
   const photoAttachments = getPhotoAttachments(message)
   const videoAttachments = getVideoAttachments(message)
@@ -68,10 +72,16 @@ const MessageBubble = ({ message }) => {
   const isOutgoing = message.direction === 'outgoing'
 
   return (
-    <div className={`flex ${isOutgoing ? 'justify-end' : 'justify-start'}`}>
+    <div
+      data-message={messageKey(message)}
+      className={`flex shrink-0 ${isOutgoing ? 'justify-end' : 'justify-start'}`}
+    >
       <div className={details.bubble} data-outgoing={isOutgoing}>
         <strong>
-          {message.providerLabel || PROVIDER_LABELS[message.provider] || 'Чат'}
+          {label ||
+            message.providerLabel ||
+            PROVIDER_LABELS[message.provider] ||
+            'Чат'}
           {' · '}
           {isOutgoing ? 'Вы' : 'Клиент'}
         </strong>
@@ -162,18 +172,40 @@ const MessageBubble = ({ message }) => {
         <small data-failed={message.status === 'failed'}>
           {formatDateTime(message.sentAt || message.createdAt)}
           {message.status === 'failed' ? ' · ошибка отправки' : ''}
+          {message.provider === 'radist' &&
+            message.direction === 'outgoing' &&
+            ({
+              read: ' · прочитано',
+              delivered: ' · доставлено',
+              sent: ' · принято Радистом',
+            }[message.status] ||
+              '')}
         </small>
       </div>
     </div>
   )
 }
 
-const clientMessengerFunc = (clientId) => {
+const conversationKey = (c) => `${c.provider}:${c._id}`
+const channelLabel = (c) =>
+  c.provider === 'avito'
+    ? 'Авито'
+    : c.providerLabel || PROVIDER_LABELS[c.provider] || c.provider
+
+const clientMessengerFunc = (
+  clientId,
+  { avitoEventId, radistThreadId } = {}
+) => {
+  const endpoint = `/api/clients/${clientId}/messenger`
+  const url = avitoEventId
+    ? `${endpoint}?provider=avito&eventId=${encodeURIComponent(avitoEventId)}`
+    : endpoint
+  const matchesEvent = (c) =>
+    !avitoEventId ||
+    (c.provider === 'avito' && String(c.eventId) === String(avitoEventId))
   const ClientMessengerModal = () => {
     const snackbar = useSnackbar()
-    const queryClient = useQueryClient()
     const modalsFunc = useAtomValue(modalsFuncAtom)
-    const bottomRef = useRef(null)
     const { data: clients = [] } = useClientsQuery()
     const initialClient = useMemo(
       () => clients.find((item) => item._id === clientId) ?? null,
@@ -185,156 +217,188 @@ const clientMessengerFunc = (clientId) => {
     )
     const [conversations, setConversations] = useState([])
     const [messages, setMessages] = useState([])
+    const [older, setOlder] = useState({})
     const [selectedKey, setSelectedKey] = useState('')
-    const [loading, setLoading] = useState(false)
-    const [sending, setSending] = useState(false)
+    const [loading, setLoading] = useState(true)
+    const [failure, setFailure] = useState(false)
+    const [paging, setPaging] = useState(false)
     const [text, setText] = useState('')
-
-    const selectedConversation = useMemo(
-      () =>
-        conversations.find(
-          (item) => `${item.provider}:${item._id}` === selectedKey
-        ) ?? null,
-      [conversations, selectedKey]
-    )
+    const request = useRef(null)
+    const { sending, send } = useMessageSend()
+    const busy = loading || paging || sending
+    const { stream, rememberPosition } = useMessengerStream({
+      clientId,
+      conversations,
+      messages,
+      enabled: !loading && !failure,
+    })
     const replyConversations = useMemo(
-      () =>
-        conversations.filter((conversation) =>
-          ['avito', 'vk', 'telegram'].includes(conversation.provider)
-        ),
+      () => conversations.filter((c) => isMessenger(c.provider)),
       [conversations]
     )
-    const canReply = Boolean(
-      selectedConversation &&
-      ['avito', 'vk', 'telegram'].includes(selectedConversation.provider) &&
-      selectedConversation.canReply !== false
+    const selectedConversation = replyConversations.find(
+      (c) => conversationKey(c) === selectedKey
     )
+    const canReply =
+      selectedConversation && selectedConversation.canReply !== false
+    const threadLabels = useMemo(() => {
+      const labels = new Map()
+      for (const c of replyConversations) {
+        const same = replyConversations.filter(
+          (other) => other.provider === c.provider
+        )
+        const index = same.length > 1 ? ` №${same.indexOf(c) + 1}` : ''
+        const title = c.itemTitle ? ` · ${c.itemTitle}` : ''
+        labels.set(conversationKey(c), channelLabel(c) + index + title)
+      }
+      return labels
+    }, [replyConversations])
 
-    const applyPayload = useCallback((payload) => {
-      const nextConversations = Array.isArray(payload?.conversations)
-        ? payload.conversations
-        : []
-      const nextMessages = Array.isArray(payload?.messages)
-        ? payload.messages
-        : []
-      setConversations(nextConversations)
-      setMessages(nextMessages)
+    const applyPayload = useCallback((data) => {
+      const threads = data.conversations.filter(matchesEvent)
+      const reply = threads.filter((c) => isMessenger(c.provider))
+      const scoped = (rows) =>
+        !avitoEventId
+          ? rows
+          : rows.filter((m) =>
+              threads.some(
+                (c) => c.provider === m.provider && c._id === m.conversationId
+              )
+            )
+      setConversations(threads)
+      setMessages(scoped(data.messages))
+      setOlder(data.older || {})
       setSelectedKey((current) => {
-        if (
-          current &&
-          nextConversations.some(
-            (item) => `${item.provider}:${item._id}` === current
+        // Не перенаправляем набранный текст в другой диалог, если исчезла привязка.
+        if (current)
+          return reply.some((c) => conversationKey(c) === current)
+            ? current
+            : 'unavailable'
+        if (radistThreadId) {
+          const target = reply.find(
+            (c) => c.provider === 'radist' && c._id === radistThreadId
           )
-        ) {
-          return current
+          return target ? conversationKey(target) : 'unavailable'
         }
-        if (payload?.defaultProvider && payload?.defaultConversationId) {
-          return `${payload.defaultProvider}:${payload.defaultConversationId}`
-        }
-        const first = nextConversations[0]
-        return first ? `${first.provider}:${first._id}` : ''
+        const initial =
+          reply.find(
+            (c) =>
+              c.provider === data.defaultProvider &&
+              c._id === data.defaultConversationId
+          ) || reply[0]
+        return initial ? conversationKey(initial) : ''
       })
+      setFailure(false)
     }, [])
 
     const load = useCallback(
       async ({ showSuccess = false } = {}) => {
-        if (!clientId) return
+        request.current?.abort()
+        const controller = new AbortController()
+        request.current = controller
         setLoading(true)
         try {
-          const response = await fetch(`/api/clients/${clientId}/messenger`, {
-            method: 'PATCH',
+          const response = await fetch(url, {
+            signal: controller.signal,
+            cache: 'no-store',
           })
-          const result = await response.json().catch(() => ({}))
-          if (!response.ok || result?.success === false) {
-            snackbar.error(
-              result?.error?.message || 'Не удалось загрузить переписку'
-            )
-            return
-          }
-          applyPayload(result?.data)
-          queryClient.setQueryData(queryKeys.messengerSummary, (current) =>
-            clearMessengerUnreadForClient(current, clientId)
+          const result = await response.json()
+          if (controller.signal.aborted) return
+          if (
+            !response.ok ||
+            !result?.success ||
+            !Array.isArray(result.data?.messages) ||
+            !Array.isArray(result.data?.conversations)
           )
+            throw new Error()
+          applyPayload(result.data)
           if (showSuccess) snackbar.success('Сообщения обновлены')
-        } catch (error) {
-          snackbar.error('Не удалось загрузить переписку')
+        } catch {
+          if (!controller.signal.aborted) setFailure(true)
         } finally {
-          setLoading(false)
+          if (!controller.signal.aborted) setLoading(false)
         }
       },
-      [applyPayload, queryClient, snackbar]
+      [applyPayload, snackbar]
     )
-
     useEffect(() => {
-      // Первичная загрузка переписки выставляет loading до ответа сервера.
-      load()
+      const controller = new AbortController()
+      // Отдельная задача позволяет отменить первое чтение при повторном монтаже.
+      void Promise.resolve().then(() => {
+        if (!controller.signal.aborted) return load()
+      })
+      return () => {
+        controller.abort()
+        request.current?.abort()
+      }
     }, [load])
 
-    useEffect(() => {
-      if (!clientId) return undefined
-      const postToServiceWorker = (type) => {
-        if (typeof navigator === 'undefined') return
-        const controller = navigator.serviceWorker?.controller
-        if (!controller) return
-        controller.postMessage({
-          type,
-          conversationKey: String(clientId),
-        })
-      }
-      postToServiceWorker('messenger:active')
-      const intervalId = setInterval(
-        () => postToServiceWorker('messenger:active'),
-        15000
-      )
-      return () => {
-        clearInterval(intervalId)
-        postToServiceWorker('messenger:inactive')
-      }
-    }, [])
-
-    useEffect(() => {
-      bottomRef.current?.scrollIntoView({ block: 'end' })
-    }, [loading, messages.length])
-
-    if (
-      !selectedConversation ||
-      !['avito', 'vk', 'telegram'].includes(selectedConversation.provider)
-    ) {
-      const firstReplyConversation = replyConversations[0]
-      if (firstReplyConversation)
-        setSelectedKey(
-          `${firstReplyConversation.provider}:${firstReplyConversation._id}`
+    const loadOlder = async () => {
+      if (busy) return
+      setPaging(true)
+      const controller = new AbortController()
+      request.current = controller
+      try {
+        const pages = await Promise.all(
+          Object.entries(older)
+            .filter(
+              ([provider]) =>
+                isMessenger(provider) && (!avitoEventId || provider === 'avito')
+            )
+            .map(async ([provider, before]) => {
+              const params = new URLSearchParams({
+                provider,
+                before,
+                ...(avitoEventId ? { eventId: avitoEventId } : {}),
+              })
+              const response = await fetch(`${endpoint}?${params}`, {
+                signal: controller.signal,
+                cache: 'no-store',
+              })
+              const result = await response.json()
+              if (
+                !response.ok ||
+                !result?.success ||
+                !Array.isArray(result.data?.messages)
+              )
+                throw new Error()
+              return result.data
+            })
         )
+        if (controller.signal.aborted) return
+        const rows = pages
+          .flatMap((page) => page.messages)
+          .filter((m) =>
+            conversations.some(
+              (c) => c.provider === m.provider && c._id === m.conversationId
+            )
+          )
+        rememberPosition()
+        setMessages((current) => mergePages(rows, current))
+        setOlder(Object.assign({}, ...pages.map((page) => page.older)))
+      } catch {
+        if (!controller.signal.aborted)
+          snackbar.error(
+            'Не удалось загрузить ранние сообщения. Попробуйте ещё раз.'
+          )
+      } finally {
+        if (!controller.signal.aborted) setPaging(false)
+      }
     }
 
     const sendMessage = async () => {
       const nextText = text.trim()
-      if (!canReply || !nextText) return
-      setSending(true)
-      try {
-        const response = await fetch(`/api/clients/${clientId}/messenger`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: selectedConversation.provider,
-            conversationId: selectedConversation._id,
-            text: nextText,
-          }),
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok || result?.success === false) {
-          snackbar.error(
-            result?.error?.message || 'Не удалось отправить сообщение'
-          )
-          return
-        }
-        applyPayload(result?.data)
-        setText('')
-      } catch (error) {
-        snackbar.error('Не удалось отправить сообщение')
-      } finally {
-        setSending(false)
-      }
+      if (busy || !canReply || !nextText || failure) return
+      const result = await send(url, {
+        provider: selectedConversation.provider,
+        conversationId: selectedConversation._id,
+        text: nextText,
+      })
+      if (!result) return
+      setText((current) => (current === text ? '' : current))
+      if (Array.isArray(result.conversations) && Array.isArray(result.messages))
+        applyPayload(result)
+      else await load()
     }
 
     const clientName = getPersonFullName(client, { fallback: 'Клиент' })
@@ -347,9 +411,27 @@ const clientMessengerFunc = (clientId) => {
       )
     }
 
-    if (conversations.length === 0) {
-      return <div className={styles.muted}>Переписок с клиентом пока нет.</div>
-    }
+    const problem = failure && (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2"
+      >
+        Не удалось загрузить переписку.
+        <AppButton variant="secondary" onClick={() => load()} disabled={busy}>
+          Повторить загрузку
+        </AppButton>
+      </div>
+    )
+    if (!conversations.length)
+      return (
+        problem || (
+          <div className={styles.muted}>
+            {avitoEventId
+              ? 'Чат Авито для этой заявки недоступен. Проверьте подключение и привязку клиента.'
+              : 'Переписок с клиентом пока нет.'}
+          </div>
+        )
+      )
 
     return (
       <div
@@ -366,7 +448,9 @@ const clientMessengerFunc = (clientId) => {
             <span>
               <strong>{clientName}</strong>
               <small className={styles.muted}>
-                Каналов · {conversations.length}
+                {avitoEventId
+                  ? 'Чат Авито по заявке'
+                  : `Диалогов · ${conversations.length}`}
               </small>
             </span>
             <CabinetIcon name="next" size={16} />
@@ -387,7 +471,7 @@ const clientMessengerFunc = (clientId) => {
               type="button"
               aria-label="Обновить сообщения"
               onClick={() => load({ showSuccess: true })}
-              disabled={loading}
+              disabled={busy}
               title="Обновить сообщения"
             >
               <CabinetIcon
@@ -399,7 +483,24 @@ const clientMessengerFunc = (clientId) => {
           </div>
         </div>
 
-        <div className={details.stream} role="log" aria-label="Переписка">
+        {problem}
+        <div
+          ref={stream}
+          className={details.stream}
+          role="log"
+          aria-label="Переписка"
+          tabIndex={0}
+        >
+          {Object.keys(older).length > 0 && (
+            <AppButton
+              variant="secondary"
+              className="min-h-11 shrink-0"
+              disabled={busy}
+              onClick={loadOlder}
+            >
+              {paging ? 'Загружаем…' : 'Показать более ранние сообщения'}
+            </AppButton>
+          )}
           {messages.length === 0 ? (
             <div className={styles.muted}>Сообщений пока нет.</div>
           ) : (
@@ -407,10 +508,12 @@ const clientMessengerFunc = (clientId) => {
               <MessageBubble
                 key={`${message.provider}-${message._id}`}
                 message={message}
+                label={threadLabels.get(
+                  `${message.provider}:${message.conversationId}`
+                )}
               />
             ))
           )}
-          <div ref={bottomRef} />
         </div>
 
         {replyConversations.length > 0 ? (
@@ -420,15 +523,20 @@ const clientMessengerFunc = (clientId) => {
               <select
                 className={`${details.field} cursor-pointer`}
                 value={selectedKey}
+                disabled={sending || loading}
                 onChange={(event) => setSelectedKey(event.target.value)}
               >
+                {!selectedConversation && (
+                  <option value="unavailable" disabled>
+                    Выберите чат
+                  </option>
+                )}
                 {replyConversations.map((conversation) => (
                   <option
                     key={`${conversation.provider}:${conversation._id}`}
                     value={`${conversation.provider}:${conversation._id}`}
                   >
-                    {PROVIDER_LABELS[conversation.provider] ||
-                      conversation.provider}
+                    {threadLabels.get(conversationKey(conversation))}
                   </option>
                 ))}
               </select>
@@ -442,6 +550,12 @@ const clientMessengerFunc = (clientId) => {
               disabled={!canReply}
               maxLength={4000}
             />
+            {selectedConversation?.provider === 'radist' && !canReply ? (
+              <Notice tone="warning" className="rounded text-xs">
+                Только чтение. Чтобы отвечать, включите ответы для этого чата в
+                настройках Радиста.
+              </Notice>
+            ) : null}
             {selectedConversation?.provider === 'telegram' && !canReply ? (
               <Notice tone="warning" className="rounded text-xs">
                 24-часовое окно ответа Telegram истекло. Клиенту нужно сначала
@@ -451,7 +565,7 @@ const clientMessengerFunc = (clientId) => {
             <AppButton
               className="tablet:self-end flex min-h-11 items-center justify-center gap-2"
               onClick={sendMessage}
-              disabled={sending || !canReply || !text.trim()}
+              disabled={busy || failure || !canReply || !text.trim()}
             >
               <CabinetIcon name="send" size={17} />
               {sending ? 'Отправка…' : 'Отправить'}
@@ -463,7 +577,7 @@ const clientMessengerFunc = (clientId) => {
   }
 
   return {
-    title: 'Диалог с клиентом',
+    title: avitoEventId ? 'Чат Авито' : 'Диалог с клиентом',
     confirmButtonName: 'Закрыть',
     contentClassName: 'flex min-h-0 flex-col overflow-hidden',
     showDecline: false,

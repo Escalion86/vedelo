@@ -1,13 +1,13 @@
+import { receiveLead } from '@server/messengerIntake'
 import crypto from 'crypto'
 import SiteSettings from '@models/SiteSettings'
 import { siteSettingsCustomPaths } from '@helpers/siteSettingsCustom.mjs'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
 import VkConversations from '@models/VkConversations'
-import VkMessages from '@models/VkMessages'
 import {
-  createPublicLeadDraftEvent,
   normalizeText,
+  sanitizeRawPayload,
   readCustomValue,
 } from '@server/publicLeadService'
 import { notifyIncomingClientMessage } from '@server/messengerPush'
@@ -26,8 +26,7 @@ const getFirstString = (...values) => {
   return value === undefined || value === null ? '' : String(value).trim()
 }
 
-const createVkWebhookToken = () =>
-  `vk_${crypto.randomUUID().replace(/-/g, '')}`
+const createVkWebhookToken = () => `vk_${crypto.randomUUID().replace(/-/g, '')}`
 
 const createVkWebhookSecret = () =>
   `vksec_${crypto.randomUUID().replace(/-/g, '')}`
@@ -35,19 +34,34 @@ const createVkWebhookSecret = () =>
 const normalizeVkSettings = (custom) => ({
   enabled: readCustomValue(custom, 'vkGroupEnabled') === true,
   groupId: normalizeText(readCustomValue(custom, 'vkGroupId'), 120),
-  accessToken: normalizeText(readCustomValue(custom, 'vkGroupAccessToken'), 512),
+  accessToken: normalizeText(
+    readCustomValue(custom, 'vkGroupAccessToken'),
+    512
+  ),
   confirmationCode: normalizeText(
     readCustomValue(custom, 'vkGroupConfirmationCode'),
     256
   ),
-  webhookSecret: normalizeText(readCustomValue(custom, 'vkGroupWebhookSecret'), 160),
-  webhookToken: normalizeText(readCustomValue(custom, 'vkGroupWebhookToken'), 160),
+  webhookSecret: normalizeText(
+    readCustomValue(custom, 'vkGroupWebhookSecret'),
+    160
+  ),
+  webhookToken: normalizeText(
+    readCustomValue(custom, 'vkGroupWebhookToken'),
+    160
+  ),
   webhookUrl: normalizeText(readCustomValue(custom, 'vkGroupWebhookUrl'), 1000),
   status: normalizeText(readCustomValue(custom, 'vkGroupStatus'), 80),
   lastError: normalizeText(readCustomValue(custom, 'vkGroupLastError'), 1000),
   connectedAt: normalizeText(readCustomValue(custom, 'vkGroupConnectedAt'), 80),
-  lastCheckedAt: normalizeText(readCustomValue(custom, 'vkGroupLastCheckedAt'), 80),
-  lastWebhookAt: normalizeText(readCustomValue(custom, 'vkGroupLastWebhookAt'), 80),
+  lastCheckedAt: normalizeText(
+    readCustomValue(custom, 'vkGroupLastCheckedAt'),
+    80
+  ),
+  lastWebhookAt: normalizeText(
+    readCustomValue(custom, 'vkGroupLastWebhookAt'),
+    80
+  ),
   lastPeerId: normalizeText(readCustomValue(custom, 'vkGroupLastPeerId'), 160),
 })
 
@@ -97,9 +111,12 @@ const callVkApi = async (method, params = {}) => {
       error?.error_msg ||
       payload?.message ||
       `VK API ${method} failed: ${response.status}`
-    throw new Error(message)
+    throw Object.assign(new Error(message), {
+      rejected: Boolean(payload?.error) && response.status < 500,
+    })
   }
-
+  if (method === 'messages.send' && !payload.response)
+    throw new Error('Нет подтверждения ВК')
   return payload.response
 }
 
@@ -156,6 +173,7 @@ const sendVkMessage = async ({ accessToken, peerId, text }) => {
     return {
       ok: false,
       error: String(error?.message || error),
+      uncertain: !error.rejected,
       payload: null,
     }
   }
@@ -270,7 +288,7 @@ const normalizeVkAttachments = (message) => {
           Number(audioMessage?.duration || video?.duration) > 0
             ? Number(audioMessage.duration || video.duration)
             : null,
-        raw: attachment,
+        raw: sanitizeRawPayload(attachment),
       }
     })
     .filter(Boolean)
@@ -286,17 +304,27 @@ const normalizeVkWebhookPayload = (body = {}) => {
     getFirstString(message?.peer_id, message?.from_id, body?.peer_id),
     160
   )
-  const userId = normalizeText(getFirstString(message?.from_id, body?.from_id), 160)
+  const userId = normalizeText(
+    getFirstString(message?.from_id, body?.from_id),
+    160
+  )
   const messageId = normalizeText(
     getFirstString(
-      message?.id,
-      message?.conversation_message_id,
-      body?.message_id
+      Number(message?.id) > 0 ? message.id : undefined,
+      message?.conversation_message_id
+        ? `cmid:${message.conversation_message_id}`
+        : undefined,
+      body?.message_id,
+      body?.event_id
     ),
     160
   )
-  const groupId = normalizeText(getFirstString(body?.group_id, object?.group_id), 160)
-  const date = Number(message?.date) > 0 ? new Date(Number(message.date) * 1000) : null
+  const groupId = normalizeText(
+    getFirstString(body?.group_id, object?.group_id),
+    160
+  )
+  const date =
+    Number(message?.date) > 0 ? new Date(Number(message.date) * 1000) : null
 
   return {
     source: 'vk_group',
@@ -330,7 +358,8 @@ const normalizeStoredVkContact = (value) => {
     .trim()
 }
 
-const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRegExp = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const buildVkContactMatchValues = ({ vkContact, screenName }) => {
   const values = [
@@ -403,7 +432,10 @@ const upsertVkLeadClient = async ({ tenantId, normalized }) => {
     .sort({ lastMessageAt: -1 })
     .lean()
   if (existingConversation?.clientId) {
-    client = await Clients.findOne({ _id: existingConversation.clientId, tenantId })
+    client = await Clients.findOne({
+      _id: existingConversation.clientId,
+      tenantId,
+    })
     if (client) {
       let hasChanges = false
       if (!client.vk) {
@@ -442,88 +474,11 @@ const findClientForVkConversation = async ({ tenantId, normalized }) => {
   return client?._id ?? null
 }
 
-const upsertVkConversation = async ({
-  tenantId,
+const appendMessageToExistingEvent = async ({
+  event,
   normalized,
   rawPayload,
-  clientId,
-  eventId,
-  incrementUnread = true,
 }) => {
-  if (!normalized.vkPeerId) return null
-
-  const now = normalized.sentAt || new Date()
-  const existing = await VkConversations.findOne({
-    tenantId,
-    vkPeerId: normalized.vkPeerId,
-  })
-
-  const update = {
-    tenantId,
-    clientId: clientId ?? existing?.clientId ?? null,
-    eventId: eventId ?? existing?.eventId ?? null,
-    vkPeerId: normalized.vkPeerId,
-    vkUserId: normalized.vkUserId || existing?.vkUserId || '',
-    vkGroupId: normalized.vkGroupId || existing?.vkGroupId || '',
-    clientName: normalized.name || existing?.clientName || '',
-    lastMessageText: normalized.comment || existing?.lastMessageText || '',
-    lastMessageAt: now,
-    raw: rawPayload,
-  }
-
-  return VkConversations.findOneAndUpdate(
-    { tenantId, vkPeerId: normalized.vkPeerId },
-    existing
-      ? {
-          $set: update,
-          ...(incrementUnread ? { $inc: { unreadCount: 1 } } : {}),
-        }
-      : {
-          $set: update,
-          $setOnInsert: {
-            status: 'open',
-            unreadCount: incrementUnread ? 1 : 0,
-          },
-        },
-    { upsert: true, returnDocument: 'after' }
-  )
-}
-
-const saveIncomingVkMessage = async ({
-  tenantId,
-  conversation,
-  normalized,
-  rawPayload,
-  isNewMessage = true,
-}) => {
-  if (!conversation?._id || !normalized.vkPeerId) return null
-
-  if (!isNewMessage && normalized.vkMessageId) {
-    return VkMessages.findOne({
-      tenantId,
-      vkPeerId: normalized.vkPeerId,
-      vkMessageId: normalized.vkMessageId,
-    }).lean()
-  }
-
-  return VkMessages.create({
-    tenantId,
-    conversationId: conversation._id,
-    clientId: conversation.clientId ?? null,
-    eventId: conversation.eventId ?? null,
-    vkPeerId: normalized.vkPeerId,
-    vkMessageId: normalized.vkMessageId,
-    vkUserId: normalized.vkUserId,
-    direction: 'incoming',
-    text: normalized.comment,
-    attachments: normalized.attachments ?? [],
-    sentAt: normalized.sentAt || new Date(),
-    status: 'received',
-    raw: rawPayload,
-  })
-}
-
-const appendMessageToExistingEvent = async ({ event, normalized, rawPayload }) => {
   const clientData = toObject(event.clientData)
   const lead = toObject(clientData.lead)
   const messages = Array.isArray(lead.messages) ? lead.messages.slice(-49) : []
@@ -561,7 +516,8 @@ const appendMessageToExistingEvent = async ({ event, normalized, rawPayload }) =
     normalized.comment &&
     !String(event.description || '').includes(normalized.comment)
   ) {
-    event.description = `${event.description || ''}\n\nVK: ${normalized.comment}`.trim()
+    event.description =
+      `${event.description || ''}\n\nVK: ${normalized.comment}`.trim()
   }
 
   await event.save()
@@ -586,116 +542,38 @@ const notifyVkMessage = async ({ tenantId, event, conversation, normalized }) =>
 
 const createOrUpdateVkLead = async ({ tenantId, siteSettings, body }) => {
   const normalized = normalizeVkWebhookPayload(body)
-  if (!normalized.vkPeerId && !normalized.comment) {
-    return { ok: false, status: 400, error: 'empty_vk_message' }
-  }
-  const vkSettings = normalizeVkSettings(siteSettings?.custom)
-  const profile = await getVkUserProfile({
-    accessToken: vkSettings.accessToken,
-    userId: normalized.vkUserId,
-  })
-  if (profile?.name) {
-    normalized.name = profile.name
-    normalized.firstName = profile.firstName
-    normalized.lastName = profile.lastName
-    normalized.vkScreenName = profile.screenName
-  }
-
-  const linkedClientId = await findClientForVkConversation({
+  const settings = normalizeVkSettings(siteSettings?.custom)
+  if (settings.groupId && normalized.vkGroupId !== settings.groupId)
+    return { ok: false, status: 409, error: 'account_changed' }
+  if (
+    body?.object?.message?.out === 1 ||
+    normalized.vkUserId === `-${normalized.vkGroupId}`
+  )
+    return { ok: true, created: false, normalized }
+  return receiveLead({
     tenantId,
+    provider: 'vk',
     normalized,
-  })
-  const isNewMessage = normalized.vkMessageId
-    ? !(await VkMessages.exists({
-        tenantId,
-        vkPeerId: normalized.vkPeerId,
-        vkMessageId: normalized.vkMessageId,
-      }))
-    : true
-
-  const existingEvent = normalized.vkPeerId
-    ? await Events.findOne({
-        tenantId,
-        'clientData.lead.source': 'vk_group',
-        'clientData.lead.vkPeerId': normalized.vkPeerId,
+    rawPayload: sanitizeRawPayload(body),
+    checkAccount: (thread) =>
+      Boolean(thread.vkGroupId && thread.vkGroupId === normalized.vkGroupId),
+    resolveClient: async () => {
+      const profile = await getVkUserProfile({
+        accessToken: settings.accessToken,
+        userId: normalized.vkUserId,
       })
-    : null
-
-  if (existingEvent) {
-    const normalizedForEvent = {
-      ...normalized,
-      clientId: existingEvent.clientId ?? linkedClientId,
-    }
-    const conversation = await upsertVkConversation({
-      tenantId,
-      normalized: normalizedForEvent,
-      rawPayload: body,
-      clientId: existingEvent.clientId ?? linkedClientId,
-      eventId: existingEvent._id,
-      incrementUnread: isNewMessage,
-    })
-    await saveIncomingVkMessage({
-      tenantId,
-      conversation,
-      normalized: normalizedForEvent,
-      rawPayload: body,
-      isNewMessage,
-    })
-    const event = await appendMessageToExistingEvent({
-      event: existingEvent,
-      normalized: normalizedForEvent,
-      rawPayload: body,
-    })
-    if (isNewMessage) {
-      await notifyVkMessage({ tenantId, event, conversation, normalized })
-    }
-    return { ok: true, event, created: false, normalized }
-  }
-
-  const event = await createPublicLeadDraftEvent({
-    tenantId,
-    clientId: linkedClientId,
-    normalizedData: {
-      ...normalized,
-      source: 'vk_group',
-      sourceLabel: 'VK',
-      raw: undefined,
+      if (profile?.name)
+        Object.assign(normalized, {
+          name: profile.name,
+          firstName: profile.firstName,
+          lastName: profile.lastName,
+          vkScreenName: profile.screenName,
+        })
+      return findClientForVkConversation({ tenantId, normalized })
     },
-    rawPayload: body,
-    historyUserId: 'vk-group-webhook',
-    apiKeyData: {
-      id: 'vk_group',
-      name: 'VK',
-    },
+    append: appendMessageToExistingEvent,
+    notify: notifyVkMessage,
   })
-
-  const conversation = await upsertVkConversation({
-    tenantId,
-    normalized,
-    rawPayload: body,
-    clientId: linkedClientId,
-    eventId: event._id,
-    incrementUnread: isNewMessage,
-  })
-  await saveIncomingVkMessage({
-    tenantId,
-    conversation,
-    normalized,
-    rawPayload: body,
-    isNewMessage,
-  })
-  if (isNewMessage) {
-    await notifyVkMessage({ tenantId, event, conversation, normalized })
-  }
-
-  return {
-    ok: true,
-    event,
-    clientId: linkedClientId,
-    conversation,
-    created: true,
-    normalized,
-  }
 }
 
 const backfillVkLeadClients = async ({ tenantId }) => {

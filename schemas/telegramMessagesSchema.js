@@ -33,6 +33,7 @@ const telegramMessagesSchema = {
     type: String,
     required: true,
   },
+  unread: Boolean,
   direction: {
     type: String,
     enum: ['incoming', 'outgoing'],

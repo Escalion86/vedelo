@@ -240,14 +240,155 @@ test('сумма операции не становится ценой, а об�
   }
 })
 
+const voiceOrder = 'Создай мероприятие 1 января в 16:00, а также дополнительную задачу на 31 декабря в 17:00. Задачу обозначь как репетиция. Стоимость заказа 20 тысяч.'
+const oldQuestion = 'Подтвердить заявку? Фактическая оплата не указана.'
+const reply = (original, question, answer) => `${original}\nВопрос помощника: ${question}\nУточнение: ${answer}`
+
+test('оплатили и фактическая оплата в ответе — факт, в вопросе помощника или в обещании — нет', async () => {
+  const h = await harness()
+  for (const phrase of ['Оплатили 5000 рублей', 'Мне оплатили пять тысяч', 'Уже оплатили 5 000 ₽', 'Фактическая оплата — 5 тысяч рублей']) {
+    assert.equal(h.isAiWorkChain(`${voiceOrder} ${phrase}`), true, phrase)
+    assert.equal(h.isAiWorkChain(reply(voiceOrder, oldQuestion, phrase)), true, phrase)
+  }
+  for (const phrase of ['Не оплатили 5000 рублей', 'Оплатили ли 5000?', 'Мы оплатили 5000 за аренду', 'Ожидается оплата 5000', 'Фактическая оплата не указана.', 'Уточни, оплатили ли 5000', 'Если оплатили 5000, перезвонить', 'Фактическая оплата 0 рублей', 'Фактическая оплата 5000 рублей?', 'Пока нет'])
+    assert.equal(h.isAiWorkChain(reply(voiceOrder, 'Оплатили 5000 рублей?', phrase)), false, phrase)
+})
+
+test('голосовое уточнение распознаётся даже без факта оплаты в первой фразе, не требует повторить сумму', async t => {
+  const h = await harness()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-20T23:55:00+07:00') })
+  const work = { ...event, eventDate: '2027-01-01T16:00:00+07:00', contractSum: 20000,
+    additionalEvents: [{ title: 'Репетиция', date: '2026-12-31T17:00:00+07:00' }] }
+  const row = { ...income, amount: 5000, date: '2026-12-20T12:00:00+07:00' }
+  const model = { event: work, transactions: [row] }
+  const clarification = 'Фактическая оплата 5 тысяч рублей'
+  for (const start of [voiceOrder, voiceOrder + ' Оплатили 5000 рублей.']) {
+    const text = reply(start, oldQuestion, clarification)
+    const first = await h.prepare({ question: oldQuestion }, text)
+    assert.match(first.question, /5\s?000/u)
+    assert.match(first.question, /когда|дат/iu)
+    assert.match(first.question, /способ|как/iu)
+    assert.equal(first.steps, undefined)
+    assert.equal(first.manualDraft.fields.eventDate, new Date(work.eventDate).toISOString())
+    assert.equal(first.manualDraft.fields.contractSum, 20000)
+    const partial = reply(text, first.question, 'Сегодня')
+    const second = await h.prepare(model, partial)
+    assert.match(second.question, /способ|как/iu)
+    assert.doesNotMatch(second.question, /подтвердить|уточните сумму|когда|дату/iu)
+    const full = reply(partial, second.question, 'Переводом')
+    const plan = await h.prepare(model, full)
+    assert.deepEqual(plan.steps?.map(step => step.entity), ['event', 'transaction'], plan.question)
+    assert.equal(plan.steps[0].patch.status, 'active')
+    assert.equal(plan.steps[0].patch.contractSum, 20000)
+    assert.equal(plan.steps[0].patch.additionalEvents[0].title, 'Репетиция')
+    assert.equal(plan.steps[1].patch.amount, 5000)
+    for (const bad of [{ amount: 20000 }, { type: 'expense', category: 'travel' }, { date: work.eventDate }, { date: work.additionalEvents[0].date }, { paymentMethod: 'cash' }]) {
+      const rejected = await h.prepare({ ...model, transactions: [{ ...row, ...bad }] }, full)
+      assert.ok(rejected.question, JSON.stringify(bad))
+      assert.equal(rejected.steps, undefined)
+    }
+  }
+})
+
+test('повторная фраза об оплате не возвращает прежний вопрос о статусе заявки', async () => {
+  const h = await harness()
+  const start = 'Создай клиента Анну, телефон 79991112233, создай заявку на 25 декабря 2026 в 18:00. Стоимость заказа 20 тысяч. Оплатили 5000 рублей.'
+  const input = reply(start, oldQuestion, 'Фактическая оплата 5 тысяч рублей')
+  const model = { client, event: { ...event, contractSum: 20000 }, transactions: [{ ...income, amount: 5000 }] }
+  const missing = await h.prepare(model, input)
+  assert.notEqual(missing.question, oldQuestion)
+  const result = await h.prepare(model, reply(input, missing.question, '19 декабря 2026 переводом'))
+  assert.deepEqual(result.steps?.map(step => step.entity), ['client', 'event', 'transaction'], result.question)
+  assert.equal(result.steps.at(-1).patch.amount, 5000)
+})
+
+test('если сумма уже известна — уточнить только недостающее, а не просить подтверждение ещё раз', async () => {
+  const h = await harness()
+  const create = 'Создай заявку на 25 декабря 2026 в 18:00. Оплатили 5000 рублей.'
+  const first = await h.prepare({ question: oldQuestion }, create)
+  const second = await h.prepare({ question: oldQuestion }, reply(create, first.question, 'Фактическая оплата 5 тысяч рублей'))
+  assert.notEqual(first.question, second.question)
+  assert.match(second.question, /когда|дат/iu)
+  assert.match(second.question, /способ|как/iu)
+  const complete = reply(create, oldQuestion, 'Фактическая оплата 5 тысяч рублей 19 декабря 2026 переводом')
+  for (const paymentMethod of [undefined, 'obligation']) {
+    const result = await h.prepare({ event, transactions: [{ ...income, amount: 5000, paymentMethod }] }, complete)
+    assert.notEqual(result.question, oldQuestion)
+    assert.ok(result.question)
+    assert.equal(result.steps, undefined)
+  }
+  const exact = await h.prepare({ event: { ...event, contractSum: 20000 }, transactions: [{ ...income, amount: 5000 }] },
+    'Создай заявку 25 декабря 2026 в 18:00. Оплатили 5 тысяч 19 декабря 2026 переводом. Стоимость заказа 20 тысяч.')
+  assert.equal(exact.steps?.[1].patch.amount, 5000, exact.question)
+})
+
+test('незаконченный заказ можно передать в редактор без платежа, автозаписи и полей из вопроса ИИ', async () => {
+  const h = await harness()
+  const text = 'Создай заявку на свадьбу 25 декабря 2026 в 18:00 и поставь задачу 23 декабря подтвердить адрес. Стоимость заказа 20 тысяч. Оплатили 5000.'
+  const raw = { ...event, eventType: 'Свадьба', additionalEvents: [task], contractSum: 20000, _id: 'bad', clientId: 'foreign', tenantId: 'foreign', waitDeposit: true, depositExpectedAmount: 5000 }
+  const answer = { event: raw, transactions: [income], question: 'Подтвердить заявку?' }
+  const result = await h.prepare(answer, reply(text, 'Вопрос с чужим телефоном 79990000001', 'Фактическая оплата 5 тысяч рублей'))
+  assert.ok(result.question)
+  assert.equal(result.steps, undefined)
+  const draft = result.manualDraft
+  assert.ok(draft)
+  assert.equal(draft.fields.eventType, 'Свадьба')
+  assert.equal(draft.fields.eventDate, new Date(event.eventDate).toISOString())
+  assert.equal(draft.fields.contractSum, 20000)
+  assert.equal(draft.fields.additionalEvents[0].title, task.title)
+  assert.equal(draft.fields.additionalEvents[0].done, false)
+  for (const key of ['status', 'waitDeposit', 'depositExpectedAmount', 'clientId', 'tenantId', '_id', 'transactions']) assert.equal(Object.hasOwn(draft.fields, key), false, key)
+  assert.equal(draft.clientDraft, undefined)
+  assert.equal(draft.transactions, undefined)
+  assert.equal(h.calls.length, 1)
+  const onlyPayment = await h.prepare({ event: { ...event, contractSum: 5000 } }, 'Создай заказ 25 декабря 2026 в 18:00, оплатили 5000 рублей')
+  assert.equal(onlyPayment.manualDraft.fields.contractSum, undefined)
+  const bad = await h.prepare({ event: { ...event, eventType: 'Встреча' }, transactions: [{ ...income, amount: 9000 }] },
+    'Создай заказ 25 декабря 2026 в 18:00. Внеси доход 20000 переводом 19 декабря 2026')
+  assert.equal(bad.manualDraft.fields.eventType, 'Встреча')
+  assert.equal(bad.steps, undefined)
+  const personal = await h.prepare({ question: 'Во сколько?' }, 'Создай клиента Анну и личную встречу')
+  assert.equal(personal.manualDraft, undefined)
+})
+
+test('ответ об оплате уточняет безымянную операцию и исключает повтор вопроса о сумме', async () => {
+  const h = await harness()
+  const start = 'Создай заявку на 25 декабря 2026 в 18:00. Добавь оплату.'
+  const answer = reply(start, oldQuestion, 'Фактическая оплата пять тысяч рублей переводом')
+  const partial = await h.prepare({ question: oldQuestion }, answer)
+  assert.match(partial.question, /когда/iu)
+  assert.match(partial.question, /5\s?000/u)
+  const full = reply(answer, partial.question, '19 декабря 2026')
+  const stale = await h.prepare({ question: oldQuestion }, full)
+  assert.notEqual(stale.question, oldQuestion)
+  assert.ok(stale.manualDraft)
+  const paid = await h.prepare({ event, transactions: [{ ...income, amount: 5000 }] }, full)
+  assert.equal(paid.steps?.[1].patch.amount, 5000, paid.question)
+  const wrong = await h.prepare({ event, transactions: [{ ...expense, amount: 5000, paymentMethod: 'transfer' }] }, full)
+  assert.ok(wrong.question)
+  assert.equal(wrong.steps, undefined)
+})
+
+test('сумма заказа с двоеточием не становится вторым платежом и не подменяется суммой оплаты', async () => {
+  const h = await harness()
+  const text = 'Создай заявку на 25 декабря 2026 в 18:00. Оплатили 5000 рублей 19 декабря 2026 переводом. Стоимость заказа: 20 тысяч.'
+  const model = { event: { ...event, contractSum: 20000 }, transactions: [{ ...income, amount: 5000 }] }
+  const preview = await h.prepare(model, text)
+  assert.equal(preview.steps?.[1].patch.amount, 5000, preview.question)
+  const bad = await h.prepare({ ...model, event: { ...event, contractSum: 5000 } }, text)
+  assert.ok(bad.question)
+  assert.equal(bad.manualDraft.fields.contractSum, 20000)
+  assert.equal(bad.steps, undefined)
+})
+
 test('work dates and task deadlines are not evidence of payment dates', async () => {
   const h = await harness()
   const text = 'Создай подтверждённое мероприятие на 25 декабря 2026 в 18:00. Внеси доход 20000 переводом и поставь задачу 23 декабря подтвердить адрес.'
   const model = { event: { ...event, additionalEvents: [task] }, transactions: [{ ...income, date: event.eventDate }] }
   const first = await h.prepare(model, text)
-  assert.match(first.question, /дату каждой операции/)
+  assert.match(first.question, /Когда получили 20\s?000/u)
   const whenTask = await h.prepare({ ...model, transactions: [{ ...income, date: task.date }] }, text)
-  assert.match(whenTask.question, /дату каждой операции/)
+  assert.equal(whenTask.question, first.question)
   const clarified = await h.prepare(model, text + '\nВопрос помощника: ' + first.question + '\nУточнение: в день мероприятия')
   assert.equal(clarified.steps?.length, 2, clarified.question)
 })

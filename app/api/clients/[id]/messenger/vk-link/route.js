@@ -112,6 +112,12 @@ export const POST = async (req, { params }) => {
     $or: [{ vkUserId }, { vkPeerId: vkUserId }],
   }).sort({ lastMessageAt: -1, updatedAt: -1 })
 
+  if (!vkGroup.groupId || (existing && existing.vkGroupId !== vkGroup.groupId))
+    return jsonError(
+      'Проверьте подключённое сообщество ВК',
+      409,
+      'account_changed'
+    )
   const existingClientId = existing?.clientId ? String(existing.clientId) : ''
   if (existingClientId && existingClientId !== clientId) {
     return jsonError(
@@ -122,14 +128,19 @@ export const POST = async (req, { params }) => {
   }
 
   const conversation = await VkConversations.findOneAndUpdate(
-    { tenantId, vkPeerId: existing?.vkPeerId || vkUserId },
+    {
+      tenantId,
+      vkPeerId: existing?.vkPeerId || vkUserId,
+      vkGroupId: vkGroup.groupId,
+      clientId: { $in: [clientId, null] },
+    },
     {
       $set: {
         tenantId,
         clientId,
         vkPeerId: existing?.vkPeerId || vkUserId,
         vkUserId,
-        vkGroupId: vkGroup.groupId || existing?.vkGroupId || '',
+        vkGroupId: vkGroup.groupId,
         clientName,
         status: existing?.status || 'open',
       },
@@ -141,8 +152,13 @@ export const POST = async (req, { params }) => {
         raw: null,
       },
     },
-    { upsert: true, returnDocument: 'after' }
-  )
+    { upsert: !existing, returnDocument: 'after' }
+  ).catch((error) => {
+    if (error.code === 11000) return null
+    throw error
+  })
+  if (!conversation)
+    return jsonError('Проверьте привязку диалога ВК', 409, 'link_conflict')
 
   await Promise.all([
     VkMessages.updateMany(

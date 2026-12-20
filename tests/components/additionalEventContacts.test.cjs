@@ -48,7 +48,8 @@ function loadModule(file) {
   const resolve = (id) => {
     if (id in mocks) return mocks[id]
     if (id.startsWith('@helpers/')) {
-      return loadModule(`helpers/${id.slice('@helpers/'.length)}.js`)
+      const helper = `helpers/${id.slice('@helpers/'.length)}`
+      return loadModule(path.extname(helper) ? helper : `${helper}.js`)
     }
     if (id.startsWith('./')) {
       const localFile = path.resolve(path.dirname(filename), id)

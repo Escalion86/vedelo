@@ -54,6 +54,7 @@ const telegramConversationsSchema = {
     default: null,
   },
   questionnaireFirstMessageId: String,
+  readStateReady: Boolean,
   unreadCount: {
     type: Number,
     default: 0,

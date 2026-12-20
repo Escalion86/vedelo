@@ -1,13 +1,16 @@
+import { canUseRadist, radistLabel } from '@helpers/radistAccess'
+import { replyToThread, replyError } from '@server/messengerReply'
+import { channelStore, channelsFor } from '@server/messengerChannels'
+import { historyPage, parseBefore } from '@server/messengerHistory'
+import { acknowledge, validMessageIds } from '@server/messengerState'
+import {
+  isMessenger,
+  messengerChannels,
+  orderMessages,
+} from '@helpers/messengerChannels'
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
-import AvitoConversations from '@models/AvitoConversations'
-import AvitoMessages from '@models/AvitoMessages'
 import Calls from '@models/Calls'
-import VkConversations from '@models/VkConversations'
-import VkMessages from '@models/VkMessages'
-import TelegramConversations from '@models/TelegramConversations'
-import TelegramMessages from '@models/TelegramMessages'
-import SiteSettings from '@models/SiteSettings'
 import dbConnect from '@server/dbConnect'
 import getTenantContext from '@server/getTenantContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
@@ -15,16 +18,7 @@ import {
   getIntegrationAccessError,
   hasIntegrationAccess,
 } from '@server/integrationAccess'
-import {
-  normalizeAvitoSettings,
-  requestAvitoAccessToken,
-  sendAvitoMessage,
-} from '@server/avito'
-import { normalizeVkSettings, sendVkMessage } from '@server/vkGroup'
-import {
-  isTelegramReplyWindowOpen,
-} from '@server/telegramBusiness'
-import { sendTelegramConversationReply } from '@server/telegramConversationReply'
+import { isTelegramReplyWindowOpen } from '@server/telegramBusiness'
 
 const isObjectId = (value) =>
   Boolean(value && mongoose.Types.ObjectId.isValid(String(value)))
@@ -35,25 +29,35 @@ const jsonError = (message, status = 400, code = 'messenger_error') =>
     { status }
   )
 
+const channelName = (provider, item) =>
+  provider === 'radist'
+    ? `${radistLabel(item.kind)} · Радист`
+    : messengerChannels[provider].label
+
 const normalizeConversation = (provider, conversation) => ({
   _id: String(conversation._id),
   provider,
-  providerLabel:
-    provider === 'avito'
-      ? 'Avito'
-      : provider === 'vk'
-        ? 'VK'
-        : provider === 'telegram'
-          ? 'Telegram'
-          : 'Novofon',
+  providerLabel: channelName(provider, conversation),
+  ...(provider === 'radist' ? { itemTitle: conversation.clientName } : {}),
   clientId: conversation.clientId ? String(conversation.clientId) : '',
+  ...(provider === 'avito'
+    ? {
+        itemTitle:
+          conversation.avitoItemTitle ||
+          (conversation.avitoItemId
+            ? `Объявление №${conversation.avitoItemId}`
+            : ''),
+      }
+    : {}),
   eventId: conversation.eventId ? String(conversation.eventId) : '',
   lastMessageText: conversation.lastMessageText || '',
   lastMessageAt: conversation.lastMessageAt || null,
   unreadCount: conversation.unreadCount || 0,
   canReply:
-    provider !== 'telegram' ||
-    isTelegramReplyWindowOpen(conversation.lastIncomingAt),
+    provider === 'radist'
+      ? conversation.status === 'open' && conversation.allowReply === true
+      : provider !== 'telegram' ||
+        isTelegramReplyWindowOpen(conversation.lastIncomingAt),
   replyWindowClosesAt:
     provider === 'telegram' && conversation.lastIncomingAt
       ? new Date(
@@ -66,15 +70,9 @@ const normalizeMessage = (provider, message) => ({
   _id: String(message._id),
   conversationId: String(message.conversationId),
   provider,
-  providerLabel:
-    provider === 'avito'
-      ? 'Avito'
-      : provider === 'vk'
-        ? 'VK'
-        : provider === 'telegram'
-          ? 'Telegram'
-          : 'Novofon',
+  providerLabel: channelName(provider, message),
   direction: message.direction,
+  unread: message.unread,
   text: message.text || '',
   attachments: Array.isArray(message.attachments) ? message.attachments : [],
   sentAt: message.sentAt || message.createdAt || null,
@@ -137,52 +135,55 @@ const loadClientMessenger = async ({
   tenantId,
   clientId,
   access,
+  radistAllowed,
   summary = false,
+  provider,
+  before,
+  eventId,
 }) => {
-  const [avitoConversations, vkConversations, telegramConversations] =
-    await Promise.all([
-    hasIntegrationAccess(access, 'avito')
-      ? AvitoConversations.find({ tenantId, clientId })
-          .sort({ lastMessageAt: -1, updatedAt: -1 })
+  const channels = channelsFor(
+    (integration) => hasIntegrationAccess(access, integration),
+    radistAllowed
+  ).filter((store) => !provider || store.provider === provider)
+  const groups = await Promise.all(
+    channels.map(async (store) => ({
+      ...store,
+      threads: await store.Conversations.find({
+        tenantId,
+        clientId,
+        ...(eventId ? { eventId } : {}),
+      })
+        .select(
+          'clientId eventId lastMessageText lastMessageAt lastIncomingAt unreadCount avitoItemTitle avitoItemId kind clientName status allowReply'
+        )
+        .sort({ lastMessageAt: -1, _id: -1 })
+        .lean(),
+    }))
+  )
+  const calls =
+    !provider && hasIntegrationAccess(access, 'telephony')
+      ? await Calls.find({ tenantId, linkedClientId: clientId })
+          .sort({ startedAt: -1, createdAt: -1 })
           .limit(100)
           .lean()
-      : Promise.resolve([]),
-    hasIntegrationAccess(access, 'vk')
-      ? VkConversations.find({ tenantId, clientId })
-          .sort({ lastMessageAt: -1, updatedAt: -1 })
-          .limit(100)
-          .lean()
-      : Promise.resolve([]),
-    hasIntegrationAccess(access, 'telegram')
-      ? TelegramConversations.find({ tenantId, clientId })
-          .sort({ lastMessageAt: -1, updatedAt: -1 })
-          .limit(100)
-          .lean()
-      : Promise.resolve([]),
-  ])
-  const calls = hasIntegrationAccess(access, 'telephony')
-    ? await Calls.find({ tenantId, linkedClientId: clientId })
-        .sort({ startedAt: -1, createdAt: -1 })
-        .limit(100)
-        .lean()
-    : []
+      : []
   const callConversation =
     calls.length > 0
       ? normalizeCallConversation({ clientId, lastCall: calls[0] })
       : null
 
   const conversations = [
-    ...avitoConversations.map((item) => normalizeConversation('avito', item)),
-    ...vkConversations.map((item) => normalizeConversation('vk', item)),
-    ...telegramConversations.map((item) =>
-      normalizeConversation('telegram', item)
+    ...groups.flatMap((group) =>
+      group.threads.map((item) => normalizeConversation(group.provider, item))
     ),
     callConversation,
-  ].filter(Boolean).sort(
-    (a, b) =>
-      new Date(b.lastMessageAt || 0).getTime() -
-      new Date(a.lastMessageAt || 0).getTime()
-  )
+  ]
+    .filter(Boolean)
+    .sort(
+      (a, b) =>
+        new Date(b.lastMessageAt || 0).getTime() -
+        new Date(a.lastMessageAt || 0).getTime()
+    )
 
   if (summary) {
     return {
@@ -193,48 +194,31 @@ const loadClientMessenger = async ({
     }
   }
 
-  const [avitoMessages, vkMessages, telegramMessages] = await Promise.all([
-    avitoConversations.length
-      ? AvitoMessages.find({
-          tenantId,
-          conversationId: { $in: avitoConversations.map((item) => item._id) },
-        })
-          .sort({ sentAt: 1, createdAt: 1 })
-          .limit(500)
-          .lean()
-      : Promise.resolve([]),
-    vkConversations.length
-      ? VkMessages.find({
-          tenantId,
-          conversationId: { $in: vkConversations.map((item) => item._id) },
-        })
-          .sort({ sentAt: 1, createdAt: 1 })
-          .limit(500)
-          .lean()
-      : Promise.resolve([]),
-    telegramConversations.length
-      ? TelegramMessages.find({
-          tenantId,
-          conversationId: {
-            $in: telegramConversations.map((item) => item._id),
-          },
-        })
-          .sort({ sentAt: 1, createdAt: 1 })
-          .limit(500)
-          .lean()
-      : Promise.resolve([]),
-  ])
-
-  const messages = [
-    ...avitoMessages.map((item) => normalizeMessage('avito', item)),
-    ...vkMessages.map((item) => normalizeMessage('vk', item)),
-    ...telegramMessages.map((item) => normalizeMessage('telegram', item)),
-    ...calls.map((item) => normalizeCallMessage(item, clientId)),
-  ].sort(
-    (a, b) =>
-      new Date(a.sentAt || a.createdAt || 0).getTime() -
-      new Date(b.sentAt || b.createdAt || 0).getTime()
+  const pages = await Promise.all(
+    groups.map(async ({ provider, Messages, threads }) => ({
+      provider,
+      ...(!threads.length
+        ? { messages: [], before: null }
+        : await historyPage(
+            Messages,
+            {
+              tenantId,
+              conversationId: { $in: threads.map((c) => c._id) },
+            },
+            500,
+            before
+          )),
+    }))
   )
+  const older = Object.fromEntries(
+    pages.filter((p) => p.before).map((p) => [p.provider, p.before])
+  )
+  const messages = [
+    ...pages.flatMap((page) =>
+      page.messages.map((m) => normalizeMessage(page.provider, m))
+    ),
+    ...calls.map((item) => normalizeCallMessage(item, clientId)),
+  ].sort(orderMessages)
 
   const lastIncoming = [...messages]
     .reverse()
@@ -244,38 +228,70 @@ const loadClientMessenger = async ({
   return {
     conversations,
     messages,
+    older,
     defaultConversationId:
-      lastIncoming?.conversationId || lastAny?.conversationId || conversations[0]?._id || '',
+      lastIncoming?.conversationId ||
+      lastAny?.conversationId ||
+      conversations[0]?._id ||
+      '',
     defaultProvider:
-      lastIncoming?.provider || lastAny?.provider || conversations[0]?.provider || '',
+      lastIncoming?.provider ||
+      lastAny?.provider ||
+      conversations[0]?.provider ||
+      '',
   }
 }
 
 export const GET = async (req, { params }) => {
-  const { tenantId } = await getTenantContext()
+  const context = await getTenantContext()
+  const { tenantId } = context
   if (!tenantId) return jsonError('Не авторизован', 401, 'unauthorized')
 
   const routeParams = await params
   const clientId = String(routeParams?.id || '').trim()
-  if (!isObjectId(clientId)) return jsonError('Некорректный ID клиента', 400, 'bad_id')
+  if (!isObjectId(clientId))
+    return jsonError('Некорректный ID клиента', 400, 'bad_id')
 
   const { searchParams } = new URL(req.url)
   const summary = searchParams.get('summary') === '1'
+  const provider = searchParams.get('provider')
+  const eventId = searchParams.get('eventId')
+  if (eventId !== null && (provider !== 'avito' || !isObjectId(eventId)))
+    return jsonError('Проверьте заявку Авито', 400, 'bad_event')
+  let before
+  try {
+    before = parseBefore(searchParams.get('before'))
+  } catch (error) {
+    return jsonError(error.message, 400, 'bad_cursor')
+  }
+  if ((provider !== null && !isMessenger(provider)) || (before && !provider))
+    return jsonError('Неизвестный канал', 400, 'bad_provider')
 
   await dbConnect()
   const access = await getUserTariffAccess(tenantId)
+  const radistAllowed = canUseRadist(context, access)
+  if (provider === 'radist' && !radistAllowed)
+    return jsonError('Нет доступа', 403, 'forbidden')
   const data = await loadClientMessenger({
+    radistAllowed,
     tenantId,
     clientId,
     access,
     summary,
+    provider,
+    before,
+    eventId,
   })
 
-  return NextResponse.json({ success: true, data }, { status: 200 })
+  return NextResponse.json(
+    { success: true, data },
+    { status: 200, headers: { 'Cache-Control': 'private, no-store' } }
+  )
 }
 
 export const PATCH = async (req, { params }) => {
-  const { tenantId } = await getTenantContext()
+  const context = await getTenantContext()
+  const { tenantId } = context
   if (!tenantId) return jsonError('Не авторизован', 401, 'unauthorized')
 
   const routeParams = await params
@@ -286,45 +302,68 @@ export const PATCH = async (req, { params }) => {
 
   await dbConnect()
   const access = await getUserTariffAccess(tenantId)
-  await Promise.all([
-    hasIntegrationAccess(access, 'avito')
-      ? AvitoConversations.updateMany(
-          { tenantId, clientId, unreadCount: { $gt: 0 } },
-          { $set: { unreadCount: 0, lastPushAt: null } }
-        )
-      : Promise.resolve(),
-    hasIntegrationAccess(access, 'vk')
-      ? VkConversations.updateMany(
-          { tenantId, clientId, unreadCount: { $gt: 0 } },
-          { $set: { unreadCount: 0, lastPushAt: null } }
-        )
-      : Promise.resolve(),
-    hasIntegrationAccess(access, 'telegram')
-      ? TelegramConversations.updateMany(
-          { tenantId, clientId, unreadCount: { $gt: 0 } },
-          { $set: { unreadCount: 0, lastPushAt: null } }
-        )
-      : Promise.resolve(),
-  ])
-
-  const data = await loadClientMessenger({ tenantId, clientId, access })
-  return NextResponse.json({ success: true, data }, { status: 200 })
+  const radistAllowed = canUseRadist(context, access)
+  const body = await req.json().catch(() => null)
+  // Старый клиент запрашивал всю переписку через пустой PATCH. Это только чтение.
+  if (!body || !Object.keys(body).length) {
+    const data = await loadClientMessenger({
+      tenantId,
+      clientId,
+      access,
+      radistAllowed,
+    })
+    return NextResponse.json({ success: true, data })
+  }
+  const { provider, conversationId, messageIds } = body
+  if (
+    typeof provider !== 'string' ||
+    !isMessenger(provider) ||
+    typeof conversationId !== 'string' ||
+    !isObjectId(conversationId) ||
+    !validMessageIds(messageIds)
+  )
+    return jsonError('Не указаны прочитанные сообщения', 400, 'bad_receipt')
+  if (provider === 'radist' && !radistAllowed)
+    return jsonError('Нет доступа', 403, 'forbidden')
+  if (provider !== 'radist' && !hasIntegrationAccess(access, provider))
+    return jsonError(
+      getIntegrationAccessError(provider),
+      403,
+      'tariff_required'
+    )
+  const thread = await acknowledge({
+    ...channelStore(provider),
+    scope: { tenantId, clientId, _id: conversationId },
+    messageIds,
+  })
+  if (!thread) return jsonError('Переписка не найдена', 404, 'not_found')
+  return NextResponse.json({
+    success: true,
+    data: { provider, conversationId, unreadCount: thread.unreadCount },
+  })
 }
 
 export const POST = async (req, { params }) => {
-  const { tenantId } = await getTenantContext()
+  const context = await getTenantContext()
+  const { tenantId } = context
   if (!tenantId) return jsonError('Не авторизован', 401, 'unauthorized')
 
   const routeParams = await params
   const clientId = String(routeParams?.id || '').trim()
-  if (!isObjectId(clientId)) return jsonError('Некорректный ID клиента', 400, 'bad_id')
+  if (!isObjectId(clientId))
+    return jsonError('Некорректный ID клиента', 400, 'bad_id')
 
   const body = await req.json().catch(() => ({}))
-  const provider = String(body?.provider || '').trim().toLowerCase()
+  const provider = String(body?.provider || '')
+    .trim()
+    .toLowerCase()
   const conversationId = String(body?.conversationId || '').trim()
-  const text = String(body?.text || '').trim().slice(0, 4000)
+  const eventId = new URL(req.url).searchParams.get('eventId')
+  if (eventId !== null && (provider !== 'avito' || !isObjectId(eventId)))
+    return jsonError('Проверьте заявку Авито', 400, 'bad_event')
+  const text = typeof body?.text === 'string' ? body.text.trim() : ''
 
-  if (!['avito', 'vk', 'telegram'].includes(provider)) {
+  if (!isMessenger(provider)) {
     return jsonError('Выберите чат для ответа', 400, 'bad_provider')
   }
   if (!isObjectId(conversationId)) {
@@ -334,7 +373,10 @@ export const POST = async (req, { params }) => {
 
   await dbConnect()
   const access = await getUserTariffAccess(tenantId)
-  if (!hasIntegrationAccess(access, provider)) {
+  const radistAllowed = canUseRadist(context, access)
+  if (provider === 'radist' && !radistAllowed)
+    return jsonError('Нет доступа', 403, 'forbidden')
+  if (provider !== 'radist' && !hasIntegrationAccess(access, provider)) {
     return jsonError(
       getIntegrationAccessError(provider),
       403,
@@ -342,142 +384,31 @@ export const POST = async (req, { params }) => {
     )
   }
 
-  if (provider === 'avito') {
-    const conversation = await AvitoConversations.findOne({
-      _id: conversationId,
+  try {
+    const message = await replyToThread({
+      radistAllowed,
       tenantId,
       clientId,
-    })
-    if (!conversation) return jsonError('Переписка Avito не найдена', 404, 'not_found')
-
-    const siteSettings = await SiteSettings.findOne({ tenantId }).lean()
-    const avito = normalizeAvitoSettings(siteSettings?.custom)
-    if (!avito.enabled || !avito.clientId || !avito.clientSecret) {
-      return jsonError('Avito не подключен', 403, 'not_connected')
-    }
-    if (!avito.userId) {
-      return jsonError('Укажите Avito User ID в настройках интеграции', 400, 'missing_user_id')
-    }
-
-    let sendResult = null
-    try {
-      const tokenPayload = await requestAvitoAccessToken({
-        clientId: avito.clientId,
-        clientSecret: avito.clientSecret,
-      })
-      sendResult = await sendAvitoMessage({
-        accessToken: tokenPayload.access_token,
-        userId: avito.userId,
-        chatId: conversation.avitoChatId,
-        text,
-      })
-    } catch (error) {
-      return jsonError('Не удалось получить доступ Avito', 400, 'auth_error')
-    }
-
-    const now = new Date()
-    const message = await AvitoMessages.create({
-      tenantId,
-      conversationId: conversation._id,
-      clientId: conversation.clientId ?? null,
-      eventId: conversation.eventId ?? null,
-      avitoChatId: conversation.avitoChatId,
-      avitoMessageId:
-        sendResult?.payload?.id || sendResult?.payload?.message_id || '',
-      direction: 'outgoing',
+      provider,
+      conversationId,
       text,
-      sentAt: now,
-      status: sendResult?.ok ? 'sent' : 'failed',
-      raw: sendResult?.payload ?? null,
+      eventId,
+      requestId: req.headers?.get('Idempotency-Key'),
     })
-
-    conversation.lastMessageText = text
-    conversation.lastMessageAt = now
-    await conversation.save()
-
-    if (!sendResult?.ok) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: 'send_failed',
-            type: 'messenger',
-            message: sendResult?.error || 'Avito не принял сообщение',
-          },
-          data: { message: normalizeMessage('avito', message) },
-        },
-        { status: 400 }
-      )
-    }
-
-    const data = await loadClientMessenger({ tenantId, clientId, access })
-    return NextResponse.json({ success: true, data }, { status: 201 })
-  }
-
-  if (provider === 'telegram') {
-    try {
-      await sendTelegramConversationReply({ tenantId, conversationId, clientId, text })
-    } catch (error) {
-      return jsonError(error.status ? error.message : 'Не удалось сохранить ответ Telegram', error.status || 500, error.code || 'save_failed')
-    }
-    const data = await loadClientMessenger({ tenantId, clientId, access })
-    return NextResponse.json({ success: true, data }, { status: 201 })
-  }
-
-  const conversation = await VkConversations.findOne({
-    _id: conversationId,
-    tenantId,
-    clientId,
-  })
-  if (!conversation) return jsonError('Переписка VK не найдена', 404, 'not_found')
-
-  const siteSettings = await SiteSettings.findOne({ tenantId }).lean()
-  const vkGroup = normalizeVkSettings(siteSettings?.custom)
-  if (!vkGroup.enabled || !vkGroup.accessToken) {
-    return jsonError('VK-группа не подключена', 403, 'not_connected')
-  }
-
-  const sendResult = await sendVkMessage({
-    accessToken: vkGroup.accessToken,
-    peerId: conversation.vkPeerId,
-    text,
-  })
-
-  const now = new Date()
-  const message = await VkMessages.create({
-    tenantId,
-    conversationId: conversation._id,
-    clientId: conversation.clientId ?? null,
-    eventId: conversation.eventId ?? null,
-    vkPeerId: conversation.vkPeerId,
-    vkMessageId: sendResult?.payload ? String(sendResult.payload) : '',
-    vkUserId: conversation.vkUserId || '',
-    direction: 'outgoing',
-    text,
-    sentAt: now,
-    status: sendResult?.ok ? 'sent' : 'failed',
-    raw: sendResult?.payload ?? null,
-  })
-
-  conversation.lastMessageText = text
-  conversation.lastMessageAt = now
-  await conversation.save()
-
-  if (!sendResult?.ok) {
+    const data = await loadClientMessenger({
+      radistAllowed,
+      tenantId,
+      clientId,
+      access,
+      eventId,
+      provider: eventId ? provider : null,
+    })
     return NextResponse.json(
-      {
-        success: false,
-        error: {
-          code: 'send_failed',
-          type: 'messenger',
-          message: sendResult?.error || 'VK не принял сообщение',
-        },
-        data: { message: normalizeMessage('vk', message) },
-      },
-      { status: 400 }
+      { success: true, data: { ...data, sentMessageId: String(message._id) } },
+      { status: 201 }
     )
+  } catch (error) {
+    const failure = replyError(error)
+    return jsonError(failure.message, failure.status, failure.code)
   }
-
-  const data = await loadClientMessenger({ tenantId, clientId, access })
-  return NextResponse.json({ success: true, data }, { status: 201 })
 }

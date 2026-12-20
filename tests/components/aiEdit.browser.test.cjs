@@ -297,6 +297,13 @@ test('Две транзакции из текста сохраняют запр�
       await page.getByRole('button', { name: 'Применить изменения' }).click()
       await page.getByText('Сохранено действий — 1 из 2').waitFor()
       await page.getByText('Новая транзакция · Выполнено').waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Заполнить вручную' }).count(), 0)
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+      await page.getByRole('button', { name: 'Скопировать диалог' }).click()
+      await page.getByText('Диалог скопирован').waitFor()
+      const transcript = await page.evaluate(() => navigator.clipboard.readText())
+      for (const turn of [paymentRequest, dateQuestion, '20 декабря', methodQuestion, methodAnswer]) assert.ok(transcript.includes(turn), turn)
+      assert.ok(!transcript.includes(paymentPlan.planId))
       assert.deepEqual(requests.at(-1), { mode: 'apply', planId: paymentPlan.planId })
       assert.deepEqual(errors, [])
     } finally { await page.close() }
@@ -799,6 +806,94 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
   }
 })
 
+test('Диалог ИИ: полная копия и переход к незавершённой заявке без повтора запроса', { timeout: 90000 }, async () => {
+  const original = 'Создай заказ на 1 января в 16:00. Поставь задачу на 31 декабря в 17:00. Задачу обозначь как репетиция. Стоимость заказа 20 тысяч. Оплатили 5000 рублей.'
+  const first = 'Когда и каким способом получили 5 000 рублей?'
+  const reply = 'Фактическая оплата 5 тысяч рублей, переводом.'
+  const second = 'Когда получили 5 000 рублей?'
+  for (const mode of ['voice', 'text']) {
+    const page = await browser.newPage({ viewport: { width: mode === 'voice' ? 390 : 1365, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'] })
+    page.setDefaultTimeout(5000)
+    try {
+      const requests = []
+      const transcripts = [original, reply]
+      await page.addInitScript(() => {
+        window.AudioContext = window.webkitAudioContext = undefined
+        Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } })
+        window.MediaRecorder = class {
+          static isTypeSupported() { return true }
+          start() { this.state = 'recording' }
+          stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['voice'], { type: 'audio/webm' }) }); this.onstop?.() }
+        }
+      })
+      await page.route('**/api/events/voice-transcript', route => route.fulfill({ json: { transcript: transcripts.shift() } }))
+      await page.route('**/api/events/ai-voice/tts', route => route.fulfill({ status: 503, json: {} }))
+      await page.route('**/api/events/ai-edit', route => {
+        requests.push(route.request().postDataJSON())
+        return route.fulfill({ json: { intent: 'clarify', question: requests.length === 1 ? first : second,
+          manualDraft: { fields: requests.length > 1 ? { contractSum: 20000 } : { contractSum: 20000, eventType: 'Свадьба', eventDate: '2027-01-01T09:00:00.000Z', additionalEvents: [{ title: 'Репетиция', date: '2026-12-31T10:00:00.000Z', done: false }] } },
+        } })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(mode => { document.body.classList.toggle('theme-dark', mode === 'voice'); window.openAi(null, mode, { unified: true }) }, mode)
+      const button = name => page.getByRole('button', { name, exact: true })
+      if (mode === 'voice') {
+        await page.getByText('Говорите', { exact: true }).waitFor()
+        await button('Завершить запись').click()
+      } else {
+        await page.getByRole('textbox').fill(original)
+        await button('Разобрать запрос ИИ').click()
+      }
+      await page.getByText(first, { exact: true }).waitFor()
+      assert.equal(await button('Скопировать диалог').count(), 1)
+      if (mode === 'voice') {
+        await button('Ответить голосом').click()
+        await page.getByText('Говорите', { exact: true }).waitFor()
+        await button('Завершить запись').click()
+      } else {
+        await page.getByRole('textbox').fill(reply)
+        await button('Разобрать уточнение ИИ').click()
+      }
+      await page.getByText(second, { exact: true }).waitFor()
+      const copy = button('Скопировать диалог')
+      const manual = button('Заполнить вручную')
+      for (const control of [copy, manual]) {
+        const box = await control.boundingBox()
+        assert.ok(box.height >= 40 && box.x >= 0 && box.x + box.width <= page.viewportSize().width)
+      }
+      if (process.env.AI_DIALOG_QA) {
+        const out = process.env.AI_DIALOG_QA
+        await fs.mkdir(out, { recursive: true })
+        await page.screenshot({path: path.join(out, mode + '.png')})
+        const rendered = await page.evaluate(() => {
+          const clone = document.documentElement.cloneNode(true)
+          clone.querySelectorAll('script').forEach(node => node.remove())
+          const overlay = clone.querySelector('[aria-label="Уточните запрос голосом"]')
+          if (overlay) clone.querySelector('body').replaceChildren(overlay)
+          return '<!doctype html>' + clone.outerHTML
+        })
+        await fs.writeFile(path.join(out, mode + '.html'), rendered)
+      }
+      await copy.click()
+      await page.getByText('Диалог скопирован', { exact: true }).waitFor()
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `Вы: ${original}\n\nИИ: ${first}\n\nВы: ${reply}\n\nИИ: ${second}`)
+      await page.evaluate(() => { window.renderCreatedDraft = true })
+      await manual.click()
+      await page.waitForFunction(() => window.createdDraft?.initialEvent?.contractSum === 20000)
+      const draft = await page.evaluate(() => window.createdDraft)
+      assert.equal(draft.status, 'draft')
+      assert.equal(draft.initialEvent.status, 'draft')
+      assert.equal(draft.initialEvent.eventType, 'Свадьба')
+      assert.equal(draft.initialEvent.additionalEvents[0].title, 'Репетиция')
+      assert.equal(draft.initialEvent.description, `${original}\n${reply}`)
+      assert.ok(!draft.aiPlan && !draft.initialEvent.transactions)
+      await page.getByText('Проверьте поля перед сохранением. Платежи не внесены.', { exact: true }).first().waitFor()
+      assert.equal(requests.length, 2)
+    } finally { await page.close() }
+  }
+})
+
 test('AI voice clarification plays server TTS audio before using browser speech', { timeout: 60000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 850 } })
   const errors = []
@@ -866,6 +961,10 @@ test('AI voice clarification plays server TTS audio before using browser speech'
     await page.getByRole('dialog', { name: 'Уточните запрос голосом' }).waitFor()
     await page.waitForFunction(() => window.playedServerAudio.length === 1)
     assert.equal(ttsRequests, 1)
+    assert.equal(await page.getByRole('button', { name: 'Заполнить вручную' }).count(), 0)
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('Denied') } })
+    await page.getByRole('button', { name: 'Скопировать диалог' }).click()
+    await page.getByRole('alert').filter({ hasText: 'Не удалось скопировать' }).waitFor()
     assert.equal(await page.evaluate(() => window.browserSpeechCount), 0)
     await page.getByRole('button', { name: 'Повторить' }).click()
     await page.waitForFunction(() => window.playedServerAudio.length === 2)

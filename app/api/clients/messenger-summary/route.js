@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
-import AvitoConversations from '@models/AvitoConversations'
+import { canUseRadist } from '@helpers/radistAccess'
+import { channelsFor } from '@server/messengerChannels'
 import Calls from '@models/Calls'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
-import TelegramConversations from '@models/TelegramConversations'
-import VkConversations from '@models/VkConversations'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
   filterConversationsByClientIds,
@@ -17,19 +16,48 @@ import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { hasIntegrationAccess } from '@server/integrationAccess'
 
-const conversationPipeline = (tenantId) => [
+const conversationPipeline = (tenantId, provider) => [
   { $match: { tenantId, clientId: { $ne: null } } },
   {
     $group: {
       _id: '$clientId',
       conversationCount: { $sum: 1 },
-      unreadCount: { $sum: { $ifNull: ['$unreadCount', 0] } },
+      ...(provider === 'avito'
+        ? {
+            pendingEvents: {
+              $push: {
+                $cond: [
+                  {
+                    $and: [
+                      { $gt: ['$unreadCount', 0] },
+                      { $ne: ['$eventId', null] },
+                    ],
+                  },
+                  { eventId: '$eventId', count: '$unreadCount' },
+                  '$$REMOVE',
+                ],
+              },
+            },
+          }
+        : {}),
+      unreadCount: {
+        $sum:
+          provider === 'radist'
+            ? { $cond: [{ $eq: ['$status', 'open'] }, '$unreadCount', 0] }
+            : { $ifNull: ['$unreadCount', 0] },
+      },
     },
   },
 ]
 
 const callsPipeline = (tenantId) => [
-  { $match: { tenantId, provider: { $ne: 'android' }, linkedClientId: { $ne: null } } },
+  {
+    $match: {
+      tenantId,
+      provider: { $ne: 'android' },
+      linkedClientId: { $ne: null },
+    },
+  },
   {
     $group: {
       _id: '$linkedClientId',
@@ -74,10 +102,7 @@ const loadUnreadConversationsForExistingClients = async (Model, tenantId) => {
     tenantId,
     _id: { $in: clientObjectIds },
   })
-  return filterConversationsByClientIds(
-    conversations,
-    existingClientIds
-  )
+  return filterConversationsByClientIds(conversations, existingClientIds)
 }
 
 const toObjectIds = (values) =>
@@ -97,7 +122,10 @@ const enrichUnreadItems = async ({ tenantObjectId, groups }) => {
   )
   const [clients, nearestEvents, associatedEvents] = await Promise.all([
     clientObjectIds.length > 0
-      ? Clients.find({ tenantId: tenantObjectId, _id: { $in: clientObjectIds } })
+      ? Clients.find({
+          tenantId: tenantObjectId,
+          _id: { $in: clientObjectIds },
+        })
           .select('_id firstName secondName thirdName')
           .lean()
       : [],
@@ -176,7 +204,8 @@ const enrichUnreadItems = async ({ tenantObjectId, groups }) => {
 }
 
 export const GET = async (req) => {
-  const { tenantId } = await getRequestContext(req)
+  const context = await getRequestContext(req)
+  const { tenantId } = context
   if (!tenantId) {
     return NextResponse.json(
       { success: false, error: 'Не авторизован' },
@@ -187,47 +216,53 @@ export const GET = async (req) => {
   await dbConnect()
   const access = await getUserTariffAccess(tenantId)
   const tenantObjectId = mongoose.Types.ObjectId.createFromHexString(tenantId)
-  const allowAvito = hasIntegrationAccess(access, 'avito')
-  const allowVk = hasIntegrationAccess(access, 'vk')
-  const allowTelegram = hasIntegrationAccess(access, 'telegram')
-  const allowTelephony = hasIntegrationAccess(access, 'telephony')
-  const [avito, vk, telegram, calls, avitoUnread, vkUnread, telegramUnread] =
-    await Promise.all([
-    allowAvito
-      ? AvitoConversations.aggregate(conversationPipeline(tenantObjectId))
-      : [],
-    allowVk
-      ? VkConversations.aggregate(conversationPipeline(tenantObjectId))
-      : [],
-    allowTelegram
-      ? TelegramConversations.aggregate(conversationPipeline(tenantObjectId))
-      : [],
-    allowTelephony
+  const [groups, calls] = await Promise.all([
+    Promise.all(
+      channelsFor(
+        (integration) => hasIntegrationAccess(access, integration),
+        canUseRadist(context, access)
+      ).map(async ({ provider, Conversations }) => {
+        const loadUnread =
+          provider === 'telegram' || provider === 'radist'
+            ? loadUnreadConversationsForExistingClients
+            : loadUnreadConversations
+        const [counts, items] = await Promise.all([
+          Conversations.aggregate(
+            conversationPipeline(tenantObjectId, provider)
+          ),
+          loadUnread(Conversations, tenantObjectId),
+        ])
+        return { provider, counts, items }
+      })
+    ),
+    hasIntegrationAccess(access, 'telephony')
       ? Calls.aggregate(callsPipeline(tenantObjectId))
       : [],
-    allowAvito ? loadUnreadConversations(AvitoConversations, tenantObjectId) : [],
-    allowVk ? loadUnreadConversations(VkConversations, tenantObjectId) : [],
-    allowTelegram
-      ? loadUnreadConversationsForExistingClients(
-          TelegramConversations,
-          tenantObjectId
-        )
-      : [],
   ])
-  const unreadItems = await enrichUnreadItems({
-    tenantObjectId,
-    groups: [
-      { provider: 'avito', items: avitoUnread },
-      { provider: 'vk', items: vkUnread },
-      { provider: 'telegram', items: telegramUnread },
-    ],
-  })
+  const unreadItems = await enrichUnreadItems({ tenantObjectId, groups })
+  const byClientId = mergeMessengerUnreadGroups([
+    ...groups.map((group) => group.counts),
+    calls,
+  ])
+  for (const entry of groups.find((group) => group.provider === 'avito')
+    ?.counts || []) {
+    const item = byClientId[String(entry._id)]
+    if (!item) continue
+    item.hasAvito = true
+    for (const row of entry.pendingEvents || []) {
+      if (!row?.eventId) continue
+      const key = String(row.eventId)
+      item.avitoUnreadByEventId ??= {}
+      item.avitoUnreadByEventId[key] =
+        (item.avitoUnreadByEventId[key] || 0) + row.count
+    }
+  }
 
   return NextResponse.json(
     {
       success: true,
       data: {
-        byClientId: mergeMessengerUnreadGroups([avito, vk, telegram, calls]),
+        byClientId,
         unreadItems,
       },
     },

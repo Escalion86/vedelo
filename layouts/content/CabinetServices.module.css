@@ -40,6 +40,19 @@
   box-shadow: none;
 }
 .menu {padding: 0;}
+.integrationSearch {
+  width: 100%; min-height: 44px; padding: 8px 13px;
+  background: var(--tile); color: var(--cabinet-ink); font-size: 16px;
+  border: 1px solid var(--cabinet-divider); border-radius: 12px;
+}
+.integrationSearch::placeholder {color: var(--cabinet-muted); opacity: 1;}
+.integrationSearch:focus-visible {outline: 2px solid var(--cabinet-primary); outline-offset: -2px;}
+.directory:has(.integrationSearch) .menu {container-type: inline-size;}
+@container (width < 355px) {
+  .directory:has(.integrationSearch) .row {display: grid; grid-template-columns: auto minmax(0,1fr) auto; row-gap: 3px;}
+  .directory:has(.integrationSearch) .badge {grid-column: 2; grid-row: 2; text-align: left; max-width: none;}
+  .directory:has(.integrationSearch) .row > svg:last-child {grid-column: 3; grid-row: 1;}
+}
 .heading, .bar, .between, .row, .back, .tabs, .data > div, .chip {
   display: flex;
   align-items: center;

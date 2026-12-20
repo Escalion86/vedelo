@@ -130,6 +130,43 @@ test('assistant action plans on isolated standalone MongoDB', {
     assert.deepEqual(rows.map(row => row.amount), [20000])
   })
 
+  await t.test('голос: повтор суммы в уточнении, репетиция, одно поступление и сохранение только после проверки', async () => {
+    const text = 'Создай мероприятие 1 января 2027 в 16:00, а также дополнительную задачу на 31 декабря 2026 в 17:00. Задачу обозначь как репетиция. Стоимость заказа 20 тысяч. Оплатили 5000 рублей.'
+    const eventType = 'Праздничное шоу'
+    const model = {
+      event: { eventType, status: 'draft', eventDate: '2027-01-01T16:00:00+07:00', contractSum: 20000,
+        additionalEvents: [{ title: 'Репетиция', date: '2026-12-31T17:00:00+07:00' }] },
+      transactions: [{ ...income, amount: 5000 }],
+    }
+    answer = { question: 'Подтвердить заявку? Фактическая оплата не указана.' }
+    const ask = await post({ text, inputSource: 'voice' })
+    assert.equal(ask.intent, 'clarify')
+    assert.match(ask.question, /5\s?000/u)
+    assert.ok(!ask.planId)
+    assert.equal(ask.manualDraft.fields.contractSum, 20000)
+    assert.equal(ask.manualDraft.fields.eventDate, new Date(model.event.eventDate).toISOString())
+    assert.equal(ask.manualDraft.transactions, undefined)
+    const clarified = `${text}\nВопрос помощника: ${ask.question}\nУточнение: Фактическая оплата 5 тысяч рублей, переводом.`
+    const day = await post({ text: clarified, inputSource: 'voice' })
+    assert.match(day.question, /дату|когда/iu)
+    assert.doesNotMatch(day.question, /каким способом|не указана/iu)
+    answer = model
+    const plan = await post({ text: `${clarified}\nВопрос помощника: ${day.question}\nУточнение: 19 декабря 2026`, inputSource: 'voice' }, 200, native)
+    assert.deepEqual(plan.steps?.map(step => step.entity), ['event', 'transaction'], plan.question)
+    assert.equal(plan.transactionSummary.income, 5000)
+    assert.equal(await Events.countDocuments({ tenantId, eventType }), 0)
+    assert.equal((await apply(plan)).done, true)
+    assert.equal((await apply(plan)).done, true)
+    const saved = await Events.find({ tenantId, eventType }).lean()
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].contractSum, 20000)
+    assert.equal(saved[0].status, 'active')
+    assert.equal(saved[0].eventDate.toISOString(), '2027-01-01T09:00:00.000Z')
+    assert.deepEqual(saved[0].additionalEvents.map(task => [task.title, task.date.toISOString()]), [['Репетиция', '2026-12-31T10:00:00.000Z']])
+    const rows = await Transactions.find({ tenantId, eventId: saved[0]._id }).lean()
+    assert.deepEqual(rows.map(row => [row.type, row.amount, row.paymentMethod]), [['income', 5000, 'transfer']])
+  })
+
   await t.test('оплата существующей заявки: выбор, подтверждение после записи денег и восстановление после сбоя', async () => {
     const fields = { status: 'draft', eventDate: '2026-12-26T17:00:00+07:00', waitDeposit: true, depositExpectedAmount: 20000 }
     const work = await Events.create({ tenantId, ...fields })

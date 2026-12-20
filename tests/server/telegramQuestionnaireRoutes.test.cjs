@@ -363,7 +363,7 @@ test('webhook передаёт в опрос нажатия и новые вхо
   assert.equal((await call({ business_message: { business_connection_id: 'connection', message_id: 9 } })).status, 200)
   assert.equal((await call({ business_message: { ...outgoing, message_id: 10 } })).status, 200)
   assert.deepEqual(handled, ['vq:option', 1, 2])
-  assert.deepEqual(pushes, ['1', '3', '9'])
+  assert.deepEqual(pushes, ['1', '9'])
   assert.deepEqual(pauses, [{ tenantId, businessConnectionId: 'connection', chatId: 17, messageId: 8 }])
 })
 
@@ -372,6 +372,7 @@ test('исходящее приветствие перед первым вход
   const conversation = { _id: id, tenantId, telegramChatId: '17', businessConnectionId: 'connection' }
   const ids = new Set()
   const { saveTelegramBusinessMessage } = load('server/telegramBusiness.js', {
+    '@server/messengerState':{withThread:(_,__,___,run)=>run(),prepareUnread:async()=>{},refreshUnread:async (_,__,value)=>value},
     crypto: require('node:crypto'), dns: require('node:dns'),
     undici: { Agent: class {}, ProxyAgent: class {}, Socks5ProxyAgent: class {} },
     '@helpers/siteSettingsCustom.mjs': await import('../../helpers/siteSettingsCustom.mjs'),
@@ -394,6 +395,7 @@ test('исходящее приветствие перед первым вход
     },
     '@models/TelegramMessages': {
       exists: async scope => ids.has(scope.telegramMessageId),
+      findOne: scope=>({lean:async()=>ids.has(scope.telegramMessageId) ? {direction:'incoming'} : null}),
       findOneAndUpdate: async (scope, update) => {
         ids.add(scope.telegramMessageId)
         return update.$set

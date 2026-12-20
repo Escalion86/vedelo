@@ -252,6 +252,7 @@ const ContactsIconsButtons = ({
   forceTelegram = true,
   forceMax = true,
   showChat = false,
+  avitoEventId,
   compactButtons = false,
   cabinetIcons = false,
   onPhoneMessengerAttempt,
@@ -591,6 +592,8 @@ const ContactsIconsButtons = ({
       {!message && showChat && (
         <ClientChatButton
           clientId={user?._id}
+          preferredChannel={preferredChannel}
+          avitoEventId={avitoEventId}
           withTitle={withTitle}
           className={compactAuxiliaryClassName}
         />

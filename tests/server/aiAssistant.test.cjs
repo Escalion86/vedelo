@@ -293,7 +293,11 @@ test('a new work item can carry a task without using its deadline as the work da
   assert.ok(body.aiFilledFields.includes('additionalEvents'))
   assert.equal(h.created.length + h.searches.length, 0)
   const missing = await harness({ completion: JSON.stringify({ eventDate }) })
-  assert.equal((await missing.post({ mode: 'auto', text })).body.intent, 'clarify')
+  const clarification = (await missing.post({ mode: 'auto', text })).body
+  assert.equal(clarification.intent, 'clarify')
+  assert.equal(clarification.manualDraft.fields.eventDate, new Date(eventDate).toISOString())
+  assert.equal(clarification.fields, undefined)
+  assert.equal(missing.created.length, 0)
 })
 
 test('standalone forms and linked requests stay separate, including on an older Android client', async () => {

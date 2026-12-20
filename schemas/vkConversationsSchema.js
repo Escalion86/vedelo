@@ -45,6 +45,7 @@ const vkConversationsSchema = {
     type: Date,
     default: null,
   },
+  readStateReady: Boolean,
   unreadCount: {
     type: Number,
     default: 0,

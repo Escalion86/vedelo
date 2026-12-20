@@ -122,9 +122,14 @@ button.title {
 
 .contactMenu.contactMenu[role='menu'] {
   width: min(250px, calc(100vw - 24px));
+  border-radius: 14px;
+}
+
+/* У «Всех способов связи» кнопки лежат прямо в меню. У дополнительных
+   контактов такой же ряд вложен в карточку каждого человека. */
+.contactMenu[role='menu']:has(> .allChannels) {
   background: var(--cabinet-surface);
   border-color: var(--cabinet-divider);
-  border-radius: 14px;
 }
 
 .contactMenu .allChannels {

@@ -1,3 +1,5 @@
+import VkMessages from '@models/VkMessages'
+import { acknowledge, validMessageIds } from '@server/messengerState'
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
 import VkConversations from '@models/VkConversations'
@@ -24,7 +26,8 @@ export const PATCH = async (req, { params }) => {
 
   const routeParams = await params
   const id = String(routeParams?.id || '').trim()
-  if (!isObjectId(id)) return jsonError('Некорректный ID переписки', 400, 'bad_id')
+  if (!isObjectId(id))
+    return jsonError('Некорректный ID переписки', 400, 'bad_id')
 
   const body = await req.json().catch(() => ({}))
   await dbConnect()
@@ -50,7 +53,8 @@ export const PATCH = async (req, { params }) => {
       const event = await Events.findOne({ _id: body.eventId, tenantId })
         .select('_id')
         .lean()
-      if (!event) return jsonError('Мероприятие не найдено', 404, 'event_not_found')
+      if (!event)
+        return jsonError('Мероприятие не найдено', 404, 'event_not_found')
       update.eventId = body.eventId
     } else {
       return jsonError('Некорректный ID мероприятия', 400, 'bad_event_id')
@@ -60,21 +64,36 @@ export const PATCH = async (req, { params }) => {
     const status = String(body.status || '').trim()
     if (['open', 'closed', 'ignored'].includes(status)) update.status = status
   }
-  if (body.markRead === true) {
-    update.unreadCount = 0
-    update.lastPushAt = null
+  if (
+    body.messageIds !== undefined &&
+    (body.markRead !== true || !validMessageIds(body.messageIds))
+  )
+    return jsonError('Проверьте список сообщений', 400, 'bad_receipt')
+  const scope = { _id: id, tenantId }
+  let conversation = Object.keys(update).length
+    ? await VkConversations.findOneAndUpdate(
+        scope,
+        { $set: update },
+        { returnDocument: 'after' }
+      ).lean()
+    : await VkConversations.findOne(scope).lean()
+  if (conversation && body.markRead === true) {
+    conversation = await acknowledge({
+      provider: 'vk',
+      Conversations: VkConversations,
+      Messages: VkMessages,
+      scope,
+      messageIds: body.messageIds,
+      all: body.messageIds === undefined,
+    })
   }
-
-  const conversation = await VkConversations.findOneAndUpdate(
-    { _id: id, tenantId },
-    { $set: update },
-    { returnDocument: 'after' }
-  ).lean()
 
   if (!conversation) return jsonError('Переписка не найдена', 404, 'not_found')
 
+  const safeConversation = conversation.toObject?.() ?? { ...conversation }
+  delete safeConversation.raw
   return NextResponse.json(
-    { success: true, data: conversation },
+    { success: true, data: safeConversation },
     { status: 200 }
   )
 }

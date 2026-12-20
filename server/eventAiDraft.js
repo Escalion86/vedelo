@@ -254,7 +254,12 @@ ${skipClientResolution ? 'Клиент уже выбран. Не возвращ�
       if (!Array.isArray(tasks) || !tasks.length || tasks.length > 12 || tasks.some(task =>
         typeof task?.title !== 'string' || !task.title.trim() || task.title.length > 200 ||
         (task.date != null && (typeof task.date !== 'string' || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(task.date) || !Number.isFinite(Date.parse(task.date))))))
-        return NextResponse.json({ intent: 'clarify', question: 'Уточните названия и сроки задач для новой заявки.' })
+        return NextResponse.json({
+          intent: 'clarify', question: 'Уточните названия и сроки задач для новой заявки.',
+          manualDraft: { fields: Object.fromEntries(Object.entries(fields).filter(([key]) =>
+            ['eventType', 'eventDate', 'dateEnd', 'address', 'isByContract', 'servicesIds', 'contractSum'].includes(key)
+          )) },
+        })
       fields.additionalEvents = tasks.map(task => ({
         title: task.title.trim(),
         description: typeof task.description === 'string' ? task.description.trim().slice(0, 1000) : '',

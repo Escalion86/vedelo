@@ -6,6 +6,7 @@ import ImportantNote from '@components/ImportantNote'
 import styles from './RecordDetails.module.css'
 import EventCalendarSyncIndicator from '@components/EventCalendarSyncIndicator'
 import AppButton from '@components/AppButton'
+import AvitoDraftChat from '@components/AvitoDraftChat'
 import Chip from '@components/Chips/Chip'
 import cn from 'classnames'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
@@ -949,12 +950,14 @@ const eventViewFunc = (eventId, options = {}) => {
                       className={styles.contactButtons}
                       user={client}
                       showChat
+                      avitoEventId={index === 0 && event.clientData?.lead?.source === 'avito' ? event._id : undefined}
                       compactButtons
                     />
                   )}
                 </div>
               )
             })}
+            <AvitoDraftChat event={event} allowed={tariffAccess?.allowAvitoIntegration} />
           </div>
         </SectionBlock>
         {showFinances &&

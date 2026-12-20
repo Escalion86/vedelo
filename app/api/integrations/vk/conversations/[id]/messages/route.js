@@ -1,11 +1,11 @@
+import { replyToThread, replyError } from '@server/messengerReply'
+import { historyPage, parseBefore } from '@server/messengerHistory'
 import { NextResponse } from 'next/server'
 import mongoose from 'mongoose'
 import VkConversations from '@models/VkConversations'
 import VkMessages from '@models/VkMessages'
-import SiteSettings from '@models/SiteSettings'
 import dbConnect from '@server/dbConnect'
 import { requireTenantIntegrationAccess } from '@server/integrationAccess'
-import { normalizeVkSettings, sendVkMessage } from '@server/vkGroup'
 
 const isObjectId = (value) =>
   Boolean(value && mongoose.Types.ObjectId.isValid(String(value)))
@@ -25,25 +25,32 @@ export const GET = async (req, { params }) => {
 
   const routeParams = await params
   const id = String(routeParams?.id || '').trim()
-  if (!isObjectId(id)) return jsonError('Некорректный ID переписки', 400, 'bad_id')
+  if (!isObjectId(id))
+    return jsonError('Некорректный ID переписки', 400, 'bad_id')
 
   await dbConnect()
   const conversation = await VkConversations.findOne({
     _id: id,
     tenantId,
-  }).lean()
+  })
+    .select('-raw')
+    .lean()
   if (!conversation) return jsonError('Переписка не найдена', 404, 'not_found')
 
-  const messages = await VkMessages.find({
-    tenantId,
-    conversationId: id,
-  })
-    .sort({ sentAt: 1, createdAt: 1 })
-    .limit(300)
-    .lean()
-
+  let before
+  try {
+    before = parseBefore(new URL(req.url).searchParams.get('before'))
+  } catch {
+    return jsonError('Некорректная позиция истории', 400, 'bad_cursor')
+  }
+  const page = await historyPage(
+    VkMessages,
+    { tenantId, conversationId: id },
+    300,
+    before
+  )
   return NextResponse.json(
-    { success: true, data: { conversation, messages } },
+    { success: true, data: { conversation, ...page } },
     { status: 200 }
   )
 }
@@ -57,68 +64,30 @@ export const POST = async (req, { params }) => {
 
   const routeParams = await params
   const id = String(routeParams?.id || '').trim()
-  if (!isObjectId(id)) return jsonError('Некорректный ID переписки', 400, 'bad_id')
+  if (!isObjectId(id))
+    return jsonError('Некорректный ID переписки', 400, 'bad_id')
 
   const body = await req.json().catch(() => ({}))
-  const text = String(body?.text || '').trim().slice(0, 4000)
+  const text = typeof body?.text === 'string' ? body.text.trim() : ''
   if (!text) return jsonError('Введите текст сообщения', 400, 'empty_text')
 
   await dbConnect()
-  const conversation = await VkConversations.findOne({
-    _id: id,
-    tenantId,
-  })
-  if (!conversation) return jsonError('Переписка не найдена', 404, 'not_found')
-
-  const siteSettings = await SiteSettings.findOne({ tenantId }).lean()
-  const vkGroup = normalizeVkSettings(siteSettings?.custom)
-  if (!vkGroup.enabled || !vkGroup.accessToken) {
-    return jsonError('VK-группа не подключена', 403, 'not_connected')
-  }
-
-  const sendResult = await sendVkMessage({
-    accessToken: vkGroup.accessToken,
-    peerId: conversation.vkPeerId,
-    text,
-  })
-
-  const now = new Date()
-  const message = await VkMessages.create({
-    tenantId,
-    conversationId: conversation._id,
-    clientId: conversation.clientId ?? null,
-    eventId: conversation.eventId ?? null,
-    vkPeerId: conversation.vkPeerId,
-    vkMessageId: sendResult?.payload ? String(sendResult.payload) : '',
-    vkUserId: conversation.vkUserId || '',
-    direction: 'outgoing',
-    text,
-    sentAt: now,
-    status: sendResult?.ok ? 'sent' : 'failed',
-    raw: sendResult?.payload ?? null,
-  })
-
-  conversation.lastMessageText = text
-  conversation.lastMessageAt = now
-  await conversation.save()
-
-  if (!sendResult?.ok) {
+  try {
+    const message = await replyToThread({
+      tenantId,
+      provider: 'vk',
+      conversationId: id,
+      text,
+      requestId: req.headers?.get('Idempotency-Key'),
+    })
+    const safeMessage = message.toObject?.() ?? { ...message }
+    delete safeMessage.raw
     return NextResponse.json(
-      {
-        success: false,
-        error: {
-          code: 'send_failed',
-          type: 'vk_group',
-          message: sendResult?.error || 'VK не принял сообщение',
-        },
-        data: { message },
-      },
-      { status: 400 }
+      { success: true, data: { message: safeMessage } },
+      { status: 201 }
     )
+  } catch (error) {
+    const failure = replyError(error)
+    return jsonError(failure.message, failure.status, failure.code)
   }
-
-  return NextResponse.json(
-    { success: true, data: { message } },
-    { status: 201 }
-  )
 }

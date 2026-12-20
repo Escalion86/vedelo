@@ -12,6 +12,7 @@ export const sendTelegramConversationReply = async ({ tenantId, conversationId, 
   const settings = await SiteSettings.findOne({ tenantId }).lean()
   const telegram = normalizeTelegramSettings(settings?.custom)
   if (!telegram.enabled || !telegram.botToken || !telegram.businessConnectionId) throw fail(403, 'not_connected', 'Telegram Business не подключен')
+  if (!conversation.businessConnectionId || conversation.businessConnectionId !== telegram.businessConnectionId) throw fail(409, 'account_changed', 'Подключение Телеграма изменилось. Нельзя ответить из прежнего диалога.')
   if (!isTelegramReplyWindowOpen(conversation.lastIncomingAt)) throw fail(400, 'reply_window_closed', 'Окно ответа Telegram истекло. Клиент должен сначала написать снова.')
   if (telegram.rights?.can_reply === false) throw fail(403, 'reply_not_allowed', 'Боту не выдано право отвечать на сообщения')
   let sent

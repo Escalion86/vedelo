@@ -8,7 +8,13 @@ test('contacts Telegram buttons use Telegram app deep links only', async () => {
   assert.match(source, /tg:\/\/resolve\?domain=\$\{user\.telegram\}/)
   assert.match(source, /tg:\/\/resolve\?phone=\$\{user\.phone\}/)
   assert.match(source, /tg:\/\/resolve\?phone=\$\{user\.telegramPhone\}/)
-  assert.doesNotMatch(source, /https:\/\/t\.me/)
+  // Публичный адрес нужен для буфера, а не для перехода в браузер.
+  // Фактические клики и удержание — contactTelegramActions.browser.test.cjs.
+  assert.match(source, /copy=\{linkCopy\(\s*['"`]https:\/\/t\.me\//)
+  assert.doesNotMatch(
+    source,
+    /(?:\b(?:url|href)\s*=\s*\{?|window\.open\()\s*['"`]https?:\/\/(?:www\.)?t\.me\//
+  )
 })
 
 test('phone messenger fallbacks can be confirmed or hidden everywhere for clients', async () => {
@@ -35,7 +41,10 @@ test('phone messenger fallbacks can be confirmed or hidden everywhere for client
   assert.match(source, /if \(!showChat \|\| !targetClient\?\._id/)
   assert.doesNotMatch(eventCardSource, /forceTelegram=\{false\}/)
   assert.doesNotMatch(eventCardSource, /handlePhoneMessengerAttempt/)
-  assert.match(source, /\[confirmedField\]:\s+provider === 'max' \? maxAction\.phone : targetClient\.phone/)
+  assert.match(
+    source,
+    /\[confirmedField\]:\s+provider === 'max' \? maxAction\.phone : targetClient\.phone/
+  )
   // Карточка пользователя должна показывать Telegram по телефону так же,
   // как окно просмотра: красная иконка = попытка открыть Telegram по номеру.
   assert.doesNotMatch(userCardSource, /forceTelegram=\{false\}/)
@@ -43,7 +52,13 @@ test('phone messenger fallbacks can be confirmed or hidden everywhere for client
   assert.match(source, /crossActsAsDecline: false/)
   assert.match(source, /neutralButtonName: 'Не знаю'/)
   assert.match(modalSource, /const onCrossClick = crossActsAsDecline/)
-  assert.match(modalSource, /confirmPending \? undefined : onCrossClick/)
+  // Крестик, возврат и Escape используют единый обработчик закрытия.
+  assert.match(modalSource, /const canDismiss\s*=[^;]*!confirmPending\b/)
+  assert.match(
+    modalSource,
+    /if \(canDismiss && !closingRef\.current && !confirmLockRef\.current\) onCrossClick\(\)/
+  )
+  assert.match(modalSource, /onClick=\{dismiss\}\s+disabled=\{!canDismiss\}/)
   assert.match(modalSource, /neutralButtonName\s+\? onCloseButtonClick/)
   assert.match(modalButtonsSource, /onNeutralClick &&/)
   assert.match(modalButtonsSource, /\{neutralName\}/)

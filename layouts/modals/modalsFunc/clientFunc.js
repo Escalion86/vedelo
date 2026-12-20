@@ -38,6 +38,7 @@ import { getUserTariffAccess } from '@helpers/tariffAccess'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import { radistOwner } from '@helpers/radistAccess'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -195,6 +196,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
     const setClient = useAtomValue(itemsFuncAtom).client.set
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const loggedUser = useAtomValue(loggedUserAtom)
+    const checkRadist = radistOwner(loggedUser)
     const siteSettings = useAtomValue(siteSettingsAtom)
     const tariffs = useAtomValue(tariffsAtom)
 
@@ -426,7 +428,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
         addError({ email: 'Проверьте адрес электронной почты' })
         customError = true
       }
-      const hasAnyContact =
+      let hasAnyContact =
         Boolean(normalizePhoneValue(phone)) ||
         Boolean(normalizePhoneValue(whatsapp)) ||
         Boolean(email.trim()) ||
@@ -436,6 +438,27 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
         Boolean(String(vk || '').trim()) ||
         Boolean(String(max || '').trim()) ||
         Boolean(avitoUrl.trim())
+      // Подключённый чат — самостоятельный способ связи, даже без ссылки на профиль.
+      // Не доверяем одному полю приоритета и не переносим чужой чат в копию.
+      if (!hasAnyContact && !clone && clientId && client?._id === clientId) {
+        try {
+          const response = await fetch(
+            `/api/clients/${clientId}/messenger?summary=1${checkRadist ? '' : '&provider=avito'}`,
+            { cache: 'no-store' }
+          )
+          const result = await response.json()
+          if (!response.ok || !result?.success || !Array.isArray(result.data?.conversations)) {
+            throw new Error('Нет данных о переписке')
+          }
+          hasAnyContact = result.data.conversations.some(
+            (chat) => (chat.provider === 'avito' || (checkRadist && chat.provider === 'radist')) &&
+              chat.clientId === clientId && chat._id
+          )
+        } catch {
+          addError({ phone: 'Не удалось проверить чат клиента. Повторите сохранение.' })
+          return
+        }
+      }
       if (!hasAnyContact) {
         addError({
           phone:
@@ -521,6 +544,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
     }, [
       addError,
       checkErrors,
+      checkRadist,
       client?._id,
       email,
       client?.email,

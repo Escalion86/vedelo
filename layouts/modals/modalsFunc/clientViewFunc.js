@@ -577,6 +577,9 @@ const clientViewFunc = (clientId) => {
             {client.messengerPushMuted && (
               <p className={styles.muted}>Уведомления отключены</p>
             )}
+            {client.preferredContactChannel === 'avito' && (
+              <p className={styles.muted}>Основной канал связи — Авито</p>
+            )}
             {client.preferredContactChannel === 'other' &&
               client.preferredContactChannelOther && (
                 <p className={styles.muted}>

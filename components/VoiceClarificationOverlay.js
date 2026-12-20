@@ -17,7 +17,7 @@ const findRussianVoice = (voices) =>
   voices.find((voice) => /рус/i.test(voice.name || '')) ||
   null
 
-export default function VoiceClarificationOverlay({ question, requestText, error, onClose, onSubmit }) {
+export default function VoiceClarificationOverlay({ question, requestText, error, actions, onClose, onSubmit }) {
   const [provider, setProvider] = useState('loading')
   const [speaking, setSpeaking] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -257,7 +257,7 @@ export default function VoiceClarificationOverlay({ question, requestText, error
         {error ? <p role="alert" className="max-w-full break-words text-sm text-red-200">{error}</p> : null}
         <button
           type="button"
-          className="mt-1 flex h-32 w-32 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-2xl transition-transform duration-75 hover:scale-105 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+          className="mt-1 flex h-32 w-32 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-2xl transition-transform duration-75 hover:scale-105 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
           onClick={openRecorder}
           aria-label="Ответить голосом"
           title="Ответить голосом"
@@ -265,6 +265,7 @@ export default function VoiceClarificationOverlay({ question, requestText, error
           <FontAwesomeIcon icon={faMicrophone} className="h-14 w-14" />
         </button>
         <p className="text-sm text-white/75">Нажмите на микрофон, чтобы ответить голосом</p>
+        {actions}
         <AppButton variant="secondary" className="mt-1 min-h-11 min-w-28" onClick={onClose}>
           Закрыть
         </AppButton>
@@ -277,6 +278,7 @@ VoiceClarificationOverlay.propTypes = {
   question: PropTypes.string.isRequired,
   requestText: PropTypes.string,
   error: PropTypes.string,
+  actions: PropTypes.node,
   onClose: PropTypes.func.isRequired,
   onSubmit: PropTypes.func.isRequired,
 }

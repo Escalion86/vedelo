@@ -21,6 +21,8 @@ import { queryKeys } from '@helpers/queryKeys'
 import { apiJson } from '@helpers/apiClient'
 import { aiEventEditorOptions } from '@helpers/aiEventEditor.mjs'
 import useSnackbar from '@helpers/useSnackbar'
+import copyToClipboard from '@helpers/copyToClipboard'
+import { explicitAiEventRequestKind } from '@helpers/aiEventRequestKind.mjs'
 
 
 const candidateLabel = (candidate) => {
@@ -49,7 +51,43 @@ function SelectedRecord({ candidate, onChange, busy }) {
   </div>
 }
 
-function Clarification({ question, requestText, answer, onAnswer, onDictate, onSubmit, selection, busy, error }) {
+// Keep only visible conversation turns in memory. Never copy raw API payloads,
+// candidate lists, clipboard attachments or the truncated overlay text.
+function withReply(turns, message, result) {
+  const next = [...turns, { who: 'Вы', message }]
+  const response = result.question || result.title
+  if (response) next.push({ who: 'ИИ', message: response })
+  return next
+}
+
+function DialogActions({ turns, onManual, voice, busy }) {
+  const [copyState, setCopyState] = useState('')
+  const dialog = turns.map(({ who, message }) => `${who}: ${message}`).join('\n\n')
+  const copy = async () => {
+    try {
+      await copyToClipboard(dialog)
+      setCopyState('copied')
+    } catch { setCopyState('denied') }
+  }
+  return <div className="w-full min-w-0">
+    <div className={`flex flex-wrap items-center gap-x-3 ${voice ? 'justify-center' : ''}`}>
+      {onManual ? <button type="button" className="min-h-11 cursor-pointer rounded px-2 text-sm font-medium underline decoration-current/40 underline-offset-4 hover:decoration-current focus-visible:outline-2 disabled:opacity-50" disabled={busy} onClick={onManual}>
+        Заполнить вручную
+      </button> : null}
+      <button type="button" aria-label="Скопировать диалог" onClick={copy}
+        className={`min-h-11 cursor-pointer rounded px-2 text-xs hover:underline focus-visible:outline-2 ${voice ? 'text-white/75 hover:text-white' : 'text-[var(--cabinet-muted)] hover:text-[var(--cabinet-ink)]'}`}>
+        <span role="status">{copyState === 'copied' ? 'Диалог скопирован' : 'Скопировать диалог'}</span>
+      </button>
+    </div>
+    {copyState === 'denied' ? <>
+      <p role="alert" className="mb-1 text-sm">Не удалось скопировать. Выделите текст и скопируйте вручную.</p>
+      <textarea aria-label="Текст диалога" readOnly value={dialog} onFocus={event => event.target.select()} rows={3}
+        className="w-full rounded border border-current bg-transparent p-2 text-sm" />
+    </> : null}
+  </div>
+}
+
+function Clarification({ question, requestText, actions, answer, onAnswer, onDictate, onSubmit, selection, busy, error }) {
   const fullRequest = `${requestText}\nВопрос помощника: ${question}\nУточнение: ${answer.trim()}`
   const tooLong = fullRequest.length > 12000
   return <div className="flex min-w-0 flex-col gap-3">
@@ -64,6 +102,7 @@ function Clarification({ question, requestText, answer, onAnswer, onDictate, onS
         <AppButton disabled={busy || tooLong || !answer.trim()} onClick={() => onSubmit(fullRequest)}>Разобрать уточнение<AiBadge /></AppButton>
       </div>
     </> : null}
+    {actions}
   </div>
 }
 
@@ -85,6 +124,7 @@ export default function AiEditAssistant({
   const [previousSteps, setPreviousSteps] = useState(null)
   const [answer, setAnswer] = useState('')
   const [text, setText] = useState('')
+  const [turns, setTurns] = useState([])
   const [voice, setVoice] = useState(mode === 'voice')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)
@@ -252,6 +292,17 @@ export default function AiEditAssistant({
         })
         return
       } else if (standaloneVoice && next.planId && !next.canRevise) return await openEditor(next)
+      const prefix = clarifying ? `${text}\nВопрос помощника: ${result.question}\nУточнение: ` : ''
+      const message = prefix && requestText.startsWith(prefix) ? requestText.slice(prefix.length)
+        : candidate ? candidateLabel(candidate) : requestText
+      setTurns(withReply(clarifying || candidate ? turns : [], message, next))
+      // The next response may be just a follow-up question. Retain the fields
+      // already understood for this order, without carrying forward a client ID.
+      if (clarifying && result.manualDraft && next.manualDraft) {
+        const { eventType, eventDate, dateEnd, additionalEvents, contractSum, address } = result.manualDraft.fields
+        const known = { eventType, eventDate, dateEnd, additionalEvents, contractSum, address }
+        next.manualDraft.fields = { ...Object.fromEntries(Object.entries(known).filter(([, value]) => value != null)), ...next.manualDraft.fields }
+      }
       setText(requestText)
       setAnswer('')
       if (phone) setClipboardPhone(phone)
@@ -280,6 +331,7 @@ export default function AiEditAssistant({
         actionPlan: Boolean(result.actionPlan), text: reply,
       })
       if (!mounted.current) return
+      setTurns(withReply(turns, revision.text.trim(), next))
       if (next.question) {
         setRevision({ request: reply, question: next.question, text: '' })
         return
@@ -363,14 +415,34 @@ export default function AiEditAssistant({
       setResult({ [selected.entity ? 'recordCandidates' : 'candidates']: candidates, question: 'Выберите запись для изменения.' })
     } : undefined,
   }
+  const canFillManually = clarifying && !initialEventId && !selected && !result.planId && !applyStarted &&
+    (clientId || (unified && (result.manualDraft || explicitAiEventRequestKind(text) === 'create')))
+  const fillManually = () => {
+    if (!canFillManually || busy || inFlight.current) return
+    const { fields = {}, clientDraft } = result.manualDraft || {}
+    const spoken = turns.filter(turn => turn.who === 'Вы').map(turn => turn.message)
+    const description = [...spoken, answer.trim()].filter(Boolean).join('\n')
+    closeModal?.()
+    modalsFunc.event.create('draft', {
+      initialEvent: { ...fields, ...(clientId ? { clientId } : {}), status: 'draft', description },
+      aiFilledFields: Object.keys(fields),
+      aiWarnings: ['Проверьте поля перед сохранением. Платежи не внесены.'],
+      initialClient, initialClientDraft: clientId ? undefined : clientDraft,
+    })
+  }
+  const dialogActions = turns.length && (result?.question || result?.planId) && !matches?.length ? (
+    <DialogActions key={turns.length} turns={turns} busy={busy}
+      voice={standaloneVoice && clarifying} onManual={canFillManually ? fillManually : null} />
+  ) : null
   const clarification = {
+    actions: dialogActions,
     selection, question: result?.question, requestText: text, answer, busy, error,
     onAnswer: setAnswer,
     onDictate: () => setVoice(true),
     onSubmit: clarifying ? (value) => prepare(selected, value) : null,
   }
   const review = result?.planId ? {
-    plan: result, started: applyStarted, busy, error, revision, previousSteps,
+    dialogActions, plan: result, started: applyStarted, busy, error, revision, previousSteps,
     title: result.actionPlan ? result.title : selected ? candidateLabel(selected)
       : [result.clientName, result.eventTitle, result.localDateLabel || (result.eventDate && new Date(result.eventDate).toLocaleString('ru-RU'))].filter(Boolean).join(' · '),
     onApply: apply, onRevise: revise, onReset: standaloneVoice ? null : resetPlan,
@@ -399,6 +471,7 @@ export default function AiEditAssistant({
       requestText={text}
       error={error}
       onClose={closeModal}
+      actions={dialogActions}
       onSubmit={submitClarification}
     />
   )
@@ -477,6 +550,7 @@ export default function AiEditAssistant({
       ) : null}
       {error && !review ? <Notice tone="error" role="alert">{error}</Notice> : null}
       {result?.question ? <Notice tone="info">{result.question}</Notice> : null}
+      {!review && dialogActions}
       {matches?.length ? <RecordPicker {...picker} /> : null}
       </>}
       {voice ? <VoiceDraftOverlay onClose={closeVoice} onTranscript={receiveTranscript} /> : null}

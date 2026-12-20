@@ -35,6 +35,7 @@ export const GET = async (req) => {
 
   await dbConnect()
   const conversations = await AvitoConversations.find(query)
+    .select('-raw')
     .sort({ lastMessageAt: -1, updatedAt: -1 })
     .limit(100)
     .lean()

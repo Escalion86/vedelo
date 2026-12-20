@@ -11,7 +11,7 @@ const load = (filename, mocks) => {
 }
 const reply = { mobileSuccess: (data, status = 200) => ({ status, data }), mobileError: (code, message, status = 400) => ({ status, code, message }) }
 const a = 'a'.repeat(24), b = 'b'.repeat(24), id = '1'.repeat(24), foreignId = '2'.repeat(24)
-const query = data => ({ sort() { return this }, limit() { return this }, lean: async () => data })
+const query = data => ({ select() { return this }, sort() { return this }, limit() { return this }, lean: async () => data })
 const req = (tenant = a, body, suffix = '') => ({ url: `https://test/api${suffix}`, headers: new Headers({ authorization: tenant }), json: async () => body })
 
 test('mobile Telegram conversations: tenant, revoked session, tariff and strict mutations', async () => {
@@ -33,7 +33,9 @@ test('mobile Telegram conversations: tenant, revoked session, tariff and strict 
       return [a, b].includes(tenantId) ? { ok: true, tenantId } : { ok: false, status: tenantId === 'expired-tariff' ? 403 : 401, error: 'denied' }
     } },
     '@server/telegramBusiness': { isTelegramReplyWindowOpen: date => Boolean(date) },
-    '@server/telegramConversationReply': { sendTelegramConversationReply: async scope => { sent.push(scope); return { _id: id, text: scope.text, direction: 'outgoing', status: 'sent' } } },
+    '@server/messengerHistory': load('server/messengerHistory.js', {}),
+    '@server/messengerState': {acknowledge: ({Conversations,scope,all,provider})=>{assert.equal(all,true);assert.equal(provider,'telegram');return Conversations.findOneAndUpdate(scope,{$set:{unreadCount:0}}).lean()}},
+    '@server/messengerReply': { replyToThread: async scope => { sent.push(scope); return { _id: id, text: scope.text, direction: 'outgoing', status: 'sent' } } },
     './routeHelpers': reply, './conversations': dto,
   })
   assert.deepEqual((await run(req())).data.map(row => row._id), [id])
@@ -47,7 +49,7 @@ test('mobile Telegram conversations: tenant, revoked session, tariff and strict 
   assert.equal((await run(req(a, { markRead: true }), { id, action: 'patch' })).data.unreadCount, 0)
   assert.deepEqual(writes[0], { tenantId: a, _id: id })
   assert.equal((await run(req(a, { text: '  Ответ  ' }), { id, action: 'send' })).status, 201)
-  assert.deepEqual(sent[0], { tenantId: a, conversationId: id, text: 'Ответ' })
+  assert.deepEqual(sent[0], {tenantId:a,provider:'telegram',conversationId:id,text:'Ответ',requestId:null})
   assert.deepEqual((await run(req(), { id, action: 'history' })).data.messages, [])
 })
 

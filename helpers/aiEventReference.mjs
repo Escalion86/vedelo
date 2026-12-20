@@ -5,10 +5,16 @@ const workDate = /(?:^|[^\p{L}])(?:мероприяти[еяюи]|меропри
 
 const offsets = { позавчера: -2, вчера: -1, сегодня: 0, сейчас: 0, завтра: 1, послезавтра: 2 }
 
+const sameDay = /в (?:тот же день|день (?:работы|мероприятия|заказа))/iu
+const dayHint = new RegExp(`(?<!\\p{L})(?:${Object.keys(offsets).join('|')})(?!\\p{L})|\\d{1,2}(?:[./-]\\d{1,2}|\\s+(?:${months.join('|')}))`, 'iu')
+
+// A hint avoids asking twice. Validate the actual local date separately below.
+export const hasPaymentDayHint = source => sameDay.test(source) || dayHint.test(source)
+
 export function paymentDayMentioned(date, source, event, timeZone, now) {
   const instant = new Date(date)
   const local = getAiDraftToday(instant, timeZone)
-  if (/в (?:тот же день|день (?:работы|мероприятия|заказа))/iu.test(source) && local === getAiDraftToday(new Date(event.eventDate), timeZone)) return true
+  if (sameDay.test(source) && local === getAiDraftToday(new Date(event.eventDate), timeZone)) return true
   for (const [word, offset] of Object.entries(offsets)) {
     if (!new RegExp('(?<!\\p{L})' + word + '(?!\\p{L})', 'iu').test(source)) continue
     const target = new Date(getAiDraftToday(now, timeZone))
@@ -44,7 +50,7 @@ export function aiDebtMonth(text, timeZone, now = new Date()) {
 
 // Use a date to narrow the database query only when it qualifies the parent
 // work item. Dates on a payment, a task or the destination of a move are distinct.
-export function aiEventReference(text, timeZone, now = new Date()) {
+export function aiEventReference(text, timeZone, now = new Date(), { newWork = false } = {}) {
   const [initial, ...answers] = text.toLowerCase().split('\nвопрос помощника:')
   let request = initial
   for (const turn of answers) {
@@ -65,7 +71,13 @@ export function aiEventReference(text, timeZone, now = new Date()) {
   let year = Number(match[5]) || getZonedParts(now, timeZone).year
   const instant = () => new Date(localDateTimeToIso({ year, month, day, hour, minute }, timeZone))
   let start = instant()
-  if (!match[5] && start > now && /(?:прош|состоял|был)/u.test(match[0])) {
+  const past = /(?:прош|состоял|был)/u.test(match[0])
+  // Search stays in the current year, but a new booking in January can follow December.
+  if (!match[5] && newWork && !past && getAiDraftToday(start, timeZone) < getAiDraftToday(now, timeZone)) {
+    year++
+    start = instant()
+  }
+  if (!match[5] && start > now && past) {
     year--
     start = instant()
   }
@@ -75,7 +87,7 @@ export function aiEventReference(text, timeZone, now = new Date()) {
   const end = hasTime ? new Date(+start + 60000) :
     new Date(localDateTimeToIso({ year, month, day: day + 1, hour: 0, minute: 0 }, timeZone))
   return {
-    start, end,
+    start, end, ...(newWork && { hasTime }),
     label: start.toLocaleString('ru-RU', {
       timeZone, dateStyle: 'short', ...(hasTime ? { timeStyle: 'short' } : {}),
     }),

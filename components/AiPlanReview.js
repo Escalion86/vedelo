@@ -51,7 +51,7 @@ function stepLabel(step, terms) {
 }
 
 export default function AiPlanReview({
-  plan, title, busy, error, started, previousSteps, onApply, onEdit, onReset, onSelectAnother, revision, onRevision, onDictate, onRevise,
+  plan, title, busy, error, started, dialogActions, previousSteps, onApply, onEdit, onReset, onSelectAnother, revision, onRevision, onDictate, onRevise,
 }) {
   const terms = useWorkItemTerminology()
   const canRevise = !started && !plan.conflict && (plan.actionPlan || plan.canRevise)
@@ -129,6 +129,7 @@ export default function AiPlanReview({
           </AppButton>
         </div>
       )}
+      {dialogActions}
     </div>
   )
 }

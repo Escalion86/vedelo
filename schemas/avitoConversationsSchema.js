@@ -49,6 +49,8 @@ const avitoConversationsSchema = {
     type: Date,
     default: null,
   },
+  avitoAccountId: String,
+  readStateReady: Boolean,
   unreadCount: {
     type: Number,
     default: 0,

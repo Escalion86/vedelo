@@ -60,6 +60,7 @@ export const PUT = async (req, { params }) => {
     )
 
   const update = resetClientMessengerAvailability(existingClient, body)
+  delete update.avitoIdentity
   if (body.avitoUrl !== undefined) {
     if (!isValidAvitoContactUrl(body.avitoUrl))
       return NextResponse.json({ success: false, error: 'Укажите HTTPS-ссылку на профиль клиента на avito.ru' }, { status: 400 })

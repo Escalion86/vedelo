@@ -771,7 +771,12 @@ const EventCard = ({
                     : '-'}
               </span>
             )}
-            {client ? <CardContacts client={client} /> : null}
+            {client ? (
+            <CardContacts
+              client={client}
+              avitoEventId={event.clientData?.lead?.source === 'avito' ? event._id : undefined}
+            />
+          ) : null}
             {extraContactDisplays.length > 0 ? (
               <div onClick={(event) => event.stopPropagation()}>
                 <DropDown

@@ -158,3 +158,53 @@ test('client card counts actual money, shows additional contacts and recovers re
     await harness.close()
   }
 })
+
+test(
+  'Карточка клиента из Авито: основной канал виден без телефона и ссылки',
+  { timeout: 90000 },
+  async () => {
+    const harness = await startHarness(contents, mocks)
+    try {
+      const page = await harness.browser.newPage({
+        viewport: { width: 320, height: 760 },
+      })
+      page.setDefaultTimeout(5000)
+      await page.route('**/api/**', (route) => {
+        const client = {
+          _id: 'client',
+          firstName: 'Клиент Авито',
+          preferredContactChannel: 'avito',
+        }
+        const url = new URL(route.request().url())
+        const data = url.pathname.endsWith('/relations')
+          ? { events: [], transactions: [] }
+          : url.pathname === '/api/clients'
+            ? [client]
+            : client
+        return route.fulfill({ json: { success: true, data } })
+      })
+      await page.goto(harness.origin)
+      for (const [width, dark] of [
+        [320, true],
+        [1365, false],
+      ]) {
+        await page.setViewportSize({ width, height: 760 })
+        await page.evaluate(
+          (dark) => document.body.classList.toggle('theme-dark', dark),
+          dark
+        )
+        await page
+          .getByText('Основной канал связи — Авито', { exact: true })
+          .waitFor()
+        await page.getByText('Телефон не указан', { exact: true }).waitFor()
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth
+          )
+        )
+      }
+    } finally {
+      await harness.close()
+    }
+  }
+)

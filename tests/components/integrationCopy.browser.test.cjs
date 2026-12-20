@@ -68,6 +68,9 @@ test('Интеграции: копирование внутри поля, Ави
         if(name==='Avito') {
           assert.equal(await page.getByText('Адрес webhook Avito').count(),0)
           assert.equal(await page.locator('input[value="https://example.test/hidden"]').count(),0)
+          await page.getByText('Как подключить',{exact:true}).click()
+          await page.getByText(/Привязать клиента и открыть чат Авито/).waitFor()
+          await page.getByText(/основным каналом связи/i).waitFor()
         }
         if(name==='Входящие заявки API') await page.getByRole('button',{name:'Добавить ключ'}).click()
         const buttons = page.getByRole('button',{name:/^Скопировать/})
@@ -96,6 +99,60 @@ test('Интеграции: копирование внутри поля, Ави
   } finally {await h.close()}
 })
 
+test('Каталог: незавершённое подключение остаётся видимым, поиск по задаче и названию', async () => {
+  const h = await startHarness(entry.replace("avitoStatus:'connected'", "avitoStatus:'webhook_manual'"), mocks)
+  try {
+    for (const width of [320,390,1365]) {
+      const page = await h.browser.newPage({viewport:{width,height:820}})
+      page.setDefaultTimeout(2500)
+      await page.goto(h.origin)
+      await page.evaluate(dark=>document.body.classList.toggle('theme-dark', dark),width===390)
+      const button = name => page.getByRole('button',{name})
+      await button(/^Avito/).waitFor()
+      await button('Мои').click()
+      assert.equal(await button(/^Avito/).count(),1,'Проблемное подключение исчезло')
+      assert.equal(await button(/^VK/).count(),0)
+      await button(/^Все$/).click()
+      const search = page.getByRole('searchbox')
+      assert.equal(await page.getByText('Оплата и календарь',{exact:true}).count(),0)
+      await search.fill('вк')
+      await button(/^VK — сообщество/).waitFor()
+      assert.equal(await button(/^Avito/).count(),0)
+      await search.fill('оплата')
+      await button(/^Ozon Банк/).waitFor()
+      assert.equal(await page.getByRole('link',{name:/Уведомления/}).count(),0)
+      await search.fill('неттакого')
+      await page.getByText('Ничего не найдено',{exact:true}).waitFor()
+      await button('Сбросить поиск').click()
+      await button(/^Avito/).waitFor()
+      await capture(page,`catalog-${width}`)
+      const visibleRows = page.locator('[data-service-row]:visible')
+      assert.equal(await visibleRows.count(), width<900 ? 5 : 6)
+      assert.ok(await visibleRows.evaluateAll(rows=>rows.every(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().height>=44)))
+      await button(/^Avito/).click()
+      await page.getByText(/Статус: Получение сообщений/).waitFor()
+      if(width<900) await button('К интеграциям').click()
+      await page.close()
+    }
+  } finally {await h.close()}
+})
+
+test('Каталог: доступ к сообществу не доказывает приём сообщений, Авито без номера не обещает ответы', async () => {
+  const h = await startHarness(entry.replace('avitoEnabled:true',"vkGroupEnabled:true, vkGroupStatus:'connected', avitoEnabled:true"), mocks)
+  try {
+    const page = await h.browser.newPage({viewport:{width:390,height:820}})
+    page.setDefaultTimeout(2500)
+    await page.goto(h.origin)
+    await page.getByRole('button',{name:'Мои',exact:true}).click()
+    const vk = page.getByRole('button',{name:/^VK — сообщество/})
+    assert.match(await vk.innerText(),/проверить получение/i)
+    assert.match(await page.getByRole('button',{name:/^Avito/}).innerText(),/номер профиля/)
+    await vk.click()
+    await page.getByText(/Статус: .*проверить получение/i).waitFor()
+    await page.close()
+  } finally {await h.close()}
+})
+
 test('Код цвета: вставка и копирование внутри поля', async () => {
   const h = await startHarness(`
     import {createRoot} from 'react-dom/client'
@@ -120,5 +177,69 @@ test('Код цвета: вставка и копирование внутри �
     await group.getByRole('button',{name:'Скопировать'}).click()
     assert.equal(await page.evaluate(()=>window.copied),'#ccbbaa')
     assert.ok(await group.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  } finally {await h.close()}
+})
+
+test('Радист: только владелец dev, приватное подключение в светлой и тёмной темах', async () => {
+  const h = await startHarness(entry.replace("role:'user'", `role:location.search.slice(1).split('-')[0],
+    archive:location.search.endsWith('archive'),impersonation:{active:location.search.endsWith('as')}`), {
+    ...mocks, '@helpers/useClientsQuery':'export const useClientsQuery=()=>({data:[]})',
+  })
+  try {
+    for (const width of [320,390,1365]) {
+      const page = await h.browser.newPage({viewport:{width,height:830}})
+      page.setDefaultTimeout(2800)
+      const calls=[], errors=[]
+      page.on('pageerror', e => errors.push(e.message))
+      const source={id:9,kind:'max_personal',name:'Рабочий профиль',active:false}
+      let cfg={configured:false,sources:[],threads:[]}
+      await page.route('**/api/integrations/radist', async route=>{
+        const body=route.request().postDataJSON()||{}
+        calls.push(body.action||'get')
+        if(body.action==='connect')cfg={configured:true,sources:[source],threads:[]}
+        if(body.action==='enable')source.active=true
+        if(body.action==='attach'){
+          assert.equal(body.createClient,true);assert.ok(!body.allowReply&&!body.autoLead)
+          cfg.threads=[{id:'dialog',source:9,chatId:51,clientId:'client',name:'Тестовый контакт',active:true}]
+        }
+        await route.fulfill({json:{success:true,data:body.action==='chats'?{chats:[{id:51,name:'Тестовый контакт'}]}:cfg}})
+      })
+      const btn=name=>page.getByRole('button',{name,exact:typeof name==='string'})
+      for(const role of ['user','admin','dev-archive','dev-as']){
+        await page.goto(h.origin+'?'+role)
+        await page.getByRole('searchbox').fill('радист')
+        await page.getByText('Ничего не найдено').waitFor()
+        assert.equal(await btn(/Радист/).count(),0)
+      }
+      assert.deepEqual(calls,[])
+      await page.goto(h.origin+'?dev')
+      await page.evaluate(dark=>document.body.classList.toggle('theme-dark', dark),width===390)
+      await page.getByRole('searchbox').fill('макс')
+      const row=btn(/^Радист/)
+      await capture(page,'radist-row-'+width)
+      await row.getByText('dev',{exact:true}).waitFor()
+      await row.click()
+      await page.getByRole('heading',{name:/Радист/}).getByText('dev').waitFor()
+      const key=page.getByLabel('Ключ API Радиста',{exact:true})
+      assert.equal(await key.getAttribute('type'),'password')
+      await capture(page,'radist-key-'+width)
+      await key.fill('test-only-not-a-real-key')
+      await btn('Подключить').click()
+      await btn('Включить МАКС').click()
+      assert.equal(await key.count(),0)
+      assert.equal((await page.content()).includes('test-only-not-a-real-key'),false)
+      await btn('Выбрать чат').click()
+      await btn(/Тестовый контакт/).click()
+      assert.equal(await page.locator('input[type=checkbox]:checked').count(),0)
+      await capture(page,'radist-choice-'+width)
+      await page.getByLabel('Создать нового клиента').check()
+      await btn('Подключить чат').click()
+      await btn('Открыть чат').waitFor()
+      await capture(page,'radist-ready-'+width)
+      assert.deepEqual(calls,['get','connect','enable','chats','attach'])
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      assert.deepEqual(errors,[])
+      await page.close()
+    }
   } finally {await h.close()}
 })

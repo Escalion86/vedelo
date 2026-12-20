@@ -470,7 +470,7 @@ const modalsFuncGenerator = (router, itemsFunc, loggedUser, options = {}) => {
       select: (onSelect, title, options) =>
         addModal(clientSelectFunc(onSelect, title, options)),
       view: (clientId) => addModal(clientViewFunc(clientId)),
-      messenger: (clientId) => addModal(clientMessengerFunc(clientId)),
+      messenger: (clientId, options) => addModal(clientMessengerFunc(clientId, options)),
       contactMerge: (clientId) => addModal(clientContactMergeFunc(clientId)),
       transactions: (clientId) => addModal(clientTransactionsFunc(clientId)),
       events: (clientId) => addModal(clientEventsFunc(clientId, workItemTerms)),

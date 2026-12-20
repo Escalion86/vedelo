@@ -2,7 +2,7 @@ import ContactsIconsButtons from '@components/ContactsIconsButtons'
 import DropDown from '@components/DropDown'
 import styles from './RecordCard.module.css'
 
-export default function CardContacts({ client }) {
+export default function CardContacts({ client, avitoEventId }) {
   return (
     <div
       className={styles.contacts}
@@ -11,6 +11,7 @@ export default function CardContacts({ client }) {
       <ContactsIconsButtons
         user={client}
         showChat
+        avitoEventId={avitoEventId}
         compactButtons
         cabinetIcons
         className={styles.channels}
@@ -33,6 +34,7 @@ export default function CardContacts({ client }) {
         <ContactsIconsButtons
           user={client}
           showChat
+          avitoEventId={avitoEventId}
           compactButtons
           cabinetIcons
           className={styles.allChannels}

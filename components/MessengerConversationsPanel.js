@@ -1,6 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  messageKey,
+  mergePages,
+  useMessageSend,
+  useMessengerStream,
+} from '@helpers/useMessengerStream'
+import AppButton from '@components/AppButton'
 import { faRotateRight } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import formatDateTime from '@helpers/formatDateTime'
@@ -58,6 +65,7 @@ const MessageBubble = ({ message }) => {
 
   return (
     <div
+      data-message={messageKey(message)}
       className={`flex ${
         message.direction === 'outgoing' ? 'justify-end' : 'justify-start'
       }`}
@@ -69,7 +77,7 @@ const MessageBubble = ({ message }) => {
             : 'bg-gray-100 text-gray-800'
         }`}
       >
-        <div className="whitespace-pre-wrap break-words">{message.text}</div>
+        <div className="break-words whitespace-pre-wrap">{message.text}</div>
         {photoAttachments.length > 0 ? (
           <div className="mt-2 grid grid-cols-1 gap-2">
             {photoAttachments.map((attachment, index) => (
@@ -191,7 +199,7 @@ const MessageBubble = ({ message }) => {
   )
 }
 
-const MessengerConversationsPanel = ({
+const Conversations = ({
   clientId = '',
   eventId = '',
   provider,
@@ -210,48 +218,74 @@ const MessengerConversationsPanel = ({
   const [messages, setMessages] = useState([])
   const [loading, setLoading] = useState(false)
   const [messagesLoading, setMessagesLoading] = useState(false)
-  const [sending, setSending] = useState(false)
   const [text, setText] = useState('')
 
-  const query = useMemo(() => buildQuery({ clientId, eventId }), [clientId, eventId])
+  const query = useMemo(
+    () => buildQuery({ clientId, eventId }),
+    [clientId, eventId]
+  )
   const selectedConversation = useMemo(
     () => conversations.find((item) => item._id === selectedId) ?? null,
     [conversations, selectedId]
   )
 
+  const endpoint = selectedId
+    ? `/api/integrations/${provider}/conversations/${selectedId}/messages`
+    : ''
+  const { send, sending } = useMessageSend()
+  const currentRequest = useRef(null)
+  const [before, setBefore] = useState(null)
+  const [failed, setFailed] = useState(false)
+  const { stream, rememberPosition } = useMessengerStream({
+    messages,
+    conversations,
+    provider,
+    conversationId: selectedId,
+    enabled: !messagesLoading && !failed,
+  })
   const loadMessages = useCallback(
-    async ({ showSuccess = false } = {}) => {
-      if (!selectedId) {
-        setMessages([])
-        return
-      }
+    async ({ showSuccess = false, cursor = null } = {}) => {
+      if (!endpoint) return
+      currentRequest.current?.abort()
+      const controller = new AbortController()
+      currentRequest.current = controller
       setMessagesLoading(true)
       try {
-        const response = await fetch(
-          `/api/integrations/${provider}/conversations/${selectedId}/messages`
+        const suffix = cursor ? `?before=${encodeURIComponent(cursor)}` : ''
+        const response = await fetch(endpoint + suffix, {
+          signal: controller.signal,
+          cache: 'no-store',
+        })
+        const result = await response.json()
+        if (controller.signal.aborted) return
+        if (
+          !response.ok ||
+          !result?.success ||
+          !Array.isArray(result.data?.messages) ||
+          result.data?.conversation?._id !== selectedId
         )
-        const result = await response.json().catch(() => ({}))
-        const nextMessages = Array.isArray(result?.data?.messages)
-          ? result.data.messages
-          : []
-        setMessages(nextMessages)
-        if (result?.data?.conversation) {
-          setConversations((prev) =>
-            prev.map((item) =>
-              item._id === result.data.conversation._id
-                ? result.data.conversation
-                : item
-            )
-          )
-        }
+          throw new Error()
+        const page = result.data
+        if (cursor) rememberPosition()
+        setMessages((previous) =>
+          cursor ? mergePages(page.messages, previous) : page.messages
+        )
+        setBefore(page.before || null)
+        setConversations((previous) =>
+          previous.map((c) => (c._id === selectedId ? page.conversation : c))
+        )
+        setFailed(false)
         if (showSuccess) snackbar.success('Сообщения обновлены')
-      } catch (error) {
-        snackbar.error(`Не удалось загрузить сообщения ${title}`)
+      } catch {
+        if (!controller.signal.aborted) {
+          if (!cursor) setFailed(true)
+          snackbar.error(`Не удалось загрузить сообщения ${title}`)
+        }
       } finally {
-        setMessagesLoading(false)
+        if (!controller.signal.aborted) setMessagesLoading(false)
       }
     },
-    [provider, selectedId, snackbar, title]
+    [endpoint, selectedId, snackbar, title, rememberPosition]
   )
 
   useEffect(() => {
@@ -260,7 +294,9 @@ const MessengerConversationsPanel = ({
       if (!query) return
       setLoading(true)
       try {
-        const response = await fetch(`/api/integrations/${provider}/conversations?${query}`)
+        const response = await fetch(
+          `/api/integrations/${provider}/conversations?${query}`
+        )
         const result = await response.json().catch(() => ({}))
         if (!active) return
         const items = Array.isArray(result?.data) ? result.data : []
@@ -280,36 +316,27 @@ const MessengerConversationsPanel = ({
 
   useEffect(() => {
     // Смена беседы запускает HTTP-запрос и его индикатор загрузки.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadMessages()
+    return () => currentRequest.current?.abort()
   }, [loadMessages])
 
+  const selectThread = (id) => {
+    if (sending || id === selectedId) return
+    currentRequest.current?.abort()
+    setText('')
+    setBefore(null)
+    setFailed(false)
+    setMessages([])
+    setSelectedId(id)
+    setMessagesLoading(true)
+  }
   const sendMessage = async () => {
-    const nextText = text.trim()
-    if (!selectedId || !nextText) return
-    setSending(true)
-    try {
-      const response = await fetch(
-        `/api/integrations/${provider}/conversations/${selectedId}/messages`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: nextText }),
-        }
-      )
-      const result = await response.json().catch(() => ({}))
-      if (!response.ok || result?.success === false) {
-        snackbar.error(result?.error?.message || 'Не удалось отправить сообщение')
-        if (result?.data?.message) setMessages((prev) => [...prev, result.data.message])
-        return
-      }
-      if (result?.data?.message) setMessages((prev) => [...prev, result.data.message])
-      setText('')
-    } catch (error) {
-      snackbar.error('Не удалось отправить сообщение')
-    } finally {
-      setSending(false)
-    }
+    if (!endpoint || sending || messagesLoading || failed || !text.trim())
+      return
+    const result = await send(endpoint, { text: text.trim() })
+    if (!result?.message) return
+    setMessages((current) => mergePages(current, [result.message]))
+    setText((current) => (current === text ? '' : current))
   }
 
   if (loading) {
@@ -337,9 +364,12 @@ const MessengerConversationsPanel = ({
                   ? 'border-general bg-general text-white'
                   : 'border-gray-200 bg-white text-gray-700'
               }`}
-              onClick={() => setSelectedId(conversation._id)}
+              disabled={sending}
+              onClick={() => selectThread(conversation._id)}
             >
-              <div className="font-semibold">{getConversationTitle(conversation)}</div>
+              <div className="font-semibold">
+                {getConversationTitle(conversation)}
+              </div>
               <div className="max-w-40 truncate opacity-80">
                 {getConversationSubtitle(conversation)}
               </div>
@@ -365,9 +395,9 @@ const MessengerConversationsPanel = ({
             </div>
             <button
               type="button"
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded border border-gray-200 bg-white text-gray-600 hover:border-general hover:text-general disabled:cursor-not-allowed disabled:opacity-60"
+              className="hover:border-general hover:text-general flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded border border-gray-200 bg-white text-gray-600 disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => loadMessages({ showSuccess: true })}
-              disabled={messagesLoading}
+              disabled={messagesLoading || sending}
               title="Обновить сообщения"
             >
               <FontAwesomeIcon
@@ -379,10 +409,30 @@ const MessengerConversationsPanel = ({
         </div>
       ) : null}
 
-      <div className="max-h-72 space-y-2 overflow-y-auto rounded border border-gray-200 bg-white p-2">
-        {messagesLoading ? (
+      <div
+        role="log"
+        aria-label="Переписка"
+        tabIndex={0}
+        ref={stream}
+        className="max-h-72 space-y-2 overflow-y-auto rounded border border-gray-200 bg-white p-2"
+      >
+        {before && (
+          <AppButton
+            variant="secondary"
+            disabled={messagesLoading || sending}
+            onClick={() => loadMessages({ cursor: before })}
+          >
+            Показать более ранние сообщения
+          </AppButton>
+        )}
+        {failed && (
+          <p role="alert">
+            Не удалось загрузить переписку. Обновите сообщения.
+          </p>
+        )}
+        {messagesLoading && !messages.length ? (
           <div className="text-sm text-gray-500">Загрузка сообщений...</div>
-        ) : messages.length === 0 ? (
+        ) : !messages.length && !failed ? (
           <div className="text-sm text-gray-500">Сообщений пока нет.</div>
         ) : (
           messages.map((message) => (
@@ -393,7 +443,7 @@ const MessengerConversationsPanel = ({
 
       <div className="flex flex-col gap-2">
         <textarea
-          className="min-h-20 w-full resize-y rounded border border-gray-300 px-3 py-2 text-sm outline-none focus:border-general"
+          className="focus:border-general min-h-20 w-full resize-y rounded border border-gray-300 px-3 py-2 text-sm outline-none"
           value={text}
           onChange={(event) => setText(event.target.value)}
           placeholder={replyPlaceholder}
@@ -401,9 +451,11 @@ const MessengerConversationsPanel = ({
         />
         <button
           type="button"
-          className="action-icon-button action-icon-button--success flex h-10 w-full cursor-pointer items-center justify-center rounded px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 tablet:w-auto tablet:self-end"
+          className="action-icon-button action-icon-button--success tablet:w-auto tablet:self-end flex h-10 w-full cursor-pointer items-center justify-center rounded px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
           onClick={sendMessage}
-          disabled={sending || !selectedId || !text.trim()}
+          disabled={
+            sending || messagesLoading || failed || !selectedId || !text.trim()
+          }
         >
           {sending ? 'Отправка...' : sendButtonText}
         </button>
@@ -412,4 +464,11 @@ const MessengerConversationsPanel = ({
   )
 }
 
-export default MessengerConversationsPanel
+export default function MessengerConversationsPanel(props) {
+  return (
+    <Conversations
+      key={`${props.provider}:${props.clientId}:${props.eventId}`}
+      {...props}
+    />
+  )
+}

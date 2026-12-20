@@ -29,6 +29,7 @@ const avitoMessagesSchema = {
     type: String,
     default: '',
   },
+  unread: Boolean,
   direction: {
     type: String,
     enum: ['incoming', 'outgoing'],

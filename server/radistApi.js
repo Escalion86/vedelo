@@ -1,0 +1,190 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  hkdfSync,
+} from 'node:crypto'
+import mongoose from 'mongoose'
+import { radistLabel } from '@helpers/radistAccess'
+
+export const configs = () =>
+  mongoose.connection.db.collection('radistIntegrations')
+export const problem = (message, status = 400) =>
+  Object.assign(new Error(message), {
+    status,
+    code: 'radist_error',
+    publicError: true,
+  })
+export const positive = (n) =>
+  Number.isSafeInteger(n) && n > 0 && n <= 2147483647
+export const hookDigest = (token) =>
+  createHash('sha256').update(token).digest('hex')
+export const hookEvents = [
+  'messages.create',
+  'messages.delivery.read',
+  'messages.delivery.error',
+  'messages.delivery.delivered',
+]
+export function hookUrl() {
+  const value =
+    process.env.RADIST_PUBLIC_ORIGIN ||
+    process.env.DOMAIN ||
+    process.env.NEXTAUTH_URL
+  let url
+  try {
+    url = new URL(value?.includes('://') ? value : `https://${value || ''}`)
+  } catch {
+    /* проверка ниже */
+  }
+  if (
+    !url ||
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  )
+    throw problem(
+      'Для приёма сообщений настройте публичный адрес Ведело по HTTPS.',
+      503
+    )
+  return url.origin + '/api/integrations/radist/webhook'
+}
+
+// Ключ хранится не в общих настройках сайта. Шифротекст привязан к кабинету и компании.
+const binding = (cfg) => `vedelo:radist:v1:${cfg._id}:${cfg.companyId}`
+function keyFor(cfg) {
+  const master =
+    process.env.RADIST_ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET || ''
+  if (master.length < 32)
+    throw problem('На сервере не настроен ключ шифрования Радиста.', 503)
+  return hkdfSync('sha256', master, 'vedelo:radist', binding(cfg), 32)
+}
+export function seal(cfg, key) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', keyFor(cfg), iv)
+  cipher.setAAD(Buffer.from(binding(cfg)))
+  const data = Buffer.concat([cipher.update(key, 'utf8'), cipher.final()])
+  return [iv, cipher.getAuthTag(), data]
+    .map((b) => b.toString('base64url'))
+    .join('.')
+}
+function unseal(cfg) {
+  try {
+    const [iv, tag, data] = cfg.credentials
+      .split('.')
+      .map((v) => Buffer.from(v, 'base64url'))
+    const cipher = createDecipheriv('aes-256-gcm', keyFor(cfg), iv)
+    cipher.setAAD(Buffer.from(binding(cfg)))
+    cipher.setAuthTag(tag)
+    return Buffer.concat([cipher.update(data), cipher.final()]).toString('utf8')
+  } catch {
+    throw problem(
+      'Не удалось прочитать ключ. Проверьте настройки шифрования на сервере.',
+      503
+    )
+  }
+}
+async function request(key, path, { method = 'GET', body } = {}) {
+  let response
+  try {
+    response = await fetch('https://api.radist.online/v2/' + path, {
+      method,
+      headers: {
+        'X-Api-Key': key,
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+    })
+  } catch {
+    throw problem('Радист не подтвердил запрос. Проверьте подключение.', 502)
+  }
+  if (!response.ok) {
+    if (response.status === 429)
+      throw problem('Радист ограничил частоту запросов. Повторите позже.', 429)
+    if ([401, 403].includes(response.status))
+      throw problem(
+        'Проверьте ключ Радиста и права на сообщения и вебхуки.',
+        403
+      )
+    if (response.status === 409)
+      throw problem(
+        'Подписка уже существует. Проверьте настройки вебхуков в Радисте.',
+        409
+      )
+    throw problem(
+      'Радист отклонил запрос. Проверьте подключение и доступ к чату.',
+      502
+    )
+  }
+  if (method === 'DELETE') return null
+  return response.json().catch(() => {
+    throw problem('Радист вернул неполный ответ.', 502)
+  })
+}
+export const api = (cfg, path, options) =>
+  request(unseal(cfg), `companies/${cfg.companyId}/${path}`, options)
+export async function connectAccount(tenantId, { apiKey, companyId }) {
+  const key = typeof apiKey === 'string' ? apiKey.trim() : ''
+  if (!/^[!-~]{8,4096}$/.test(key)) throw problem('Введите ключ API Радиста.')
+  const user = await request(key, 'users/me')
+  let ids = Array.isArray(user?.companies)
+    ? user.companies.filter(positive)
+    : []
+  if (!ids.length) {
+    const result = await request(key, 'companies/')
+    ids = (result.companies || []).map((c) => c.id).filter(positive)
+  }
+  if (!ids.length) throw problem('У ключа нет доступных компаний.', 403)
+  if (companyId == null && ids.length > 1) return { companies: ids }
+  const id = companyId ?? ids[0]
+  if (!ids.includes(id))
+    throw problem('Эта компания недоступна с указанным ключом.', 403)
+  const cfg = { _id: String(tenantId), companyId: id }
+  cfg.credentials = seal(cfg, key)
+  cfg.sources = await personalSources(cfg)
+  if (!cfg.sources.length)
+    throw problem(
+      'Подключите в Радисте личный ВК или МАКС и предоставьте доступ интеграции.'
+    )
+  return cfg
+}
+export async function personalSources(cfg) {
+  const rows = await api(cfg, 'messaging/chats/sources/')
+  if (!Array.isArray(rows))
+    throw problem('Радист не вернул список подключений.', 502)
+  return rows
+    .filter((s) => positive(s.connection_id) && radistLabel(s.type))
+    .map((s) => ({
+      id: s.connection_id,
+      kind: s.type,
+      name: String(s.name || '')
+        .trim()
+        .slice(0, 90),
+    }))
+}
+export const sourceFor = (cfg, id) =>
+  cfg?.sources.find((s) => s.id === id && radistLabel(s.kind))
+export const unchanged = () =>
+  problem('Изменился аккаунт или диалог. Проверьте подключение Радиста.', 409)
+export async function verifyChat(cfg, source, chatId, thread) {
+  if (!positive(chatId) || !source?.active)
+    throw problem('Выберите подключённый личный аккаунт.')
+  const ch = await api(cfg, `messaging/chats/${chatId}`)
+  if (
+    ch?.chat_id !== chatId ||
+    ch.connection_id !== source.id ||
+    ch.is_group !== false ||
+    !ch.source_chat_id ||
+    (thread &&
+      (thread.kind !== source.kind ||
+        cfg.companyId !== thread.companyId ||
+        thread.sourceChatId !== String(ch.source_chat_id)))
+  )
+    throw unchanged()
+  return ch
+}

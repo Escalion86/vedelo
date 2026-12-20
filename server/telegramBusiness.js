@@ -1,3 +1,4 @@
+import { withThread, prepareUnread, refreshUnread } from '@server/messengerState'
 import { normalizeTelegramPushAudience } from '@helpers/telegramPushAudience.mjs'
 import { siteSettingsCustomPaths } from '@helpers/siteSettingsCustom.mjs'
 import crypto from 'crypto'
@@ -426,7 +427,49 @@ const findOrCreateTelegramClient = async ({
   return { client, created }
 }
 
-export const saveTelegramBusinessMessage = async ({
+export const removeTelegramBusinessMessages = async ({ tenantId, deleted }) => {
+  const chatId = String(deleted.chat.id)
+  const conn = deleted.business_connection_id
+  if (!conn || !deleted.message_ids?.length) return
+  return withThread(tenantId, 'telegram', chatId, async () => {
+    const scope = {
+      tenantId,
+      telegramChatId: chatId,
+      businessConnectionId: conn,
+    }
+    const thread = await TelegramConversations.findOne(scope).lean()
+    if (!thread) return
+    await prepareUnread(TelegramConversations, TelegramMessages, thread)
+    const filter = { ...scope, conversationId: thread._id }
+    await TelegramMessages.deleteMany({
+      ...filter,
+      telegramMessageId: { $in: deleted.message_ids.map(String) },
+    })
+    const last = await TelegramMessages.findOne(filter)
+      .sort({ sentAt: -1, _id: -1 })
+      .lean()
+    await TelegramConversations.updateOne(
+      { ...scope, _id: thread._id },
+      {
+        $set: {
+          lastMessageAt: last?.sentAt ?? null,
+          lastMessageText: last?.text || '',
+        },
+      }
+    )
+    await refreshUnread(TelegramConversations, TelegramMessages, thread)
+  })
+}
+
+export const saveTelegramBusinessMessage = async (params) => {
+  if (!params.tenantId || !params.message?.chat?.id) return null
+  return withThread(params.tenantId, 'telegram', params.message.chat.id, () =>
+    saveLocked(params)
+  )
+}
+
+const saveLocked = async ({
+  edited = false,
   tenantId,
   settings,
   message,
@@ -443,9 +486,85 @@ export const saveTelegramBusinessMessage = async ({
   })
   const conversationScope = { tenantId, telegramChatId: chatId }
   const [existingConversation, existingMessage] = await Promise.all([
-    TelegramConversations.findOne(conversationScope).select('clientId lastIncomingAt questionnaireFirstMessageId').lean(),
-    TelegramMessages.exists({ ...conversationScope, telegramMessageId: messageId }),
+    TelegramConversations.findOne(conversationScope)
+      .select(
+        'clientId tenantId businessConnectionId unreadCount readStateReady lastMessageAt lastIncomingAt questionnaireFirstMessageId'
+      )
+      .lean(),
+    TelegramMessages.exists({
+      ...conversationScope,
+      telegramMessageId: messageId,
+    }),
   ])
+  if (
+    (settings?.businessConnectionId &&
+      settings.businessConnectionId !== connectionId) ||
+    (existingConversation?.businessConnectionId &&
+      existingConversation.businessConnectionId !== connectionId)
+  ) {
+    throw Object.assign(new Error('Подключение Телеграма изменилось'), {
+      status: 409,
+      code: 'account_changed',
+    })
+  }
+  if (edited && !existingMessage) return null
+  if (existingMessage && !existingConversation) return null
+  await prepareUnread(
+    TelegramConversations,
+    TelegramMessages,
+    existingConversation
+  )
+  if (existingMessage) {
+    const filter = {
+      ...conversationScope,
+      telegramMessageId: messageId,
+      conversationId: existingConversation._id,
+      businessConnectionId: connectionId,
+    }
+    const savedMessage = edited
+      ? await TelegramMessages.findOneAndUpdate(
+          filter,
+          {
+            $set: {
+              text: getMessageText(message),
+              attachments: getAttachments(message),
+            },
+          },
+          { returnDocument: 'after' }
+        )
+      : await TelegramMessages.findOne(filter).lean()
+    if (!savedMessage) return null
+    if (edited) {
+      const last = await TelegramMessages.findOne({
+        tenantId,
+        conversationId: existingConversation._id,
+      })
+        .sort({ sentAt: -1, _id: -1 })
+        .lean()
+      if (String(last?._id) === String(savedMessage._id))
+        await TelegramConversations.updateOne(conversationScope, {
+          $set: { lastMessageText: savedMessage.text },
+        })
+    }
+    const conversation = await refreshUnread(
+      TelegramConversations,
+      TelegramMessages,
+      existingConversation
+    )
+    const client = conversation.clientId
+      ? await Clients.findOne({ tenantId, _id: conversation.clientId })
+      : null
+    return {
+      conversation,
+      message: savedMessage,
+      client,
+      clientCreated: false,
+      direction: savedMessage.direction,
+      isNewMessage: false,
+      isFirstIncomingMessage:
+        !edited && conversation.questionnaireFirstMessageId === messageId,
+    }
+  }
   const linkedClient = existingConversation?.clientId
     ? await Clients.findOne({ tenantId, _id: existingConversation.clientId })
     : null
@@ -470,18 +589,37 @@ export const saveTelegramBusinessMessage = async ({
     .filter(Boolean)
     .join(' ')
     .slice(0, 200)
-  if (canStartQuestionnaire && direction === 'incoming' && message.chat?.type === 'private' &&
-    !existingConversation?.lastIncomingAt && !existingConversation?.questionnaireFirstMessageId) {
+  if (
+    canStartQuestionnaire &&
+    direction === 'incoming' &&
+    message.chat?.type === 'private' &&
+    !existingConversation?.lastIncomingAt &&
+    !existingConversation?.questionnaireFirstMessageId
+  ) {
     if (!existingConversation) {
-      await TelegramConversations.updateOne(conversationScope, {
-        $setOnInsert: { businessConnectionId: connectionId, status: 'open', questionnaireFirstMessageId: messageId },
-      }, { upsert: true }).catch((error) => {
+      await TelegramConversations.updateOne(
+        conversationScope,
+        {
+          $setOnInsert: {
+            businessConnectionId: connectionId,
+            status: 'open',
+            questionnaireFirstMessageId: messageId,
+          },
+        },
+        { upsert: true }
+      ).catch((error) => {
         if (error?.code !== 11000) throw error
       })
     }
-    await TelegramConversations.updateOne({
-      ...conversationScope, businessConnectionId: connectionId, lastIncomingAt: null, questionnaireFirstMessageId: null,
-    }, { $set: { questionnaireFirstMessageId: messageId } })
+    await TelegramConversations.updateOne(
+      {
+        ...conversationScope,
+        businessConnectionId: connectionId,
+        lastIncomingAt: null,
+        questionnaireFirstMessageId: null,
+      },
+      { $set: { questionnaireFirstMessageId: messageId } }
+    )
   }
   const conversation = await TelegramConversations.findOneAndUpdate(
     conversationScope,
@@ -492,13 +630,13 @@ export const saveTelegramBusinessMessage = async ({
         telegramUserId: String(message?.chat?.id || message?.from?.id || ''),
         telegramUsername: username,
         clientName,
-        lastMessageText: text,
-        lastMessageAt: sentAt,
+        readStateReady: true,
+        ...(!existingConversation?.lastMessageAt ||
+        sentAt >= existingConversation.lastMessageAt
+          ? { lastMessageText: text, lastMessageAt: sentAt }
+          : {}),
       },
       ...(direction === 'incoming' ? { $max: { lastIncomingAt: sentAt } } : {}),
-      ...(direction === 'incoming' && !existingMessage
-        ? { $inc: { unreadCount: 1 } }
-        : {}),
       $setOnInsert: { status: 'open' },
     },
     { upsert: true, returnDocument: 'after' }
@@ -508,6 +646,7 @@ export const saveTelegramBusinessMessage = async ({
   const savedMessage = await TelegramMessages.findOneAndUpdate(
     { tenantId, telegramChatId: chatId, telegramMessageId: messageId },
     {
+      $setOnInsert: { unread: direction === 'incoming' },
       $set: {
         conversationId: conversation._id,
         clientId: conversation.clientId ?? null,
@@ -524,13 +663,18 @@ export const saveTelegramBusinessMessage = async ({
   )
 
   return {
-    conversation,
+    conversation: await refreshUnread(
+      TelegramConversations,
+      TelegramMessages,
+      conversation
+    ),
     message: savedMessage,
     client,
     clientCreated,
     direction,
-    isNewMessage: !existingMessage,
-    isFirstIncomingMessage: conversation.questionnaireFirstMessageId === messageId,
+    isNewMessage: true,
+    isFirstIncomingMessage:
+      conversation.questionnaireFirstMessageId === messageId,
   }
 }
 
