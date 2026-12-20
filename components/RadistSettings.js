@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { modalsFuncAtom } from '@state/atoms'
@@ -8,7 +8,9 @@ import { useClientsQuery } from '@helpers/useClientsQuery'
 import { queryKeys } from '@helpers/queryKeys'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { radistLabel, radistOwner } from '@helpers/radistAccess'
+import useSnackbar from '@helpers/useSnackbar'
 import AppButton from '@components/AppButton'
+import ClipboardActionButton from '@components/ClipboardActionButton'
 import Notice from '@components/Notice'
 import { ServiceRow } from '@layouts/content/CabinetServices'
 import styles from '@layouts/content/CabinetServices.module.css'
@@ -135,7 +137,29 @@ const Check = ({ children, value, onChange }) => (
 
 function Connect({ act }) {
   const key = useRef(null)
+  const keyId = useId()
+  const snackbar = useSnackbar()
+  const [pasting, setPasting] = useState(false)
   const [companies, setCompanies] = useState([])
+  const pasteKey = async () => {
+    const input = key.current
+    const previous = input.value
+    setPasting(true)
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (key.current !== input || input.matches(':disabled') || input.value !== previous) return
+      if (!text) {
+        snackbar.info('Буфер обмена пуст')
+        return
+      }
+      input.value = text
+      setCompanies([])
+    } catch {
+      snackbar.error('Не удалось прочитать буфер обмена. Вставьте ключ вручную')
+    } finally {
+      setPasting(false)
+    }
+  }
   const connect = async (companyId) => {
     const result = await act('connect', {
       apiKey: key.current.value.trim(),
@@ -152,19 +176,32 @@ function Connect({ act }) {
         if (!companies.length) connect()
       }}
     >
-      <label className="flex flex-col gap-2 font-semibold">
-        Ключ API Радиста
-        <input
-          required
-          type="password"
-          autoComplete="off"
-          ref={key}
-          spellCheck={false}
-          onChange={() => setCompanies([])}
-          className={styles.integrationSearch}
-          placeholder="Вставьте ключ"
-        />
-      </label>
+      <div className="flex flex-col gap-2 font-semibold">
+        <label htmlFor={keyId}>Ключ API Радиста</label>
+        <div className="relative flex min-w-0">
+          <input
+            id={keyId}
+            required
+            type="password"
+            autoComplete="off"
+            ref={key}
+            spellCheck={false}
+            onChange={() => setCompanies([])}
+            className={styles.integrationSearch + ' ' + styles.radistKey}
+            placeholder="Вставьте ключ"
+          />
+          <div className="absolute inset-y-0 right-1 flex items-center">
+            <ClipboardActionButton
+              action="paste"
+              title="Вставить ключ Радиста"
+              onClick={pasteKey}
+              large
+              disabled={pasting}
+              loading={pasting}
+            />
+          </div>
+        </div>
+      </div>
       <p className={styles.note}>
         Ключ хранится на сервере в зашифрованном виде. Подключение само по себе
         не импортирует переписку.

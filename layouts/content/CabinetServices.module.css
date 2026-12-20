@@ -45,6 +45,7 @@
   background: var(--tile); color: var(--cabinet-ink); font-size: 16px;
   border: 1px solid var(--cabinet-divider); border-radius: 12px;
 }
+.integrationSearch.radistKey {min-width: 0; padding-right: 3rem;}
 .integrationSearch::placeholder {color: var(--cabinet-muted); opacity: 1;}
 .integrationSearch:focus-visible {outline: 2px solid var(--cabinet-primary); outline-offset: -2px;}
 .directory:has(.integrationSearch) .menu {container-type: inline-size;}
