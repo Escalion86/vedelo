@@ -3,6 +3,7 @@ import FieldHelp from './FieldHelp'
 
 const LabeledContainer = ({
   label,
+  labelSuffix,
   help,
   children,
   className,
@@ -20,6 +21,7 @@ const LabeledContainer = ({
       {label ? (
         <div className="input-label flex items-center gap-1 px-1 text-xs font-semibold select-none">
           {label}
+          {labelSuffix}
           {help ? <FieldHelp text={help} label={label} /> : null}
         </div>
       ) : null}

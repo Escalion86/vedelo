@@ -10,9 +10,10 @@ import CompactEventForm from '@components/CompactEventForm'
 import { EVENT_STATUSES } from '@helpers/constants'
 import DateTimePicker from '@components/DateTimePicker'
 import AiFieldHighlight from '@components/AiFieldHighlight'
+import AiBadge from '@components/AiBadge'
 import AiEventPlanSummary from '@components/AiEventPlanSummary'
 import dayjs from 'dayjs'
-import { saveAiEventReview } from '@helpers/aiEventEditor.mjs'
+import { additionalEventReviewKey, saveAiEventReview } from '@helpers/aiEventEditor.mjs'
 import { apiJson } from '@helpers/apiClient'
 import { useQueryClient } from '@tanstack/react-query'
 import ErrorsList from '@components/ErrorsList'
@@ -329,7 +330,6 @@ const eventFunc = (
         )
     )
     const importAiMetadataLoadedRef = useRef(false)
-    const hasAiHighlightedFields = aiHighlightedFields.size > 0
     const [aiWarnings, setAiWarnings] = useState(() =>
       !clone && Array.isArray(options?.aiWarnings)
         ? options.aiWarnings.filter(
@@ -368,10 +368,6 @@ const eventFunc = (
         )
       }
     }, [event])
-    const isAiFieldHighlighted = useCallback(
-      (field) => aiHighlightedFields.has(field),
-      [aiHighlightedFields]
-    )
     const clearAiFields = useCallback((...fields) => {
       setAiHighlightedFields((current) => {
         if (!fields.some((field) => current.has(field))) return current
@@ -494,6 +490,25 @@ const eventFunc = (
         : normalizeAdditionalEvents(
             event?.additionalEvents ?? DEFAULT_EVENT.additionalEvents ?? []
           )
+    )
+    // Ссылки на исходные нормализованные строки не меняются при добавлении,
+    // удалении соседей и раскрытии. Правка заменяет только свой объект.
+    const [aiAdditionalEventSources, setAiAdditionalEventSources] = useState(() => new Set(
+      aiHighlightedFields.has('additionalEvents')
+        ? additionalEvents.filter((_, index) =>
+            !options.aiPlan || options.aiAdditionalEventIndexes?.includes(index))
+        : []
+    ))
+    const visibleAiFields = useMemo(() => {
+      const fields = new Set(aiHighlightedFields)
+      if (!additionalEvents.some(item => aiAdditionalEventSources.has(item)))
+        fields.delete('additionalEvents')
+      return fields
+    }, [aiHighlightedFields, additionalEvents, aiAdditionalEventSources])
+    const hasAiHighlightedFields = visibleAiFields.size > 0
+    const isAiFieldHighlighted = useCallback(
+      (field) => visibleAiFields.has(field),
+      [visibleAiFields]
     )
     const [showDoneAdditionalEvents, setShowDoneAdditionalEvents] =
       useState(false)
@@ -1149,9 +1164,15 @@ const eventFunc = (
               return
             }
             if (index !== null) {
+              const previous = additionalEvents[index]
+              const updated = { ...previous, ...nextItem }
+              if (aiAdditionalEventSources.has(previous) &&
+                  additionalEventReviewKey(previous) === additionalEventReviewKey(updated)) {
+                setAiAdditionalEventSources(current => new Set([...current, updated]))
+              }
               setAdditionalEvents((prev) =>
                 prev.map((item, idx) =>
-                  idx === index ? { ...item, ...nextItem } : item
+                  idx === index ? updated : item
                 )
               )
               return
@@ -1160,7 +1181,7 @@ const eventFunc = (
           },
         })
       },
-      [additionalEvents, modalsFunc]
+      [additionalEvents, modalsFunc, aiAdditionalEventSources]
     )
 
     const openCloseSuggestionModal = useCallback(
@@ -1897,10 +1918,9 @@ const eventFunc = (
             </Notice>
           ) : null}
           {hasAiHighlightedFields ? (
-            <div className="ai-filled-hint mb-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800">
-              Поля с фиолетовой подсветкой заполнены ИИ. Проверьте их —
-              подсветка отдельного поля исчезнет после вашего изменения.
-            </div>
+            <p className="ai-filled-hint mb-3 text-sm text-[var(--cabinet-muted)]">
+              Проверьте поля с меткой «ИИ». После правки метка исчезнет.
+            </p>
           ) : null}
           {(options.aiWarnings?.length || !calendarImportChecked ||
             (event?.importedFromFile && !fileImportChecked)) &&
@@ -1964,7 +1984,7 @@ const eventFunc = (
       ),
       services: (
         <>
-          <AiFieldHighlight active={isAiFieldHighlighted('servicesIds')}>
+          <AiFieldHighlight labelled active={isAiFieldHighlighted('servicesIds')}>
             {servicesStatus || (useCompactForm ? (
               servicesIds.length ? (
                 <AddIconButton
@@ -2002,7 +2022,7 @@ const eventFunc = (
       ),
       eventType: (
         <>
-          <AiFieldHighlight active={isAiFieldHighlighted('eventType')}>
+          <AiFieldHighlight labelled active={isAiFieldHighlighted('eventType')}>
             <div className="mt-4">
               <ComboBox
                 label={`Тип ${workItemTerms.genitive}`}
@@ -2043,7 +2063,7 @@ const eventFunc = (
       dates: (
         <>
           <div className={useCompactForm ? 'compact-order-dates' : 'flex flex-wrap items-center gap-x-1'}>
-            <AiFieldHighlight active={isAiFieldHighlighted('eventDate')}>
+            <AiFieldHighlight labelled active={isAiFieldHighlighted('eventDate')}>
               <DateTimePicker
                 value={eventDate}
                 onChange={(value) => {
@@ -2065,7 +2085,7 @@ const eventFunc = (
                 error={errors.eventDate}
               />
             </AiFieldHighlight>
-            <AiFieldHighlight active={isAiFieldHighlighted('dateEnd')}>
+            <AiFieldHighlight labelled active={isAiFieldHighlighted('dateEnd')}>
               <DateTimePicker
                 value={dateEnd}
                 onChange={(value) => {
@@ -2085,7 +2105,7 @@ const eventFunc = (
       ),
       address: (
         <>
-          <AiFieldHighlight active={isAiFieldHighlighted('address')}>
+          <AiFieldHighlight labelled={!useCompactForm} active={isAiFieldHighlighted('address')}>
             <AddressPoolPicker
               address={address}
               onChange={(value) => {
@@ -2110,7 +2130,7 @@ const eventFunc = (
       ),
       description: (
         <>
-          <AiFieldHighlight active={isAiFieldHighlighted('description')}>
+          <AiFieldHighlight labelled active={isAiFieldHighlighted('description')}>
             <Textarea
               label="Комментарий"
               ariaLabel="Комментарий"
@@ -2196,7 +2216,7 @@ const eventFunc = (
         </>
       ),
       client: (
-        <AiFieldHighlight active={isAiFieldHighlighted('clientId')}>
+        <AiFieldHighlight labelled active={isAiFieldHighlighted('clientId')}>
           <ClientPicker
             compactOrder={useCompactForm}
             selectedClient={selectedClient}
@@ -2232,6 +2252,7 @@ const eventFunc = (
         <>
           <LabeledContainer
             label={useCompactForm ? undefined : 'Задачи и события'}
+            labelSuffix={isAiFieldHighlighted('additionalEvents') ? <AiBadge title="Предложено ИИ" /> : null}
             help={fieldHelp['event.tasks']}
           >
             <div className="flex w-full flex-col gap-2">
@@ -2267,6 +2288,7 @@ const eventFunc = (
                     return (
                     <div
                       key={`additional-event-${index}`}
+                      data-ai-filled={isAiFieldHighlighted('additionalEvents') && aiAdditionalEventSources.has(item) ? 'true' : undefined}
                       className={`w-full rounded-xl border p-2 ${
                         done
                           ? 'border-[var(--cabinet-divider)] bg-[var(--cabinet-success-soft)]'
@@ -2310,6 +2332,7 @@ const eventFunc = (
                               <span>{isEvent ? 'Событие' : 'Задача'} · </span>
                               {done ? '✓ ' : ''}
                               {item?.title || (isEvent ? `Событие #${index + 1}` : `Задача #${index + 1}`)}
+                              {isAiFieldHighlighted('additionalEvents') && aiAdditionalEventSources.has(item) ? <AiBadge title="Предложено ИИ" /> : null}
                             </div>
                             <div className="text-xs text-gray-600">
                               {item?.date
@@ -2359,7 +2382,7 @@ const eventFunc = (
       ),
       finance: (
         <>
-          <AiFieldHighlight active={isAiFieldHighlighted('contractSum')}>
+          <AiFieldHighlight labelled active={isAiFieldHighlighted('contractSum')}>
             <Input
               label="Договорная сумма"
               help={fieldHelp['event.contractSum']}
@@ -2379,7 +2402,7 @@ const eventFunc = (
           </AiFieldHighlight>
           {!hasDepositTransaction ? (
             <div className="mt-3 flex flex-col gap-2">
-              <AiFieldHighlight active={isAiFieldHighlighted('waitDeposit')}>
+              <AiFieldHighlight inline active={isAiFieldHighlighted('waitDeposit')}>
                 <IconCheckBox
                   checked={waitDeposit}
                   onClick={() => {
@@ -2408,6 +2431,7 @@ const eventFunc = (
               {waitDeposit ? (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
                   <AiFieldHighlight
+                    labelled
                     active={isAiFieldHighlighted('depositExpectedAmount')}
                     className="w-full min-w-0 max-w-80"
                   >
@@ -2428,6 +2452,7 @@ const eventFunc = (
                     />
                   </AiFieldHighlight>
                   <AiFieldHighlight
+                    labelled
                     active={isAiFieldHighlighted('depositDueAt')}
                   >
                     <DateTimePicker
@@ -2445,7 +2470,7 @@ const eventFunc = (
               ) : null}
             </div>
           ) : null}
-          <AiFieldHighlight active={isAiFieldHighlighted('financeComment')}>
+          <AiFieldHighlight labelled active={isAiFieldHighlighted('financeComment')}>
             <Textarea
               label="Комментарий по финансам"
               help={fieldHelp['event.financeComment']}
@@ -2460,6 +2485,7 @@ const eventFunc = (
             />
           </AiFieldHighlight>
           <AiFieldHighlight
+            inline
             active={isAiFieldHighlighted('isByContract')}
             className="mt-3"
           >
@@ -2794,7 +2820,7 @@ const eventFunc = (
             proposalsEnabled={canUseProposals}
             proposalsSummary={<EventProposalsSummary eventId={persistedEventId} />}
             documents={documents}
-            aiHighlightedFields={aiHighlightedFields}
+            aiHighlightedFields={visibleAiFields}
             statusLabel={
               EVENT_STATUSES.find((item) => item.value === status)?.name ||
               status

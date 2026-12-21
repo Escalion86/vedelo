@@ -51,6 +51,9 @@ function compile(name) {
 }
 function load() {
   mocks['./FieldHelp'] = () => null
+  mocks['./CabinetIcon'] = mocks['@components/CabinetIcon']
+  mocks['./AiBadge'] = compile('../../components/AiBadge.js')
+  mocks['./AiFieldHighlight'] = compile('../../components/AiFieldHighlight.js')
   mocks['./InputWrapper'] = compile('../../components/InputWrapper.js')
   mocks['./ClipboardActionButton'] = compile('../../components/ClipboardActionButton.js')
   mocks['@helpers/copyToClipboard'] = compile('../../helpers/copyToClipboard.js')

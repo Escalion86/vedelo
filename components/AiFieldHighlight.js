@@ -1,17 +1,24 @@
 import PropTypes from 'prop-types'
 import cn from 'classnames'
+import { createContext } from 'react'
+import AiBadge from './AiBadge'
 
-const AiFieldHighlight = ({ active, children, className }) => (
+export const AiFieldContext = createContext(false)
+
+const AiFieldHighlight = ({ active, children, className, labelled = false, inline = false }) => (
   <div
     className={cn(
-      'relative transition-[background-color,box-shadow] duration-200',
-      active &&
-        'ai-field-highlight rounded-lg bg-violet-50/80 ring-2 ring-violet-400 ring-offset-2 ring-offset-white',
+      'relative min-w-0',
+      inline && 'flex flex-wrap items-center gap-1',
       className
     )}
     data-ai-filled={active ? 'true' : undefined}
   >
-    {children}
+    {!labelled && !inline && active ? <AiBadge title="Заполнено ИИ" /> : null}
+    <AiFieldContext.Provider value={labelled && active}>
+      {children}
+    </AiFieldContext.Provider>
+    {!labelled && inline && active ? <AiBadge title="Заполнено ИИ" /> : null}
   </div>
 )
 
@@ -19,6 +26,8 @@ AiFieldHighlight.propTypes = {
   active: PropTypes.bool,
   children: PropTypes.node.isRequired,
   className: PropTypes.string,
+  labelled: PropTypes.bool,
+  inline: PropTypes.bool,
 }
 
 AiFieldHighlight.defaultProps = {

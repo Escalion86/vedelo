@@ -63,6 +63,7 @@ test.before(async () => {
       }
     }
     if (id === './FieldHelp' || id === './CabinetIcon' || id === '@components/CabinetIcon') return () => null
+    if (id === './AiBadge') return compile('components/AiBadge.js', resolve)
     if (id.endsWith('.module.css')) return {}
     if (id === '@components/RegistrationOfferSummary') return compile('components/RegistrationOfferSummary.js', resolve)
     if (id === '@helpers/useCabinetPlan') return compile('helpers/useCabinetPlan.js', resolve)

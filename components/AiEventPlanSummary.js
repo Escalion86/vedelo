@@ -34,7 +34,7 @@ export default function AiEventPlanSummary({ plan, error, started, completed = p
   return (
     <div className="mb-3 space-y-2" aria-label="Изменения ИИ перед сохранением">
       {!started ? <Notice tone="info">
-        ИИ подготовил изменения. Проверьте подсвеченные поля и сохраните карточку.
+        ИИ подготовил изменения. Проверьте их и сохраните карточку.
         До сохранения изменения не применяются.
       </Notice> : null}
       <AiPlanTotals plan={plan} completed={completed} />

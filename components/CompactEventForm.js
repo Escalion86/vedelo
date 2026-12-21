@@ -7,6 +7,7 @@ import { faXmark } from '@fortawesome/free-solid-svg-icons/faXmark'
 import { EVENT_STATUSES } from '@helpers/constants'
 import Section from './CompactEventSection'
 import AppButton from './AppButton'
+import AiBadge from './AiBadge'
 import getPersonFullName from '@helpers/getPersonFullName'
 import formatAddress from '@helpers/formatAddress'
 import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
@@ -181,6 +182,7 @@ export default function CompactEventForm({
             >
               <div className="input-label flex items-center gap-1 px-1 text-xs font-semibold select-none">
                 Услуги
+                {hasAiHighlight('servicesIds') ? <AiBadge title="Заполнено ИИ" /> : null}
                 <FieldHelp text={fieldHelp['event.services']} label="Услуги" />
               </div>
               <div className="flex flex-wrap items-center gap-2 py-2">
@@ -284,6 +286,7 @@ export default function CompactEventForm({
           </Section>
           <Section
             title="Задачи и события"
+            aiHighlighted={hasAiHighlight('additionalEvents')}
             initiallyOpen={initialTab === 'Задачи и события'}
             noDivider
             help={fieldHelp['event.tasks']}

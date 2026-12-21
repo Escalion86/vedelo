@@ -306,12 +306,6 @@ body.theme-dark {
   vertical-align: middle;
 }
 
-body.theme-dark .ai-filled-hint {
-  background: rgba(76, 29, 149, 0.24);
-  border-color: rgba(167, 139, 250, 0.46);
-  color: #ddd6fe;
-  box-shadow: inset 0 1px 0 rgba(221, 214, 254, 0.05);
-}
 
 body.theme-dark .ai-draft-warning {
   background: rgba(146, 64, 14, 0.22);
@@ -354,18 +348,6 @@ body.theme-dark .calendar-import-result {
   color: #d1fae5;
 }
 
-body.theme-dark .ai-field-highlight {
-  background: rgba(109, 40, 217, 0.2);
-  box-shadow:
-    0 0 0 2px rgba(167, 139, 250, 0.76),
-    0 0 0 4px #14110d,
-    inset 0 0 0 1px rgba(221, 214, 254, 0.08);
-}
-
-body.theme-dark .ai-field-highlight .bg-white,
-body.theme-dark .ai-field-highlight .MuiInputBase-root {
-  background-color: #21162a;
-}
 
 body .border-input {
   border-color: lab(85.1236 -0.612259 -3.7138);
@@ -5783,18 +5765,6 @@ body .cabinet-canvas :is(select, textarea).bg-white:focus-visible {
   outline-offset: -2px;
   background: var(--ui-secondary-bg);
   padding-inline: 12px;
-}
-.compact-event-section--ai-highlighted > summary {
-  border-radius: 12px;
-  background: rgba(245, 243, 255, 0.8);
-  box-shadow: inset 0 0 0 2px rgb(167, 139, 250);
-  padding-inline: 12px;
-}
-body.theme-dark .compact-event-section--ai-highlighted > summary {
-  background: rgba(109, 40, 217, 0.2);
-  box-shadow:
-    inset 0 0 0 2px rgba(167, 139, 250, 0.76),
-    inset 0 0 0 3px rgba(221, 214, 254, 0.08);
 }
 .compact-event-section-icon { flex:none;width:20px;color:var(--cabinet-accent) }
 .compact-event-chevron {width:15px;color:var(--cabinet-muted);transition:transform .15s}

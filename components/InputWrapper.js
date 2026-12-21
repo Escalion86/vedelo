@@ -3,7 +3,9 @@ import { faBan } from '@fortawesome/free-solid-svg-icons/faBan'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import cn from 'classnames'
 import FieldHelp from './FieldHelp'
-import { forwardRef } from 'react'
+import { forwardRef, useContext } from 'react'
+import { AiFieldContext } from './AiFieldHighlight'
+import AiBadge from './AiBadge'
 
 const InputWrapper = forwardRef(
   (
@@ -41,6 +43,7 @@ const InputWrapper = forwardRef(
     },
     ref
   ) => {
+    const aiFilled = useContext(AiFieldContext)
     const hasErrorText = Boolean(error && showErrorText)
 
     const borderColorClass = error ? 'border-danger' : 'border-input'
@@ -88,10 +91,12 @@ const InputWrapper = forwardRef(
               centerLabel ? 'justify-center' : '',
               disabled ? 'cursor-not-allowed' : '',
               labelColorClass,
+              aiFilled && 'flex-wrap',
               labelClassName
             )}
           >
             {label}
+            {aiFilled ? <AiBadge title="Заполнено ИИ" /> : null}
             {help ? <FieldHelp text={help} label={label} /> : null}
             {required && (
               <FontAwesomeIcon

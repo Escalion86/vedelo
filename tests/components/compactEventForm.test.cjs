@@ -516,6 +516,27 @@ test('editor waits for an uncached past request before initializing fields', asy
   eventFromQuery = undefined
 })
 
+test('метки полного ИИ-плана различают старые задачи, правки и одинаковые новые записи без ID', () => {
+  const { aiEventEditorOptions } = require('../../helpers/aiEventEditor.mjs')
+  const event = { _id: 'review', additionalEvents: [
+    { _id: 'kept', title: 'Без правок' },
+    { title: 'Совпадение' },
+    { _id: 'changed', title: 'Было' },
+  ] }
+  const plan = { planId: 'plan', eventId: 'review', eventPatch: { additionalEvents: [
+    { title: 'Без правок', _id: 'kept', kind: 'task', description: '', date: null, done: false, googleSyncMode: 'event', googleDurationMinutes: 30 },
+    { title: 'Совпадение' },
+    { title: 'Совпадение' },
+    { _id: 'changed', title: 'Стало' },
+    { kind: 'event', title: 'Новое событие', date: '2099-12-30T12:00:00Z' },
+  ] } }
+  const before = JSON.stringify({ event, plan })
+  const options = aiEventEditorOptions(plan, event)
+  assert.deepEqual(options.aiAdditionalEventIndexes, [2, 3, 4])
+  assert.equal(JSON.stringify({ event, plan }), before)
+  assert.equal('aiAdditionalEventIndexes' in options.initialEvent, false)
+})
+
 test('compact section headers reflect AI-filled fields until their highlights are cleared', async (t) => {
   const props = {
     ...compactBase,

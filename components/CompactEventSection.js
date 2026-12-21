@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react'
 import cn from 'classnames'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import CabinetIcon from './CabinetIcon'
+import AiBadge from './AiBadge'
 
 const Section = ({
   title,
@@ -40,7 +41,6 @@ const Section = ({
         open={initiallyOpen || undefined}
         className={cn('compact-event-section', {
           'compact-event-section--highlighted': highlighted,
-          'compact-event-section--ai-highlighted': aiHighlighted,
         })}
         data-ai-filled={aiHighlighted ? 'true' : undefined}
         style={noDivider ? { borderBottom: 'none' } : undefined}
@@ -63,6 +63,7 @@ const Section = ({
               )}
             >
               {title}
+              {aiHighlighted ? <AiBadge title="Заполнено ИИ" /> : null}
             </span>
             {summary ? (
               <span
@@ -89,7 +90,7 @@ const Section = ({
         <div
           className={cn(
             'absolute top-5',
-            highlighted || aiHighlighted ? 'right-9' : 'right-6'
+            highlighted ? 'right-9' : 'right-6'
           )}
         >
           <FieldHelp text={help} label={title} />

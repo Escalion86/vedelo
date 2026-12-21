@@ -36,6 +36,7 @@ test.before(async () => {
         import AiEditAssistant from './components/AiEditAssistant';
         import CreateEventFab from './components/CreateEventFab';
         import eventFunc from './layouts/modals/modalsFunc/eventFunc';
+        import {aiEventEditorOptions} from './helpers/aiEventEditor.mjs';
         import itemsFuncAtom from './state/atoms/itemsFuncAtom';
         import useEventCreateMenu from './helpers/useEventCreateMenu';
         function DesktopCreate(){const {items,draftModals}=useEventCreateMenu();return <><CreateEventFab items={items}/>{draftModals}</>}
@@ -46,6 +47,8 @@ test.before(async () => {
         const store=createStore();
         window.fixtureEvent={_id:'event',clientId:'client',status:'active',eventDate:'2026-12-20T10:00:00Z',dateEnd:'2026-12-20T11:00:00Z',contractSum:30000,eventType:'Свадьба',description:'Исходное описание',servicesIds:[],additionalEvents:[],address:{}};
         const openEditor=(id,options)=>{store.set(siteSettingsAtom,current=>({...current,custom:{...current.custom,eventFormVariant:window.formVariant||'compact'}}));store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props:eventFunc(id,false,null,options)}]);};
+        window.openEditor=openEditor;
+        window.openTaskPlan=(patch)=>openEditor('event',aiEventEditorOptions({planId:'task-plan',eventId:'event',eventPatch:patch,steps:[]},window.fixtureEvent));
         window.openPastDateEditor=()=>openEditor(null,{initialEvent:{clientId:'client',status:'active',contractSum:5000,eventDate:'2025-10-15T12:00:00',dateEnd:'2025-10-15T13:00:00'}});
         window.openCommentEditor=()=>openEditor('event',{aiFilledFields:['description']});
         store.set(itemsFuncAtom,{event:{set:async(payload)=>{const res=await fetch('/api/events/'+payload._id,{method:'PUT',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}});return (await res.json()).data}}});
@@ -127,6 +130,200 @@ test('Отдельное создание открывает свою форму
       await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
       await page.waitForFunction(() => window.personalSaved?.title === 'Купить батарейки')
       assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
+test('ИИ: метки клиента, дат и Задач без свечения, независимые правки строк', { timeout: 120000 }, async () => {
+  for (const width of [320, 390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    page.setDefaultTimeout(5000)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    try {
+      await page.route('**/api/google-calendar/status', route => route.fulfill({ json: { success: true, data: { connected: false } } }))
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => {
+        document.body.classList.toggle('theme-dark', dark)
+        window.openEditor(null, {
+          initialEvent: { status: 'draft', clientId: 'client', eventDate: '2099-12-30T12:00:00Z', additionalEvents: [
+            { title: 'Отправить смету', date: null }, { title: 'Уточнить площадку', date: null }, { title: 'Заказать реквизит', date: null },
+          ] }, aiFilledFields: ['clientId', 'eventDate', 'additionalEvents'],
+        })
+      }, dark)
+      const clientLabel = page.locator('[data-primary-client] > .input-label')
+      await clientLabel.waitFor()
+      assert.equal(await clientLabel.locator('.ai-badge').isVisible(), true, 'Метка клиента должна быть в видимой подписи')
+      const section = name => page.locator('details').filter({ has: page.locator('summary', { hasText: name }) })
+      const dates = section('Дата и время')
+      const tasks = section('Задачи и события')
+      for (const target of [dates, tasks]) {
+        assert.equal(await target.evaluate(el => el.open), false)
+        assert.equal(await target.locator('summary .ai-badge').isVisible(), true)
+        assert.equal(await target.getAttribute('data-ai-filled'), 'true')
+      }
+      assert.equal(await section('Место проведения').getAttribute('data-ai-filled'), null)
+      const helpGeometry = async () => tasks.locator('summary').evaluate(el => {
+        const arrow = el.querySelector('.compact-event-chevron').getBoundingClientRect()
+        const help = el.parentElement.nextElementSibling.querySelector('button').getBoundingClientRect()
+        return { arrow: arrow.right, help: help.right, separate: help.right <= arrow.left }
+      })
+      const before = await helpGeometry()
+      assert.equal(before.separate, true)
+      await tasks.locator('summary').click()
+      const row = title => tasks.locator('.rounded-xl').filter({ has: page.getByText(title, { exact: false }) })
+      const first = row('Отправить смету'), second = row('Уточнить площадку'), third = row('Заказать реквизит')
+      for (const target of [first, second, third]) assert.equal(await target.locator('.ai-badge').isVisible(), true)
+      await tasks.locator('summary').click()
+      await tasks.locator('summary').press('Enter')
+      assert.equal(await tasks.locator('[data-ai-filled="true"]').count(), 3)
+      assert.equal(await page.locator('.ai-field-highlight, .compact-event-section--ai-highlighted').count(), 0)
+      assert.equal(await tasks.locator('summary').evaluate(el => getComputedStyle(el).boxShadow), 'none')
+      assert.equal(await page.locator('.ai-filled-hint').evaluate(el => {
+        const css = getComputedStyle(el)
+        return css.boxShadow === 'none' && css.backgroundColor === 'rgba(0, 0, 0, 0)'
+      }), true)
+      const edit = async target => target.getByRole('button', { name: 'Редактировать задачу', exact: true }).click()
+      await edit(first)
+      await page.getByRole('button', { name: 'Отмена', exact: true }).last().click()
+      assert.equal(await first.locator('.ai-badge').count(), 1)
+      await edit(first)
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).last().click()
+      assert.equal(await first.locator('.ai-badge').count(), 1, 'Подтверждение без изменений не снимает метку')
+      await tasks.getByRole('button', { name: 'Добавить задачу/событие', exact: true }).click()
+      await page.getByPlaceholder('Например, отправить смету').fill('Ручная задача')
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).last().click()
+      assert.equal(await row('Ручная задача').locator('.ai-badge').count(), 0)
+      assert.equal(await tasks.locator('[data-ai-filled="true"]').count(), 3)
+      await edit(first)
+      await page.getByPlaceholder('Например, отправить смету').fill('Отправить новую смету')
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).last().click()
+      assert.equal(await row('Отправить новую смету').locator('.ai-badge').count(), 0)
+      assert.equal(await second.locator('.ai-badge').count(), 1)
+      await row('Отправить новую смету').getByRole('button', { name: 'Удалить задачу', exact: true }).click()
+      assert.equal(await second.locator('.ai-badge').count(), 1, 'Удаление соседней строки не сдвигает метки')
+      await second.getByRole('button', { name: 'Отметить как выполнено', exact: true }).click()
+      assert.equal(await third.locator('.ai-badge').count(), 1)
+      await tasks.getByRole('checkbox', { name: 'Показывать выполненные', exact: true }).check()
+      assert.equal(await second.locator('.ai-badge').count(), 0)
+      await second.getByRole('button', { name: 'Отметить как не выполнено', exact: true }).click()
+      assert.equal(await second.locator('.ai-badge').count(), 0)
+      assert.equal(await third.locator('.ai-badge').count(), 1)
+      await third.getByRole('button', { name: 'Удалить задачу', exact: true }).click()
+      assert.equal(await tasks.getAttribute('data-ai-filled'), null)
+      assert.equal(await tasks.locator('.ai-badge').count(), 0)
+      assert.equal(await clientLabel.locator('.ai-badge').count(), 1)
+      assert.equal(await dates.getAttribute('data-ai-filled'), 'true')
+      const after = await helpGeometry()
+      assert.equal(after.separate, true)
+      assert.equal(after.arrow, before.arrow)
+      assert.equal(after.help, before.help)
+      await dates.locator('summary').click()
+      assert.equal(await dates.locator('.input-label .ai-badge').count(), 1)
+      assert.equal(await dates.locator('.input-label').filter({ hasText: 'Окончание' }).locator('.ai-badge').count(), 0)
+      await tasks.locator('summary').click()
+      await tasks.locator('summary').press('Enter')
+      assert.equal(await row('Ручная задача').isVisible(), true)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
+test('ИИ: метки полного плана задач не помечают старые строки, пустые и ручные списки', { timeout: 90000 }, async () => {
+  for (const width of [390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    page.setDefaultTimeout(5000)
+    try {
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => {
+        document.body.classList.toggle('theme-dark', dark)
+        window.fixtureEvent.additionalEvents = [{ _id: 'old', title: 'Старая задача' }, { _id: 'changed', title: 'Прежний текст' }]
+        window.openTaskPlan({ additionalEvents: [
+          { _id: 'old', title: 'Старая задача', kind: 'task', description: '', date: null, done: false },
+          { _id: 'changed', title: 'Изменено ИИ' }, { title: 'Новая задача ИИ' },
+        ] })
+      }, dark)
+      const tasks = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Задачи и события' }) })
+      await tasks.locator('summary').waitFor()
+      assert.equal(await tasks.locator('summary .ai-badge').count(), 1)
+      await tasks.locator('summary').click()
+      const row = text => tasks.locator('.rounded-xl').filter({ hasText: text })
+      assert.equal(await row('Старая задача').locator('.ai-badge').count(), 0)
+      for (const text of ['Изменено ИИ', 'Новая задача ИИ']) assert.equal(await row(text).locator('.ai-badge').count(), 1)
+      await row('Изменено ИИ').getByRole('button', { name: 'Удалить задачу', exact: true }).click()
+      assert.equal(await row('Новая задача ИИ').locator('.ai-badge').count(), 1)
+      await row('Новая задача ИИ').getByRole('button', { name: 'Удалить задачу', exact: true }).click()
+      assert.equal(await tasks.getAttribute('data-ai-filled'), null)
+      assert.equal(await page.locator('.ai-filled-hint').count(), 0)
+      await page.reload()
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(() => window.openEditor(null, { initialEvent: { status: 'draft', additionalEvents: [] }, aiFilledFields: ['additionalEvents'] }))
+      await tasks.locator('summary').waitFor()
+      assert.equal(await tasks.locator('.ai-badge').count(), 0)
+      assert.equal(await page.locator('.ai-filled-hint').count(), 0)
+      await page.reload()
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(() => window.openEditor(null, { initialEvent: { status: 'draft', additionalEvents: [{ title: 'Ручная' }] } }))
+      await tasks.locator('summary').waitFor()
+      assert.equal(await tasks.locator('.ai-badge').count(), 0)
+    } finally { await page.close() }
+  }
+})
+
+test('ИИ: метки нескольких полей обеих форм снимаются без потери фокуса и соседних значений', { timeout: 90000 }, async () => {
+  for (const variant of ['compact', 'classic']) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: variant === 'compact' ? 390 : 1365, height: 850 } })
+    page.setDefaultTimeout(5000)
+    try {
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(({ variant, dark }) => {
+        document.body.classList.toggle('theme-dark', dark)
+        window.formVariant = variant
+        window.fixtureEvent.additionalEvents = [{ title: 'Проверить подсказку' }]
+        window.openEditor('event', {
+          aiFilledFields: ['description', 'eventType', 'eventDate', 'dateEnd', 'additionalEvents'],
+        })
+      }, { variant, dark })
+      if (variant === 'compact') await page.locator('summary').filter({ hasText: 'Другие детали' }).click()
+      const comment = page.getByRole('textbox', { name: 'Комментарий', exact: true })
+      await comment.waitFor()
+      const field = comment.locator('xpath=ancestor::div[@data-ai-filled="true"][1]')
+      assert.equal(await field.locator('.input-label .ai-badge').count(), 1)
+      await comment.evaluate(el => { window.originalCommentField = el })
+      await comment.fill('Проверено вручную')
+      assert.equal(await comment.evaluate(el => el === window.originalCommentField && el === document.activeElement), true)
+      await comment.press('End')
+      await comment.press('!')
+      assert.equal(await comment.inputValue(), 'Проверено вручную!')
+      if (variant === 'compact') {
+        await page.locator('summary').filter({ hasText: 'Свадьба' }).click()
+        await page.locator('summary').filter({ hasText: 'Дата и время' }).click()
+      }
+      const labels = page.locator('.input-label')
+      for (const text of [variant === 'compact' ? 'Начало' : 'Дата начала', variant === 'compact' ? 'Окончание' : 'Дата окончания', 'Тип заказа']) {
+        assert.equal(await labels.filter({ hasText: text }).locator('.ai-badge').count(), 1)
+      }
+      assert.equal(await page.locator('.ai-field-highlight, .compact-event-section--ai-highlighted').count(), 0)
+      if (variant === 'classic') await page.getByRole('tab', { name: 'Клиент и Контакты', exact: true }).click()
+      const taskHelp = page.getByRole('button', { name: 'Подсказка: Задачи и события', exact: true })
+      await taskHelp.waitFor()
+      assert.equal(await page.getByRole('button', { name: /Подсказка: \[object Object\]/ }).count(), 0)
+      const taskLabel = variant === 'classic'
+        ? page.locator('.input-label').filter({ hasText: 'Задачи и события' })
+        : page.locator('summary').filter({ hasText: 'Задачи и события' })
+      const badge = taskLabel.locator('.ai-badge')
+      assert.equal(await badge.isVisible(), true)
+      const badgeBox = await badge.boundingBox(), helpBox = await taskHelp.boundingBox()
+      assert.ok(badgeBox.x + badgeBox.width <= helpBox.x || helpBox.x + helpBox.width <= badgeBox.x)
+      await taskHelp.click()
+      assert.equal(await taskHelp.getAttribute('aria-expanded'), 'true')
+      await taskHelp.press('Escape')
+      assert.equal(await taskHelp.getAttribute('aria-expanded'), 'false')
     } finally { await page.close() }
   }
 })
@@ -785,7 +982,7 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
       assert.equal(await page.getByRole('textbox').count(),0)
       await page.getByRole('button', {name:'Завершить запись'}).click()
       await page.waitForFunction(()=>window.createdDraft?.initialEvent?.clientId==='client')
-      await page.getByText('Поля с фиолетовой подсветкой заполнены ИИ.',{exact:false}).waitFor()
+      await page.getByText('Проверьте поля с меткой «ИИ».',{exact:false}).waitFor()
       assert.deepEqual(assistantRequests.slice(-2).map(({ inputSource, clipboardPhone }) => [inputSource, clipboardPhone]),
         [['voice', undefined], ['voice', '79992222222']])
       assert.equal(await page.getByText('Уточнение голосового запроса',{exact:true}).count(),0)
