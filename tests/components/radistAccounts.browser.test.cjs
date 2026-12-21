@@ -14,10 +14,12 @@ import AttentionWorkspace from './layouts/content/AttentionWorkspace'
 import clientSelect from './layouts/modals/modalsFunc/clientSelectFunc'
 import {useState} from 'react'
 import chat from './layouts/modals/modalsFunc/clientMessengerFunc'
+import ModalsPortal from './layouts/modals/ModalsPortal'
+import modalsAtom from '@state/atoms/modalsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import {useMessengerSummaryQuery} from '@helpers/useMessengerSummary'
-const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:location.search==='?menu-user'?'user':'dev'}
+const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:location.search.endsWith('-user')?'user':'dev'}
 store.set(loggedUserAtom,user)
 store.set(siteSettingsAtom,{custom:{telegramBusinessEnabled:false,avitoEnabled:false,vkGroupEnabled:false}})
 const Chat=chat('client').Children
@@ -29,9 +31,15 @@ function View(){
  window.selectClient=(callback,title,options)=>setPicker(clientSelect(callback,title,options))
  window.showEventChat=mode==='event-chat'?(...args)=>setEventChat(chat(...args)):undefined
  return <main className="cabinet-canvas" style={{padding:12,maxWidth:650,margin:'auto',height:'88dvh',display:'flex',flexDirection:'column'}}>
- {location.pathname==='/cabinet/attention'?<Attention/>:mode.startsWith('menu')?<SectionsContent/>:mode==='event-chat'?(eventChat?<eventChat.Children/>:<ClientChatButton clientId="client" avitoEventId="event-1" withTitle/>):mode==='chat'?<Chat/>:mode==='button'?<ClientChatButton clientId="client"/>:mode.startsWith('inbox')?<RadistInbox enabled count={3} focusThreadId={mode==='inbox-event'?'thread-2':undefined}>Рабочие диалоги</RadistInbox>:<SettingsView/>}
+ {location.pathname==='/cabinet/attention'?<Attention/>:mode.startsWith('menu')?<SectionsContent/>:mode==='event-chat'?(eventChat?<eventChat.Children/>:<ClientChatButton clientId="client" avitoEventId="event-1" withTitle/>):mode==='chat'?<Chat/>:mode.startsWith('discover')?<DiscoverDialog/>:mode==='button'?<ClientChatButton clientId="client"/>:mode.startsWith('inbox')?<RadistInbox enabled count={3} focusThreadId={mode==='inbox-event'?'thread-2':undefined}>Рабочие диалоги</RadistInbox>:<SettingsView/>}
  {picker&&<section aria-label="Выбор клиента"><picker.Children closeModal={()=>setPicker(null)}/></section>}
  </main>
+}
+function DiscoverDialog(){
+ const {data}=useMessengerSummaryQuery({refetchInterval:false})
+ return <><button onClick={()=>store.set(modalsAtom,[{id:0,props:chat('client')}])}>Открыть диалог</button>
+ <output aria-label="Сводка диалогов">{data?.byClientId?.client?.conversationCount}</output>
+ <ModalsPortal/></>
 }
 function Attention(){
  const {data}=useMessengerSummaryQuery()
@@ -65,19 +73,20 @@ async function checkPage(page, errors, name) {
   await capture(page, name)
 }
 
-async function prepare(h, mode, width, dark, handler) {
+async function prepare(h, mode, width, dark, handler, clock = false) {
   const page = await h.browser.newPage({ viewport: { width, height: 900 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', item => { if (item.type() === 'error' && !item.text().startsWith('Failed to load resource:')) errors.push(item.text()) })
   page.setDefaultTimeout(2500)
+  if (clock) await page.clock.install()
   await page.addInitScript(dark => document.addEventListener('DOMContentLoaded', () => document.body.classList.toggle('theme-dark', dark)), dark)
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
     if (url.origin !== h.origin) return route.abort()
     if (!url.pathname.startsWith('/api/')) return route.continue()
     const req = route.request(), body = req.postDataJSON()
-    const data = handler(url, body, req.method())
+    const data = await handler(url, body, req.method())
     if (data?.error) return route.fulfill({ status: data.status || 409, json: { success: false, error: data.error } })
     if (data === undefined) { errors.push(url.pathname); return route.abort() }
     return route.fulfill({ json: { success: true, data } })
@@ -131,6 +140,319 @@ test('Карточка открывает пустой чат при досту�
     await button('Открыть чат с клиентом').click()
     assert.deepEqual(await page.evaluate(() => window.opened), ['client', undefined])
   } finally { await h.close() }
+})
+
+const localMessage = (_id, text, n, thread = oldChat) => ({
+  _id, text, provider:thread.provider, conversationId:thread._id,
+  sentAt:new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString(), direction:'outgoing', unread:false,
+})
+const discovered = localMessage('first', 'Первое сообщение из МАКСа', 45, start)
+const searchBody = { action:'discover', clientId:'client' }
+const summary = count => ({ byClientId:{ client:{ conversationCount:count } } })
+
+test('Диалог: тихий поиск один раз, с сохранением черновика, канала, страниц и прокрутки', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix.filter(([width]) => width !== 320)) {
+      const recent = Array.from({length:25}, (_, i) => localMessage(`local-${i}`, `Местное сообщение №${i}`, i + 2))
+      const old = localMessage('older', 'Сообщение из сохранённой страницы', 0)
+      const {promise:discovery, resolve:finishDiscovery} = Promise.withResolvers()
+      const {promise:paging, resolve:finishPage} = Promise.withResolvers()
+      const posts = [], reads = []
+      let found = false
+      const {page, errors, button} = await prepare(h, 'discover', width, dark, (url, body, method) => {
+        if (url.pathname === '/api/clients/messenger-summary') return summary(found ? 2 : 1)
+        if (url.pathname === '/api/clients/client') return client
+        if (url.pathname === '/api/clients') return [client]
+        if (url.pathname === '/api/integrations/radist' && method === 'POST') {
+          posts.push(body)
+          return body.action === 'discover' ? discovery : undefined
+        }
+        if (url.pathname !== '/api/clients/client/messenger' || method !== 'GET') return
+        const before = url.searchParams.get('before')
+        reads.push(before)
+        if (before) return paging
+        return { conversations:found ? [start, oldChat] : [oldChat], messages:found ? [...recent, discovered] : recent,
+          radistSources:[{...source, history:true}], older:{vk:'local-page'},
+          defaultProvider:found ? 'radist' : 'vk', defaultConversationId:found ? 'new' : 'old' }
+      }, true)
+      const dialog = page.getByRole('dialog', {name:'Диалог с клиентом'})
+      const stream = dialog.getByRole('log', {name:'Переписка'})
+      const select = dialog.getByLabel('Ответить через')
+      const text = dialog.getByLabel('Написать клиенту')
+      await page.getByLabel('Сводка диалогов').getByText('1').waitFor()
+      assert.deepEqual(reads, [])
+      assert.deepEqual(posts, [])
+      await button('Открыть диалог').click()
+      await stream.getByText('Местное сообщение №24', {exact:true}).waitFor()
+      assert.equal(await stream.getByText(discovered.text).count(), 0)
+      await select.selectOption('start:8:target-1')
+      await text.fill('Незаконченный ответ')
+      assert.equal(await button('Отправить').isEnabled(), true)
+      await checkPage(page, errors, `radist-discover-pending-${width}-${dark}`)
+
+      const pageRequested = page.waitForRequest(req => new URL(req.url()).searchParams.get('before') === 'local-page')
+      await button('Показать более ранние сообщения').click()
+      await pageRequested
+      assert.deepEqual(posts, [searchBody], 'Открытие обычного диалога должно запустить поиск без ручной привязки')
+      const received = page.waitForResponse(res => res.request().postDataJSON()?.action === 'discover')
+      found = true
+      finishDiscovery({changed:true})
+      await (await received).finished()
+      await page.getByLabel('Сводка диалогов').getByText('2').waitFor()
+      assert.deepEqual(reads, [null, 'local-page'], 'Фоновое чтение ждёт завершения загрузки страницы')
+      assert.equal(await button('Загружаем…').isDisabled(), true)
+      const anchor = stream.getByText('Местное сообщение №4', {exact:true})
+      await anchor.evaluate(el => el.scrollIntoView({block:'start'}))
+      const offset = () => anchor.evaluate(el => el.getBoundingClientRect().top - el.closest('[role=log]').getBoundingClientRect().top)
+      const beforeRefresh = await offset()
+      finishPage({messages:[old], older:{}})
+      await stream.getByText(old.text).waitFor()
+      await stream.getByText(discovered.text).waitFor()
+      assert.ok(Math.abs((await offset()) - beforeRefresh) <= 2, 'Прокрутка не прыгает к новому сообщению')
+      assert.equal(await button('Обновить сообщения').isEnabled(), true)
+      assert.equal(await button('Показать более ранние сообщения').count(), 0)
+      assert.equal(await stream.getByText(old.text).count(), 1)
+      assert.equal(await select.inputValue(), 'start:8:target-1')
+      assert.equal(await text.inputValue(), 'Незаконченный ответ')
+      assert.equal(await button('Привязать чат').isVisible(), true)
+      assert.deepEqual(reads, [null, 'local-page', null])
+
+      // Прокручиваем виртуальные часы, но опрос, запрос и отрисовка настоящие.
+      const polled = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
+      await page.clock.fastForward(30_001)
+      await (await polled).finished()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.ok(Math.abs((await offset()) - beforeRefresh) <= 2)
+      assert.equal(await text.inputValue(), 'Незаконченный ответ')
+      assert.equal(await select.inputValue(), 'start:8:target-1')
+      await stream.getByText(discovered.text).scrollIntoViewIfNeeded()
+      await checkPage(page, errors, `radist-discovered-${width}-${dark}`)
+      const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
+      await button('Обновить сообщения').click()
+      await (await refreshed).finished()
+      await page.waitForFunction(() => !document.querySelector('[aria-label="Обновить сообщения"]').disabled)
+      assert.deepEqual(posts, [searchBody])
+      assert.equal(await text.inputValue(), 'Незаконченный ответ')
+      assert.equal(await stream.getByText(old.text).count(), 1)
+      await page.close()
+    }
+  } finally { await h.close() }
+})
+
+test('Диалог: успешный повтор первой загрузки запускает тихий поиск ровно один раз', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix.filter(([width]) => width !== 320)) {
+      const row = localMessage('local', 'Локальная переписка после повтора', 10)
+      const latest = localMessage('latest', 'Сообщение после ручного обновления', 46)
+      const initial = {conversations:[oldChat],messages:[row],radistSources:[{...source,history:true}]}
+      const posts = []
+      let reads = 0
+      const {promise:discovery, resolve:finishDiscovery} = Promise.withResolvers()
+      try {
+        const {page, errors, button} = await prepare(h, 'discover', width, dark, (url, body, method) => {
+          if (url.pathname === '/api/clients/messenger-summary') return summary(1)
+          if (url.pathname === '/api/clients/client') return client
+          if (url.pathname === '/api/clients') return [client]
+          if (url.pathname === '/api/integrations/radist' && method === 'POST') {
+            posts.push(body)
+            return body.action === 'discover' ? discovery : undefined
+          }
+          if (url.pathname !== '/api/clients/client/messenger' || method !== 'GET') return
+          if (++reads === 1) return {status:503,error:{message:'Временная ошибка'}}
+          if (reads === 2) return initial
+          return {...initial,conversations:[oldChat,start],messages:[row,discovered,...(reads > 3 ? [latest] : [])]}
+        })
+        await button('Открыть диалог').click()
+        const dialog = page.getByRole('dialog', {name:'Диалог с клиентом'})
+        const stream = dialog.getByRole('log', {name:'Переписка'})
+        await dialog.getByRole('alert').getByText('Не удалось загрузить переписку.').waitFor()
+        assert.equal(reads, 1)
+        assert.deepEqual(posts, [])
+
+        const requested = page.waitForRequest(req => req.postDataJSON()?.action === 'discover')
+          .catch(error => { if (error.name !== 'TimeoutError') throw error })
+        await button('Повторить загрузку').click()
+        await stream.getByText(row.text).waitFor()
+        assert.equal(await dialog.getByRole('alert').count(), 0)
+        assert.equal(await stream.getByText(discovered.text).count(), 0)
+        assert.ok(await requested, 'Первое успешное чтение после ошибки должно запустить поиск Радиста')
+        assert.equal(reads, 2)
+
+        finishDiscovery({changed:true})
+        await stream.getByText(discovered.text).waitFor()
+        assert.equal(reads, 3)
+        await button('Обновить сообщения').click()
+        await stream.getByText(latest.text).waitFor()
+        assert.equal(reads, 4)
+        assert.deepEqual(posts, [searchBody])
+        await checkPage(page, errors, `radist-discover-retry-${width}-${dark}`)
+        await page.close()
+      } finally { finishDiscovery({changed:false}) }
+    }
+  } finally { await h.close() }
+})
+
+test('Диалог: ограничения истории и роли, ошибка и отсутствие изменений не мешают переписке', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    const outcomes = [
+      {sources:[{...source,history:false}]},
+      {sources:[source, {...source,id:9,history:'true'}, {...source,id:10,kind:'waba',history:true}]},
+      {sources:[{...source,history:true}],mode:'discover-user'},
+      {sources:[{...source,history:true}],result:{status:503,error:{message:'Временная ошибка'}}},
+      {sources:[{...source,history:true}],result:{changed:false}},
+    ]
+    for (const [i, {sources, mode = 'discover', result}] of outcomes.entries()) {
+      const row = localMessage('only', 'Местная переписка', 10)
+      const posts = []
+      let reads = 0, summaries = 0
+      const {page, errors, button} = await prepare(h, mode, 390, i % 2 === 1, (url, body, method) => {
+        if (url.pathname === '/api/clients/messenger-summary') { summaries++; return summary(1) }
+        if (url.pathname === '/api/clients/client') return client
+        if (url.pathname === '/api/clients') return [client]
+        if (url.pathname === '/api/integrations/radist' && method === 'POST') { posts.push(body); return result }
+        if (url.pathname !== '/api/clients/client/messenger' || method !== 'GET') return
+        // Ручное обновление уже может вернуть включённую историю, но не запускает поиск.
+        return {conversations:[oldChat],messages:[row],radistSources:++reads === 1 ? sources : [{...source,history:true}]}
+      })
+      const received = result && page.waitForResponse(res => res.request().postDataJSON()?.action === 'discover')
+      await button('Открыть диалог').click()
+      const text = page.getByLabel('Написать клиенту')
+      await page.getByRole('log').getByText(row.text).waitFor()
+      if (received) await (await received).finished()
+      await text.fill('Черновик ответа')
+      assert.equal(await button('Отправить').isEnabled(), true)
+      assert.equal(await page.getByRole('alert').count(), 0)
+      assert.equal(await page.getByText('Загружаем переписку…').count(), 0)
+      assert.equal(await button('Привязать чат').count(), mode === 'discover-user' ? 0 : 1)
+      assert.equal(reads, 1)
+      assert.equal(summaries, 1)
+      const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
+      await button('Обновить сообщения').click()
+      await (await refreshed).finished()
+      await page.waitForFunction(() => !document.querySelector('[aria-label="Обновить сообщения"]').disabled)
+      assert.equal(await text.inputValue(), 'Черновик ответа')
+      assert.deepEqual(posts, result ? [searchBody] : [])
+      assert.equal(reads, 2)
+      await checkPage(page, errors, `radist-discover-limits-${i}`)
+      await page.close()
+    }
+  } finally { await h.close() }
+})
+
+test('Диалог: поиск не мешает отправке, позднее фоновое чтение не отменяет ручное обновление', runs, async () => {
+  const h = await startHarness(entry, seams)
+  const {promise:discovery, resolve:finishDiscovery} = Promise.withResolvers()
+  const {promise:sending, resolve:finishSend} = Promise.withResolvers()
+  const {promise:stale, resolve:finishStaleRead} = Promise.withResolvers()
+  try {
+    const row = localMessage('only', 'Местная переписка', 10)
+    const sent = localMessage('sent', 'Ответ из Ведело', 46)
+    const latest = localMessage('latest', 'Сообщение из ручного обновления', 47)
+    const initial = {conversations:[oldChat],messages:[row],radistSources:[{...source,history:true}]}
+    const current = {...initial,conversations:[oldChat,start],messages:[row,discovered,sent,latest]}
+    const posts = [], replies = []
+    let reads = 0, found = false
+    const isRead = req => req.method() === 'GET' && req.url().endsWith('/api/clients/client/messenger')
+    const {page, errors, button} = await prepare(h, 'discover', 1365, false, (url, body, method) => {
+      if (url.pathname === '/api/clients/messenger-summary') return summary(found ? 2 : 1)
+      if (url.pathname === '/api/clients/client') return client
+      if (url.pathname === '/api/clients') return [client]
+      if (url.pathname === '/api/integrations/radist' && body?.action === 'discover') { posts.push(body); return discovery }
+      if (url.pathname !== '/api/clients/client/messenger') return
+      if (method === 'POST') { replies.push(body); return sending }
+      if (method === 'GET') return ++reads === 1 ? initial : reads === 2 ? stale : current
+    })
+    const discoveryStarted = page.waitForRequest(req => req.postDataJSON()?.action === 'discover')
+    await button('Открыть диалог').click()
+    const stream = page.getByRole('log')
+    const text = page.getByLabel('Написать клиенту')
+    await stream.getByText(row.text).waitFor()
+    await discoveryStarted
+    const sentRequest = page.waitForRequest(req => req.postDataJSON()?.text === sent.text)
+    await text.fill(sent.text)
+    await button('Отправить').click()
+    await sentRequest
+    found = true
+    finishDiscovery({changed:true})
+    await page.getByLabel('Сводка диалогов').getByText('2').waitFor()
+    assert.equal(reads, 1, 'Фоновое чтение ждёт подтверждения отправки')
+    const backgroundRead = page.waitForRequest(isRead)
+    finishSend({...initial,messages:[row,sent]})
+    const pending = await backgroundRead
+    await stream.getByText(sent.text).waitFor()
+    assert.equal(await text.inputValue(), '')
+    const aborted = page.waitForEvent('requestfailed', { predicate:req => req === pending })
+    await button('Обновить сообщения').click()
+    await aborted
+    await stream.getByText(latest.text).waitFor()
+    finishStaleRead({...current,messages:[row,discovered]})
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Обновить сообщения"]').disabled)
+    assert.equal(await stream.getByText(sent.text).count(), 1)
+    assert.equal(await stream.getByText(latest.text).count(), 1)
+    assert.deepEqual(replies, [{provider:'vk',conversationId:'old',text:sent.text}])
+    assert.deepEqual(posts, [searchBody])
+    await checkPage(page, errors, 'radist-discover-newer-response')
+  } finally {
+    finishDiscovery({changed:false})
+    finishSend({})
+    finishStaleRead({})
+    await h.close()
+  }
+})
+
+test('Диалог: закрытие отменяет поиск, повторное открытие пустого диалога показывает найденное', runs, async () => {
+  const h = await startHarness(entry, seams)
+  const {promise:firstSearch, resolve:finishFirst} = Promise.withResolvers()
+  const {promise:secondSearch, resolve:finishSecond} = Promise.withResolvers()
+  try {
+    const posts = []
+    let found = false, summaries = 0, reads = 0
+    const {page, errors, button} = await prepare(h, 'discover', 390, true, (url, body, method) => {
+      if (url.pathname === '/api/clients/messenger-summary') { summaries++; return summary(found ? 1 : 0) }
+      if (url.pathname === '/api/clients/client') return client
+      if (url.pathname === '/api/clients') return [client]
+      if (url.pathname === '/api/integrations/radist' && body?.action === 'discover') {
+        posts.push(body)
+        return posts.length === 1 ? firstSearch : secondSearch
+      }
+      if (url.pathname !== '/api/clients/client/messenger' || method !== 'GET') return
+      reads++
+      return {conversations:found ? [start] : [],messages:found ? [discovered] : [],radistSources:[{...source,history:true,targets:[]}]}
+    })
+    const dialog = page.getByRole('dialog', {name:'Диалог с клиентом'})
+    const isDiscovery = req => req.postDataJSON()?.action === 'discover'
+    let requested = page.waitForRequest(isDiscovery)
+    await button('Открыть диалог').click()
+    await dialog.getByText('Сообщений пока нет.').waitFor()
+    const first = await requested
+    const aborted = page.waitForEvent('requestfailed', { predicate:req => req === first })
+    await button('Закрыть окно').click()
+    await aborted
+    finishFirst({changed:true})
+    await dialog.waitFor({state:'detached'})
+    assert.equal(summaries, 1)
+    assert.equal(reads, 1)
+
+    requested = page.waitForRequest(isDiscovery)
+    await button('Открыть диалог').click()
+    await dialog.getByText('Сообщений пока нет.').waitFor()
+    await requested
+    found = true
+    finishSecond({changed:true})
+    await dialog.getByRole('log').getByText(discovered.text).waitFor()
+    assert.equal(await dialog.getByLabel('Ответить через').inputValue(), 'radist:new')
+    assert.equal(await dialog.getByLabel('Написать клиенту').isEnabled(), true)
+    assert.deepEqual(posts, [searchBody, searchBody])
+    assert.equal(reads, 3)
+    await checkPage(page, errors, 'radist-discovered-empty-390-true')
+  } finally {
+    finishFirst({changed:false})
+    finishSecond({changed:false})
+    await h.close()
+  }
 })
 
 test('Диалог: первый старт не перенаправляет ответ и не теряет текст при сбое', runs, async () => {
@@ -273,7 +595,8 @@ test('Заявка Авито: после переключения доступ�
       const row = (thread, _id, text, n, extras = {}) => ({ _id, provider:thread.provider, conversationId:thread._id, text,
         sentAt:new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString(), direction:'incoming', unread:false, ...extras })
       const current = row(active, 'current', 'Входящее после переключения', 10, {unread:true})
-      const initial = { conversations:[archive, active, sibling, wrongKind], defaultProvider:'avito', defaultConversationId:'archive', older:{avito:'archive-cursor',radist:'radist-cursor'}, messages:[
+      const initial = { conversations:[archive, active, sibling, wrongKind], defaultProvider:'avito', defaultConversationId:'archive',
+        radistSources:[{...source,history:true}], older:{avito:'archive-cursor',radist:'radist-cursor'}, messages:[
         row(archive, 'archive-now', 'Входящее до переключения', 9), current, row(sibling, 'sibling-now', 'Соседнее объявление', 12),
         row(wrongKind, 'wrong-kind-now', 'Другой мессенджер', 13), row({...active,provider:'vk'}, 'wrong-provider', 'Совпавший идентификатор', 14),
       ] }

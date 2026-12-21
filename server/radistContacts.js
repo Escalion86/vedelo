@@ -4,6 +4,7 @@ import Conversations from '@models/RadistConversations'
 import AvitoConversations from '@models/AvitoConversations'
 import { radistLabel } from '@helpers/radistAccess'
 import { sourceLabel } from './radistRules'
+import { api, positive, verifyChat } from './radistApi'
 
 export const phoneForRadist = (value) => {
   const raw = String(value ?? '').trim()
@@ -28,7 +29,7 @@ const phoneFields = {
 }
 const phoneUnavailable = (client, kind) => client[phoneFields[kind]?.[1]] === true
 const channelPhone = (client, kind) => phoneForRadist(client[phoneFields[kind]?.[0]])
-const clientPhoneOptions = (client, kind) => phoneUnavailable(client, kind) ? [] :
+export const clientPhoneOptions = (client, kind) => phoneUnavailable(client, kind) ? [] :
   [channelPhone(client, kind), phoneForRadist(client.phone)].filter(Boolean)
 
 export function clientPhone(client, kind) {
@@ -44,6 +45,8 @@ export const radistPhoneSlots = (client) => Object.fromEntries(Object.keys(phone
 const telegramId = (value) => /^\d{1,20}$/.test(String(value ?? '')) ? String(value) : ''
 const maxId = (value) => /^https:\/\/(?:www\.)?max\.ru\/(?:id)?(\d{5,20})\/?$/i.exec(value || '')?.[1] || ''
 const clientUsername = (client, kind) => username(kind === 'telegram' ? client.telegram : kind === 'vk_direct' ? client.vk : '')
+export const stableRadistId = (client, kind) => kind === 'telegram' ? telegramId(client.telegramUserId) :
+  kind === 'max_personal' ? maxId(client.max) : ''
 
 export function targetsFor(source, client) {
   if (!source.active || source.rules?.allowReply === false || !client || client.archive) return []
@@ -72,6 +75,7 @@ export function chatMatchesTarget(chat, target) {
 export const radistSourcesForClient = (cfg, client) => client ? (cfg?.sources || []).filter((s) => s.active).map((s) => ({
   id: s.id, kind: s.kind, name: s.name, label: sourceLabel(radistLabel(s.kind), s, cfg.sources),
   allowReply: s.rules?.allowReply !== false,
+  ...(s.rules?.history === true ? { history: true } : {}),
   targets: targetsFor(s, client).map(({ key, label }) => ({ key, label })),
 })) : []
 
@@ -110,13 +114,36 @@ export function clientsWithRadistPhone(tenantId, phone, kind) {
 function stablePeer(kind, peer) {
   if (kind === 'telegram' && telegramId(peer)) return { telegramUserId: peer }
   if (kind === 'max_personal' && /^\d{5,20}$/.test(peer)) {
-    const links = ['max.ru', 'www.max.ru'].flatMap((host) => ['', 'id'].flatMap((prefix) => ['', '/'].map((suffix) => `https://${host}/${prefix}${peer}${suffix}`)))
-    return { max: { $in: links } }
+    return { max: new RegExp(`^https://(?:www\\.)?max\\.ru/(?:id)?${peer}/?$`, 'i') }
   }
   return null
 }
 
-export async function resolveRadistPeer(cfg, source, chat) {
+// Вызывается до блокировки записи: поиск контактов может сам доставить вебхук.
+export async function verifyRadistPhonePeer(cfg, source, chat) {
+  const phone = phoneForRadist(chat.phone)
+  const rows = await api(cfg, `contacts/?${new URLSearchParams({ phone })}`)
+  if (rows?.count === 0 && rows.total_count === 0 && Array.isArray(rows.items) && !rows.items.length) return true
+  if (rows?.count !== 1 || rows.total_count !== 1 || rows.items?.length !== 1) return false
+  const contact = rows.items[0]
+  if (!contact || contact.is_group || contact.blacklist_item_id || !Array.isArray(contact.phones) ||
+      !contact.phones.some((p) => phoneForRadist(p?.value) === phone) ||
+      !Array.isArray(contact.chats) || contact.chats.length > 25) return false
+  for (const item of contact.chats) {
+    if (item?.connection_id !== source.id) continue
+    if (!positive(item.chat_id) || !['string', 'number'].includes(typeof item.source_chat_id) || !String(item.source_chat_id)) return false
+    if (item.chat_id === chat.chat_id && String(item.source_chat_id) === String(chat.source_chat_id)) continue
+    const neighbour = await verifyChat(cfg, source, item.chat_id)
+    if (String(neighbour.source_chat_id) !== String(item.source_chat_id)) return false
+    if (neighbour.is_group || neighbour.blacklist_item_id) continue
+    const number = phoneForRadist(neighbour.phone || item.phone)
+    // Отсутствие номера не доказывает, что другой профиль относится к другому человеку.
+    if (!number || (number === phone && String(neighbour.source_chat_id) !== String(chat.source_chat_id))) return false
+  }
+  return true
+}
+
+export async function resolveRadistPeer(cfg, source, chat, { requirePhoneCheck = false } = {}) {
   const tenantId = cfg._id
   const peer = String(chat.source_chat_id)
   const phone = phoneForRadist(chat.phone)
@@ -141,12 +168,13 @@ export async function resolveRadistPeer(cfg, source, chat) {
   if (byId.length === 1 && byPhone.length === 1 && candidates.size === 2)
     return phoneUnavailable(byId[0], source.kind) ? { excluded: true } : manualClient
   if (candidates.size > 1) return { conflict: true }
+  if (requirePhoneCheck && ['max_personal', 'telegram', 'vk_direct', 'whatsapp', 'avito'].includes(source.kind) && phone && !byId.length)
+    return { phoneCheckRequired: true }
   const client = candidates.values().next().value
   if (!client) return needsManualClient ? manualClient : { clientId: undefined, phone }
   if (phoneUnavailable(client, source.kind)) return { excluded: true }
 
-  const storedId = source.kind === 'telegram' ? telegramId(client.telegramUserId) :
-    source.kind === 'max_personal' ? maxId(client.max) : ''
+  const storedId = stableRadistId(client, source.kind)
   const knownPhones = clientPhoneOptions(client, source.kind)
   const knownUsername = clientUsername(client, source.kind)
   const peerUsername = username(chat.username)

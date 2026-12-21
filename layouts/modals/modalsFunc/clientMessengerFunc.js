@@ -24,6 +24,7 @@ import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { radistOwner } from '@helpers/radistAccess'
 import { accountLabel, invalidateRadist, radistKindLabel, radistRequest, supportedRadist } from '@helpers/radistWeb'
+import { queryKeys } from '@helpers/queryKeys'
 import { RadistAttach, RadistThreadActions } from '@components/RadistChatActions'
 
 const PROVIDER_LABELS = {
@@ -215,6 +216,7 @@ const clientMessengerFunc = (
     !avitoEventId ||
     (String(c.eventId) === String(avitoEventId) &&
       (c.provider === 'avito' || (c.provider === 'radist' && c.kind === 'avito')))
+  let cancelOnClose
   const ClientMessengerModal = ({ setOnShowOnCloseConfirmDialog } = {}) => {
     const snackbar = useSnackbar()
     const modalsFunc = useAtomValue(modalsFuncAtom)
@@ -242,7 +244,9 @@ const clientMessengerFunc = (
     const startLock = useRef(false)
     const startAttempts = useRef(new Map())
     const localPages = useRef(null)
-    const keepOnRefresh = useRef(false)
+    const opening = useRef(null)
+    const firstReadSucceeded = useRef(false)
+    const [historyPending, setHistoryPending] = useState(false)
     const [loading, setLoading] = useState(true)
     const [failure, setFailure] = useState(false)
     const [paging, setPaging] = useState(false)
@@ -291,13 +295,13 @@ const clientMessengerFunc = (
       return labels
     }, [replyConversations])
 
-    const applyPayload = useCallback((data) => {
+    const applyPayload = useCallback((data, preservePosition = false) => {
       const threads = data.conversations.filter(matchesEvent)
       const reply = threads.filter((c) => isMessenger(c.provider))
       setConversations(threads)
       const currentMessages = avitoEventId ? messagesForThreads(data.messages, threads) : data.messages
       const saved = localPages.current
-      if (keepOnRefresh.current) rememberPosition(true)
+      if (preservePosition) rememberPosition(true)
       setMessages(saved ? mergePages(messagesForThreads(saved.messages, threads), currentMessages) : currentMessages)
       setOlder(Object.fromEntries(Object.entries({ ...data.older, ...saved?.older }).filter(
         ([provider, cursor]) => cursor != null && isMessenger(provider) &&
@@ -312,12 +316,29 @@ const clientMessengerFunc = (
       setFailure(false)
     }, [owner, rememberPosition])
 
+    const discoverHistory = useCallback(async (data, signal) => {
+      if (!signal || signal.aborted || !owner || avitoEventId || !data.radistSources?.some((source) =>
+        source?.history === true && supportedRadist(source))) return
+      try {
+        const result = await radistRequest({ action: 'discover', clientId }, signal)
+        if (signal.aborted || result.changed !== true) return
+        void cache.invalidateQueries({ queryKey: queryKeys.messengerSummary })
+        setHistoryPending(true)
+      } catch {
+        // Найденная ранее локальная переписка остаётся доступной.
+      }
+    }, [cache, owner])
+
     const load = useCallback(
-      async ({ showSuccess = false, silent = false } = {}) => {
-        request.current?.abort()
+      async ({ initial = false, showSuccess = false, background, preservePosition = false } = {}) => {
+        const signal = opening.current
+        const previous = request.current
+        if (signal?.aborted || (background && previous &&
+          (background === 'poll' || !previous.background))) return
+        previous?.controller.abort()
         const controller = new AbortController()
-        request.current = controller
-        if (!silent) setLoading(true)
+        request.current = { controller, background }
+        if (!background) setLoading(true)
         try {
           const response = await fetch(url, {
             signal: controller.signal,
@@ -332,39 +353,60 @@ const clientMessengerFunc = (
             !Array.isArray(result.data?.conversations)
           )
             throw new Error()
-          applyPayload(result.data)
+          applyPayload(result.data, preservePosition)
+          if (!firstReadSucceeded.current) {
+            firstReadSucceeded.current = true
+            if (initial) void discoverHistory(result.data, signal)
+          }
           if (showSuccess) snackbar.success('Сообщения обновлены')
+          return result.data
         } catch {
-          if (!controller.signal.aborted && !silent) setFailure(true)
+          if (controller.signal.aborted) return
+          if (!background) setFailure(true)
+          return null
         } finally {
-          if (!controller.signal.aborted && !silent) setLoading(false)
+          if (request.current?.controller === controller) request.current = null
+          if (!controller.signal.aborted && !background) setLoading(false)
         }
       },
-      [applyPayload, snackbar]
+      [applyPayload, discoverHistory, snackbar]
     )
-    const refresh = useCallback(async (options) => {
-      keepOnRefresh.current = true
-      try { await load(options) } finally { keepOnRefresh.current = false }
-    }, [load])
+    const refresh = useCallback((options) => load({ ...options, preservePosition: true }), [load])
     useEffect(() => {
       const controller = new AbortController()
+      const { signal } = controller
+      opening.current = signal
+      const cancel = () => {
+        controller.abort()
+        request.current?.controller.abort()
+        request.current = null
+      }
+      cancelOnClose = cancel
       // Отдельная задача позволяет отменить первое чтение при повторном монтаже.
       void Promise.resolve().then(() => {
-        if (!controller.signal.aborted) return load()
+        if (!signal.aborted) return load({ initial: true })
       })
       return () => {
-        controller.abort()
-        request.current?.abort()
+        cancel()
+        if (cancelOnClose === cancel) cancelOnClose = undefined
       }
     }, [load])
 
     useEffect(() => {
       if (busy || failure || attach) return
+      if (historyPending) {
+        const signal = opening.current
+        // Ввод и действия пользователя имеют приоритет над фоновым перечитыванием.
+        void refresh({ background: 'discover' }).then((result) => {
+          if (!signal?.aborted && result !== undefined) setHistoryPending(false)
+        })
+        return
+      }
       const interval = setInterval(() => {
-        if (document.visibilityState === 'visible') void refresh({ silent: true })
+        if (document.visibilityState === 'visible') void refresh({ background: 'poll' })
       }, 30_000)
       return () => clearInterval(interval)
-    }, [attach, busy, failure, refresh])
+    }, [attach, busy, failure, historyPending, refresh])
 
     const fetchOlderPage = async (provider, before, signal) => {
       const params = new URLSearchParams({ provider, before, ...(avitoEventId ? { eventId: avitoEventId } : {}) })
@@ -377,7 +419,8 @@ const clientMessengerFunc = (
       if (busy) return
       setPaging(true)
       const controller = new AbortController()
-      request.current = controller
+      request.current?.controller.abort()
+      request.current = { controller }
       try {
         const pages = await Promise.all(
           Object.entries(older).map(async ([provider, before]) => [
@@ -397,6 +440,7 @@ const clientMessengerFunc = (
             'Не удалось загрузить ранние сообщения. Попробуйте ещё раз.'
           )
       } finally {
+        if (request.current?.controller === controller) request.current = null
         if (!controller.signal.aborted) setPaging(false)
       }
     }
@@ -405,7 +449,8 @@ const clientMessengerFunc = (
       if (busy || older.radist || selectedConversation?.provider !== 'radist' || !selectedConversation.canLoadMore) return
       const id = selectedConversation._id
       const controller = new AbortController()
-      request.current = controller
+      request.current?.controller.abort()
+      request.current = { controller }
       setPaging(true)
       let reload = false
       try {
@@ -426,14 +471,17 @@ const clientMessengerFunc = (
         if (result.hasMore === false) setClosedHistory((current) => [...current, id])
       } catch {
         if (!controller.signal.aborted) snackbar.error('Не удалось загрузить ранние сообщения. Попробуйте ещё раз.')
-      } finally { if (!controller.signal.aborted) setPaging(false) }
+      } finally {
+        if (request.current?.controller === controller) request.current = null
+        if (!controller.signal.aborted) setPaging(false)
+      }
       if (reload) await refresh()
     }
 
     const sendMessage = async () => {
       const nextText = text.trim()
       if (busy || !canReply || !nextText || failure) return
-      request.current?.abort()
+      request.current?.controller.abort()
       if (selectedTarget) {
         if (startLock.current) return
         startLock.current = true
@@ -495,7 +543,7 @@ const clientMessengerFunc = (
         className="flex flex-wrap items-center justify-between gap-2"
       >
         Не удалось загрузить переписку.
-        <AppButton variant="secondary" onClick={() => load()} disabled={busy}>
+        <AppButton variant="secondary" onClick={() => load({ initial: true })} disabled={busy}>
           Повторить загрузку
         </AppButton>
       </div>
@@ -562,7 +610,10 @@ const clientMessengerFunc = (
         {problem}
         {!avitoEventId && ((owner && radistSources.length > 0) || (!targets.length && !replyConversations.length)) && (
           <div className="flex shrink-0 flex-wrap gap-2">
-            {owner && radistSources.length > 0 && <AppButton variant="ghost" size="sm" className="min-h-11" aria-expanded={attach} onClick={() => setAttach(!attach)}>
+            {owner && radistSources.length > 0 && <AppButton variant="ghost" size="sm" className="min-h-11" aria-expanded={attach} onClick={() => {
+              if (!attach && request.current?.background) request.current.controller.abort()
+              setAttach(!attach)
+            }}>
               {attach ? 'Закрыть привязку' : 'Привязать чат'}
             </AppButton>}
             {!targets.length && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={() => modalsFunc.client.edit(clientId, () => refresh())}>Добавить контакт</AppButton>}
@@ -688,6 +739,7 @@ const clientMessengerFunc = (
 
   return {
     title: avitoEventId ? 'Чат Авито' : 'Диалог с клиентом',
+    onClose: () => cancelOnClose?.(),
     confirmButtonName: 'Закрыть',
     contentClassName: 'flex min-h-0 flex-col overflow-hidden',
     showDecline: false,

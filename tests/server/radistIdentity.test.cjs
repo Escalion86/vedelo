@@ -53,7 +53,13 @@ test('Радист: точный поиск и проверка конфликт
       positive: (value) => Number.isInteger(value) && value > 0,
       verifyChat: async (_cfg, _source, id) => suggestions.find((row) => row.chat_id === id),
     },
-    './radistMessages': { syncRecent: async (_cfg, _source, thread) => imported.push(thread.chatId), threadKey: (...args) => args.join(':') },
+    './radistMessages': {
+      syncRecent: async (_cfg, _source, _thread, { commitVerified }) => commitVerified(async (_currentSource, thread) => {
+        imported.push(thread.chatId)
+        return { hasMore: false, added: 0, changed: false }
+      }),
+      threadKey: (...args) => args.join(':'),
+    },
     './radistRouting': { directConflict: () => false, directSettings: async () => ({}) },
   })
   const Clients = load('models/Clients.js').default

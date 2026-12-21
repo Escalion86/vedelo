@@ -9,6 +9,9 @@ const schema = new mongoose.Schema(
     kind: String,
     direction: { type: String, required: true, enum: ['incoming', 'outgoing'] },
     unread: { type: Boolean, default: false },
+    // Только явное false допускает первое живое входящее после тихого импорта.
+    // Без default: старые записи не должны становиться новыми при повторной доставке.
+    liveReceived: Boolean,
     text: String,
     sentAt: { type: Date, required: true },
     status: String,
