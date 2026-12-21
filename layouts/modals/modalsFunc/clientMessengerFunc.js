@@ -22,7 +22,7 @@ import {
 } from '@helpers/useMessengerStream'
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
-import { radistOwner } from '@helpers/radistAccess'
+import useRadistAccess from '@helpers/useRadistAccess'
 import { accountLabel, invalidateRadist, radistKindLabel, radistRequest, supportedRadist } from '@helpers/radistWeb'
 import { queryKeys } from '@helpers/queryKeys'
 import { RadistAttach, RadistThreadActions } from '@components/RadistChatActions'
@@ -220,7 +220,7 @@ const clientMessengerFunc = (
   const ClientMessengerModal = ({ setOnShowOnCloseConfirmDialog } = {}) => {
     const snackbar = useSnackbar()
     const modalsFunc = useAtomValue(modalsFuncAtom)
-    const owner = radistOwner(useAtomValue(loggedUserAtom))
+    const owner = useRadistAccess(useAtomValue(loggedUserAtom))
     const cache = useQueryClient()
     const { data: clients = [] } = useClientsQuery()
     const initialClient = useMemo(

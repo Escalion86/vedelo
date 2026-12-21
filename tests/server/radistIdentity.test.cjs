@@ -14,7 +14,7 @@ const chat = (fields = {}) => ({ chat_id: 21, source_chat_id: '12345', phone, ..
 async function loadIdentity(mocks = {}) {
   return createLoader({
     '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {} },
-    '@server/getUserTariffAccess': async () => ({ user: owner }),
+    '@server/getUserTariffAccess': async () => ({ user: owner, allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true }),
     './radistApi': {}, './radistMessages': {}, './radistRouting': {},
     '@server/messengerState': {},
     ...mocks,

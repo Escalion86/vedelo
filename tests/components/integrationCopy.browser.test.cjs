@@ -35,6 +35,13 @@ const entry = `
     </QueryClientProvider></Provider>
   )
 `
+const radistEntry = entry.replace('allowAvitoIntegration:true', 'allowTelegramIntegration:true, allowAvitoIntegration:true')
+const restrictedEntry = radistEntry
+  .replace("role:'user'", "role:'dev', archive:location.search==='?archive', impersonation:{active:location.search==='?as'}")
+  .replace("tenantId:'owner'", "tenantId:location.search==='?foreign'?'other':'owner'")
+  .replace('allowAvitoIntegration:true', "allowAvitoIntegration:location.search!=='?avito'")
+  .replace('allowTelegramIntegration:true', "allowTelegramIntegration:location.search!=='?telegram'")
+  .replace('allowVkIntegration:true', "allowVkIntegration:location.search!=='?vk'")
 const mocks = {
   '@state/atoms': `import { atom } from 'jotai'; import {createRoot} from 'react-dom/client'
     const noop = () => {}
@@ -153,6 +160,24 @@ test('Каталог: доступ к сообществу не доказыва
   } finally {await h.close()}
 })
 
+test('Радист: каждое недостающее право, архив, подмена и чужой кабинет закрывают настройки даже разработчику', async () => {
+  const h = await startHarness(restrictedEntry, mocks)
+  try {
+    const page = await h.browser.newPage({viewport:{width:390,height:820}})
+    const calls = []
+    await page.route('**/api/integrations/radist', route => { calls.push(route.request().url()); return route.abort() })
+    for (const reason of ['avito','telegram','vk','archive','as','foreign']) {
+      await page.goto(h.origin+'?'+reason)
+      await page.getByRole('searchbox').fill('радист')
+      await page.getByText('Ничего не найдено',{exact:true}).waitFor()
+      assert.equal(await page.getByRole('button',{name:/^Радист/}).count(),0,reason)
+      await page.getByRole('searchbox').fill('')
+      assert.equal(await page.getByRole('button',{name:/^Avito/}).count(),reason==='avito'?0:1)
+    }
+    assert.deepEqual(calls,[])
+  } finally { await h.close() }
+})
+
 test('Код цвета: вставка и копирование внутри поля', async () => {
   const h = await startHarness(`
     import {createRoot} from 'react-dom/client'
@@ -180,8 +205,8 @@ test('Код цвета: вставка и копирование внутри �
   } finally {await h.close()}
 })
 
-test('Радист: только владелец dev, приватное подключение в светлой и тёмной темах', async () => {
-  const h = await startHarness(entry.replace("role:'user'", `role:location.search.slice(1).split('-')[0],
+test('Радист: обычный владелец с полным тарифом, приватное подключение в обеих темах', async () => {
+  const h = await startHarness(radistEntry.replace("role:'user'", `role:location.search.slice(1).split('-')[0],
     archive:location.search.endsWith('archive'),impersonation:{active:location.search.endsWith('as')}`), {
     ...mocks, '@helpers/useClientsQuery':'export const useClientsQuery=()=>({data:[]})',
   })
@@ -193,9 +218,15 @@ test('Радист: только владелец dev, приватное под
       page.on('pageerror', e => errors.push(e.message))
       const source={id:9,kind:'max_personal',name:'Рабочий профиль',active:false}
       let cfg={configured:false,sources:[],threads:[]}
+      await page.route('**/*', route => new URL(route.request().url()).origin === h.origin
+        ? route.continue() : route.abort())
       await page.route('**/api/integrations/radist', async route=>{
         const body=route.request().postDataJSON()||{}
         calls.push(body.action||'get')
+        if(body.action==='connect' && !body.companyId) {
+          await route.fulfill({json:{success:true,data:{companies:[7]}}})
+          return
+        }
         if(body.action==='connect')cfg={configured:true,sources:[source],threads:[]}
         if(body.action==='enable'){
           assert.equal(body.source, 9)
@@ -207,23 +238,43 @@ test('Радист: только владелец dev, приватное под
         await route.fulfill({json:{success:true,data:cfg}})
       })
       const btn=name=>page.getByRole('button',{name,exact:typeof name==='string'})
-      for(const role of ['user','admin','dev-archive','dev-as']){
+      for(const role of ['user-archive','user-as','dev-archive','dev-as']){
         await page.goto(h.origin+'?'+role)
         await page.getByRole('searchbox').fill('радист')
         await page.getByText('Ничего не найдено').waitFor()
         assert.equal(await btn(/Радист/).count(),0)
       }
       assert.deepEqual(calls,[])
-      await page.goto(h.origin+'?dev')
+      await page.goto(h.origin+'?user')
       await page.evaluate(dark=>document.body.classList.toggle('theme-dark', dark),width===390)
       await page.getByRole('searchbox').fill('макс')
       const row=btn(/^Радист/)
       await capture(page,'radist-row-'+width)
-      await row.getByText('dev',{exact:true}).waitFor()
+      assert.equal(await row.getByText('dev',{exact:true}).count(),0)
       await row.click()
-      await page.getByRole('heading',{name:/Радист/}).getByText('dev').waitFor()
+      assert.equal(await page.getByRole('heading',{name:/Радист/}).getByText('dev').count(),0)
       const key=page.getByLabel('Ключ API Радиста',{exact:true})
       assert.equal(await key.getAttribute('type'),'password')
+      const registration = page.getByRole('link',{name:'Зарегистрируйтесь по партнёрской ссылке Ведело',exact:true})
+      const checkRegistration = async link => {
+        assert.equal(await link.getAttribute('href'),'https://app.radist.online/registration/?promo=ведело')
+        assert.equal(await link.getAttribute('target'),'_blank')
+        assert.deepEqual((await link.getAttribute('rel')).split(/\s+/).sort(),['noopener','noreferrer','sponsored'])
+        assert.equal(await link.locator('..').innerText(),'Нет аккаунта в Радисте? Зарегистрируйтесь по партнёрской ссылке Ведело, чтобы получить дополнительные бонусы.')
+        assert.ok(await link.evaluate(el=>getComputedStyle(el).textDecorationLine.includes('underline')))
+      }
+      assert.equal(await registration.count(),1)
+      await checkRegistration(registration)
+      assert.ok(await registration.evaluate(el=>Boolean(el.compareDocumentPosition(el.closest('form').querySelector('input')) & Node.DOCUMENT_POSITION_FOLLOWING)))
+      await key.focus()
+      await page.keyboard.press('Shift+Tab')
+      assert.ok(await registration.evaluate(el=>document.activeElement===el))
+      await page.getByText('Как подключить',{exact:true}).click()
+      const firstStep = page.getByRole('listitem').first()
+      await checkRegistration(firstStep.getByRole('link'))
+      assert.equal(await registration.count(),2)
+      assert.equal(await page.getByRole('listitem').count(),8)
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       await capture(page,'radist-key-'+width)
       const paste = btn('Вставить ключ Радиста')
       assert.equal(await paste.count(), 1, 'Нужна кнопка вставки ключа')
@@ -253,8 +304,12 @@ test('Радист: только владелец dev, приватное под
       assert.deepEqual(await page.evaluate(() => window.copies), [])
       assert.deepEqual(calls, ['get'])
       await btn('Подключить').click()
+      await btn('Компания №7').waitFor()
+      assert.equal(await page.locator('form').getByRole('link').count(),0)
+      await btn('Компания №7').click()
       await btn('Настроить аккаунт').click()
       assert.equal(await key.count(),0)
+      assert.equal(await page.locator('fieldset').getByRole('link',{name:'Зарегистрируйтесь по партнёрской ссылке Ведело',exact:true}).count(),0)
       assert.equal((await page.content()).includes('test-only-not-a-real-key'),false)
       assert.equal(await page.getByLabel('Создавать клиента автоматически').isChecked(),false)
       assert.equal(await page.getByLabel('Создавать заявку автоматически').isChecked(),false)
@@ -267,7 +322,7 @@ test('Радист: только владелец dev, приватное под
       await capture(page,'radist-ready-'+width)
       await btn('Проверить подключение').click()
       await page.getByText(/Проверка завершена/).waitFor()
-      assert.deepEqual(calls,['get','connect','enable','refresh'])
+      assert.deepEqual(calls,['get','connect','connect','enable','refresh'])
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       assert.deepEqual(errors,[])
       await page.close()
@@ -276,7 +331,7 @@ test('Радист: только владелец dev, приватное под
 })
 
 test('Радист: подпись уведомлений, сохранение новых диалогов и разрешение для поиска', async t => {
-  const h = await startHarness(entry.replace("role:'user'", "role:'dev'"), mocks)
+  const h = await startHarness(radistEntry, mocks)
   async function inSettings(dark, check) {
     const page = await h.browser.newPage({viewport:{width:320,height:830}})
     page.setDefaultTimeout(2800)

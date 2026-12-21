@@ -22,7 +22,8 @@ exports.exerciseRadist = async ({ api, messenger, clientId, threadId }) => {
   createRoot(document.querySelector('#root')).render(<QueryClientProvider client={cache}><View/></QueryClientProvider>)`,
     {
       jotai: 'export const useAtomValue=value=>value',
-      '@state/atoms/loggedUserAtom': "export default {_id:'owner',role:'dev'}",
+      '@state/atoms/loggedUserAtom': "export default {_id:'owner',role:'user',tariffId:'plan'}",
+      '@state/atoms/tariffsAtom': "export default [{_id:'plan',allowAvitoIntegration:true,allowTelegramIntegration:true,allowVkIntegration:true}]",
       '@state/atoms':
         'export const modalsFuncAtom={client:{messenger:(...args)=>window.showChat(...args)}}',
       '@helpers/useClientsQuery': `const client={_id:'${clientId}',firstName:'Клиент'};export const useClientQuery=()=>({data:client});export const useClientsQuery=()=>({data:[client]})`,

@@ -22,14 +22,17 @@ test('Радист: первое исходящее из мессенджера'
   assert.ok(process.env.MESSENGER_TEST_MONGOD, 'Нужен исполняемый файл временной MongoDB')
   await startTestMongo(t, process.env.MESSENGER_TEST_MONGOD)
   process.env.RADIST_ENCRYPTION_KEY = randomBytes(32).toString('base64')
-  const owners = new Map(), pushes = [], unexpected = []
+  const owners = new Map(), revoked = new Set(), pushes = [], unexpected = []
   let owner, source, chat, providerAccount, historyRows, historyRead
   let contactResult, contactRead, contactFailure, extraChats, contactCalls
   const context = async () => ({ tenantId: owner._id, user: owner, session: { user: owner } })
   const { load } = await createLoader({
     '@server/getRequestContext': context,
     '@server/getTenantContext': context,
-    '@server/getUserTariffAccess': async (tenantId) => ({ user: owners.get(String(tenantId)) }),
+    '@server/getUserTariffAccess': async (tenantId) => ({
+      user: owners.get(String(tenantId)), allowAvitoIntegration: true,
+      allowTelegramIntegration: !revoked.has(String(tenantId)), allowVkIntegration: true,
+    }),
     '@server/dbConnect': async () => assert.equal(mongoose.connection.readyState, 1),
     '@server/activityHistory': { recordActivityHistory: async () => {} },
     '@server/pushNotifications': { sendPushToTenant: async (item) => pushes.push(item) },
@@ -245,13 +248,14 @@ test('Радист: первое исходящее из мессенджера'
 
   await t.test('Повторная сверка после внешнего поиска отклоняет сменившиеся номер, профиль и права', async () => {
     for (const kind of ['max_personal', 'telegram', 'vk_direct', 'whatsapp', 'avito'])
-    for (const changed of ['phone', 'peer', 'role', 'pause']) {
+    for (const changed of ['phone', 'peer', 'archive', 'tariff', 'pause']) {
       await setup({ kind })
       await add({ phone })
       contactRead = async () => {
         if (changed === 'phone') chat.phone = '+78005553535'
         else if (changed === 'peer') chat.source_chat_id = '54321'
-        else if (changed === 'role') owners.set(tenantId, { ...owner, role: 'user' })
+        else if (changed === 'archive') owners.set(tenantId, { ...owner, archive: true })
+        else if (changed === 'tariff') revoked.add(tenantId)
         else await configs().updateOne({ _id: tenantId, 'sources.id': source.id }, { $set: { 'sources.$.active': false } })
       }
       await deliver()
@@ -361,15 +365,16 @@ test('Радист: первое исходящее из мессенджера'
     }
   })
 
-  await t.test('История не обходит роль, паузу, личное исключение и границы приёма', async () => {
-    for (const blocked of ['role', 'paused', 'private', 'receivingSince', 'historySince', 'switchedAt', 'selectedAt']) {
+  await t.test('История не обходит ограничения тарифа, архив, паузу, личное исключение и границы приёма', async () => {
+    for (const blocked of ['archive', 'tariff', 'paused', 'private', 'receivingSince', 'historySince', 'switchedAt', 'selectedAt']) {
       await setup()
       const client = await add({ phone })
       const linked = await thread({ clientId: client._id, selectedAt: start })
       const incoming = message({ direction: 'inbound' })
       await sync(linked, [incoming])
       const later = new Date('2026-01-02T00:00:02Z')
-      if (blocked === 'role') owners.set(tenantId, { ...owner, role: 'user' })
+      if (blocked === 'archive') owners.set(tenantId, { ...owner, archive: true })
+      else if (blocked === 'tariff') revoked.add(tenantId)
       else if (['paused', 'private'].includes(blocked))
         await Threads.updateOne({ tenantId, _id: linked._id }, { $set: { status: blocked } })
       else if (blocked === 'selectedAt')

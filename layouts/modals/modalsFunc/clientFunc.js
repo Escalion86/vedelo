@@ -38,7 +38,7 @@ import { getUserTariffAccess } from '@helpers/tariffAccess'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
-import { radistOwner } from '@helpers/radistAccess'
+import useRadistAccess from '@helpers/useRadistAccess'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -196,7 +196,7 @@ const clientFunc = (clientId, clone = false, onSuccess, options = {}) => {
     const setClient = useAtomValue(itemsFuncAtom).client.set
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const loggedUser = useAtomValue(loggedUserAtom)
-    const checkRadist = radistOwner(loggedUser)
+    const checkRadist = useRadistAccess(loggedUser)
     const siteSettings = useAtomValue(siteSettingsAtom)
     const tariffs = useAtomValue(tariffsAtom)
 

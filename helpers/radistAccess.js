@@ -1,13 +1,20 @@
-// Эксперимент доступен только разработчику в собственном кабинете.
+// Личность активного владельца собственного кабинета, независимо от роли.
 export const radistOwner = (user, tenantId = user?.tenantId || user?._id) =>
   Boolean(
     tenantId &&
     user?._id &&
-    user.role === 'dev' &&
     !user.archive &&
     !user.impersonation?.active &&
     String(user._id) === String(tenantId) &&
     String(user.tenantId || user._id) === String(tenantId)
+  )
+
+export const hasRadistAccess = (user, access, tenantId = user?.tenantId || user?._id) =>
+  Boolean(
+    radistOwner(user, tenantId) &&
+    access?.allowAvitoIntegration === true &&
+    access?.allowTelegramIntegration === true &&
+    access?.allowVkIntegration === true
   )
 
 // Сверяем владельца из БД и сессию: устаревшие права и вход от чужого имени не подходят.
@@ -16,7 +23,9 @@ export const canUseRadist = (context, access) =>
     context?.tenantId &&
     radistOwner(context.session?.user, context.tenantId) &&
     radistOwner(context.user, context.tenantId) &&
-    radistOwner(access?.user, context.tenantId)
+    hasRadistAccess(access?.user, access, context.tenantId) &&
+    context.session.user.role === context.user.role &&
+    context.user.role === access.user.role
   )
 
 const labels = new Map([

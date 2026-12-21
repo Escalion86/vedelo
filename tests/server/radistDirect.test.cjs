@@ -23,7 +23,7 @@ const setup = async (t, kind) => {
   const state = loadState('server/messengerState.js')
   const { load } = await createLoader({
     '@server/getTenantContext': async () => ({ tenantId, user, session: { user } }),
-    '@server/getUserTariffAccess': async (id) => ({ user: id === tenantId ? user : null }),
+    '@server/getUserTariffAccess': async (id) => ({ user: id === tenantId ? user : null, allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true }),
     '@server/integrationAccess': {
       hasIntegrationAccess: (_, provider) => provider === 'telegram',
       hasTelegramQuestionnaireAccess: () => false,

@@ -13,7 +13,7 @@ import { getUserTariffAccess } from '@helpers/tariffAccess'
 import { canUseCallCoach } from '@helpers/callCoachAccess'
 import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
 import { getCustomValue } from '@helpers/customSettings'
-import { radistOwner } from '@helpers/radistAccess'
+import useRadistAccess from '@helpers/useRadistAccess'
 import { useMessengerSummaryQuery } from '@helpers/useMessengerSummary'
 import { useSupportSummaryQuery } from '@helpers/useSupportTickets'
 import { useMissingPaymentReceiptsCountQuery } from '@helpers/usePaymentOperationsQuery'
@@ -121,6 +121,7 @@ function SectionsWithRadistSummary(props) {
 
 export default function SectionsContent() {
   const user = useAtomValue(loggedUserAtom)
+  const radistAllowed = useRadistAccess(user)
   const siteSettings = useAtomValue(siteSettingsAtom)
   const queryClient = useContext(QueryClientContext)
   const hasDirectChatIntegration = [
@@ -129,7 +130,7 @@ export default function SectionsContent() {
     'vkGroupEnabled',
   ].some(key => getCustomValue(siteSettings?.custom, key) === true)
   const props = { user, siteSettings, hasDirectChatIntegration }
-  return queryClient && radistOwner(user)
+  return queryClient && radistAllowed
     ? <SectionsWithRadistSummary {...props} />
     : <SectionsMenu {...props} />
 }

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import mongoose from 'mongoose'
 import Clients from '@models/Clients'
 import Conversations from '@models/RadistConversations'
-import { radistLabel, radistOwner } from '@helpers/radistAccess'
+import { radistLabel, hasRadistAccess } from '@helpers/radistAccess'
 import Events from '@models/Events'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { withThread } from '@server/messengerState'
@@ -410,7 +410,8 @@ async function changeThread(cfg, input) {
 }
 export function changeRadist(tenantId, input) {
   return withThread(tenantId, 'radist-admin', 'config', async () => {
-    if (!radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId)) throw problem('Нет доступа', 403)
+    const access = await getUserTariffAccess(tenantId)
+    if (!hasRadistAccess(access?.user, access, tenantId)) throw problem('Нет доступа', 403)
     const cfg = await configs().findOne({ _id: tenantId })
     const action = input?.action
     if (action === 'connect') {

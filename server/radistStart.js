@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import mongoose from 'mongoose'
 import Clients from '@models/Clients'
 import Conversations from '@models/RadistConversations'
-import { radistOwner } from '@helpers/radistAccess'
+import { hasRadistAccess } from '@helpers/radistAccess'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { withThread } from '@server/messengerState'
 import { accountIdentity, api, positive, problem, unchanged, verifyChat, personalSources } from './radistApi'
@@ -38,8 +38,9 @@ export async function startRadist(cfg, source, input) {
   const fresh = (await personalSources(cfg)).find((s) => s.id === source.id && s.kind === source.kind)
   if (!fresh || !targetsFor({ ...source, capabilities: fresh.capabilities }, current).some((row) => row.key === target) ||
       (source.accountId && source.accountId !== await accountIdentity(cfg, source)) ||
-      (!source.switchedAt && directConflict(await directSettings(tenantId), source)) ||
-      !radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId)) throw unchanged()
+      (!source.switchedAt && directConflict(await directSettings(tenantId), source))) throw unchanged()
+  const access = await getUserTariffAccess(tenantId)
+  if (!hasRadistAccess(access?.user, access, tenantId)) throw unchanged()
   try {
     await store.insertOne({ ...op, fingerprint, createdAt: new Date() })
   } catch (error) {
@@ -54,6 +55,8 @@ export async function startRadist(cfg, source, input) {
   const chatId = created.chat_id
   const key = threadKey(cfg.companyId, source.id, chatId)
   return withThread(tenantId, 'radist', key, async () => {
+    const access = await getUserTariffAccess(tenantId)
+    if (!hasRadistAccess(access?.user, access, tenantId)) throw unchanged()
     const scope = { tenantId, threadKey: key }
     let thread = await Conversations.findOne(scope).lean()
     if (thread && (thread.status !== 'open' || String(thread.clientId) !== clientId || !thread.allowReply)) throw unchanged()

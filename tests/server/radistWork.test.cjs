@@ -9,7 +9,7 @@ const oid = () => String(new mongoose.Types.ObjectId())
 
 test('Радист: маршруты первого сообщения, разбора и переключения', { skip: !process.env.MESSENGER_TEST_MONGOD, timeout: 60000 }, async (t) => {
   await startTestMongo(t, process.env.MESSENGER_TEST_MONGOD)
-  const tenantId = oid(), owner = { tenantId, _id: tenantId, role: 'dev' }
+  const tenantId = oid(), owner = { tenantId, _id: tenantId, role: 'user' }
   let actor = owner
   const context = async () => ({ tenantId: actor.tenantId, user: actor, session: { user: actor } })
   const notifications = [], scheduled = [], requests = [], hooks = new Map()
@@ -41,7 +41,9 @@ test('Радист: маршруты первого сообщения, разб
   const Conversations = load('models/RadistConversations.js').default
   const Messages = load('models/RadistMessages.js').default
   const Users = load('models/Users.js').default
-  await Users.create(owner)
+  const Tariffs = load('models/Tariffs.js').default
+  const tariff = await Tariffs.create({ title: 'Тестовый тариф', allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true })
+  await Users.create({ ...owner, tariffId: tariff._id })
   const { discoverRadistClientHistory } = load('server/radistClientHistory.js')
   const { configs } = load('server/radistApi.js')
   const Avito = load('models/AvitoConversations.js').default
@@ -157,6 +159,25 @@ test('Радист: маршруты первого сообщения, разб
   await ok(call('enable', { source: 11, rules: { preset: 'personal', autoLead: true, notify: 'unknown' } }))
   await ok(call('enable', { source: 12, rules: { preset: 'work' } }))
 
+  await t.test('Отзыв каждого права закрывает API и приём без изменения прямых каналов', async () => {
+    await SiteSettings.updateOne({ _id: site._id }, { $set: { 'custom.avitoEnabled': false, 'custom.telegramBusinessEnabled': false } })
+    const before = await SiteSettings.findById(site._id).lean()
+    const count = await Messages.countDocuments({ tenantId })
+    const pushCount = notifications.length
+    for (const permission of ['allowAvitoIntegration', 'allowTelegramIntegration', 'allowVkIntegration']) {
+      await Tariffs.updateOne({ _id: tariff._id }, { $set: { [permission]: false } })
+      assert.equal((await routes.GET()).status, 403)
+      assert.equal((await call('inbox')).status, 403)
+      await deliver(11, 31, msg(31))
+      assert.equal(await Messages.countDocuments({ tenantId }), count)
+      assert.equal(notifications.length, pushCount)
+      await Tariffs.updateOne({ _id: tariff._id }, { $set: { [permission]: true } })
+      await ok(routes.GET())
+      assert.deepEqual(await SiteSettings.findById(site._id).lean(), before)
+    }
+    await SiteSettings.updateOne({ _id: site._id }, { $set: { 'custom.avitoEnabled': true } })
+  })
+
   await t.test('Серверные цели, запись намерения, отказ при изменении источника и неизвестном результате', async () => {
     const client = await Clients.create({ tenantId, firstName: 'Клиент', phone: Number(phone.slice(1)) })
     const clientId = String(client._id)
@@ -197,7 +218,7 @@ test('Радист: маршруты первого сообщения, разб
     assert.equal(notifications.length, 1)
     assert.equal(String(notifications[0].userId), tenantId)
     assert.ok(!JSON.stringify(notifications).includes(text.text.text))
-    actor = { ...owner, role: 'user' }
+    actor = { ...owner, role: 'admin' }
     assert.equal((await call('inbox')).status, 403)
     assert.equal((await ok(summary.GET(request()))).radistUnassignedCount, 0)
     actor = owner
@@ -723,7 +744,7 @@ test('Радист: маршруты первого сообщения, разб
       const client = await Clients.create({ tenantId, max: `https://max.ru/id${row.source_chat_id}` })
       historyGate = async (chatId) => {
         if (chatId !== id) return
-        if (revoke) await Users.updateOne({ _id: tenantId, tenantId }, { $set: { role: 'user' } })
+        if (revoke) await Tariffs.updateOne({ _id: tariff._id }, { $set: { allowVkIntegration: false } })
         else await Clients.updateOne({ _id: client._id, tenantId }, { $unset: { max: '' } })
       }
       try {
@@ -735,7 +756,7 @@ test('Радист: маршруты первого сообщения, разб
         assert.equal((await ok(card(client._id))).messages.length, 0)
       } finally {
         historyGate = undefined
-        if (revoke) await Users.updateOne({ _id: tenantId, tenantId }, { $set: { role: 'dev' } })
+        if (revoke) await Tariffs.updateOne({ _id: tariff._id }, { $set: { allowVkIntegration: true } })
       }
     }
   })
@@ -1089,7 +1110,7 @@ test('Радист: маршруты первого сообщения, разб
 
   await t.test('Сохранение номера заново проверяет источник, права и принадлежность карточки после чтения', async (sub) => {
     let id = 144
-    for (const [revoke, label] of [['source', 'Источник'], ['account', 'Аккаунт'], ['role', 'Права'], ['tenant', 'Организация'], ['phone', 'Номер']]) await sub.test(label, async () => {
+    for (const [revoke, label] of [['source', 'Источник'], ['account', 'Аккаунт'], ['tariff', 'Права'], ['tenant', 'Организация'], ['phone', 'Номер']]) await sub.test(label, async () => {
       const chatId = id++, number = 79000001000 + chatId, phone = '+' + number
       const row = addHistoryChat(12, chatId, { phone })
       const client = await Clients.create({ tenantId, phone: number }), otherTenant = oid()
@@ -1099,7 +1120,7 @@ test('Радист: маршруты первого сообщения, разб
         if (current !== chatId) return
         if (revoke === 'source') await ok(call('rules', { source: 12, rules: { ...source.rules, history: false } }))
         else if (revoke === 'account') await configs().updateOne({ _id: tenantId, 'sources.id': 12 }, { $set: { 'sources.$.accountId': 'other-account' } })
-        else if (revoke === 'role') await Users.updateOne({ _id: tenantId, tenantId }, { $set: { role: 'user' } })
+        else if (revoke === 'tariff') await Tariffs.updateOne({ _id: tariff._id }, { $set: { allowVkIntegration: false } })
         else await Clients.updateOne({ _id: client._id, tenantId }, { $set: revoke === 'tenant' ? { tenantId: otherTenant } : { phone: number + 1000 } })
       }
       try {
@@ -1109,7 +1130,7 @@ test('Радист: маршруты первого сообщения, разб
         assert.equal(await Messages.countDocuments({ tenantId, messageId: history.get(chatId)[0].message_id }), 0)
       } finally {
         historyGate = undefined
-        await Users.updateOne({ _id: tenantId, tenantId }, { $set: { role: 'dev' } })
+        await Tariffs.updateOne({ _id: tariff._id }, { $set: { allowVkIntegration: true } })
         await configs().updateOne({ _id: tenantId, 'sources.id': 12 }, { $set: { 'sources.$': source } })
       }
     })

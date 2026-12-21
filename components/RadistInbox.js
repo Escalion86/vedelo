@@ -5,7 +5,7 @@ import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
-import { radistOwner } from '@helpers/radistAccess'
+import useRadistAccess from '@helpers/useRadistAccess'
 import { accountLabel, invalidateRadist, supportedRadist } from '@helpers/radistWeb'
 import formatDateTime from '@helpers/formatDateTime'
 import Notice from '@components/Notice'
@@ -13,6 +13,7 @@ import { ChatAction, PrivateChatConfirmation, useRadistAction } from '@component
 
 export default function RadistInbox({ enabled, count, children, focusThreadId, onLinked }) {
   const user = useAtomValue(loggedUserAtom)
+  const allowed = useRadistAccess(user)
   const modals = useAtomValue(modalsFuncAtom)
   const cache = useQueryClient()
   const paneId = useId()
@@ -20,7 +21,7 @@ export default function RadistInbox({ enabled, count, children, focusThreadId, o
   const [threads, setThreads] = useState(null)
   const [choice, setChoice] = useState(null)
   const { busy, error, run } = useRadistAction()
-  if (!enabled || !radistOwner(user)) return children ?? null
+  if (!enabled || !allowed) return children ?? null
   const load = () => run('inbox', {}, (data) => {
     setThreads((data.threads || []).filter(supportedRadist))
   })

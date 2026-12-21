@@ -20,7 +20,7 @@ test('Сводка и переписка Авито после переключ�
     '@server/getRequestContext': context,
     '@server/getTenantContext': context,
     '@server/dbConnect': async () => {},
-    '@server/getUserTariffAccess': async () => ({ user: owner }),
+    '@server/getUserTariffAccess': async () => ({ user: owner, allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true }),
     '@server/integrationAccess': {
       hasIntegrationAccess: (_, provider) => provider === 'avito',
       getIntegrationAccessError: () => 'Закрыто',

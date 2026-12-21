@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { radistOwner } from '@helpers/radistAccess'
+import useRadistAccess from '@helpers/useRadistAccess'
 import { accountLabel, radistRequest, radistSettingsKey, supportedRadist } from '@helpers/radistWeb'
 import { queryKeys } from '@helpers/queryKeys'
 import useSnackbar from '@helpers/useSnackbar'
@@ -14,7 +14,7 @@ import styles from '@layouts/content/CabinetServices.module.css'
 const activeSource = (source) => source.active && !source.pending && !source.missing
 
 export function useRadistStatus(user) {
-  const allowed = radistOwner(user)
+  const allowed = useRadistAccess(user)
   const queryKey = radistSettingsKey(allowed ? user._id : null)
   const query = useQuery({
     queryKey,
@@ -34,9 +34,24 @@ export function useRadistStatus(user) {
   }
 }
 
+const RadistRegistration = () => (
+  <p className="text-sm leading-6 text-(--cabinet-ink) [overflow-wrap:anywhere]">
+    Нет аккаунта в Радисте?{' '}
+    <a
+      href="https://app.radist.online/registration/?promo=ведело"
+      target="_blank"
+      rel="noopener noreferrer sponsored"
+      className="cursor-pointer font-semibold text-(--cabinet-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--cabinet-accent)"
+    >
+      Зарегистрируйтесь по партнёрской ссылке Ведело
+    </a>, чтобы получить дополнительные бонусы.
+  </p>
+)
+
 export function RadistGuide() {
   return (
     <ol className="list-decimal space-y-3 pl-5">
+      <li><RadistRegistration /></li>
       <li>В Радисте подключите нужные аккаунты: МАКС, ВК, личный Телеграм, WhatsApp или Авито. Группы, боты и WhatsApp Business API не поддерживаются.</li>
       <li>В «Настройках» Радиста откройте «Интеграции» → «API». Разрешите доступ к подключениям, сообщениям и вебхукам. Для поиска по телефону разрешите доступ к контактам. Скопируйте ключ, а не номер интеграции.</li>
       <li>Вставьте ключ в Ведело, нажмите «Подключить» и при необходимости выберите компанию. Это не включает аккаунты и не загружает переписку.</li>
@@ -81,6 +96,7 @@ function Connect({ act }) {
   }
   return (
     <form className={styles.box + ' ' + styles.stack} onSubmit={(e) => { e.preventDefault(); if (!companies.length) void connect() }}>
+      {!companies.length && <RadistRegistration />}
       <div className="flex flex-col gap-2 font-semibold">
         <label htmlFor={keyId}>Ключ API Радиста</label>
         <div className="relative flex min-w-0">

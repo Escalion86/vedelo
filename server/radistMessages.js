@@ -3,7 +3,7 @@ import Conversations from '@models/RadistConversations'
 import Messages from '@models/RadistMessages'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
-import { radistLabel, radistOwner } from '@helpers/radistAccess'
+import { radistLabel, hasRadistAccess } from '@helpers/radistAccess'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { createPublicLeadDraftEvent } from '@server/publicLeadService'
 import { refreshUnread, withThread } from '@server/messengerState'
@@ -21,6 +21,11 @@ import {
   sourceFor,
   verifyChat,
 } from './radistApi'
+
+const hasCurrentRadistAccess = async (tenantId) => {
+  const access = await getUserTariffAccess(tenantId)
+  return hasRadistAccess(access?.user, access, tenantId)
+}
 
 export const threadKey = (company, source, chat) =>
   JSON.stringify([company, source, chat])
@@ -247,7 +252,7 @@ export async function receiveRadist(secret, body) {
   )
     return
   const access = await getUserTariffAccess(tenantId)
-  if (!radistOwner(access?.user, tenantId)) return
+  if (!hasRadistAccess(access?.user, access, tenantId)) return
   let phoneProof
   // Новое исходящее связываем по номеру только после внешней проверки до блокировки.
   // Прежний приём входящих остальных каналов и события доставки не расширяем.
@@ -276,7 +281,7 @@ export async function receiveRadist(secret, body) {
   await withThread(tenantId, 'radist-admin', 'config', () => withThread(tenantId, 'radist', key, async () => {
     const fresh = await configs().findOne({ _id: tenantId, companyId: cfg.companyId })
     const source = sourceFor(fresh, event.connection_id)
-    if (!source?.active || source.digest !== digest || !radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId)) return
+    if (!source?.active || source.digest !== digest || !(await hasCurrentRadistAccess(tenantId))) return
     let thread = await Conversations.findOne({ tenantId, threadKey: key }).lean()
     if (thread && (thread.status !== 'open' || thread.kind !== source.kind)) return
     if (!source.rules && (!thread || !(await Clients.exists({ tenantId, _id: thread.clientId })))) return
@@ -345,7 +350,7 @@ export async function receiveRadist(secret, body) {
     if (row?.arrived &&
         (audience === 'all' || (audience === 'clients' && thread.clientId) || (audience === 'unknown' && !thread.clientId)) &&
         !(thread.clientId && await Clients.exists({ tenantId, _id: thread.clientId, messengerPushMuted: true })) &&
-        radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId) &&
+        (await hasCurrentRadistAccess(tenantId)) &&
         (await configs().findOne({ _id: tenantId, companyId: cfg.companyId, sources: { $elemMatch: { digest, active: true } } }, { projection: { _id: 1 } }))) {
       await sendPushToTenant({ tenantId, userId: tenantId, source: 'messenger_radist', payload: {
         title: 'Новое сообщение', body: 'Откройте переписку в Ведело',
@@ -418,7 +423,7 @@ export async function sendRadist(thread, text) {
 export async function deliverRadist(cfg, source, current, text) {
     await verifyChat(cfg, source, current.chatId, current)
     const tenantId = String(current.tenantId)
-    if (!radistOwner((await getUserTariffAccess(tenantId))?.user, tenantId) ||
+    if (!(await hasCurrentRadistAccess(tenantId)) ||
         (!source.switchedAt && directConflict(await directSettings(tenantId), source))) throw problem('Ответы отключены.', 403)
     const fresh = await configs().findOne({ _id: tenantId, companyId: cfg.companyId })
     const enabled = sourceFor(fresh, source.id)

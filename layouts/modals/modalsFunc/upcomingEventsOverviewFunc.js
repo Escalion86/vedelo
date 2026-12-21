@@ -5,7 +5,7 @@ import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import RadistInbox from '@components/RadistInbox'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
-import { radistOwner } from '@helpers/radistAccess'
+import useRadistAccess from '@helpers/useRadistAccess'
 import PersonalItemCard from '@components/PersonalItemCard'
 import { useAgendaEvents, useAgendaNow, useAgendaTransactions, usePersonalItems } from '@helpers/usePersonalItems'
 import { personalAttentionRows } from '@helpers/personalItems.mjs'
@@ -178,7 +178,8 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
     refetch: retryMessages,
   } = useMessengerSummaryQuery()
   const loggedUser = useAtomValue(loggedUserAtom)
-  const radistEnabled = !!messengerSummary?.radistEnabled && radistOwner(loggedUser)
+  const radistAllowed = useRadistAccess(loggedUser)
+  const radistEnabled = !!messengerSummary?.radistEnabled && radistAllowed
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const itemsFunc = useAtomValue(itemsFuncAtom)
   const router = useRouter()

@@ -20,7 +20,7 @@ const context = async () => ({
 const mocks = {
   '@server/getRequestContext': context,
   '@server/getTenantContext': context,
-  '@server/getUserTariffAccess': async () => ({ user: saved }),
+  '@server/getUserTariffAccess': async () => ({ user: saved, allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true }),
   '@server/integrationAccess': {
     hasIntegrationAccess: (_, p) => p === 'radist',
     getIntegrationAccessError: () => 'Закрыто',
@@ -210,7 +210,7 @@ test(
         params()
       )
     await t.test(
-      'Не авторизован, администратор, сотрудник, подмена и отозванная роль не получают доступ',
+      'Нет сессии, чужой кабинет, архив, подмена и расхождение ролей закрывают доступ',
       async () => {
         user = null
         assert.equal((await api.GET()).status, 401)
@@ -329,7 +329,7 @@ test(
       }
     )
     await t.test(
-      'Входящее, повтор, неверный источник, снятие роли и изоляция сводки',
+      'Входящее, повтор, неверный источник, архив владельца и изоляция сводки',
       async () => {
         const m = message(21)
         history.push(m)
@@ -357,7 +357,7 @@ test(
             message: m,
           },
         })
-        saved = { ...owner, role: 'admin' }
+        saved = { ...owner, archive: true }
         await webhook(vk, 21, m)
         saved = owner
         assert.equal(await messages.countDocuments(), 0)

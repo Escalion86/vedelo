@@ -17,10 +17,13 @@ import chat from './layouts/modals/modalsFunc/clientMessengerFunc'
 import ModalsPortal from './layouts/modals/ModalsPortal'
 import modalsAtom from '@state/atoms/modalsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import tariffsAtom from '@state/atoms/tariffsAtom'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import {useMessengerSummaryQuery} from '@helpers/useMessengerSummary'
-const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:location.search.endsWith('-user')?'user':'dev'}
+const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:'user',tariffId:'plan'}
+store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}])
 store.set(loggedUserAtom,user)
+window.limitRadist=()=>store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:false}])
 store.set(siteSettingsAtom,{custom:{telegramBusinessEnabled:false,avitoEnabled:false,vkGroupEnabled:false}})
 const Chat=chat('client').Children
 const now=new Date()
@@ -294,13 +297,13 @@ test('Диалог: успешный повтор первой загрузки 
   } finally { await h.close() }
 })
 
-test('Диалог: ограничения истории и роли, ошибка и отсутствие изменений не мешают переписке', runs, async () => {
+test('Диалог: ограничения истории и тарифа, ошибка и отсутствие изменений не мешают переписке', runs, async () => {
   const h = await startHarness(entry, seams)
   try {
     const outcomes = [
       {sources:[{...source,history:false}]},
       {sources:[source, {...source,id:9,history:'true'}, {...source,id:10,kind:'waba',history:true}]},
-      {sources:[{...source,history:true}],mode:'discover-user'},
+      {sources:[{...source,history:true}],mode:'discover-limited'},
       {sources:[{...source,history:true}],result:{status:503,error:{message:'Временная ошибка'}}},
       {sources:[{...source,history:true}],result:{changed:false}},
     ]
@@ -326,7 +329,7 @@ test('Диалог: ограничения истории и роли, ошиб�
       assert.equal(await button('Отправить').isEnabled(), true)
       assert.equal(await page.getByRole('alert').count(), 0)
       assert.equal(await page.getByText('Загружаем переписку…').count(), 0)
-      assert.equal(await button('Привязать чат').count(), mode === 'discover-user' ? 0 : 1)
+      assert.equal(await button('Привязать чат').count(), mode === 'discover-limited' ? 0 : 1)
       assert.equal(reads, 1)
       assert.equal(summaries, 1)
       const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
@@ -684,10 +687,27 @@ test('Меню: только Радист, переход к неразобра�
       await page.close()
     }
     const calls = []
-    const {page} = await prepare(h, 'menu-user', 390, false, url => { calls.push(url.pathname) })
+    const {page} = await prepare(h, 'menu-limited', 390, false, url => { calls.push(url.pathname) })
     await page.getByRole('heading', {name:'Меню',exact:true}).waitFor()
     assert.equal(await page.getByRole('link',{name:'Переписка',exact:true}).count(), 0)
     assert.deepEqual(calls, [])
+  } finally { await h.close() }
+})
+
+test('Отзыв права скрывает неразобранные при уже загруженной сводке, без новых запросов', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    const calls = []
+    const {page, errors, button} = await prepare(h, 'inbox', 390, true, (url, body) => {
+      calls.push(body)
+      if (url.pathname === '/api/integrations/radist' && body?.action === 'inbox') return {threads:[]}
+    })
+    await button('Неразобранные · 3').waitFor()
+    await page.evaluate(()=>window.limitRadist())
+    await button('Неразобранные · 3').waitFor({state:'detached'})
+    await page.getByText('Рабочие диалоги',{exact:true}).waitFor()
+    assert.deepEqual(calls,[])
+    await checkPage(page,errors,'radist-access-revoked')
   } finally { await h.close() }
 })
 
