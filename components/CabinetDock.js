@@ -15,6 +15,9 @@ import UserMenu from '@layouts/UserMenu'
 import CabinetIcon from './CabinetIcon'
 import CabinetLauncher from './CabinetLauncher'
 import styles from './CabinetDock.module.css'
+import { mainRoutes } from '@helpers/cabinetStartPage.mjs'
+
+export { mainRoutes } from '@helpers/cabinetStartPage.mjs'
 
 const phoneQuery = '(max-width: 603px)'
 const watch = (notify) => {
@@ -29,16 +32,6 @@ export const usePhoneNavigation = () =>
     () => false
   )
 
-export const mainRoutes = (terms) => [
-  ['attention', 'star', 'Важное'],
-  ['eventsUpcoming', 'work', terms.pluralCapitalized],
-  ['eventsUpcoming?view=calendar', 'date', 'Календарь'],
-  ['tasks', 'task', 'Задачи'],
-  ['clients', 'people', 'Клиенты'],
-  ['transactions', 'wallet', 'Транзакции'],
-  ['statistics', 'chart', 'Статистика'],
-  ['history', 'history', 'История действий'],
-]
 const menu = ['menu', 'menu', 'Ещё']
 const isDev = process.env.NEXT_PUBLIC_VEDELO_DEV === '1'
 

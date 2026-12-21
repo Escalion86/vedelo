@@ -404,7 +404,7 @@ test('syncPushSubscription returns activation timeout without subscribe call', a
   assert.equal(subscribeCalled, false)
 })
 
-test('getPushRegistrationWithDetails keeps waiting when activation is slower than old timeout', async () => {
+test('getPushRegistrationWithDetails keeps waiting when activation is slower than old timeout', async (t) => {
   process.env.NODE_ENV = 'production'
 
   const listeners = new Map()
@@ -426,22 +426,16 @@ test('getPushRegistrationWithDetails keeps waiting when activation is slower tha
     active: null,
   }
 
-  const originalSetTimeout = setTimeout
-  const originalClearTimeout = clearTimeout
+  const { getPushRegistrationWithDetails } = await import(
+    `./pushClient.js?test=${Date.now()}`
+  )
+  t.mock.timers.enable({ apis: ['setTimeout'] })
 
   setGlobalValue('window', {
     PushManager: function PushManager() {},
     Notification: function Notification() {},
-    setTimeout: (handler, timeout, ...args) => {
-      if (timeout === 3000) {
-        return originalSetTimeout(handler, 5, ...args)
-      }
-      if (timeout === 60000) {
-        return originalSetTimeout(handler, 10, ...args)
-      }
-      return originalSetTimeout(handler, timeout, ...args)
-    },
-    clearTimeout: originalClearTimeout,
+    setTimeout,
+    clearTimeout,
   })
 
   setGlobalValue('navigator', {
@@ -452,17 +446,20 @@ test('getPushRegistrationWithDetails keeps waiting when activation is slower tha
     },
   })
 
-  originalSetTimeout(() => {
-    registeredWorker.active = { state: 'activated' }
-    installingWorker.state = 'activated'
-    const stateChange = listeners.get('statechange')
-    if (stateChange) stateChange()
-  }, 20)
+  const resultPromise = getPushRegistrationWithDetails()
+  await new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(3000)
+  await new Promise((resolve) => setImmediate(resolve))
 
-  const { getPushRegistrationWithDetails } = await import(
-    `./pushClient.js?test=${Date.now()}`
-  )
-  const result = await getPushRegistrationWithDetails()
+  // Активация дольше прежних 15 секунд, но до текущего таймаута 60 секунд.
+  t.mock.timers.tick(20000)
+  await new Promise((resolve) => setImmediate(resolve))
+  const stateChange = listeners.get('statechange')
+  assert.equal(typeof stateChange, 'function')
+  registeredWorker.active = { state: 'activated' }
+  installingWorker.state = 'activated'
+  stateChange()
+  const result = await resultPromise
 
   assert.equal(result.ok, true)
   assert.equal(result.registration, registeredWorker)

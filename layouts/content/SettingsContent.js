@@ -48,6 +48,13 @@ import {
   getActivityProfile,
 } from '@helpers/activityProfile.mjs'
 import { getOnboardingPreset } from '@helpers/onboardingPresets.mjs'
+import useSnackbar from '@helpers/useSnackbar'
+import {
+  cabinetStartCookie,
+  cabinetStartOptions,
+  getCabinetStartCookieName,
+  readCabinetStartCookie,
+} from '@helpers/cabinetStartPage.mjs'
 
 const TIME_ZONE_OPTIONS = [
   { value: 'UTC', name: 'UTC' },
@@ -80,6 +87,41 @@ const SettingsContent = () => {
   const { data: siteSettings = {} } = useSiteSettingsQuery()
   const [siteSettingsState, setSiteSettings] = useAtom(siteSettingsAtom)
   const user = useAtomValue(loggedUserAtom)
+  const snackbar = useSnackbar()
+  const startCookieName = getCabinetStartCookieName(user)
+  const [startPreference, setStartPreference] = useState(null)
+  const startPage =
+    startPreference?.name === startCookieName
+      ? startPreference.value
+      : 'attention'
+  useEffect(() => {
+    let value = 'attention'
+    try {
+      value = readCabinetStartCookie(document.cookie, startCookieName)
+    } catch {}
+    // Предпочтение браузера читается после гидратации и отдельно для каждого кабинета.
+    setStartPreference({ name: startCookieName, value })
+  }, [startCookieName])
+  const saveStartPage = (value) => {
+    if (!startCookieName) return
+    try {
+      document.cookie = cabinetStartCookie(
+        startCookieName,
+        value,
+        window.location.protocol === 'https:'
+      )
+      if (
+        !document.cookie.split(';').some(
+          (part) => part.trim() === `${startCookieName}=${value}`
+        )
+      ) {
+        throw new Error('Cookie не сохранена')
+      }
+      setStartPreference({ name: startCookieName, value })
+    } catch {
+      snackbar.error('Не удалось сохранить стартовую страницу в этом браузере')
+    }
+  }
   const [showActivityEditor, setShowActivityEditor] = useState(false)
   const [darkTheme, setDarkTheme] = useState(false)
   const [defaultEventDuration, setDefaultEventDuration] = useState(60)
@@ -205,55 +247,31 @@ const SettingsContent = () => {
   const zoneLabel =
     TIME_ZONE_OPTIONS.find((item) => item.value === timeZone)?.name || timeZone
   const list = (
-    <>
-      <CatalogHeading>Кабинет</CatalogHeading>
-      <div className={css.group}>
-        <CatalogRow
-          name={labels.work}
-          description={`${workItemTerms.pluralCapitalized} · ${zoneLabel}`}
-          icon="work"
-          active={selection.key === 'work'}
-          onClick={() => selection.select('work')}
-        />
-        <CatalogRow
-          name={labels.style}
-          description={darkTheme ? 'Тёмная тема' : 'Светлая тема'}
-          icon="sun"
-          active={selection.key === 'style'}
-          onClick={() => selection.select('style')}
-        />
-        <CatalogRow
-          name={labels.sync}
-          description={
-            serverSyncDisabled ? 'Только на устройстве' : 'Локально и в облаке'
-          }
-          icon="sync"
-          active={selection.key === 'sync'}
-          onClick={() => selection.select('sync')}
-        />
-      </div>
-      <CatalogHeading>Подключения</CatalogHeading>
-      <div className={css.group}>
-        <CatalogRow
-          name="Уведомления"
-          description="Напоминания и сообщения"
-          icon="bell"
-          href="/cabinet/notifications"
-        />
-        <CatalogRow
-          name="Интеграции"
-          description="Сервисы и ключи доступа"
-          icon="link"
-          href="/cabinet/integrations"
-        />
-        <CatalogRow
-          name="Импорт и экспорт"
-          description="Перенос данных"
-          icon="sync"
-          href="/cabinet/import"
-        />
-      </div>
-    </>
+    <div className={css.group}>
+      <CatalogRow
+        name={labels.work}
+        description={`${workItemTerms.pluralCapitalized} · ${zoneLabel}`}
+        icon="work"
+        active={selection.key === 'work'}
+        onClick={() => selection.select('work')}
+      />
+      <CatalogRow
+        name={labels.style}
+        description={darkTheme ? 'Тёмная тема' : 'Светлая тема'}
+        icon="sun"
+        active={selection.key === 'style'}
+        onClick={() => selection.select('style')}
+      />
+      <CatalogRow
+        name={labels.sync}
+        description={
+          serverSyncDisabled ? 'Только на устройстве' : 'Локально и в облаке'
+        }
+        icon="sync"
+        active={selection.key === 'sync'}
+        onClick={() => selection.select('sync')}
+      />
+    </div>
   )
   return (
     <CatalogWorkspace
@@ -264,6 +282,16 @@ const SettingsContent = () => {
       <h2 className={css.title}>{labels[selection.key]}</h2>
       {selection.key === 'work' && (
         <>
+          <ComboBox
+            label="Стартовая страница"
+            help="Открывается при новом запуске Ведело в этом браузере. После сворачивания вы вернётесь на прежнюю страницу."
+            items={cabinetStartOptions(workItemTerms)}
+            value={startPage}
+            onChange={saveStartPage}
+            disabled={!startCookieName}
+            fullWidth
+            noMargin
+          />
           {canEditActivity && (
             <LabeledContainer label="Сфера деятельности" noMargin>
               <div className="flex w-full flex-wrap items-center justify-between gap-2">

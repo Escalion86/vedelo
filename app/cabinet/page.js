@@ -1,5 +1,10 @@
 import { getServerSession } from 'next-auth'
 import { redirect } from 'next/navigation'
+import { cookies } from 'next/headers'
+import {
+  cabinetStartPath,
+  getCabinetStartCookieName,
+} from '@helpers/cabinetStartPage.mjs'
 import authOptions from '../api/auth/[...nextauth]/_options'
 
 export const dynamic = 'force-dynamic'
@@ -22,5 +27,14 @@ export default async function Cabinet() {
 
   if (!session) return redirect('/login')
 
-  return redirect('/cabinet/eventsUpcoming')
+  let startPage
+  const cookieName = getCabinetStartCookieName(session.user)
+  if (cookieName) {
+    try {
+      startPage = (await cookies()).get(cookieName)?.value
+    } catch {
+      // Недоступное предпочтение не должно мешать входу.
+    }
+  }
+  return redirect(cabinetStartPath(startPage))
 }
