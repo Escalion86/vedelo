@@ -34,6 +34,7 @@ export const AI_EDIT_LABELS = {
 
 export const editError = (message, status = 400) =>
   Object.assign(new Error(message), { status, safe: true })
+export const AI_EDIT_INVERTED_INTERVAL = Symbol('AI_EDIT_INVERTED_INTERVAL')
 
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value)
 const date = (value) => {
@@ -41,6 +42,61 @@ const date = (value) => {
       !Number.isFinite(Date.parse(value))) throw editError('Уточните дату, время и часовой пояс')
   return new Date(value).toISOString()
 }
+const timestamp = (value) => value instanceof Date ? value.getTime() :
+  typeof value === 'string' ? Date.parse(value) : NaN
+const startMention = /(?<!\p{L})(?:начал[оауе](?!\p{L})|начн[её]т|старт|состоится)/iu
+const endMention = /(?<!\p{L})(?:оконч|заверш|заканч|законч|конец|конц[ауое]|финиш)/iu
+// Recognize explicit bounds or duration, without interpreting dates or times.
+const intervalMention = /длительност|продолжительност|длит(?:ся|ься)|(?:^|\s)(?:до|по)\s+\d|(?:^|[\s,(])\d{1,2}(?::\d{2})?\s*[-–—]\s*\d{1,2}(?::\d{2})?(?![\d-])|(?:^|\s)с\s+[^,;\n]+?\s+(?:до|по)\s+|полчаса|(?:\d+|полтора|на\s+\p{L}+)\s*(?:час(?:а|ов)?|минут[уы]?)(?!\p{L}|\s+(?:утра|дня|вечера|ночи))/iu
+const timeEditVerb = '(?:перенес(?:и|ти)|сдвинь|измени(?:ть)?|поменяй|исправь|поставь|установи)'
+const timeBound = String.raw`(?:(?:дат[ау]|время)\s+)?(?:начал[оа]|старт|окончани[ея]|завершени[ея]|конец|финиш)(?:\s+(?:мероприятия|заказа|работы|события))?`
+const timeValue = String.raw`(?:\d|(?:завтра|послезавтра|полдень|полночь)(?!\p{L})|\p{L}+\s+(?:утра|дня|вечера|ночи)(?!\p{L}))`
+const timeBoundEdit = new RegExp(String.raw`(?<!\p{L})(?:${timeEditVerb}\s+(?:только\s+)?${timeBound}|${timeBound}\s+${timeEditVerb})(?!\p{L})`, 'iu')
+const timeBoundAnswer = new RegExp(String.raw`^[ \t]*(?:(?:да|нет|пожалуйста)[, \t]+)?${timeBound}\s*(?:[:—–]\s*)?(?:(?:на|в)\s+)?${timeValue}`, 'imu')
+const workStarts = new RegExp(String.raw`(?<!\p{L})(?:состоится|начн[её]тся)\s+(?:(?:в|на)\s+)?${timeValue}`, 'iu')
+const keepTimeBound = new RegExp(String.raw`(?<!\p{L})(${timeBound})\s+(?:оставь\s+как\s+есть|не\s+меняй)(?!\p{L})`, 'giu')
+const shortWorkMove = /^\s*перенеси(?:\s+мероприятие)?\s+на\s+(?:\d{1,2}:\d{2}|\p{L}+\s+(?:утра|дня|вечера|ночи))\s*[.!]?\s*$/iu
+
+function requestedTimeBound(spoken) {
+  const kept = new Set()
+  spoken = spoken.replace(keepTimeBound, (_, bound) => {
+    kept.add(startMention.test(bound) ? 'eventDate' : 'dateEnd')
+    return ''
+  })
+  if (intervalMention.test(spoken) || /(?<!\p{L})(?:комментари|заметк|задач|напомни|оплат|плат[её]ж|задат|(?:или|либо|не|оставь|оставить|сохрани|сохранить)(?!\p{L}))/iu.test(spoken)) return
+  const shortMove = shortWorkMove.test(spoken)
+  const mentionsStart = startMention.test(spoken) || shortMove
+  const mentionsEnd = endMention.test(spoken)
+  if (mentionsStart === mentionsEnd) return
+  if (shortMove || timeBoundEdit.test(spoken) || timeBoundAnswer.test(spoken) || (mentionsStart && workStarts.test(spoken))) {
+    return { field: mentionsStart ? 'eventDate' : 'dateEnd', keepEnd: kept.has('dateEnd') }
+  }
+}
+
+function adjustEventTime(patch, event, spoken) {
+  const request = requestedTimeBound(spoken)
+  if (request) {
+    const { field: requested, keepEnd } = request
+    if (!patch[requested]) return `Уточните ${requested === 'eventDate' ? 'начало' : 'окончание'}.`
+    if (requested === 'eventDate' && keepEnd) {
+      // Сохранённое окончание важнее предложения модели и пересчёта длительности.
+      if (timestamp(patch.dateEnd) !== timestamp(event.dateEnd)) delete patch.dateEnd
+      return
+    }
+    delete patch[requested === 'eventDate' ? 'dateEnd' : 'eventDate']
+  }
+  if (!patch.eventDate || Object.hasOwn(patch, 'dateEnd')) return
+  const start = timestamp(event.eventDate)
+  const end = timestamp(event.dateEnd)
+  const nextStart = timestamp(patch.eventDate)
+  if (start < end && nextStart !== start) {
+    // The difference between valid timestamps can exceed Number's exact integer range.
+    const nextEnd = new Date(Number(BigInt(nextStart) + (BigInt(end) - BigInt(start))))
+    if (!Number.isFinite(nextEnd.getTime())) throw editError('Уточните дату начала: новое окончание выходит за допустимый диапазон')
+    patch.dateEnd = nextEnd.toISOString()
+  }
+}
+
 const string = (value, max = 2000) => {
   if (typeof value !== 'string' || value.length > max) throw editError('Некорректное текстовое поле')
   return value.trim()
@@ -181,10 +237,10 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
     }
     if (Object.keys(normalized).length) steps.push({ entity, operation, id: before?._id || newId(), before, patch: normalized })
   }
+  const spoken = text.split(/\nУточнение:\s*/iu).map(part => part.split(/\nВопрос помощника:/iu)[0]).join('\n')
   if (event.status === 'draft' && newPayments.length) {
     const request = parseAiTransactionRequest(text)
     if (!request.requested) throw editError('Для подтверждения заявки явно укажите операцию')
-    const spoken = text.split(/\nУточнение:\s*/iu).map(part => part.split(/\nВопрос помощника:/iu)[0]).join('\n')
     const confirmation = aiPaymentConfirmation(newPayments, spoken)
     if (!confirmation || !event.eventDate || request.items.length !== newPayments.length || request.items.some(item => !item.amount))
       return { question: 'Для подтверждения заявки нужны дата начала и сумма каждой фактической операции.', steps: [] }
@@ -192,11 +248,16 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
     Object.assign(eventPatch, confirmation)
   }
   if (tasks) eventPatch.additionalEvents = tasks
+  const timeQuestion = adjustEventTime(eventPatch, event, spoken)
+  if (timeQuestion) return { question: timeQuestion, steps: [] }
   if (Object.keys(eventPatch).length) {
     const next = { ...event, ...eventPatch }
     if (next.status === 'active' && !next.eventDate) throw editError('Для подтверждённой записи нужна дата')
-    if (next.eventDate && next.dateEnd && Date.parse(next.eventDate) > Date.parse(next.dateEnd))
-      throw editError('Начало не может быть позже окончания. Уточните обе даты')
+    if (timestamp(next.eventDate) > timestamp(next.dateEnd)) {
+      const error = editError('Начало не может быть позже окончания. Уточните обе даты')
+      if (Object.hasOwn(eventPatch, 'eventDate') || Object.hasOwn(eventPatch, 'dateEnd')) error.code = AI_EDIT_INVERTED_INTERVAL
+      throw error
+    }
     steps.push({ entity: 'event', operation: 'update', id: event._id, before: event, patch: eventPatch })
   }
   const question = aiTransactionQuestion(text, steps)

@@ -23,7 +23,7 @@ function load(file, mocks) {
 
 test('AI editing: real standalone Mongo, tenant isolation, retries and conflict preflight', {
   skip: !process.env.AI_EDIT_TEST_MONGOD, timeout: 90000,
-}, async () => {
+}, async (t) => {
   await loadBindings()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vedelo-ai-edit-'))
   const probe = net.createServer()
@@ -41,7 +41,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     }
     const Events = mongoose.model('AiTestEvents', new mongoose.Schema({
       ...base, status: String, eventType: String, clientId: mongoose.Schema.Types.ObjectId,
-      eventDate: Date, contractSum: Number, additionalEvents: [mongoose.Schema.Types.Mixed],
+      eventDate: Date, dateEnd: Date, contractSum: Number, additionalEvents: [mongoose.Schema.Types.Mixed],
     }, { timestamps: true }))
     const Clients = mongoose.model('AiTestClients', new mongoose.Schema({ ...base, firstName: String, phone: Number }, { timestamps: true }))
     const transactionSchema = new mongoose.Schema({
@@ -242,6 +242,109 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.equal((await route.GET(new Request(`http://test?planId=${plan.planId}`))).status, 401)
     await Events.deleteOne({ _id: event._id, tenantId })
     await assert.rejects(() => read(plan.planId), /не найден/)
+
+    await t.test('voice start change preserves duration in the preview and saves only after confirmation', async () => {
+      const originalDates = { eventDate: new Date('2026-12-28T15:00:00+07:00'), dateEnd: new Date('2026-12-28T16:30:00+07:00') }
+      const moved = await Events.create({ tenantId, status: 'active', ...originalDates })
+      const foreign = await Events.create({ tenantId: other, status: 'active', ...originalDates })
+      const voiceRequest = { tenantId, userId: tenantId, inputSource: 'voice',
+        text: 'В мероприятии 28 декабря нужно указать, что оно состоится в 7:00 вечера' }
+      proposal = { ids: [String(moved._id), String(foreign._id)] }
+      const { candidates } = await service.searchAiEditEvents(voiceRequest)
+      assert.deepEqual(candidates.map(c => c.id), [String(moved._id)])
+      assert.match(candidates[0].localDateLabel, /15:00/)
+
+      const selectedRequest = { ...voiceRequest, eventId: candidates[0].id }
+      const filter = { _id: moved._id, tenantId }
+      const before = await Events.findOne(filter).lean()
+      proposal = { actions: [{ entity: 'event', operation: 'update', id: selectedRequest.eventId,
+        patch: { eventDate: '2026-12-28T19:00:00+07:00' } }] }
+      await assert.rejects(() => service.prepareAiEdit({ ...selectedRequest, tenantId: other }), { status: 404 })
+      const preview = await service.prepareAiEdit(selectedRequest)
+      const expected = { eventDate: '2026-12-28T12:00:00.000Z', dateEnd: '2026-12-28T13:30:00.000Z' }
+      assert.deepEqual(preview.eventPatch, expected)
+      assert.equal(preview.steps.length, 1)
+      assert.deepEqual(preview.steps[0].changes.map(({ field, before, after }) => ({ field, before, after })), [
+        { field: 'eventDate', before: originalDates.eventDate.toISOString(), after: expected.eventDate },
+        { field: 'dateEnd', before: originalDates.dateEnd.toISOString(), after: expected.dateEnd },
+      ])
+      assert.deepEqual(await Events.findOne(filter).lean(), before)
+
+      assert.equal((await apply(preview.planId)).done, true)
+      const saved = await Events.findOne(filter).lean()
+      assert.equal(saved.eventDate.toISOString(), expected.eventDate)
+      assert.equal(saved.dateEnd.toISOString(), expected.dateEnd)
+
+      proposal.actions[0].patch = { eventDate: '2026-12-29T19:00:00+07:00', dateEnd: '2026-12-29T16:30:00+07:00' }
+      const next = await service.prepareAiEdit({ ...selectedRequest, text: 'Измени дату начала на 29 декабря, 19:00' })
+      assert.deepEqual(next.eventPatch, { eventDate: '2026-12-29T12:00:00.000Z', dateEnd: '2026-12-29T13:30:00.000Z' })
+      assert.deepEqual(await Events.findOne(filter).lean(), saved)
+      assert.equal((await apply(next.planId)).done, true)
+      const persisted = await Events.findOne(filter).lean()
+      assert.deepEqual([persisted.eventDate.toISOString(), persisted.dateEnd.toISOString()], Object.values(next.eventPatch))
+    })
+
+    await t.test('voice start and end changes ignore unrelated bounds proposed by the model', async () => {
+      const event = await Events.create({ tenantId, status: 'active',
+        eventDate: new Date('2026-12-28T15:00:00+07:00'), dateEnd: new Date('2026-12-28T16:30:00+07:00') })
+      const filter = { tenantId, _id: event._id }
+      const request = { tenantId, userId: tenantId, eventId: String(event._id), inputSource: 'voice' }
+      const propose = patch => { proposal = { actions: [{ entity: 'event', operation: 'update', id: request.eventId, patch }] } }
+      const before = await Events.findOne(filter).lean()
+      propose({ eventDate: '2026-12-28T19:00:00+07:00', dateEnd: '2026-12-28T09:30:00Z' })
+      const start = await service.prepareAiEdit({ ...request, text: 'Перенеси начало на 28 декабря на 7:00 вечера' })
+      assert.deepEqual(start.eventPatch, { eventDate: '2026-12-28T12:00:00.000Z', dateEnd: '2026-12-28T13:30:00.000Z' })
+      assert.deepEqual(await Events.findOne(filter).lean(), before)
+      assert.equal((await apply(start.planId)).done, true)
+      const moved = await Events.findOne(filter).lean()
+      assert.deepEqual([moved.eventDate.toISOString(), moved.dateEnd.toISOString()], Object.values(start.eventPatch))
+
+      propose({ eventDate: '2026-12-28T19:00:00+07:00', dateEnd: '2026-12-28T21:00:00+07:00' })
+      const endRequest = { ...request, text: 'Измени время завершения на 21:00' }
+      const echoed = await service.prepareAiEdit(endRequest)
+      assert.deepEqual(echoed.eventPatch, { dateEnd: '2026-12-28T14:00:00.000Z' })
+      propose({ eventDate: '2026-12-28T19:30:00+07:00', dateEnd: '2026-12-28T21:00:00+07:00' })
+      const end = await service.prepareAiEdit(endRequest)
+      assert.deepEqual(end.eventPatch, { dateEnd: '2026-12-28T14:00:00.000Z' })
+      assert.deepEqual(end.steps[0].changes.map(change => change.field), ['dateEnd'])
+      assert.deepEqual(await Events.findOne(filter).lean(), moved)
+      assert.equal((await apply(end.planId)).done, true)
+      const saved = await Events.findOne(filter).lean()
+      assert.equal(saved.eventDate.toISOString(), '2026-12-28T12:00:00.000Z')
+      assert.equal(saved.dateEnd.toISOString(), '2026-12-28T14:00:00.000Z')
+    })
+
+    await t.test('invalid voice end asks for clarification on the same event without making a plan', async () => {
+      const event = await Events.create({ tenantId, status: 'active',
+        eventDate: new Date('2026-12-28T19:00:00+07:00'), dateEnd: new Date('2026-12-28T20:30:00+07:00') })
+      const filter = { tenantId, _id: event._id }
+      const request = { tenantId, userId: tenantId, eventId: String(event._id), inputSource: 'voice',
+        text: 'Измени время завершения на 18:00' }
+      const propose = dateEnd => { proposal = { actions: [{ entity: 'event', operation: 'update', id: request.eventId, patch: { dateEnd } }] } }
+      const before = await Events.findOne(filter).lean()
+      propose('2026-12-28T18:00:00+07:00')
+      await assert.rejects(() => service.prepareAiEdit({ ...request, inputSource: 'text' }), { status: 400, message: /Начало не может быть позже окончания/ })
+      const clarification = await service.prepareAiEdit(request)
+      assert.equal(clarification.question, 'Окончание получилось раньше начала. Во сколько мероприятие должно начаться и закончиться?')
+      assert.equal(clarification.planId, undefined)
+      proposal.actions[0].patch.eventDate = '2026-12-28T16:30:00+07:00'
+      assert.deepEqual(await service.prepareAiEdit(request), clarification)
+      assert.equal(await Plans.countDocuments({ tenantId, eventId: event._id }), 0)
+      assert.deepEqual(await Events.findOne(filter).lean(), before)
+
+      propose('18:00')
+      await assert.rejects(() => service.prepareAiEdit(request), { status: 400, message: /Уточните дату, время и часовой пояс/ })
+      propose('2026-12-28T21:00:00+07:00')
+      const preview = await service.prepareAiEdit({ ...request,
+        text: `${request.text}\nВопрос помощника: ${clarification.question}\nУточнение: Нет, окончание в 21:00.` })
+      assert.equal(preview.eventId, request.eventId)
+      assert.deepEqual(preview.eventPatch, { dateEnd: '2026-12-28T14:00:00.000Z' })
+      assert.deepEqual(await Events.findOne(filter).lean(), before)
+      assert.equal((await apply(preview.planId)).done, true)
+      const saved = await Events.findOne(filter).lean()
+      assert.deepEqual(saved.eventDate, before.eventDate)
+      assert.equal(saved.dateEnd.toISOString(), '2026-12-28T14:00:00.000Z')
+    })
   } finally {
     await mongoose.disconnect()
     child.kill()
