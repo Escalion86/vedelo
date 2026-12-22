@@ -174,7 +174,24 @@ const transcribeBlobWithOpenAiCompatible = async ({
 
   const transcript = typeof payload?.text === 'string' ? payload.text.trim() : ''
   if (!transcript) {
-    if (reservation) await failPlatformAiUsage(reservation, 'TRANSCRIPTION_EMPTY')
+    if (reservation) {
+      // Пустой текст не означает нулевой расход. Для включённой диктовки
+      // учитываем только подтверждённую стоимость; с кошелька за пустую
+      // запись ничего автоматически не списываем и не возвращаем.
+      const raw = payload?.usage?.cost_rub
+      const knownCost = (typeof raw === 'number' ||
+        (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw))) &&
+        Number.isFinite(Number(raw)) && Number(raw) >= 0
+      if (feature === 'voice_transcription' && !live && !allowEmpty &&
+          reservation.coveredByTariff && typeof payload?.text === 'string' && knownCost) {
+        await settlePlatformAiUsage(reservation, payload.usage)
+      } else {
+        await failPlatformAiUsage(reservation, 'TRANSCRIPTION_EMPTY')
+        if (feature === 'voice_transcription' && !live && !allowEmpty) {
+          throw Object.assign(new Error('TRANSCRIPTION_EMPTY'), { code: 'VOICE_COST_UNCONFIRMED' })
+        }
+      }
+    }
     // Пауза между репликами не должна переводить локальный узел в режим отказа.
     if (!allowEmpty || typeof payload?.text !== 'string') throw new Error('TRANSCRIPTION_EMPTY')
   } else if (reservation) {

@@ -13,7 +13,7 @@ import cn from 'classnames'
 const ChevronIcon = ({ open }) => (
   <svg
     className={cn(
-      'h-4 w-4 text-gray-400 transition-transform',
+      'h-4 w-4 text-(--cabinet-muted) transition-transform',
       open && 'rotate-90'
     )}
     fill="none"
@@ -169,17 +169,18 @@ const ServiceMultiSelect = ({
                     <div className="flex flex-col gap-0.5">
                       <button
                         type="button"
+                        aria-expanded={withoutGroupExpanded}
                         onClick={() =>
                           toggleGroup('__without_group', withoutGroupExpanded)
                         }
                         className={cn(
-                          'flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-sm font-semibold transition',
-                          'text-gray-500 hover:bg-gray-100'
+                          'flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-(--cabinet-accent)',
+                          'text-(--cabinet-muted) hover:bg-gray-100 [body.theme-dark_&]:hover:bg-(--cabinet-selected)'
                         )}
                       >
                         <ChevronIcon open={withoutGroupExpanded} />
                         <span>Без группы</span>
-                        <span className="text-xs font-normal text-gray-400">
+                        <span className="text-xs font-normal text-(--cabinet-muted)">
                           {(() => {
                             const selected = sortedWithoutGroup.filter((s) =>
                               selectedIds.includes(s._id)
@@ -213,15 +214,16 @@ const ServiceMultiSelect = ({
                   <div key={group._id} className="flex flex-col gap-0.5">
                     <button
                       type="button"
+                      aria-expanded={isExpanded}
                       onClick={() => toggleGroup(group._id, isExpanded)}
                       className={cn(
-                        'flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-sm font-semibold transition',
-                        'text-gray-700 hover:bg-gray-100'
+                        'flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-(--cabinet-accent)',
+                        'text-gray-700 hover:bg-gray-100 [body.theme-dark_&]:hover:bg-(--cabinet-selected) [body.theme-dark_&]:text-(--cabinet-ink)'
                       )}
                     >
                       <ChevronIcon open={isExpanded} />
                       <span>{group.title}</span>
-                      <span className="text-xs font-normal text-gray-400">
+                      <span className="text-xs font-normal text-(--cabinet-muted)">
                         {(() => {
                           const selected = servicesInGroup.filter((s) =>
                             selectedIds.includes(s._id)

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import ComboBox from '@components/ComboBox'
+import DocumentFilePicker from '@components/DocumentFilePicker'
 import DocumentLinkInput from '@components/DocumentLinkInput'
 import Input from '@components/Input'
 import Notice from '@components/Notice'
@@ -14,6 +15,7 @@ import ReceiptPaymentPicker from '@components/ReceiptPaymentPicker'
 
 export default function DocumentEditDialog({
   document,
+  canReplaceFile = false,
   eventId,
   onOpenPayment,
   onSave,
@@ -33,6 +35,7 @@ export default function DocumentEditDialog({
   const [transactionId, setTransactionId] = useState(
     document.transactionId || ''
   )
+  const [replacement, setReplacement] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const confirmRef = useRef(null)
@@ -58,13 +61,15 @@ export default function DocumentEditDialog({
             throw new Error('Допустимы только ссылки HTTP/HTTPS')
           }
         }
+        if (replacement && !replacement.size) throw new Error('Нельзя загрузить пустой файл')
+        if (replacement?.size > 5 * 1024 * 1024) throw new Error('Файл не должен превышать 5 МБ')
         await onSave({
           type,
           title: nextTitle,
           customTypeName: type === 'other' ? customTypeName.trim() : '',
           url: nextUrl,
           transactionId: type === 'receipt' ? transactionId : '',
-        })
+        }, replacement)
         closeModal()
       } catch (reason) {
         setError(reason?.message || 'Не удалось изменить документ')
@@ -80,6 +85,7 @@ export default function DocumentEditDialog({
     url,
     transactionId,
     document.url,
+    replacement,
     onSave,
     closeModal,
   ])
@@ -143,6 +149,14 @@ export default function DocumentEditDialog({
           fullWidth
         />
       ) : null}
+      {canReplaceFile && !document.url && document.file?.storageKey && (
+        <DocumentFilePicker
+          current={document.file.name}
+          file={replacement}
+          disabled={busy}
+          onChange={(value) => { setReplacement(value); setError('') }}
+        />
+      )}
       {document.url ? <DocumentLinkInput value={url} onChange={setUrl} /> : null}
       {type === 'receipt' && eventId ? (
         <ReceiptPaymentPicker

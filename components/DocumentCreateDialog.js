@@ -7,6 +7,7 @@ import { useAtomValue } from 'jotai'
 import Input from '@components/Input'
 import Textarea from '@components/Textarea'
 import ComboBox from '@components/ComboBox'
+import DocumentFilePicker from '@components/DocumentFilePicker'
 import DocumentLinkInput from '@components/DocumentLinkInput'
 import Notice from '@components/Notice'
 import {
@@ -160,6 +161,7 @@ export default function DocumentCreateDialog({
       } else {
         if (!entityId) throw new Error(`Сначала сохраните ${entityLabel}`)
         if (!file) throw new Error('Выберите файл')
+        if (!file.size) throw new Error('Нельзя загрузить пустой файл')
         if (file.size > 5 * 1024 * 1024)
           throw new Error('Файл не должен превышать 5 МБ')
         const uploadKey = JSON.stringify({
@@ -324,14 +326,11 @@ export default function DocumentCreateDialog({
           {mode === 'link' ? (
             <DocumentLinkInput value={url} onChange={setUrl} />
           ) : (
-            <label className="flex flex-col gap-2 text-sm">
-              Файл до 5 МБ
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.webp"
-                onChange={(event) => setFile(event.target.files?.[0] || null)}
-              />
-            </label>
+            <DocumentFilePicker file={file} onChange={(next) => {
+              request.current = {}
+              setFile(next)
+              setError('')
+            }} disabled={busy} />
           )}
           {type === 'receipt' && entityType === 'events' && entityId ? (
             <ReceiptPaymentPicker

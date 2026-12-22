@@ -272,6 +272,44 @@ const eventFunc = (
         clone ? DEFAULT_EVENT : (event ?? DEFAULT_EVENT)
       )
     )
+    const documentsRef = useRef(documents)
+    documentsRef.current = documents
+    const handleDocumentsChange = useCallback((nextDocuments) => {
+      const next =
+        typeof nextDocuments === 'function'
+          ? nextDocuments(documentsRef.current)
+          : nextDocuments
+      documentsRef.current = next
+      setDocuments(next)
+    }, [])
+    const [documentSyncState, setDocumentSyncState] = useState({
+      pending: false,
+      error: '',
+      retry: null,
+    })
+    const documentSyncRef = useRef({ pending: false, error: '', retry: null })
+    const documentSyncBlocked =
+      documentSyncState.pending ||
+      Boolean(documentSyncState.error) ||
+      Boolean(documentSyncState.retry)
+    const updateDocumentSync = useCallback((next) => {
+      const state = {
+        pending: Boolean(next?.pending),
+        error: typeof next?.error === 'string' ? next.error : '',
+        retry: typeof next?.retry === 'function' ? next.retry : null,
+      }
+      documentSyncRef.current = state
+      setDocumentSyncState(state)
+    }, [])
+    const isDocumentSyncBlocked = useCallback(() => {
+      const state = documentSyncRef.current
+      return Boolean(state.pending || state.error || state.retry)
+    }, [])
+    const retryDocumentSync = useCallback(async () => {
+      const state = documentSyncRef.current
+      if (state.pending || !state.retry) return
+      await state.retry()
+    }, [])
     const [address, setAddress] = useState(() => {
       const normalized = normalizeAddressValue(event?.address)
 
@@ -774,7 +812,7 @@ const eventFunc = (
           ? contractSum
           : 0
       // При сохранении сервер повторно проверяет принадлежность storageKey.
-      const normalizedDocuments = normalizeEventDocuments(documents, {
+      const normalizedDocuments = normalizeEventDocuments(documentsRef.current, {
         trustStorageKey: true,
       })
       const normalizedOtherContacts = normalizeOtherContacts(otherContacts)
@@ -874,7 +912,6 @@ const eventFunc = (
       importantNote,
       noteDraft,
       storedNote,
-      documents,
       eventDate,
       eventType,
       financeComment,
@@ -911,6 +948,12 @@ const eventFunc = (
 
     const saveEvent = useCallback(
       async (statusOverride = null) => {
+        if (isDocumentSyncBlocked()) {
+          throw new Error(
+            documentSyncRef.current.error ||
+              `Дождитесь обновления документов перед сохранением ${workItemTerms.genitive}.`
+          )
+        }
         const { payload, isCreatingDraftRequest, hasAdditionalEvents } =
           buildEventSaveContext()
         const savePayload = statusOverride
@@ -980,7 +1023,7 @@ const eventFunc = (
           hasAdditionalEvents,
         }
       },
-      [buildEventSaveContext, setEvent, workItemTerms.accusative, queryClient, cancelReasons, siteSettings?.custom, setSiteSettings]
+      [buildEventSaveContext, setEvent, isDocumentSyncBlocked, workItemTerms.accusative, workItemTerms.genitive, queryClient, cancelReasons, siteSettings?.custom, setSiteSettings]
     )
 
     const openAdditionalEventModal = useCallback(
@@ -1267,7 +1310,9 @@ const eventFunc = (
       return count
     }, [buildRange, dateEnd, eventDate, events])
     const onClickConfirm = () => {
+      if (isDocumentSyncBlocked()) return
       const proceedSave = async () => {
+        if (isDocumentSyncBlocked()) return
         try {
           const saveResult = await saveEvent()
           await handleSaveSuccess(saveResult)
@@ -1349,7 +1394,10 @@ const eventFunc = (
 
     useEffect(() => {
       setOnShowOnCloseConfirmDialog(isFormChanged)
-      setDisableConfirm(status === 'canceled' && !normalizedCancelReason)
+      setDisableConfirm(
+        (status === 'canceled' && !normalizedCancelReason) ||
+          documentSyncBlocked
+      )
       setOnConfirmFunc(
         isFormChanged || useCompactForm || presetClientId
           ? () => onClickConfirmRef.current()
@@ -1374,6 +1422,7 @@ const eventFunc = (
       setOnShowOnCloseConfirmDialog,
       status,
       normalizedCancelReason,
+      documentSyncBlocked,
     ])
 
     useEffect(() => {
@@ -1970,6 +2019,7 @@ const eventFunc = (
       ),
       importantNote: (
         <ImportantNoteEditor
+          compact={useCompactForm}
           value={importantNote}
           onChange={setNoteDraft}
           locked={isClosed}
@@ -2354,6 +2404,29 @@ const eventFunc = (
         <>
           {canUseDocuments ? (
             <div className="mt-3">
+              {documentSyncBlocked ? (
+                <Notice
+                  tone={documentSyncState.error ? 'error' : 'info'}
+                  role={documentSyncState.error ? 'alert' : 'status'}
+                  className="mb-2 rounded"
+                >
+                  <div>
+                    {documentSyncState.error ||
+                      'Ждём подтверждения замены документов. Сохранение заявки временно заблокировано до обновления.'}
+                  </div>
+                  {documentSyncState.retry && !documentSyncState.pending ? (
+                    <div className="mt-2 flex justify-end">
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={retryDocumentSync}
+                      >
+                        Обновить документы
+                      </AppButton>
+                    </div>
+                  ) : null}
+                </Notice>
+              ) : null}
               <LabeledContainer
                 label={useCompactForm ? undefined : 'Файлы и документы'}
                 help={fieldHelp['documents.event']}
@@ -2363,7 +2436,9 @@ const eventFunc = (
                   showHeading={false}
                   proposalsEnabled={canUseProposals}
                   documents={documents}
-                  onChange={setDocuments}
+                  onChange={handleDocumentsChange}
+                  onDocumentSyncChange={updateDocumentSync}
+                  documentSyncBlocked={documentSyncBlocked}
                   entityType="events"
                   entityId={sourceEventId}
                   entityLabel={workItemTerms.accusative}

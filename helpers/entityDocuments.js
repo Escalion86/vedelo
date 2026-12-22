@@ -4,6 +4,7 @@ import {
   normalizeDocumentType,
 } from './documentTypes.js'
 import { normalizeDocumentMetadata } from './documentWorkflow.js'
+import { restoreEntityDocumentFileName } from './entityDocumentFileName.mjs'
 
 const cleanString = (value) => String(value ?? '').trim()
 
@@ -26,7 +27,9 @@ const normalizeDocumentFile = (
   { allowedStorageKeys = null, trustStorageKey = false } = {}
 ) => {
   if (!file || typeof file !== 'object') return null
-  const name = cleanString(file.name || file.fileName || file.description)
+  const name = cleanString(
+    restoreEntityDocumentFileName(file.name || file.fileName || file.description)
+  )
   const url = cleanString(file.url)
   const path = cleanString(file.path || file.filePath)
   const requestedStorageKey = cleanString(file.storageKey)

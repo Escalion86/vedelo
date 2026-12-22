@@ -31,6 +31,7 @@ const getAudioFileName = (mimeType) => {
 const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
   const [status, setStatus] = useState('starting')
   const [errorMessage, setErrorMessage] = useState('')
+  const [errorTitle, setErrorTitle] = useState('Не удалось записать')
   const [level, setLevel] = useState(0)
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
@@ -111,6 +112,7 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
         return
       }
 
+      setErrorTitle('Ошибка распознавания')
       setStatus('processing')
       cleanupAudio()
 
@@ -140,6 +142,7 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
           return
         }
 
+        setErrorTitle('Ошибка создания черновика')
         const draftResponse = await fetch('/api/events/ai-draft', {
           method: 'POST',
           headers: {
@@ -165,7 +168,9 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
       } catch (error) {
         if (!isCurrent()) return
         setStatus('error')
-        setErrorMessage(error?.message || 'Не удалось обработать голосовой ввод')
+        setErrorMessage(error instanceof TypeError
+          ? 'Нет ответа от сервера. Проверьте соединение и историю запросов ИИ.'
+          : error?.message || 'Не удалось обработать запрос. Укажите время ошибки при обращении в поддержку.')
       }
     },
     [cleanupAudio, onDraft, onTranscript]
@@ -286,9 +291,9 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
               ? 'Обрабатываю'
               : status === 'starting'
                 ? 'Включаю микрофон'
-                : 'Не удалось записать'}
+                : errorTitle}
         </div>
-        <div className="mt-3 min-h-6 text-sm text-white/75">
+        <div role={status === 'error' ? 'alert' : undefined} className="mt-3 min-h-6 text-sm text-white/75">
           {status === 'listening'
             ? 'Нажмите на микрофон для завершения записи'
             : status === 'processing'

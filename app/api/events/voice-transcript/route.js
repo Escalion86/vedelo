@@ -44,6 +44,10 @@ export async function POST(request) {
       )
     }
 
+    if (!audioFile.size) {
+      return NextResponse.json({ success: false, error: 'Запись пуста. Проверьте микрофон.' }, { status: 400 })
+    }
+
     if (audioFile.size > MAX_AUDIO_BYTES) {
       return NextResponse.json(
         { success: false, error: 'Аудиофайл слишком большой' },
@@ -64,22 +68,31 @@ export async function POST(request) {
     if (Object.hasOwn(FU02_ERRORS, error?.message)) {
       return NextResponse.json({ success: false, error: FU02_ERRORS[error.message] }, { status: 503 })
     }
-    const message =
-      isAiBalanceError(error)
-        ? getAiBalanceErrorMessage(error)
-        : error?.message === 'TRANSCRIPTION_API_KEY_REQUIRED'
-        ? 'Не настроен провайдер распознавания аудио'
-        : error?.message === 'TRANSCRIPTION_EMPTY'
-          ? 'Не удалось распознать речь'
-          : 'Не удалось обработать голосовой ввод'
-
-    console.error('[events/voice-transcript] failed', {
-      code: isAiBalanceError(error) ? 'AI_BALANCE' : 'TRANSCRIPTION_FAILED',
-    })
-
-    return NextResponse.json(
-      { success: false, error: message },
-      { status: isAiBalanceError(error) ? 402 : 500 }
-    )
+    if (isAiBalanceError(error)) {
+      return NextResponse.json({ success: false, code: 'AI_BALANCE', error: getAiBalanceErrorMessage(error) }, { status: 402 })
+    }
+    const [status, code, message] = voiceError(error)
+    // В журнал попадает только нормализованный код, не содержимое записи,
+    // ответ провайдера или текст произвольного исключения.
+    console.error('[events/voice-transcript] failed', { code, status })
+    return NextResponse.json({ success: false, error: message, code }, { status })
   }
+}
+
+function voiceError(error) {
+  if (error?.code === 'AI_INCLUDED_BUSY')
+    return [409, error.code, 'Предыдущий запрос ИИ ещё выполняется или ожидает сверки. Если ошибка повторяется, обратитесь в поддержку. Повторять запись сейчас не нужно.']
+  if (error?.code === 'VOICE_COST_UNCONFIRMED')
+    return [409, error.code, 'Сервис не вернул текст. Стоимость запроса требует сверки. Не повторяйте запись, обратитесь в поддержку.']
+  if (error?.code === 'AI_RECONCILIATION_REQUIRED' || error?.code === 'AI_OPERATION_INTERRUPTED')
+    return [409, error.code, 'Запрос ИИ требует сверки. Не отправляйте запись повторно, обратитесь в поддержку.']
+  if (error?.message === 'TRANSCRIPTION_API_KEY_REQUIRED' || error?.message === 'TRANSCRIPTION_PROVIDER_UNSUPPORTED')
+    return [503, error.message, 'Не настроен сервис распознавания речи. Проверьте настройки ИИ.']
+  if (error?.message === 'TRANSCRIPTION_EMPTY')
+    return [422, 'TRANSCRIPTION_EMPTY', 'Не удалось распознать речь. Проверьте микрофон и произнесите фразу отчётливее.']
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError')
+    return [504, 'TRANSCRIPTION_TIMEOUT', 'Сервис распознавания не ответил вовремя. Перед повтором проверьте историю запросов ИИ.']
+  if (/^TRANSCRIPTION_HTTP_[45]\d{2}$/.test(error?.message))
+    return [502, error.message, 'Сервис распознавания отклонил запрос. Перед повтором проверьте историю запросов ИИ.']
+  return [500, 'TRANSCRIPTION_FAILED', 'Запись не удалось обработать на сервере. Обратитесь в поддержку и укажите время ошибки.']
 }

@@ -9,6 +9,7 @@ const { loadBindings, transformSync } = require('next/dist/build/swc')
 const dom = new JSDOM('<!doctype html><html><body></body></html>')
 global.window = dom.window
 global.document = dom.window.document
+global.getComputedStyle = dom.window.getComputedStyle.bind(dom.window)
 global.IS_REACT_ACT_ENVIRONMENT = true
 global.requestAnimationFrame = (fn) => setTimeout(fn, 0)
 global.cancelAnimationFrame = clearTimeout
@@ -32,6 +33,7 @@ let transactions = empty
 let clients = empty
 let servicesQuery = { data: empty }
 let localServices = empty
+let queryClientMock = { invalidateQueries: async () => {} }
 const settings = {}
 const atoms = {
   loggedUserAtom: 'user', siteSettingsAtom: 'settings', servicesAtom: 'services',
@@ -41,7 +43,7 @@ const atoms = {
 const Box = ({ children }) => React.createElement('div', null, children)
 const noop = () => {}
 const mocks = {
-  '@tanstack/react-query': { useQueryClient: () => ({ invalidateQueries: async () => {} }) },
+  '@tanstack/react-query': { useQueryClient: () => queryClientMock },
   './FieldHelp': () => null,
   jotai: {
     useAtomValue: (atom) => atom === 'user' ? user : atom,
@@ -84,6 +86,7 @@ function load(file, customMocks = mocks) {
     if (id.startsWith('@state/')) return atoms[path.basename(id)]
     if (id === '@components/IconActionButton') return load('components/IconActionButton.js')
     if (id === '@components/ClientPicker') return load('components/ClientPicker.js')
+    if (id === '@components/CompactEventSection') return load('components/CompactEventSection.js')
     if (id.startsWith('@components/')) return Box
     if (id.startsWith('@helpers/')) {
       const target = `helpers/${id.slice(9)}`
@@ -105,6 +108,21 @@ function load(file, customMocks = mocks) {
 let eventFunc
 let Compact
 let transactionFunc
+let eventFuncWithDocuments
+function loadEventFuncWithDocuments() {
+  if (eventFuncWithDocuments) return eventFuncWithDocuments
+  const documentsEditor = load('components/DocumentsEditor.js', {
+    ...mocks,
+    '@components/FieldHelp': () => null,
+    '@components/IconActionButton': ({ title, onClick, disabled }) =>
+      React.createElement('button', { title, onClick, disabled }, title),
+  }).default
+  eventFuncWithDocuments = load('layouts/modals/modalsFunc/eventFunc.js', {
+    ...mocks,
+    '@components/DocumentsEditor': documentsEditor,
+  }).default
+  return eventFuncWithDocuments
+}
 const transactionMocks = {
   ...mocks,
   '@helpers/useEventsQuery': { useEventsQuery: () => ({ data: { data: [] } }), useEventQuery: () => ({}) },
@@ -367,6 +385,108 @@ test('saving a draft preserves private attachments in the outgoing payload', asy
   }
 })
 
+test('сбой чтения после замены блокирует сохранение заявки до восстановления документов', async (t) => {
+  const { QueryClient } = require('@tanstack/react-query')
+  const previous = {
+    user, custom: settings.custom, renderCompact, eventFromQuery, saved,
+    confirmation, queryClientMock, fetch: global.fetch,
+  }
+  const a = { id: 'a', type: 'other', title: 'А', file: { storageKey: 'old', name: 'a.pdf' } }
+  const c = { id: 'c', type: 'other', title: 'С', url: 'https://example.test/c' }
+  const extra = { id: 'b', type: 'other', title: 'Б', url: 'https://example.test/b' }
+  const entity = {
+    _id: 'entity', status: 'draft', clientId: 'client', description: 'Исходное',
+    syncVersion: 1, updatedAt: '2026-12-01T00:00:00Z', documents: [a, c],
+  }
+  const changed = { ...a, title: 'Заменён А', file: { storageKey: 'latest', name: 'latest.pdf' } }
+  const fresh = { ...entity, syncVersion: 3, updatedAt: '2026-12-03T00:00:00Z', documents: [changed, c, extra] }
+  const requests = []
+  let getCalls = 0
+  let resolvePatch
+  user = { role: 'dev' }
+  settings.custom = {}
+  renderCompact = true
+  saved = []
+  confirmation = null
+  eventFromQuery = entity
+  queryClientMock = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  queryClientMock.setQueryData(['event', 'entity'], entity)
+  queryClientMock.setQueryData(['events'], { data: [entity], total: 1 })
+  global.fetch = async (url, options = {}) => {
+    requests.push({ url, method: options.method })
+    if (options.method === 'GET') {
+      getCalls += 1
+      return getCalls === 1
+        ? { ok: false, status: 503, json: async () => ({ success: false, error: 'Ошибка чтения' }) }
+        : { ok: true, status: 200, json: async () => ({ success: true, data: fresh }) }
+    }
+    if (options.method === 'PATCH') {
+      return new Promise((resolve) => {
+        resolvePatch = (value) => resolve(value)
+      })
+    }
+    return { ok: true, json: async () => ({ success: true }) }
+  }
+  t.after(() => {
+    queryClientMock?.clear?.()
+    user = previous.user
+    settings.custom = previous.custom
+    renderCompact = previous.renderCompact
+    eventFromQuery = previous.eventFromQuery
+    saved = previous.saved
+    confirmation = previous.confirmation
+    queryClientMock = previous.queryClientMock
+    global.fetch = previous.fetch
+  })
+  const EventModal = loadEventFuncWithDocuments()('entity', false, 'draft', { initialTab: 'Файлы и документы' })
+  const { el } = await mount(t, modalHarness(EventModal.Children))
+  await React.act(async () => el.querySelector('button[title="Редактировать документ"]').click())
+  assert.equal(confirmation.title, 'Редактировать документ')
+  let saving
+  await React.act(async () => {
+    saving = confirmation.Children({}).props.onSave({ title: 'Заменён А' }, new Blob(['new']))
+    await Promise.resolve()
+  })
+  await React.act(async () => el.querySelector('[data-save]').click())
+  const savesDuringReplacement = saved.length
+  await React.act(async () => {
+    queryClientMock.setQueryData(['events', 'filtered'], { data: [{ _id: 'entity', syncVersion: 3 }] })
+  })
+  await React.act(async () => {
+    resolvePatch({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          entity: { ...entity, syncVersion: 2, updatedAt: '2026-12-02T00:00:00Z', documents: [changed, c] },
+          document: changed,
+        },
+      }),
+    })
+    await assert.rejects(saving, /Ошибка чтения/)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+  confirmation = null
+  assert.equal(savesDuringReplacement, 0)
+  assert.match(el.textContent, /Не удалось получить актуальные документы/)
+  const retry = [...el.querySelectorAll('button')].find((button) => button.textContent.includes('Обновить документы'))
+  assert.ok(retry)
+  await React.act(async () => el.querySelector('[data-save]').click())
+  assert.equal(saved.length, 0)
+  await React.act(async () => retry.click())
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
+  assert.deepEqual(requests.map((item) => item.method), ['PATCH', 'GET', 'GET'])
+  assert.deepEqual(compactProps.documents.map((item) => item.id).sort(), ['a', 'b', 'c'])
+  assert.equal(compactProps.documents.find((item) => item.id === 'a').file.storageKey, 'latest')
+  await React.act(async () => el.querySelector('[data-save]').click())
+  assert.equal(saved.length, 1)
+  assert.deepEqual(saved[0].documents.map((item) => item.id).sort(), ['a', 'b', 'c'])
+  assert.equal(saved[0].documents.find((item) => item.id === 'a').file.storageKey, 'latest')
+  assert.equal(saved[0].description, 'Исходное')
+  assert.equal(saved[0].clientId, 'client')
+})
+
 test('draft still needs client and rejects an inverted date range, but type is optional', async (t) => {
   user = { role: 'dev' }; saved = []
   const { el } = await mount(t, modalHarness(eventFunc(null, false, 'draft', { initialEvent: { eventDate: '2026-10-03T12:00:00Z', dateEnd: '2026-10-02T12:00:00Z' } }).Children))
@@ -455,11 +575,20 @@ test('Обе формы сохраняют важную заметку отде�
     })
     const { el, root } = await mount(t, Editor)
     assert.equal(dirty, false)
-    assert.equal(note(el), null)
-    assert.equal(add(el).closest('details'), null)
-    await React.act(async () => add(el).click())
+    const compact = eventFormVariant === 'compact'
+    if (compact) {
+      const section = note(el).closest('details')
+      assert.equal(section.open, false)
+      assert.match(section.querySelector('summary').textContent, /Важное.*Добавить заметку/)
+      await React.act(async () => section.querySelector('summary').click())
+      assert.equal(section.open, true)
+    } else {
+      assert.equal(note(el), null)
+      assert.equal(add(el).closest('details'), null)
+      await React.act(async () => add(el).click())
+      assert.equal(document.activeElement === note(el), true)
+    }
     assert.equal(dirty, false)
-    assert.equal(document.activeElement, note(el))
     assert.equal(note(el).maxLength, 500)
     await type(note(el), '  Запасной вход\nКод 12  ')
     assert.equal(dirty, true)
@@ -478,14 +607,26 @@ test('Обе формы сохраняют важную заметку отде�
     eventPending = false
     await React.act(async () => slow.root.render(React.createElement(Editor)))
     assert.equal(note(slow.el).value, eventFromQuery.importantNote)
-    assert.equal(note(slow.el).closest('details'), null)
+    if (compact) {
+      const summary = note(slow.el).closest('details').querySelector('summary')
+      assert.match(summary.textContent, /Есть заметка/)
+      assert.doesNotMatch(summary.textContent, /Запасной вход/)
+      await React.act(async () => summary.click())
+    } else assert.equal(note(slow.el).closest('details'), null)
     await type(slow.el.querySelector('textarea[aria-label="Комментарий"]'), 'Только комментарий')
     await React.act(async () => slow.el.querySelector('[data-save]').click())
     assert.equal(saved.at(-1).importantNote, 'Запасной вход\nКод 12')
     assert.equal(saved.at(-1).description, 'Только комментарий')
     await React.act(async () => slow.el.querySelector('[aria-label="Убрать важное"]').click())
-    assert.equal(note(slow.el), null)
-    assert.equal(document.activeElement, add(slow.el))
+    if (compact) {
+      const section = note(slow.el).closest('details')
+      assert.equal(note(slow.el).value, '')
+      assert.equal(section.open, false)
+      assert.equal(document.activeElement === section.querySelector('summary'), true)
+    } else {
+      assert.equal(note(slow.el), null)
+      assert.equal(document.activeElement === add(slow.el), true)
+    }
     await React.act(async () => slow.el.querySelector('[data-save]').click())
     assert.equal(saved.at(-1).importantNote, '')
 
@@ -493,7 +634,7 @@ test('Обе формы сохраняют важную заметку отде�
     const created = await mount(t, modalHarness(eventFunc(null, false, 'draft', {
       initialEvent: { clientId: 'client', description: 'Обычный комментарий' },
     }).Children))
-    await React.act(async () => add(created.el).click())
+    await React.act(async () => (compact ? note(created.el).closest('details').querySelector('summary') : add(created.el)).click())
     await type(note(created.el), 'я'.repeat(500))
     await React.act(async () => created.el.querySelector('[data-save]').click())
     assert.equal(saved.at(-1).importantNote, 'я'.repeat(500))

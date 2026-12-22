@@ -6,6 +6,7 @@ import {
   deleteEntityDocument,
   EntityDocumentError,
   getEntityDocumentAccess,
+  replaceEntityDocument,
   uploadEntityDocument,
 } from '@server/entityDocumentFiles'
 
@@ -82,6 +83,20 @@ export const handleEntityDocumentUpload = async (
     })
   } catch (error) {
     return errorResponse(error, mobile)
+  }
+}
+
+export const handleEntityDocumentReplace = async (req, params, entityType) => {
+  try {
+    const { id } = await params
+    const { context, access } = await getOperationContext(req)
+    const formData = await req.formData().catch(() => null)
+    if (!formData) throw new EntityDocumentError('FILE_REQUIRED', 'Передайте один файл', 400)
+    return successResponse(await replaceEntityDocument({
+      formData, entityType, entityId: id, tenantId: context.tenantId, access,
+    }))
+  } catch (error) {
+    return errorResponse(error instanceof EntityDocumentError ? error : new Error(), false)
   }
 }
 

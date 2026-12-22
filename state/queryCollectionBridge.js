@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { QueryObserver } from '@tanstack/react-query'
 
 // Jotai хранит только подключение и номер ревизии, никогда серверные строки.
 export const queryClientAtom = atom(null)
@@ -76,12 +77,49 @@ const readCollection = (client, name) => {
   return overlayRows(client, name, result.size ? [...result.values()] : emptyList)
 }
 
-export const collectionAtom = (name) => {
+// Для коллекций, которые читаются только через Jotai, подписка тоже должна
+// удерживать Query от GC. disabled-наблюдатель не выполняет запросы и не
+// меняет staleTime; явные removeQueries/clear по-прежнему удаляют данные.
+const retainedQueryAtom = (client, queryKey) => {
+  const mounted = atom(null)
+  mounted.onMount = () => {
+    const cache = client.getQueryCache()
+    let observed, unsubscribe
+    const attach = () => {
+      const query = cache.find({ queryKey, exact: true })
+      if (query === observed) return
+      unsubscribe?.()
+      observed = query
+      unsubscribe = query
+        ? new QueryObserver(client, { queryKey, enabled: false }).subscribe(() => {})
+        : undefined
+    }
+    const off = cache.subscribe(event => {
+      if (event.type === 'added' || event.type === 'removed') attach()
+    })
+    attach()
+    return () => { off(); unsubscribe?.() }
+  }
+  return mounted
+}
+
+const retainQuery = (key) => {
+  const subscriptions = new WeakMap()
+  return (get, client) => {
+    if (!client) return
+    if (!subscriptions.has(client)) subscriptions.set(client, retainedQueryAtom(client, key))
+    get(subscriptions.get(client))
+  }
+}
+
+export const collectionAtom = (name, { retainWhileMounted = false } = {}) => {
   const snapshots = new WeakMap()
+  const retain = retainWhileMounted ? retainQuery(fullKey(name)) : null
   return atom(
     (get) => {
       get(revisionAtom)
       const client = get(queryClientAtom)
+      retain?.(get, client)
       const rows = readCollection(client, name)
       if (!client) return rows
       const previous = snapshots.get(client)
@@ -149,15 +187,20 @@ export const collectionAtom = (name) => {
   )
 }
 
-export const queryValueAtom = (key, fallback = emptyObject) => atom(
-  (get) => {
-    get(revisionAtom)
-    return get(queryClientAtom)?.getQueryData(key) ?? fallback
-  },
-  (get, set, update) => {
-    const client = get(queryClientAtom)
-    if (!client) return
-    client.setQueryData(key, previous => typeof update === 'function' ? update(previous ?? fallback) : update)
-    set(revisionAtom, n => n + 1)
-  }
-)
+export const queryValueAtom = (key, fallback = emptyObject, { retainWhileMounted = false } = {}) => {
+  const retain = retainWhileMounted ? retainQuery(key) : null
+  return atom(
+    (get) => {
+      get(revisionAtom)
+      const client = get(queryClientAtom)
+      retain?.(get, client)
+      return client?.getQueryData(key) ?? fallback
+    },
+    (get, set, update) => {
+      const client = get(queryClientAtom)
+      if (!client) return
+      client.setQueryData(key, previous => typeof update === 'function' ? update(previous ?? fallback) : update)
+      set(revisionAtom, n => n + 1)
+    }
+  )
+}

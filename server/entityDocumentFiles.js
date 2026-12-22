@@ -1,3 +1,5 @@
+import { randomUUID, createHash } from 'node:crypto'
+import { DOCUMENT_TYPE_LABELS } from '@helpers/documentTypes'
 import mongoose from 'mongoose'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
@@ -7,6 +9,7 @@ import {
   uploadPrivateFileToEscalionCloud,
 } from '@server/escalionCloud'
 import { normalizeEntityDocument } from '@helpers/entityDocuments'
+import { restoreEntityDocumentFileName } from '@helpers/entityDocumentFileName.mjs'
 import { validateDocumentPaymentLinks } from '@server/documentPaymentLinks'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import {
@@ -67,7 +70,7 @@ export class EntityDocumentError extends Error {
 }
 
 export const sanitizeEntityFileName = (value) => {
-  const name = String(value || '')
+  const name = restoreEntityDocumentFileName(value || '')
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     .replace(/^\.+|\.+$/g, '')
     .trim()
@@ -190,23 +193,7 @@ const ensureDocumentAccess = (access) => {
   }
 }
 
-export const uploadEntityDocument = async ({
-  formData,
-  entityType,
-  entityId,
-  tenantId,
-  access,
-}) => {
-  ensureDocumentAccess(access)
-  const { config, entity } = await getEntity({ entityType, entityId, tenantId })
-  const uploadId = normalizeEntityUploadId(
-    formData?.get('uploadId') || formData?.get('fileQueueId')
-  )
-  const existing = (entity.documents || []).find(
-    (item) => item?.id === uploadId
-  )
-  if (existing) return { document: existing, entity }
-
+const validatedUpload = async (formData) => {
   const incomingFiles = [
     ...formData.getAll('file'),
     ...formData.getAll('files'),
@@ -224,19 +211,17 @@ export const uploadEntityDocument = async ({
   if (audioBytes && !matchesEntityAudioFormat(audioBytes, validation.audioExtension)) {
     throw new EntityDocumentError('FILE_TYPE_NOT_ALLOWED', 'Содержимое файла не соответствует поддерживаемому формату аудио', 415, 'file')
   }
-  const transactionId = String(formData.get('transactionId') || '')
-  if (transactionId && (entityType !== 'events' || formData.get('type') !== 'receipt' ||
-    !mongoose.Types.ObjectId.isValid(transactionId) ||
-    !(await validateDocumentPaymentLinks([{ transactionId }], tenantId, entityId)))) {
-    throw new EntityDocumentError('PAYMENT_NOT_FOUND', 'Оплата не найдена в этом заказе', 400)
-  }
+  return { validation, audioBytes }
+}
+
+const storeUpload = async ({ tenantId, entityType, entityId, uploadId, documentId, validation, audioBytes }) => {
   const storageKey = buildEntityDocumentStorageKey({
     tenantId,
     entityType,
     entityId,
     uploadId,
   })
-  const owner = { tenantId, entityType, entityId, documentId: uploadId }
+  const owner = { tenantId, entityType, entityId, documentId }
   const upload = audioBytes
     ? uploadEntityAudio({ ...owner, bytes: audioBytes, name: validation.name, contentType: validation.contentType })
     : uploadPrivateFileToEscalionCloud({ file: validation.file, storageKey, uploadId })
@@ -261,6 +246,36 @@ export const uploadEntityDocument = async ({
       502
     )
   })
+  return { storageKey, owner, uploaded }
+}
+
+export const uploadEntityDocument = async ({
+  formData,
+  entityType,
+  entityId,
+  tenantId,
+  access,
+}) => {
+  ensureDocumentAccess(access)
+  const { config, entity } = await getEntity({ entityType, entityId, tenantId })
+  const uploadId = normalizeEntityUploadId(
+    formData?.get('uploadId') || formData?.get('fileQueueId')
+  )
+  const existing = (entity.documents || []).find(
+    (item) => item?.id === uploadId
+  )
+  if (existing) return { document: existing, entity }
+
+  const { validation, audioBytes } = await validatedUpload(formData)
+  const transactionId = String(formData.get('transactionId') || '')
+  if (transactionId && (entityType !== 'events' || formData.get('type') !== 'receipt' ||
+    !mongoose.Types.ObjectId.isValid(transactionId) ||
+    !(await validateDocumentPaymentLinks([{ transactionId }], tenantId, entityId)))) {
+    throw new EntityDocumentError('PAYMENT_NOT_FOUND', 'Оплата не найдена в этом заказе', 400)
+  }
+  const { storageKey, owner, uploaded } = await storeUpload({
+    tenantId, entityType, entityId, uploadId, documentId: uploadId, validation, audioBytes,
+  })
   const document = normalizeEntityDocument(
     {
       id: uploadId,
@@ -272,7 +287,7 @@ export const uploadEntityDocument = async ({
       documentDate: formData.get('documentDate') || '',
       templateId: formData.get('templateId') || '',
       file: {
-        name: uploaded?.name || validation.name,
+        name: validation.name || sanitizeEntityFileName(uploaded?.name),
         storageKey: uploaded?.storageKey || storageKey,
         size: uploaded?.size || validation.file.size,
         contentType: uploaded?.contentType || validation.contentType,
@@ -308,6 +323,81 @@ export const uploadEntityDocument = async ({
     if (!finalDocument) throw new EntityDocumentError('ENTITY_NOT_FOUND', config.notFound, 404)
   }
   return { document: finalDocument || document, entity: finalEntity }
+}
+
+// Нельзя удалить текущий файл до записи: в открытой форме могут быть
+// несохранённые изменения, а на старый объект могут ссылаться другие записи.
+export const replaceEntityDocument = async ({ formData, entityType, entityId, tenantId, access }) => {
+  ensureDocumentAccess(access)
+  const { config, entity } = await getEntity({ entityType, entityId, tenantId })
+  const documentId = normalizeEntityUploadId(formData.get('documentId'))
+  const find = row => row?.documents?.find(doc => doc.id === documentId)
+  const current = find(entity)
+  if (!current) throw new EntityDocumentError('FILE_NOT_FOUND', 'Документ не найден', 404)
+  if (current.url || !current.file?.storageKey) {
+    throw new EntityDocumentError('FILE_REQUIRED', 'Заменить можно только загруженный файл', 400)
+  }
+  const conflict = () => new EntityDocumentError('DOCUMENT_CHANGED', 'Документ изменился. Откройте его заново.', 409)
+  // Предыдущий ключ — только условие записи, а не адрес загрузки/удаления.
+  let expected
+  try { expected = JSON.parse(formData.get('expectedFile'))?.storageKey } catch { throw conflict() }
+  if (typeof expected !== 'string' || !expected) throw conflict()
+  const { validation, audioBytes } = await validatedUpload(formData)
+  const field = name => String(formData.get(name) ?? current[name] ?? '').trim()
+  const type = field('type')
+  const title = field('title')
+  if (!title || !Object.hasOwn(DOCUMENT_TYPE_LABELS, type)) {
+    throw new EntityDocumentError('DOCUMENT_INVALID', 'Укажите тип и название документа', 400)
+  }
+  const transactionId = type === 'receipt' ? field('transactionId') : ''
+  if (transactionId && (entityType !== 'events' || !mongoose.Types.ObjectId.isValid(transactionId) ||
+    !(await validateDocumentPaymentLinks([{ transactionId }], tenantId, entityId)))) {
+    throw new EntityDocumentError('PAYMENT_NOT_FOUND', 'Оплата не найдена в этом заказе', 400)
+  }
+  const changes = { type, title, transactionId, customTypeName: type === 'other' ? field('customTypeName') : '' }
+  const bytes = audioBytes || Buffer.from(await validation.file.arrayBuffer())
+  const checksum = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+  const same = doc => doc?.file?.checksum === checksum && doc.file.name === validation.name &&
+    doc.file.contentType === validation.contentType &&
+    Object.entries(changes).every(([key, value]) => (doc[key] || '') === value)
+  if (same(current)) return { entity, document: current }
+  if (current.file.storageKey !== expected) throw conflict()
+
+  const { storageKey, uploaded } = await storeUpload({
+    tenantId, entityType, entityId, documentId, uploadId: randomUUID(), validation, audioBytes,
+  })
+  if (!audioBytes && uploaded?.storageKey && uploaded.storageKey !== storageKey) {
+    throw new EntityDocumentError('DOCUMENT_STORAGE_FAILED', 'Хранилище не подтвердило замену файла.', 502)
+  }
+  const file = {
+    storageKey: audioBytes ? uploaded.storageKey : storageKey,
+    name: validation.name, contentType: validation.contentType, size: validation.file.size,
+    checksum, url: '', path: '',
+  }
+  const scope = { _id: entityId, tenantId }
+  const readback = () => config.Model.findOne(scope).lean()
+  const match = { id: documentId, 'file.storageKey': expected }
+  for (const key of ['title','type','transactionId','customTypeName','number','documentDate','templateId','url','createdAt']) {
+    match[key] = current[key] ?? null
+  }
+  // Сравнение и запись одной строкой. Не перезаписываем соседние документы,
+  // не меняем номер, дату, шаблон и идентификатор связи.
+  const update = Object.fromEntries(Object.entries({ ...changes, file }).map(([key, value]) => [`documents.$.${key}`, value]))
+  let saved
+  try {
+    saved = await config.Model.findOneAndUpdate(
+      { ...scope, documents: { $elemMatch: match } },
+      { $set: update, $inc: { syncVersion: 1 } },
+      { returnDocument: 'after', runValidators: true }
+    ).lean()
+  } catch (error) {
+    // Ответ мог потеряться после успешной записи. Не удалять объект вслепую.
+    saved = await readback()
+    if (!same(find(saved))) throw error
+  }
+  if (!saved) saved = await readback()
+  if (!same(find(saved))) throw conflict()
+  return { entity: saved, document: find(saved) }
 }
 
 export const getEntityDocumentAccess = async ({
