@@ -107,10 +107,10 @@ exports.exerciseLeadCard = async ({
       await page.getByText('Вопрос по второй заявке', { exact: true }).count(),
       0
     )
-    assert.equal(
-      await page.getByRole('combobox').inputValue(),
-      'avito:' + threadId
-    )
+    const channel = page.getByRole('combobox', { name:'Канал связи' })
+    await channel.click()
+    assert.equal(await page.locator(`[role=option][data-value="avito:${threadId}"]`).getAttribute('aria-selected'), 'true')
+    await page.keyboard.press('Escape')
     assert.equal(await page.evaluate(() => window.wrongAction), undefined)
     await page
       .getByPlaceholder('Написать клиенту')

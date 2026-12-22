@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
 import CabinetIcon from '@components/CabinetIcon'
 import AppButton from '@components/AppButton'
+import ClientMessengerChannelSelect from './ClientMessengerChannelSelect'
 import styles from './RecordDetails.module.css'
 import details from './ContactDetails.module.css'
+import {
+  canReplyTo,
+  channelOptions,
+  conversationKey,
+  isAvitoConversation,
+  messageThreadKey,
+  messagesForThreads,
+} from './clientMessengerChannels'
 import formatDateTime from '@helpers/formatDateTime'
 import getPersonFullName from '@helpers/getPersonFullName'
 import useSnackbar from '@helpers/useSnackbar'
@@ -23,7 +32,7 @@ import {
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import useRadistAccess from '@helpers/useRadistAccess'
-import { accountLabel, invalidateRadist, radistKindLabel, radistRequest, supportedRadist } from '@helpers/radistWeb'
+import { accountLabel, invalidateRadist, radistRequest, supportedRadist } from '@helpers/radistWeb'
 import { queryKeys } from '@helpers/queryKeys'
 import { RadistAttach, RadistThreadActions } from '@components/RadistChatActions'
 
@@ -192,30 +201,34 @@ const MessageBubble = ({ message, label }) => {
   )
 }
 
-const conversationKey = (c) => `${c.provider}:${c._id}`
-const messageThreadKey = (m) => `${m.provider}:${m.conversationId}`
-const messagesForThreads = (rows, threads) => {
-  const keys = new Set(threads.map(conversationKey))
-  return rows.filter((m) => keys.has(messageThreadKey(m)))
+const emptyHistory = { conversations: [], messages: [], older: {} }
+const available = (row, owner) => row.provider !== 'radist' || owner
+const isThreadFromStartSource = (thread, { kind, payload }) =>
+  thread?.provider === 'radist' && thread.kind === kind && String(thread.source) === String(payload.source)
+const historySnapshot = (data, threads, saved) => {
+  const rows = messagesForThreads(data.messages, threads)
+  return {
+    conversations: threads,
+    messages: saved ? mergePages(messagesForThreads(saved.messages, threads), rows) : rows,
+    older: { ...data.older, ...saved?.older },
+  }
 }
-const canReplyTo = (c) => !c.archived && c.canReply !== false
-const channelLabel = (c) =>
-  c.provider === 'radist'
-    ? c.providerLabel || radistKindLabel(c.kind)
-    : PROVIDER_LABELS[c.provider] || c.providerLabel || c.provider
 
 const clientMessengerFunc = (
   clientId,
   { avitoEventId, radistThreadId } = {}
 ) => {
   const endpoint = `/api/clients/${clientId}/messenger`
-  const url = avitoEventId
-    ? `${endpoint}?provider=avito&eventId=${encodeURIComponent(avitoEventId)}`
-    : endpoint
+  const eventUrl = (id) => `${endpoint}?provider=avito&eventId=${encodeURIComponent(id)}`
   const matchesEvent = (c) =>
-    !avitoEventId ||
-    (String(c.eventId) === String(avitoEventId) &&
-      (c.provider === 'avito' || (c.provider === 'radist' && c.kind === 'avito')))
+    isAvitoConversation(c) && String(c.eventId) === String(avitoEventId)
+  const readPayload = async (url, signal) => {
+    const response = await fetch(url, { signal, cache: 'no-store' })
+    const result = await response.json()
+    if (!response.ok || !result?.success || !Array.isArray(result.data?.messages) ||
+      !Array.isArray(result.data?.conversations)) throw new Error()
+    return result.data
+  }
   let cancelOnClose
   const ClientMessengerModal = ({ setOnShowOnCloseConfirmDialog } = {}) => {
     const snackbar = useSnackbar()
@@ -231,20 +244,19 @@ const clientMessengerFunc = (
       clientId,
       initialClient
     )
-    const [conversations, setConversations] = useState([])
-    const [messages, setMessages] = useState([])
-    const [older, setOlder] = useState({})
-    const [radistSources, setRadistSources] = useState([])
+    const [history, setHistory] = useState({ all: emptyHistory, event: emptyHistory })
+    const [sources, setSources] = useState([])
     const [closedHistory, setClosedHistory] = useState([])
-    const [selection, setSelection] = useState(() => radistThreadId ? `radist:${radistThreadId}` : '')
-    const [defaultKey, setDefaultKey] = useState('')
+    const [selection, setSelection] = useState(() => radistThreadId && !avitoEventId ? { key: `radist:${radistThreadId}` } : null)
+    const [defaultKey, setDefaultKey] = useState(null)
     const [attach, setAttach] = useState(false)
     const [starting, setStarting] = useState(false)
     const [startError, setStartError] = useState('')
     const startLock = useRef(false)
-    const startAttempts = useRef(new Map())
-    const localPages = useRef(null)
-    const opening = useRef(null)
+    const [startAttempts, setStartAttempts] = useState([])
+    const localPages = useRef({})
+    const windowLifetime = useRef(null)
+    const reading = useRef(null)
     const firstReadSucceeded = useRef(false)
     const [historyPending, setHistoryPending] = useState(false)
     const [loading, setLoading] = useState(true)
@@ -257,62 +269,90 @@ const clientMessengerFunc = (
     const request = useRef(null)
     const { sending, send } = useMessageSend()
     const busy = loading || paging || sending || starting
+    const radistSources = owner ? sources : []
+    const conversations = useMemo(() => {
+      const byKey = new Map(history.all.conversations.map((c) => [conversationKey(c), c]))
+      for (const c of history.event.conversations) byKey.set(conversationKey(c), c)
+      return [...byKey.values()].filter((c) => available(c, owner))
+    }, [history, owner])
+    const replyConversations = useMemo(() => conversations.filter((c) => isMessenger(c.provider)), [conversations])
+    const options = channelOptions(replyConversations, radistSources)
+    const starters = options.filter((option) => option.source)
+    const selectedKey = selection?.key ?? (defaultKey || (!avitoEventId && starters.length === 1 ? starters[0].key : ''))
+    const hasEventThread = history.event.conversations.some((c) => conversationKey(c) === selectedKey)
+    const selected = options.find((option) => option.key === selectedKey &&
+      (!avitoEventId || selection || hasEventThread) &&
+      (selection?.eventId === undefined || option.conversation?.eventId === selection.eventId) &&
+      (!selection?.requiresEventHistory || hasEventThread))
+    const selectedConversation = selected?.conversation
+    const targetKey = selection ? selection.targetKey : selected?.targets?.length === 1 ? selected.targets[0].key : ''
+    const selectedTarget = selected?.targets?.find((target) => target.key === targetKey)
+    const nextText = text.trim()
+    const channelAttempts = startAttempts.filter((attempt) =>
+      (selectedKey === attempt.key && targetKey === attempt.payload.target) ||
+      isThreadFromStartSource(selectedConversation, attempt))
+    const matchingAttempts = channelAttempts.filter((attempt) => attempt.payload.text === nextText)
+    const startAttempt = matchingAttempts.length === 1 ? matchingAttempts[0] : null
+    // Ветка не раскрывает адрес получателя. Не подменяем исходный start ответом
+    // и узнаём точную ветку только из подтверждения сервера по прежнему requestId.
+    const checkingStart = !selectedTarget && matchingAttempts.length > 0
+    const retrySource = checkingStart && startAttempt && radistSources.find((source) =>
+      source.allowReply && source.kind === startAttempt.kind && String(source.id) === String(startAttempt.payload.source))
+    const retryTarget = retrySource && !replyConversations.some((thread) =>
+      isThreadFromStartSource(thread, startAttempt) && !canReplyTo(thread)) &&
+      retrySource.targets?.find((target) => target.key === startAttempt.payload.target)
+    const canReply = Boolean(selectedTarget || (selectedConversation && canReplyTo(selectedConversation)))
+    const canSend = checkingStart ? Boolean(retryTarget) : canReply
+    const canEditDraft = canReply || (!selected && channelAttempts.length > 0)
+    const scope = hasEventThread && selectedConversation ? 'event' : 'all'
+    const currentHistory = history[scope]
+    const visibleKey = avitoEventId ? selected?.key ?? '' : null
+    const includeArchive = scope === 'event' && !selectedConversation?.archived
+    const visibleConversations = useMemo(() => currentHistory.conversations.filter((c) => available(c, owner) &&
+      (visibleKey === null || conversationKey(c) === visibleKey || (includeArchive && c.archived))),
+    [currentHistory.conversations, includeArchive, owner, visibleKey])
+    const messages = useMemo(() => messagesForThreads(currentHistory.messages, visibleConversations), [currentHistory.messages, visibleConversations])
+    const readableConversations = useMemo(() => visibleConversations.filter((c) => !c.archived), [visibleConversations])
+    const older = Object.fromEntries(Object.entries(currentHistory.older).filter(
+      ([provider, cursor]) => cursor != null && isMessenger(provider) && visibleConversations.some((c) => c.provider === provider)
+    ))
     const { stream, rememberPosition } = useMessengerStream({
       clientId,
-      conversations,
+      conversations: readableConversations,
       messages,
       enabled: !loading && !failure,
     })
-    const replyConversations = useMemo(
-      () => conversations.filter((c) => isMessenger(c.provider)),
-      [conversations]
-    )
-    const targets = radistSources.flatMap((source) =>
-      source.allowReply && source.kind !== 'avito' ? (source.targets || []).map((target) => ({
-        source, target, key: `start:${source.id}:${target.key}`,
-      })) : []
-    )
-    const selectedKey = selection || defaultKey || (targets.length ? targets[0].key : '')
-    const selectedTarget = targets.find((option) => option.key === selectedKey)
-    const selectedConversation = replyConversations.find(
-      (c) => conversationKey(c) === selectedKey
-    )
-    const canReply = selectedTarget || (selectedConversation && canReplyTo(selectedConversation))
+    const pinChannel = (option, targetKey) => ({
+      key: option.key,
+      targetKey,
+      ...(avitoEventId && option.conversation && isAvitoConversation(option.conversation) ? {
+        eventId: option.conversation.eventId,
+        requiresEventHistory: history.event.conversations.some((c) => conversationKey(c) === option.key),
+      } : {}),
+    })
     const selectChannel = (key) => {
-      setSelection(key)
+      const option = options.find((option) => option.key === key)
+      setSelection(option ? pinChannel(option, option.targets?.length === 1 ? option.targets[0].key : '') : { key })
       setStartError('')
     }
-    const threadLabels = useMemo(() => {
-      const labels = new Map()
-      for (const c of replyConversations) {
-        const same = replyConversations.filter(
-          (other) => channelLabel(other) === channelLabel(c) && !c.itemTitle && !other.itemTitle
-        )
-        const index = same.length > 1 ? ` №${same.indexOf(c) + 1}` : ''
-        const title = c.itemTitle ? ` · ${c.itemTitle}` : ''
-        labels.set(conversationKey(c), channelLabel(c) + index + title)
-      }
-      return labels
-    }, [replyConversations])
+    const threadLabels = new Map(options.filter((option) => option.conversation).map(({ key, label }) => [key, label]))
 
-    const applyPayload = useCallback((data, preservePosition = false) => {
-      const threads = data.conversations.filter(matchesEvent)
-      const reply = threads.filter((c) => isMessenger(c.provider))
-      setConversations(threads)
-      const currentMessages = avitoEventId ? messagesForThreads(data.messages, threads) : data.messages
-      const saved = localPages.current
+    const applyPayload = useCallback((data, event, preservePosition = false) => {
+      const allThreads = data.conversations.filter((c) => available(c, owner))
+      const eventThreads = event?.conversations.filter((c) => available(c, owner) && matchesEvent(c)) || []
       if (preservePosition) rememberPosition(true)
-      setMessages(saved ? mergePages(messagesForThreads(saved.messages, threads), currentMessages) : currentMessages)
-      setOlder(Object.fromEntries(Object.entries({ ...data.older, ...saved?.older }).filter(
-        ([provider, cursor]) => cursor != null && isMessenger(provider) &&
-          (!avitoEventId || threads.some((c) => c.provider === provider))
-      )))
-      setRadistSources(owner && !avitoEventId ? (data.radistSources || []).filter(supportedRadist) : [])
-      const preferred = reply.find((c) => c.provider === data.defaultProvider && c._id === data.defaultConversationId)
-      const ranked = preferred ? [preferred, ...reply] : reply
-      const initial = (avitoEventId &&
-        (ranked.find(canReplyTo) || ranked.find((c) => !c.archived))) || ranked[0]
-      setDefaultKey(initial ? conversationKey(initial) : '')
+      setHistory({
+        all: historySnapshot(data, allThreads, localPages.current.all),
+        event: event ? historySnapshot(event, eventThreads, localPages.current.event) : emptyHistory,
+      })
+      setSources(owner ? (data.radistSources || []).filter(supportedRadist) : [])
+      const threads = event ? eventThreads : allThreads.filter((c) => isMessenger(c.provider))
+      const preferred = threads.find((c) => c.provider === (event || data).defaultProvider && c._id === (event || data).defaultConversationId)
+      const ranked = preferred ? [preferred, ...threads] : threads
+      const initial = (event && (ranked.find(canReplyTo) || ranked.find((c) => !c.archived))) || ranked[0]
+      const key = initial ? conversationKey(initial) : ''
+      // Фоновое чтение не выбирает другой чат заявки вместо открытого.
+      setDefaultKey((current) => event ? (current ?? key) : key)
       setFailure(false)
     }, [owner, rememberPosition])
 
@@ -331,35 +371,29 @@ const clientMessengerFunc = (
 
     const load = useCallback(
       async ({ initial = false, showSuccess = false, background, preservePosition = false } = {}) => {
-        const signal = opening.current
+        const signal = reading.current?.signal
         const previous = request.current
-        if (signal?.aborted || (background && previous &&
+        if (windowLifetime.current?.aborted || signal?.aborted || (background && previous &&
           (background === 'poll' || !previous.background))) return
         previous?.controller.abort()
         const controller = new AbortController()
         request.current = { controller, background }
         if (!background) setLoading(true)
         try {
-          const response = await fetch(url, {
-            signal: controller.signal,
-            cache: 'no-store',
-          })
-          const result = await response.json()
+          // У заявки отдельная страница Авито: общий курсор может уже
+          // указывать на сообщения из совсем других объявлений.
+          const [data, event] = await Promise.all([
+            readPayload(endpoint, controller.signal),
+            avitoEventId ? readPayload(eventUrl(avitoEventId), controller.signal) : null,
+          ])
           if (controller.signal.aborted) return
-          if (
-            !response.ok ||
-            !result?.success ||
-            !Array.isArray(result.data?.messages) ||
-            !Array.isArray(result.data?.conversations)
-          )
-            throw new Error()
-          applyPayload(result.data, preservePosition)
+          applyPayload(data, event, preservePosition)
           if (!firstReadSucceeded.current) {
             firstReadSucceeded.current = true
-            if (initial) void discoverHistory(result.data, signal)
+            if (initial) void discoverHistory(data, signal)
           }
           if (showSuccess) snackbar.success('Сообщения обновлены')
-          return result.data
+          return data
         } catch {
           if (controller.signal.aborted) return
           if (!background) setFailure(true)
@@ -372,30 +406,43 @@ const clientMessengerFunc = (
       [applyPayload, discoverHistory, snackbar]
     )
     const refresh = useCallback((options) => load({ ...options, preservePosition: true }), [load])
-    useEffect(() => {
+    useLayoutEffect(() => {
+      const controller = new AbortController()
+      windowLifetime.current = controller.signal
+      const cancel = () => {
+        controller.abort()
+        reading.current?.cancel()
+      }
+      cancelOnClose = cancel
+      return () => {
+        cancel()
+        if (cancelOnClose === cancel) cancelOnClose = undefined
+      }
+    }, [])
+
+    // Смена доступа отменяет чтение, но не закрывает окно с черновиком.
+    useLayoutEffect(() => {
       const controller = new AbortController()
       const { signal } = controller
-      opening.current = signal
       const cancel = () => {
         controller.abort()
         request.current?.controller.abort()
         request.current = null
       }
-      cancelOnClose = cancel
+      reading.current = { signal, cancel }
       // Отдельная задача позволяет отменить первое чтение при повторном монтаже.
       void Promise.resolve().then(() => {
-        if (!signal.aborted) return load({ initial: true })
+        if (signal.aborted || windowLifetime.current?.aborted) return
+        setPaging(false)
+        return load({ initial: true })
       })
-      return () => {
-        cancel()
-        if (cancelOnClose === cancel) cancelOnClose = undefined
-      }
+      return cancel
     }, [load])
 
     useEffect(() => {
       if (busy || failure || attach) return
       if (historyPending) {
-        const signal = opening.current
+        const signal = reading.current?.signal
         // Ввод и действия пользователя имеют приоритет над фоновым перечитыванием.
         void refresh({ background: 'discover' }).then((result) => {
           if (!signal?.aborted && result !== undefined) setHistoryPending(false)
@@ -409,11 +456,19 @@ const clientMessengerFunc = (
     }, [attach, busy, failure, historyPending, refresh])
 
     const fetchOlderPage = async (provider, before, signal) => {
-      const params = new URLSearchParams({ provider, before, ...(avitoEventId ? { eventId: avitoEventId } : {}) })
+      const params = new URLSearchParams({ provider, before, ...(scope === 'event' ? { eventId: avitoEventId } : {}) })
       const response = await fetch(`${endpoint}?${params}`, { signal, cache: 'no-store' })
       const result = await response.json()
       if (!response.ok || !result?.success || !Array.isArray(result.data?.messages)) throw new Error()
       return result.data
+    }
+    const savePages = (pages) => {
+      const rows = messagesForThreads(pages.flatMap(([, page]) => page.messages), currentHistory.conversations)
+      const cursors = Object.fromEntries(pages.map(([provider, page]) => [provider, page.older?.[provider] ?? null]))
+      const next = { ...currentHistory, messages: mergePages(currentHistory.messages, rows), older: { ...currentHistory.older, ...cursors } }
+      localPages.current[scope] = { messages: next.messages, older: { ...localPages.current[scope]?.older, ...cursors } }
+      rememberPosition()
+      setHistory((state) => ({ ...state, [scope]: next }))
     }
     const loadOlder = async () => {
       if (busy) return
@@ -428,12 +483,7 @@ const clientMessengerFunc = (
           ])
         )
         if (controller.signal.aborted) return
-        const rows = messagesForThreads(pages.flatMap(([, page]) => page.messages), conversations)
-        rememberPosition()
-        const cursors = Object.fromEntries(pages.map(([provider, page]) => [provider, page.older?.[provider] ?? null]))
-        localPages.current = { messages: mergePages(localPages.current?.messages || [], mergePages(rows, messages)), older: { ...localPages.current?.older, ...cursors } }
-        setMessages((current) => mergePages(rows, current))
-        setOlder(Object.fromEntries(Object.entries(cursors).filter(([, cursor]) => cursor != null)))
+        savePages(pages)
       } catch {
         if (!controller.signal.aborted)
           snackbar.error(
@@ -446,7 +496,7 @@ const clientMessengerFunc = (
     }
 
     const loadExternalOlder = async () => {
-      if (busy || older.radist || selectedConversation?.provider !== 'radist' || !selectedConversation.canLoadMore) return
+      if (busy || !owner || older.radist || selectedConversation?.provider !== 'radist' || !selectedConversation.canLoadMore) return
       const id = selectedConversation._id
       const controller = new AbortController()
       request.current?.controller.abort()
@@ -461,12 +511,7 @@ const clientMessengerFunc = (
           const before = `${first.sentAt == null ? 'null' : new Date(first.sentAt).getTime()}:${first._id}`
           const page = await fetchOlderPage('radist', before, controller.signal)
           if (controller.signal.aborted) return
-          const rows = messagesForThreads(page.messages, conversations.filter((c) => c.provider === 'radist'))
-          const cursor = page.older?.radist
-          localPages.current = { messages: mergePages(localPages.current?.messages || [], mergePages(rows, messages)), older: { ...localPages.current?.older, radist: cursor ?? null } }
-          rememberPosition()
-          setMessages((current) => mergePages(rows, current))
-          if (cursor) setOlder((current) => ({ ...current, radist: cursor }))
+          savePages([['radist', page]])
         } else if (result.added) reload = true
         if (result.hasMore === false) setClosedHistory((current) => [...current, id])
       } catch {
@@ -479,57 +524,71 @@ const clientMessengerFunc = (
     }
 
     const sendMessage = async () => {
-      const nextText = text.trim()
-      if (busy || !canReply || !nextText || failure) return
+      if (busy || !canSend || !nextText || failure) return
+      const lifetime = windowLifetime.current
+      const signal = reading.current?.signal
+      if (lifetime?.aborted || signal?.aborted) return
+      const clearConfirmedDraft = () => setText((current) => (current === text ? '' : current))
       request.current?.controller.abort()
-      if (selectedTarget) {
-        if (startLock.current) return
+      if (selectedTarget || retryTarget) {
+        if (!owner || startLock.current) return
         startLock.current = true
         setStarting(true)
         setStartError('')
-        const intent = JSON.stringify([selectedTarget.key, nextText])
-        const attempts = startAttempts.current
         try {
-          if (!attempts.has(intent)) attempts.set(intent, crypto.randomUUID())
-          const result = await radistRequest({ action: 'start', source: selectedTarget.source.id,
-            clientId, target: selectedTarget.target.key, text: nextText, requestId: attempts.get(intent) })
+          const attempt = startAttempt || {
+            key: selected.key,
+            kind: selected.source.kind,
+            payload: { action: 'start', source: selected.source.id, clientId, target: selectedTarget.key,
+              text: nextText, requestId: crypto.randomUUID() },
+          }
+          if (!startAttempt) setStartAttempts((current) => [...current, attempt])
+          const result = await radistRequest(attempt.payload)
           if (!result.threadId) throw new Error()
-          attempts.delete(intent)
-          setText('')
-          selectChannel(`radist:${result.threadId}`)
+          if (lifetime?.aborted) return
+          setStartAttempts((current) => current.filter((entry) => entry !== attempt))
+          clearConfirmedDraft()
+          if (signal?.aborted) return
           invalidateRadist(cache, clientId)
+          selectChannel(`radist:${result.threadId}`)
           await refresh()
         } catch (error) {
-          const reason = error.status >= 400 && error.status < 500 ? `${error.message} ` : ''
-          setStartError(`${reason}Отправка не подтверждена. Проверьте переписку перед повтором.`)
+          if (!lifetime?.aborted && !signal?.aborted) {
+            const reason = error.status >= 400 && error.status < 500 ? `${error.message} ` : ''
+            setStartError(`${reason}Отправка не подтверждена. Проверьте переписку перед повтором.`)
+          }
         } finally {
           startLock.current = false
-          setStarting(false)
+          if (!lifetime?.aborted) setStarting(false)
         }
         return
       }
-      const result = await send(url, {
+      const replyEventId = avitoEventId && isAvitoConversation(selectedConversation) && selectedConversation.eventId
+      const result = await send(replyEventId ? eventUrl(replyEventId) : endpoint, {
         provider: selectedConversation.provider,
         conversationId: selectedConversation._id,
         text: nextText,
       })
-      if (!result) return
-      setText((current) => (current === text ? '' : current))
+      if (!result || lifetime?.aborted) return
+      clearConfirmedDraft()
+      if (signal?.aborted) return
       if (avitoEventId) {
         // Ответ содержит только отправивший канал. Архив перечитывается общим GET заявки.
         if (Array.isArray(result.messages)) {
           const rows = messagesForThreads(result.messages, [selectedConversation])
-          setMessages((current) => mergePages(current, rows))
+          setHistory((state) => ({
+            ...state, [scope]: { ...state[scope], messages: mergePages(state[scope].messages, rows) },
+          }))
         }
         await refresh()
       } else if (Array.isArray(result.conversations) && Array.isArray(result.messages))
-        applyPayload(result)
+        applyPayload(result, null)
       else await load()
     }
 
     const clientName = getPersonFullName(client, { fallback: 'Клиент' })
 
-    if (loading && !messages.length && !conversations.length && !radistSources.length && !text) {
+    if (loading && defaultKey === null) {
       return (
         <p role="status" className={styles.muted}>
           Загружаем переписку…
@@ -548,15 +607,6 @@ const clientMessengerFunc = (
         </AppButton>
       </div>
     )
-    if (avitoEventId && !conversations.length)
-      return (
-        problem || (
-          <div className={styles.muted}>
-            Чат Авито для этой заявки недоступен. Проверьте подключение и привязку клиента.
-          </div>
-        )
-      )
-
     return (
       <div
         className={`${styles.view} tablet:h-[70dvh] tablet:flex-none min-h-0 flex-1 overflow-y-auto`}
@@ -571,11 +621,6 @@ const clientMessengerFunc = (
           >
             <span>
               <strong>{clientName}</strong>
-              <small className={styles.muted}>
-                {avitoEventId
-                  ? 'Чат Авито по заявке'
-                  : `Диалогов · ${conversations.length}`}
-              </small>
             </span>
             <CabinetIcon name="next" size={16} />
           </button>
@@ -608,7 +653,12 @@ const clientMessengerFunc = (
         </div>
 
         {problem}
-        {!avitoEventId && ((owner && radistSources.length > 0) || (!targets.length && !replyConversations.length)) && (
+        {!failure && avitoEventId && !selectedKey && (
+          <Notice tone="info" className="text-xs">
+            Чат Авито для этой заявки недоступен.{options.length ? ' Выберите другой канал связи.' : ' Проверьте подключение и привязку клиента.'}
+          </Notice>
+        )}
+        {!avitoEventId && ((owner && radistSources.length > 0) || !options.length) && (
           <div className="flex shrink-0 flex-wrap gap-2">
             {owner && radistSources.length > 0 && <AppButton variant="ghost" size="sm" className="min-h-11" aria-expanded={attach} onClick={() => {
               if (!attach && request.current?.background) request.current.controller.abort()
@@ -616,7 +666,7 @@ const clientMessengerFunc = (
             }}>
               {attach ? 'Закрыть привязку' : 'Привязать чат'}
             </AppButton>}
-            {!targets.length && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={() => modalsFunc.client.edit(clientId, () => refresh())}>Добавить контакт</AppButton>}
+            {!starters.length && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={() => modalsFunc.client.edit(clientId, () => refresh())}>Добавить контакт</AppButton>}
           </div>
         )}
         {attach && owner && radistSources.length > 0 && (
@@ -666,45 +716,48 @@ const clientMessengerFunc = (
         {owner && selectedConversation?.provider === 'radist' && (
           <RadistThreadActions key={selectedConversation._id} conversation={selectedConversation} clientId={clientId} onChanged={refresh} />
         )}
-        {(replyConversations.length > 0 || targets.length > 0 || text) ? (
+        {(options.length > 0 || selectedKey || text) ? (
           <div className="flex shrink-0 flex-col gap-2">
-            <label className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="shrink-0 text-sm">Ответить через</span>
-              <select
-                className={`${details.field} flex-1 basis-44 cursor-pointer`}
-                value={selectedConversation || selectedTarget ? selectedKey : 'unavailable'}
-                disabled={busy}
-                onChange={(event) => selectChannel(event.target.value)}
-              >
-                {!selectedConversation && !selectedTarget && (
-                  <option value="unavailable" disabled>
-                    Выбранный чат недоступен
-                  </option>
-                )}
-                {replyConversations.map((conversation) => (
-                  <option
-                    key={`${conversation.provider}:${conversation._id}`}
-                    value={`${conversation.provider}:${conversation._id}`}
-                  >
-                    {threadLabels.get(conversationKey(conversation))}{conversation.archived ? ' · архив' : ''}
-                  </option>
-                ))}
-                {targets.map(({ key, source, target }) => (
-                  <option value={key} key={key}>Начать · {accountLabel(source)} · {target.label}</option>
-                ))}
-              </select>
-            </label>
-            {selectedTarget && <p className="text-xs text-(--cabinet-muted) [overflow-wrap:anywhere]">Кому: {selectedTarget.target.label} · Аккаунт: {accountLabel(selectedTarget.source)}</p>}
+            <ClientMessengerChannelSelect
+              options={options}
+              selected={selected}
+              placeholder={checkingStart ? 'Первое сообщение не подтверждено' : selectedKey ? 'Выбранный канал недоступен' : 'Выберите канал'}
+              disabled={busy}
+              onChange={selectChannel}
+            />
+            {selected?.targets && (selected.targets.length > 1 || !selectedTarget) && (
+              <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                Получатель
+                <select
+                  className={`${details.field} flex-1 basis-44 cursor-pointer`}
+                  value={selectedTarget?.key || ''}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setSelection(pinChannel(selected, event.target.value))
+                    setStartError('')
+                  }}
+                >
+                  <option value="" disabled>{targetKey && !selectedTarget ? 'Адрес недоступен. Выберите другой' : 'Выберите адрес получателя'}</option>
+                  {selected.targets.map((target) => <option key={target.key} value={target.key}>{target.label}</option>)}
+                </select>
+              </label>
+            )}
+            {(selectedTarget || retryTarget) && <p className="text-xs text-(--cabinet-muted) [overflow-wrap:anywhere]">Кому: {(selectedTarget || retryTarget).label} · Аккаунт: {accountLabel(selectedTarget ? selected.source : retrySource)}</p>}
             <textarea
               className={`${details.field} min-h-20 resize-y`}
               aria-label="Написать клиенту"
               value={text}
-              onChange={(event) => { if (!selection && selectedKey) setSelection(selectedKey); setText(event.target.value) }}
+              onChange={(event) => {
+                if (!selection && selected) setSelection(pinChannel(selected, selectedTarget?.key))
+                setText(event.target.value)
+              }}
               placeholder="Написать клиенту"
-              disabled={!canReply || starting || sending}
+              disabled={!canEditDraft || starting || sending}
               maxLength={4000}
             />
-            {startError && <Notice role="alert" tone="warning">{startError}</Notice>}
+            {startError ? <Notice role="alert" tone="warning">{startError}</Notice> : checkingStart && !retryTarget && (
+              <Notice tone="warning">Проверка первой отправки недоступна. Проверьте аккаунт и исходного получателя.</Notice>
+            )}
             {selectedConversation?.archived ? (
               <Notice tone="info" className="text-xs">Это архив прямого подключения. Ответьте через действующий аккаунт или откройте мессенджер кнопкой рядом с именем клиента.
                 {avitoEventId && <AppButton variant="ghost" size="sm" onClick={() => modalsFunc.client.messenger(clientId)}>Все переписки клиента</AppButton>}
@@ -722,10 +775,10 @@ const clientMessengerFunc = (
             <AppButton
               className="tablet:self-end flex min-h-11 items-center justify-center gap-2"
               onClick={sendMessage}
-              disabled={busy || failure || !canReply || !text.trim()}
+              disabled={busy || failure || !canSend || !nextText}
             >
               <CabinetIcon name="send" size={17} />
-              {sending || starting ? 'Отправка…' : 'Отправить'}
+              {sending || starting ? 'Отправка…' : checkingStart ? 'Проверить отправку' : 'Отправить'}
             </AppButton>
           </div>
         ) : (!failure && <div className={styles.muted}>
@@ -738,12 +791,10 @@ const clientMessengerFunc = (
   }
 
   return {
-    title: avitoEventId ? 'Чат Авито' : 'Диалог с клиентом',
+    title: 'Диалог с клиентом',
     onClose: () => cancelOnClose?.(),
-    confirmButtonName: 'Закрыть',
+    declineButtonName: 'Закрыть',
     contentClassName: 'flex min-h-0 flex-col overflow-hidden',
-    showDecline: false,
-    onConfirm: true,
     Children: ClientMessengerModal,
   }
 }

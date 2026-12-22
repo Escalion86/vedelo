@@ -6,6 +6,7 @@
 
 ## Как устроен кабинет
 
+- **Регистрация.** В Web/PWA и Android сначала показываются три обязательных пункта о документах; только после их отметки и нажатия «Продолжить» доступны телефон и разрешённые способы регистрации. Возврат к документам сохраняет отметки; серверная логика согласий не менялась.
 - **Вход и навигация.** `app/cabinet/page.js` и `helpers/cabinetStartPage.mjs` выбирают стартовый раздел (по умолчанию «Важное»). Выбор привязан к браузеру, пользователю и организации. Не перекрывай прямую ссылку или возврат из фона. `app/cabinet/[page]/page.js` → `app/cabinet/[page]/cabinet.js` → `layouts/content/contentsMap.js`. Права и названия — `helpers/constants.js`, видимость — `components/CabinetDock.js` и `layouts/content/SectionsContent.js`. Мобильный веб и нативное приложение — разные реализации.
 - **Данные.** `server/fetchProps.js` выбирает наборы по разделу → `components/StateLoader.js` → TanStack Query (`helpers/queryKeys.js`, профильный хук). Список клиентов `null` не загружен, `[]` успешно пуст. Не помечай неполную выборку полной. Jotai хранит состояние интерфейса и поддерживает старые компоненты; проверь `state/itemsFuncGenerator.js` и обновление кэша после записи. Проверка: `helpers/cabinetStateHydration.test.mjs`.
 - **Модальные окна.** `modalsAtom` → `layouts/modals/ModalsPortal.js` → `layouts/modals/modalsFuncGenerator.js`. В `layouts/modals/modalsFunc/` просмотр и изменение часто разделены. Проверь сохранение, отмену и повторное открытие.

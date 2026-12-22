@@ -255,6 +255,7 @@ const LoginInputs = ({
   const [registerPrivacyAccepted, setRegisterPrivacyAccepted] = useState(false)
   const [registerPersonalDataAccepted, setRegisterPersonalDataAccepted] =
     useState(false)
+  const [registrationMethodsVisible, setRegistrationMethodsVisible] = useState(false)
   const [registerVerify, setRegisterVerify] = useState(createVerifyState)
 
   const [loginPhoneHint, setLoginPhoneHint] = useState(false)
@@ -266,7 +267,7 @@ const LoginInputs = ({
     registerPrivacyAccepted &&
     registerPersonalDataAccepted
   const canUseVkOneTap =
-    mode === 'login' || (mode === 'register' && hasRegistrationConsents)
+    mode === 'login' || (mode === 'register' && registrationMethodsVisible && hasRegistrationConsents)
 
   const loginPhoneDigits = String(normalizePhone(loginPhone)).length
   const resetPhoneDigits = String(normalizePhone(resetPhone)).length
@@ -937,6 +938,8 @@ const LoginInputs = ({
               ? vkAuthEnabled || yandexAuthEnabled
                 ? 'Выберите способ входа или используйте телефон и пароль.'
                 : 'Введите телефон и пароль, чтобы продолжить работу.'
+              : mode === 'register' && !registrationMethodsVisible
+                ? 'Для продолжения ознакомьтесь с документами и отметьте все обязательные пункты.'
               : previewOnly
                 ? 'Это тестовый стенд. Подтверждение телефона отключено.'
                 : mode === 'reset'
@@ -1077,6 +1080,8 @@ const LoginInputs = ({
           </form>
         ) : (
           <form onSubmit={submitRegister} className="flex flex-col gap-4">
+            {!registrationMethodsVisible ? (
+              <>
             <RegistrationLegalConsents
               termsAccepted={registerTermsAccepted}
               onTermsAcceptedChange={setRegisterTermsAccepted}
@@ -1085,6 +1090,13 @@ const LoginInputs = ({
               personalDataAccepted={registerPersonalDataAccepted}
               onPersonalDataAcceptedChange={setRegisterPersonalDataAccepted}
             />
+            <p>Все пункты обязательны для регистрации.</p>
+            <button type="button" className="ui-btn ui-btn-primary w-full" disabled={!hasRegistrationConsents} onClick={() => setRegistrationMethodsVisible(true)}>
+              Продолжить
+            </button>
+              </>
+            ) : (
+              <>
 
             {renderVkAuthBlock('зарегистрироваться через ВКонтакте')}
             {yandexAuthEnabled && (
@@ -1175,6 +1187,11 @@ const LoginInputs = ({
                     : 'Создать аккаунт'}
               </button>
             )}
+            <button type="button" className="ui-btn w-full" onClick={() => setRegistrationMethodsVisible(false)}>
+              Назад к документам
+            </button>
+              </>
+            )}
           </form>
         )}
 
@@ -1190,6 +1207,7 @@ const LoginInputs = ({
               type="button"
               onClick={() => {
                 reachGoal('registration_page_open', { entry: 'login' })
+                setRegistrationMethodsVisible(false)
                 setMode('register')
               }}
             >

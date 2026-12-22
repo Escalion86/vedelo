@@ -82,11 +82,13 @@ describe('Android referral registration', () => {
     fireEvent.press(screen.getByText(/^Принимаю/))
     fireEvent.press(screen.getByText(/^Ознакомился/))
     fireEvent.press(screen.getByText(/^Отдельно даю/))
+    fireEvent.press(screen.getByText('Продолжить'))
   }
   it('deep link -> legal acceptance -> VK callback sends the invitation', async () => {
     const screen = render(<LoginScreen />)
-    expect(await screen.findByText('Зарегистрироваться через ВКонтакте')).toBeTruthy()
+    expect(screen.queryByText('Зарегистрироваться через ВКонтакте')).toBeNull()
     consent(screen)
+    expect(await screen.findByText('Зарегистрироваться через ВКонтакте')).toBeTruthy()
     fireEvent.press(await screen.findByTestId('submit-vk-auth'))
     expect(mockPrompt).toHaveBeenCalledTimes(1)
     mockVkResult = {

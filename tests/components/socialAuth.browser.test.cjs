@@ -7,7 +7,7 @@ const http = require('node:http')
 
 test('social auth UI: admin save, login visibility, automatic phone login, mobile and dark theme', { timeout: 120000 }, async () => {
   const esbuild = require('../../mobile/node_modules/esbuild')
-  const { chromium } = require('playwright')
+  const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
   const mocks = {
     '@helpers/useSnackbar': 'const s={success:()=>{},error:()=>{}};export default ()=>s;',
     '@helpers/metrikaGoals': 'export const reachGoal=()=>{};export const reachGoalOnce=()=>{};',
@@ -55,7 +55,9 @@ test('social auth UI: admin save, login visibility, automatic phone login, mobil
     res.end(`<!doctype html><html><head><title>Social auth QA</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const browser = await chromium.launch({ headless: true, channel: 'msedge' })
+  const browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    ? { headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args: ['--no-sandbox'] }
+    : { headless: true, channel: 'msedge' })
   const screenshots = process.env.QA_SCREENSHOT_DIR || path.join(os.tmpdir(), 'vedelo-social-auth-qa')
   await fs.mkdir(screenshots, { recursive: true })
   try {
@@ -159,6 +161,9 @@ test('social auth UI: admin save, login visibility, automatic phone login, mobil
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
       await page.goto(`${origin}/login?mode=register`)
       const registerProvider = page.getByRole('link', { name: 'Войти с Яндекс ID' })
+      assert.equal(await registerProvider.count(), 0)
+      for (const checkbox of await page.getByRole('checkbox').all()) await checkbox.check()
+      await page.getByRole('button', { name: 'Продолжить', exact: true }).click()
       await registerProvider.waitFor()
       await page.getByText('зарегистрироваться через ВКонтакте', { exact: true }).waitFor()
       await page.getByText('зарегистрироваться через Яндекс', { exact: true }).waitFor()
@@ -176,6 +181,8 @@ test('social auth UI: admin save, login visibility, automatic phone login, mobil
       assert.match(await register.getAttribute('href'), /mode=register/)
       assert.equal(postCount, 0)
       await page.goto(`${origin}/login?mode=register&registerYandex=1&callback=/auth/yandex/complete`)
+      for (const checkbox of await page.getByRole('checkbox').all()) await checkbox.check()
+      await page.getByRole('button', { name: 'Продолжить', exact: true }).click()
       const phoneInput = page.locator('input[type="tel"]').first()
       await phoneInput.waitFor()
       assert.equal(await phoneInput.isDisabled(), true)

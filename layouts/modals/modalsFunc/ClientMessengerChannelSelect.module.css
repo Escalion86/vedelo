@@ -1,0 +1,125 @@
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--cabinet-ink);
+}
+
+.caption {
+  flex: none;
+  font-size: .875rem;
+  font-weight: 550;
+}
+
+.field .input {
+  flex: 1 1 13rem;
+  min-width: 0;
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 12px;
+  background: var(--cabinet-paper);
+  color: inherit;
+  font: inherit;
+}
+
+/* Более специфичное правило для переноса, высоты и отступа под стрелку MUI. */
+.field .input > .trigger[role='combobox'] {
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 8px 36px 8px 11px;
+  align-content: center;
+  border-radius: inherit;
+  font-size: .9375rem;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  cursor: pointer;
+}
+
+.input .trigger:focus {
+  border-radius: inherit;
+  background: transparent;
+}
+
+.input .trigger:focus-visible {
+  outline: 2px solid var(--cabinet-primary);
+  outline-offset: -2px;
+}
+
+.field .input > .trigger[role='combobox'][aria-disabled='true'] {
+  cursor: default;
+}
+
+.input .arrow {
+  right: 10px;
+  top: calc(50% - 9px);
+  color: var(--cabinet-muted);
+}
+
+.label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.label > span {
+  min-width: 0;
+}
+
+.label .brand {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--cabinet-ink);
+}
+
+.placeholder {
+  color: var(--cabinet-muted);
+}
+
+div.menu {
+  max-width: calc(100vw - 32px);
+  max-height: min(45dvh, 20rem);
+  border: 1px solid var(--cabinet-divider);
+  border-radius: 12px;
+  background: var(--cabinet-paper);
+  color: var(--cabinet-ink);
+  overscroll-behavior: contain;
+}
+
+ul.list {
+  padding: 4px;
+}
+
+.list .option {
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  font-size: .9375rem;
+  line-height: 1.35;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.list .option[aria-selected='true'],
+.list .option:hover {
+  background: var(--cabinet-selected);
+}
+
+.list .option:focus-visible {
+  outline: 2px solid var(--cabinet-primary);
+  outline-offset: -2px;
+}
+
+.check {
+  flex: none;
+  color: var(--cabinet-muted);
+}

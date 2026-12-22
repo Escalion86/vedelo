@@ -66,7 +66,7 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
       const url = new URL(req.url, 'http://localhost')
       if (url.pathname.startsWith('/api/')) {
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ success: true, data: { allowVkAuth: false } })); return
+        res.end(JSON.stringify({ success: true, data: { allowVkAuth: true, allowYandexAuth: true } })); return
       }
       const route = loadRoute(url.pathname === '/register' ? 'app/register/page.js' : 'app/login/page.js')
       const element = await route.default({ searchParams: Promise.resolve(Object.fromEntries(url.searchParams)) })
@@ -92,6 +92,24 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
         await page.goto(origin + route)
         await page.getByRole('heading', { name: 'Регистрация', exact: true }).waitFor()
         assert.equal(await page.getByRole('checkbox').count(), 3)
+        assert.equal(await page.getByLabel('Телефон', { exact: true }).count(), 0)
+        assert.equal(await page.getByText('зарегистрироваться через ВКонтакте').count(), 0)
+        assert.equal(await page.getByText('зарегистрироваться через Яндекс').count(), 0)
+        assert.ok(await page.getByRole('button', { name: 'Продолжить', exact: true }).isDisabled())
+        for (const checkbox of await page.getByRole('checkbox').all()) await checkbox.check()
+        await page.getByRole('button', { name: 'Продолжить', exact: true }).click()
+        assert.equal(await page.getByRole('checkbox').count(), 0)
+        assert.equal(await page.getByLabel('Телефон', { exact: true }).count(), 1)
+        await page.getByText('зарегистрироваться через Яндекс').waitFor()
+        await page.getByText('зарегистрироваться через ВКонтакте').waitFor()
+        await page.getByRole('button', { name: 'Назад к документам' }).click()
+        assert.equal(await page.getByLabel('Телефон', { exact: true }).count(), 0)
+        const checks = page.getByRole('checkbox')
+        assert.equal(await checks.count(), 3)
+        await checks.first().uncheck()
+        assert.ok(await page.getByRole('button', { name: 'Продолжить', exact: true }).isDisabled())
+        await checks.first().check()
+        await page.getByRole('button', { name: 'Продолжить', exact: true }).click()
         const appLink = page.locator('a[href^="vedelo://"]')
         assert.equal(await appLink.count(), route.includes('ref=') ? 1 : 0)
         if (route.includes('ref=')) assert.equal(await appLink.getAttribute('href'), `vedelo://login?mode=register&ref=${ref}`)
@@ -121,6 +139,8 @@ test('Chromium: /register и legacy, мобильная/широкая форм�
       await page.getByRole('button', { name: 'Вернуться ко входу' }).click()
       assert.equal(await password.getAttribute('type'), 'password')
       await page.goto(origin + '/dev-preview?mode=register')
+      for (const checkbox of await page.getByRole('checkbox').all()) await checkbox.check()
+      await page.getByRole('button', { name: 'Продолжить', exact: true }).click()
       for (const flow of ['Регистрация', 'Восстановление пароля']) {
         await page.getByRole('heading', { name: flow, exact: true }).waitFor()
         const phone = page.getByLabel('Телефон', { exact: true })

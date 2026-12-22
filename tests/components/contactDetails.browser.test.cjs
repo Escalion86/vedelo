@@ -10,13 +10,15 @@ const entry = `
   import { modalsFuncAtom } from '@state/atoms'
   import groups from '@state/atoms/serviceGroupsAtom'
   import services from '@state/atoms/servicesAtom'
+  import { bindQueryStore } from '@state/queryCollectionBridge'
   import addModal from '@state/selectors/addModalSelector'
   import ModalsPortal from './layouts/modals/ModalsPortal'
   import select from './layouts/modals/modalsFunc/clientSelectFunc'
   import merge from './layouts/modals/modalsFunc/clientContactMergeFunc'
   import chat from './layouts/modals/modalsFunc/clientMessengerFunc'
   import view from './layouts/modals/modalsFunc/serviceViewFunc'
-  const store = createStore()
+  const store = createStore(), cache = new QueryClient()
+  bindQueryStore(store, cache)
   store.set(services,[{_id:'s', groupId:'g', price:1200, duration:90, title:'Моя услуга', description:'Тестовое описание'}])
   store.set(groups,[{_id:'g', title:'Консультации'}])
   store.set(modalsFuncAtom, {service:{edit:id=>window.edit=id},client:{view:id=>window.view=id}})
@@ -26,7 +28,7 @@ const entry = `
   }
   store.set(addModal, dialogs[location.pathname.slice(1)])
   createRoot(document.querySelector('#root')).render(<Provider store={store}>
-    <QueryClientProvider client={new QueryClient()}><ModalsPortal/></QueryClientProvider>
+    <QueryClientProvider client={cache}><ModalsPortal/></QueryClientProvider>
   </Provider>)
 `
 const empty = 'export default () => null'
@@ -98,7 +100,7 @@ test(
                   { provider: 'telegram', _id: 't', canReply: false },
                 ],
                 messages: [
-                  { _id: 'm', provider: 'vk', text: 'Пример сообщения' },
+                  { _id: 'm', provider: 'vk', conversationId: 'v', text: 'Пример сообщения' },
                 ],
               }
           return route.fulfill({ json: { success: true, data } })
@@ -147,12 +149,14 @@ test(
           ])
           await page.goto(harness.origin + '/chat')
           await page.getByText('Пример сообщения').waitFor()
-          const channel = page.getByRole('combobox', { name: 'Ответить через' })
-          await channel.selectOption('telegram:t')
-          assert.equal(await channel.inputValue(), 'telegram:t')
+          const channel = page.getByRole('combobox', { name: 'Канал связи' })
+          await channel.click()
+          await page.getByRole('option', { name:'Телеграм' }).click()
+          assert.equal(await channel.innerText(), 'Телеграм')
           assert.equal(await button('Отправить').isDisabled(), true)
           await checkWidth()
-          await channel.selectOption('vk:v')
+          await channel.click()
+          await page.getByRole('option', { name:'ВКонтакте' }).click()
           await page.getByPlaceholder('Написать клиенту').fill('Тест')
           await button('Отправить').click()
           await page.waitForFunction(
@@ -403,12 +407,12 @@ test(
         { eventId: 'event-one' },
         { eventId: 'event-one' },
       ])
-      assert.equal(history[0].searchParams.get('eventId'), 'event-one')
+      const readScopes = (rows) => rows.map((url) => url.search).sort()
+      assert.deepEqual(readScopes(history), ['', '?provider=avito&eventId=event-one'])
       await page.reload()
       await chat.click()
       await page.getByText('Вопрос про аренду').waitFor()
-      assert.equal(history[1].searchParams.get('provider'), 'avito')
-      assert.equal(history[1].searchParams.get('eventId'), 'event-one')
+      assert.deepEqual(readScopes(history.slice(2)), ['', '?provider=avito&eventId=event-one'])
       assert.equal(attempts.length, 2)
       assert.deepEqual(errors, [])
     } finally {

@@ -95,6 +95,7 @@ export default function LoginScreen() {
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [privacyAccepted, setPrivacyAccepted] = useState(false)
   const [personalDataAccepted, setPersonalDataAccepted] = useState(false)
+  const [registrationMethodsVisible, setRegistrationMethodsVisible] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [yandexPending, setYandexPending] = useState<{ proof: YandexProof; phone: string } | null>(null)
@@ -176,6 +177,7 @@ export default function LoginScreen() {
 
   const changeMode = (next: Mode) => {
     setYandexPending(null)
+    if (next === 'register' && mode !== 'register') setRegistrationMethodsVisible(false)
     setMode(next)
     setVerification(null)
     setSmsMode(false)
@@ -420,7 +422,19 @@ export default function LoginScreen() {
           </View>
         )}
 
-        {!verification ? (
+        {mode === 'register' && !registrationMethodsVisible && !verification ? (
+          <>
+            {yandexPending ? <Notice tone="info" message="С этим номером ещё нет аккаунта. Для завершения регистрации примите документы и подтвердите телефон. На завершение есть 15 минут." /> : null}
+            <Text style={styles.verifyText}>Для продолжения ознакомьтесь с документами и отметьте все обязательные пункты.</Text>
+            <View style={styles.consents}>
+              <LegalConsentRow checked={termsAccepted} onToggle={() => setTermsAccepted((value) => !value)} prefix="Принимаю" link="Пользовательское соглашение" url={`${webBaseUrl}/terms`} disabled={loading} />
+              <LegalConsentRow checked={privacyAccepted} onToggle={() => setPrivacyAccepted((value) => !value)} prefix="Ознакомился с" link="Политикой обработки персональных данных" url={`${webBaseUrl}/privacy`} disabled={loading} />
+              <LegalConsentRow checked={personalDataAccepted} onToggle={() => setPersonalDataAccepted((value) => !value)} prefix="Отдельно даю" link="согласие на обработку персональных данных" url={`${webBaseUrl}/personal-data-consent`} disabled={loading} />
+            </View>
+            <Text style={styles.verifyText}>Все пункты обязательны для регистрации.</Text>
+            <Button title="Продолжить" disabled={!hasRegistrationConsents} onPress={() => setRegistrationMethodsVisible(true)} />
+          </>
+        ) : !verification ? (
           <>
             {yandexPending ? <>
               <Notice tone="info" message="С этим номером ещё нет аккаунта. Задайте пароль, примите соглашения и подтвердите телефон. Затем Яндекс ID подключится автоматически. На завершение есть 15 минут." />
@@ -458,34 +472,6 @@ export default function LoginScreen() {
                 secureTextEntry
               />
             ) : null}
-            {mode === 'register' ? (
-              <View style={styles.consents}>
-                <LegalConsentRow
-                  checked={termsAccepted}
-                  onToggle={() => setTermsAccepted((value) => !value)}
-                  prefix="Принимаю"
-                  link="Пользовательское соглашение"
-                  url={`${webBaseUrl}/terms`}
-                  disabled={loading}
-                />
-                <LegalConsentRow
-                  checked={privacyAccepted}
-                  onToggle={() => setPrivacyAccepted((value) => !value)}
-                  prefix="Ознакомился с"
-                  link="Политикой обработки персональных данных"
-                  url={`${webBaseUrl}/privacy`}
-                  disabled={loading}
-                />
-                <LegalConsentRow
-                  checked={personalDataAccepted}
-                  onToggle={() => setPersonalDataAccepted((value) => !value)}
-                  prefix="Отдельно даю"
-                  link="согласие на обработку персональных данных"
-                  url={`${webBaseUrl}/personal-data-consent`}
-                  disabled={loading}
-                />
-              </View>
-            ) : null}
             {error ? <Notice tone="danger" message={error} /> : null}
             <Button
               testID="submit-auth"
@@ -519,6 +505,7 @@ export default function LoginScreen() {
               </View>
               <YandexButton testID="submit-yandex-auth" onPress={startYandex} disabled={loading} />
             </> : null}
+            {mode === 'register' ? <Button title="Назад к документам" variant="secondary" disabled={loading} onPress={() => setRegistrationMethodsVisible(false)} /> : null}
           </>
         ) : (
           <>

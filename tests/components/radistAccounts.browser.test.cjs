@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const path = require('node:path')
 const test = require('node:test')
 const { startHarness, capture } = require('./periodPickerHarness.cjs')
 
@@ -15,6 +17,7 @@ import clientSelect from './layouts/modals/modalsFunc/clientSelectFunc'
 import {useState} from 'react'
 import chat from './layouts/modals/modalsFunc/clientMessengerFunc'
 import ModalsPortal from './layouts/modals/ModalsPortal'
+import confirm from './layouts/modals/confirmFunc'
 import modalsAtom from '@state/atoms/modalsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
@@ -23,9 +26,12 @@ import {useMessengerSummaryQuery} from '@helpers/useMessengerSummary'
 import {bindQueryStore} from '@state/queryCollectionBridge'
 const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:'user',tariffId:'plan'}
 bindQueryStore(store,cache)
-store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}])
+const initialTariffs=[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}]
+store.set(tariffsAtom,initialTariffs)
 store.set(loggedUserAtom,user)
 window.limitRadist=()=>store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:false}])
+window.restoreRadist=()=>store.set(tariffsAtom,initialTariffs)
+window.confirmModal=(props)=>store.set(modalsAtom,items=>[...items,{id:1,props:confirm(props)}])
 store.set(siteSettingsAtom,{custom:{telegramBusinessEnabled:false,avitoEnabled:false,vkGroupEnabled:false}})
 const Chat=chat('client').Children
 const now=new Date()
@@ -34,11 +40,15 @@ function View(){
  const [picker,setPicker]=useState(null)
  const [eventChat,setEventChat]=useState(null)
  window.selectClient=(callback,title,options)=>setPicker(clientSelect(callback,title,options))
- window.showEventChat=mode==='event-chat'?(...args)=>setEventChat(chat(...args)):undefined
+ window.showEventChat=mode.startsWith('channel-')?(...args)=>store.set(modalsAtom,[{id:0,props:chat(...args)}]):mode==='event-chat'?(...args)=>setEventChat(chat(...args)):undefined
  return <main className="cabinet-canvas" style={{padding:12,maxWidth:650,margin:'auto',height:'88dvh',display:'flex',flexDirection:'column'}}>
- {location.pathname==='/cabinet/attention'?<Attention/>:mode.startsWith('menu')?<SectionsContent/>:mode==='event-chat'?(eventChat?<eventChat.Children/>:<ClientChatButton clientId="client" avitoEventId="event-1" withTitle/>):mode==='chat'?<Chat/>:mode.startsWith('discover')?<DiscoverDialog/>:mode==='button'?<ClientChatButton clientId="client"/>:mode.startsWith('inbox')?<RadistInbox enabled count={3} focusThreadId={mode==='inbox-event'?'thread-2':undefined}>Рабочие диалоги</RadistInbox>:<SettingsView/>}
+ {location.pathname==='/cabinet/attention'?<Attention/>:mode.startsWith('menu')?<SectionsContent/>:mode.startsWith('channel-')?<ChannelEntry event={mode==='channel-event'}/>:mode==='event-chat'?(eventChat?<eventChat.Children/>:<ClientChatButton clientId="client" avitoEventId="event-1" withTitle/>):mode==='chat'?<Chat/>:mode.startsWith('discover')?<DiscoverDialog/>:mode==='button'?<ClientChatButton clientId="client"/>:mode.startsWith('inbox')?<RadistInbox enabled count={3} focusThreadId={mode==='inbox-event'?'thread-2':undefined}>Рабочие диалоги</RadistInbox>:<SettingsView/>}
  {picker&&<section aria-label="Выбор клиента"><picker.Children closeModal={()=>setPicker(null)}/></section>}
  </main>
+}
+function ChannelEntry({event}){
+ return <><ClientChatButton clientId="client" avitoEventId={event?'event-1':undefined} withTitle/>
+ <button onClick={()=>window.showEventChat('client',{radistThreadId:'new'})}>Открыть конкретную ветку</button><ModalsPortal/></>
 }
 function DiscoverDialog(){
  const {data}=useMessengerSummaryQuery({refetchInterval:false})
@@ -53,7 +63,7 @@ function Attention(){
 function SettingsView(){return <Settings status={useRadistStatus(user)}/>}
 createRoot(document.querySelector('#root')).render(<Provider store={store}><QueryClientProvider client={cache}><View/></QueryClientProvider></Provider>)`
 const seams = {
-  '@state/atoms': `import {atom} from 'jotai'; export const modalsFuncAtom=atom({client:{messenger:(...args)=>{window.opened=args;window.showEventChat?.(...args)},select:(...args)=>window.selectClient(...args)}})`,
+  '@state/atoms': `import {atom} from 'jotai'; export const modalsFuncAtom=atom({confirm:(props)=>window.confirmModal(props),client:{messenger:(...args)=>{window.opened=args;window.showEventChat?.(...args)},select:(...args)=>window.selectClient(...args)}})`,
   '@helpers/useSnackbar': 'const api={success(){},error(){},info(){}}; export default ()=>api',
   'next/link': 'export default ({prefetch,...props}) => <a {...props}/>',
   'next/navigation': 'export const useRouter=()=>({push:url=>location.assign(url)}),usePathname=()=>location.pathname,useSearchParams=()=>new URLSearchParams(location.search)',
@@ -71,6 +81,7 @@ const client = { _id: 'client', firstName: 'Тестовый', phone: 7900000123
 const oldChat = { _id: 'old', provider: 'vk', providerLabel: 'ВК', canReply: true }
 const start = { _id: 'new', provider: 'radist', source: 8, kind: 'max_personal', providerLabel: source.label, canReply: true, canLoadMore: true }
 const runs = { skip: !process.env.ESBUILD_MODULE || !process.env.PLAYWRIGHT_MODULE }
+const lostResponse = Symbol('Ответ потерян')
 
 async function checkPage(page, errors, name) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name)
@@ -92,6 +103,7 @@ async function prepare(h, mode, width, dark, handler, clock = false) {
     if (!url.pathname.startsWith('/api/')) return route.continue()
     const req = route.request(), body = req.postDataJSON()
     const data = await handler(url, body, req.method())
+    if (data === lostResponse) return route.abort('connectionreset')
     if (data?.error) return route.fulfill({ status: data.status || 409, json: { success: false, error: data.error } })
     if (data === undefined) { errors.push(url.pathname); return route.abort() }
     return route.fulfill({ json: { success: true, data } })
@@ -101,6 +113,51 @@ async function prepare(h, mode, width, dark, handler, clock = false) {
 }
 
 const matrix = [320, 390, 1365].flatMap(width => [false, true].map(dark => [width, dark]))
+const channelField = (page) => page.getByRole('combobox', { name:'Канал связи', exact:true })
+const channelMenu = (page) => page.getByRole('listbox', { name:'Канал связи', exact:true })
+const channelOption = (page, key) => channelMenu(page).locator(`[role=option][data-value="${key}"]`)
+const chooseChannel = async (page, key) => {
+  await channelField(page).click()
+  await channelOption(page, key).click()
+}
+const channelValue = (page) => channelField(page).evaluate((el) => el.nextElementSibling.value)
+
+async function captureChannels(page, name) {
+  const dir = process.env.CHANNEL_QA_DIR
+  if (!dir) return
+  await fs.mkdir(dir, { recursive:true })
+  const html = await page.evaluate(() => {
+    const snapshot = document.documentElement.cloneNode(true)
+    snapshot.lang = 'ru'
+    snapshot.querySelectorAll('script, link, style, iframe').forEach((el) => el.remove())
+    const css = [...document.styleSheets].flatMap(sheet => {
+      try { return [...sheet.cssRules].filter((rule) => rule.type !== CSSRule.IMPORT_RULE).map((rule) => rule.cssText) }
+      catch { return [] }
+    }).join('\n').replace(/url\(([^)]*)\)/gi, (token, url) => /^['"]?(?:data:|#)/i.test(url.trim()) ? token : 'url("data:,")')
+    const style = document.createElement('style')
+    style.textContent = css
+    snapshot.querySelector('head').append(style)
+    return '<!doctype html>' + snapshot.outerHTML
+  })
+  await fs.writeFile(path.join(dir, `${name}.html`), html)
+  await page.screenshot({ path:path.join(dir, `${name}.png`), animations:'disabled' })
+  const saved = await page.context().browser().newPage({ viewport:page.viewportSize() })
+  try {
+    const external = []
+    await saved.route('**/*', route => { external.push(route.request().url()); return route.abort() })
+    await saved.setContent(html)
+    const open = name.endsWith('-open')
+    assert.equal(await saved.locator('script').count(), 0)
+    assert.equal(await saved.locator('[role=listbox]').count(), Number(open))
+    if (open) assert.equal(await saved.getByRole('option').count(), 4)
+    const field = (item) => item.locator('[role=combobox]').evaluate(el => {
+      const { width, height } = el.getBoundingClientRect()
+      return { width, height, color:getComputedStyle(el).color }
+    })
+    assert.deepEqual(await field(saved), await field(page))
+    assert.deepEqual(external, [])
+  } finally { await saved.close() }
+}
 
 test('Аккаунты: явное сохранение правил и подтверждение перехода', runs, async () => {
   const h = await startHarness(entry, seams)
@@ -155,6 +212,369 @@ const discovered = localMessage('first', 'Первое сообщение из �
 const searchBody = { action:'discover', clientId:'client' }
 const summary = count => ({ byClientId:{ client:{ conversationCount:count } } })
 
+const controlAvito = { _id:'listing', provider:'avito', eventId:'event-1', itemTitle:'Объявление №101', canReply:true }
+const controlMax = { ...start, itemTitle:'Тестовый контакт', eventId:'event-1' }
+const controlTelegram = { _id:'telegram', provider:'telegram', canReply:true }
+const controlCall = { _id:'novofon-client', provider:'novofon' }
+const controlVk = { id:9, kind:'vk_direct', allowReply:true, targets:[{key:'phone',label:'+79000001234'},{key:'username',label:'@test'}] }
+
+test('Каналы: один пункт для действующего МАКСа и один для двух адресов ВКонтакте', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix.filter(([width]) => width !== 320)) for (const event of [false, true]) {
+      const conversations = [controlAvito, controlMax, controlTelegram, controlCall]
+      const messages = [
+        { ...localMessage('avito', 'Сообщение по объявлению', 10, controlAvito), direction:'incoming', unread:true },
+        { ...localMessage('max', 'Только из МАКСа', 11, controlMax), direction:'incoming', unread:true },
+        { ...localMessage('telegram', 'Только из Телеграма', 12, controlTelegram), direction:'incoming', unread:true },
+        localMessage('call', 'Звонок Новофона', 13, controlCall),
+      ]
+      const row = messages[0], marks = [], replies = [], starts = []
+      let refreshed = false
+      const {page, button, errors} = await prepare(h, event ? 'channel-event' : 'channel-card', width, dark, (url, body, method) => {
+        if (url.pathname === '/api/clients/messenger-summary') return {hasChatIntegration:true, ...summary(4)}
+        if (url.pathname === '/api/clients/client') return client
+        if (url.pathname === '/api/clients') return [client]
+        if (url.pathname === '/api/integrations/radist' && body?.action === 'start') {
+          starts.push(body)
+          const vk = { _id:'started-vk', provider:'radist', kind:'vk_direct', source:9, itemTitle:'Тестовый адресат' }
+          conversations.push(vk)
+          messages.push(localMessage('sent-vk', body.text, 16, vk))
+          return {threadId:vk._id}
+        }
+        if (url.pathname !== '/api/clients/client/messenger') return
+        if (method === 'PATCH') { marks.push(body); return {} }
+        if (method === 'POST') {
+          replies.push({eventId:url.searchParams.get('eventId'), ...body})
+          messages.push(localMessage('sent-max', body.text, 15, controlMax))
+        }
+        const scoped = url.searchParams.has('eventId')
+        return {conversations: (scoped ? [controlAvito] : conversations).map((c) => ({...c, unreadCount:1})),
+          messages:scoped ? [row] : messages, radistSources:scoped ? [] : [{...source,history:event}, controlVk],
+          defaultProvider:refreshed ? 'radist' : 'telegram', defaultConversationId:refreshed ? 'new' : 'telegram'}
+      })
+      const dialog = page.getByRole('dialog', { name:'Диалог с клиентом', exact:true })
+      const stream = dialog.getByRole('log')
+      const send = button('Отправить')
+      const text = page.getByRole('textbox', { name:'Написать клиенту' })
+      await button(event ? 'Открыть чат Авито по заявке' : 'Открыть чат с клиентом').click()
+      await stream.getByText(row.text).waitFor().catch(async (error) => {
+        throw new Error(`${width}/${dark}/${event}: ${await page.locator('body').innerText()}; ${errors.join('; ')}`, { cause:error })
+      })
+      assert.equal(await dialog.getByText(/Диалогов\s*·/).count(), 0)
+      const expected = ['Авито — Объявление №101', 'МАКС — Тестовый контакт', 'Телеграм', 'ВКонтакте']
+      assert.equal(await channelField(page).innerText(), expected[event ? 0 : 2])
+      const brand = event ? 'avito' : 'telegram'
+      assert.equal(await channelField(page).locator(`svg[data-brand=${brand}]`).count(), 1)
+      if (event) {
+        assert.equal(await stream.getByText(/Только из|Звонок Новофона/).count(), 0)
+        if (!marks.length) await page.waitForResponse(res => res.request().method()==='PATCH')
+        assert.deepEqual(marks, [{ provider:'avito', conversationId:'listing', messageIds:['avito'] }])
+      } else {
+        await stream.getByText('Звонок Новофона').waitFor()
+      }
+      if (event && width === 390) await captureChannels(page, `390-${dark ? 'dark' : 'light'}-closed`)
+      await channelField(page).focus()
+      await page.keyboard.press('ArrowDown')
+      const menu = channelMenu(page)
+      const options = menu.getByRole('option')
+      await menu.waitFor()
+      assert.deepEqual(await options.allTextContents(), expected)
+      assert.deepEqual(await options.locator('svg[data-brand]').evaluateAll(nodes => nodes.map(n => n.dataset.brand)), ['avito', 'max', 'telegram', 'vk'])
+      const bounds = await menu.boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 900)
+      if (event && width === 390) await captureChannels(page, `390-${dark ? 'dark' : 'light'}-open`)
+      await page.keyboard.press('Escape')
+      await menu.waitFor({state:'hidden'})
+      assert.equal(await dialog.isVisible(), true)
+      assert.equal(await channelField(page).evaluate(el => el === document.activeElement), true)
+      const outline = await channelField(page).evaluate(el => getComputedStyle(el).outlineStyle)
+      assert.equal(outline, 'solid')
+      assert.deepEqual(replies, [])
+      assert.deepEqual(starts, [])
+      assert.equal(await page.getByLabel('Получатель').count(), 0)
+
+      await channelField(page).click()
+      await menu.getByRole('option', {name:expected[1],exact:true}).click()
+      await stream.getByText('Только из МАКСа').waitFor()
+      if (event) {
+        assert.equal(await stream.getByText(row.text).count(), 0)
+        if (!marks.some((m) => m.conversationId === 'new')) await page.waitForResponse(res => res.request().postDataJSON()?.messageIds?.includes('max'))
+      }
+      await text.fill('Ответ в МАКС')
+      await send.click()
+      await stream.getByText('Ответ в МАКС', {exact:true}).waitFor()
+      if (event) {
+        assert.equal(marks.some((m) => m.conversationId === 'telegram'), false)
+        assert.equal(marks.some((m) => m.conversationId === 'new'), true)
+      }
+      assert.deepEqual(replies, [{eventId:null, provider:'radist', conversationId:'new', text:'Ответ в МАКС'}])
+
+      await channelField(page).focus()
+      await page.keyboard.press('Enter')
+      await menu.waitFor()
+      await page.keyboard.press('End')
+      await page.keyboard.press('Enter')
+      const address = page.getByLabel('Получатель')
+      await address.waitFor()
+      assert.equal(await address.inputValue(), '')
+      assert.equal(await send.isDisabled(), true)
+      assert.equal(await text.isDisabled(), true)
+      assert.deepEqual(starts, [])
+      await address.selectOption('username')
+      await page.getByText(/Кому: @test/).waitFor()
+      await text.fill('Первое сообщение в ВКонтакте')
+      refreshed = true
+      await button('Обновить сообщения').click()
+      await page.waitForFunction(() => !document.querySelector('[aria-label="Обновить сообщения"]').disabled)
+      assert.equal(await channelField(page).innerText(), 'ВКонтакте')
+      assert.equal(await address.inputValue(), 'username')
+      assert.equal(await text.inputValue(), 'Первое сообщение в ВКонтакте')
+      await send.click()
+      await stream.getByText('Первое сообщение в ВКонтакте').waitFor()
+      assert.deepEqual(starts, [{ action:'start', clientId:'client', source:9, target:'username', text:'Первое сообщение в ВКонтакте', requestId:starts[0].requestId }])
+      assert.equal(await channelField(page).innerText(), 'ВКонтакте — Тестовый адресат')
+      assert.equal(await address.count(), 0)
+      assert.equal(await text.inputValue(), '')
+      await checkPage(page, errors, `channel-control-${event}-${width}-${dark}`)
+      await page.close()
+    }
+  } finally { await h.close() }
+})
+
+test('Каналы: выбранное объявление видно целиком в закрытом поле', runs, async (t) => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix) for (const long of [false, true]) {
+      const theme = dark ? 'dark' : 'light'
+      const avito = long ? { ...controlAvito, itemTitle:'Объявление о семейном празднике №1234567890' } : controlAvito
+      const expected = `Авито — ${avito.itemTitle}`
+      await t.test(`${width}/${theme}: ${avito.itemTitle}`, async () => {
+        const row = localMessage('avito', 'Сообщение по объявлению', 10, avito)
+        const {page, button, errors} = await prepare(h, 'channel-event', width, dark, url => {
+          if (url.pathname === '/api/clients/messenger-summary') return {hasChatIntegration:true, ...summary(4)}
+          if (url.pathname === '/api/clients/client') return client
+          if (url.pathname === '/api/clients') return [client]
+          if (url.pathname !== '/api/clients/client/messenger') return
+          if (url.searchParams.has('eventId')) return {conversations:[avito], messages:[row]}
+          return {conversations:[avito, controlMax, controlTelegram], messages:[row], radistSources:[controlVk]}
+        })
+        try {
+          await page.setViewportSize({width, height:width === 320 ? 640 : width === 390 ? 844 : 900})
+          const dialog = page.getByRole('dialog', { name:'Диалог с клиентом', exact:true })
+          await button('Открыть чат Авито по заявке').click()
+          await dialog.getByRole('log').getByText(row.text).waitFor()
+          const field = channelField(page)
+          assert.equal(await field.getAttribute('aria-expanded'), 'false')
+          const layout = await field.evaluate(el => {
+            const root = el.parentElement
+            const dialog = el.closest('[role=dialog]')
+            const text = el.querySelector('span > span')
+            const range = document.createRange()
+            range.selectNodeContents(text)
+            const bounds = node => node.getBoundingClientRect()
+            const rects = [...range.getClientRects()]
+            const arrow = bounds(root.querySelector('svg.MuiSelect-icon'))
+            const limits = [el, text, dialog].map(bounds)
+            const trigger = getComputedStyle(el), label = getComputedStyle(text), frame = getComputedStyle(root)
+            return {
+              text:text.textContent,
+              lines:new Set(rects.map(rect => rect.top)).size,
+              clipped:rects.filter(rect => rect.right > Math.min(arrow.left, innerWidth) + 1 ||
+                rect.left < -1 || rect.top < -1 || rect.bottom > innerHeight + 1 ||
+                limits.some(box => rect.left < box.left - 1 || rect.right > box.right + 1 ||
+                  rect.top < box.top - 1 || rect.bottom > box.bottom + 1)).map(rect => rect.toJSON()),
+              horizontalOverflow:[text, el, root, dialog, document.documentElement].map(node => node.scrollWidth - node.clientWidth),
+              verticalOverflow:el.scrollHeight - el.clientHeight,
+              touchHeight:bounds(el).height + parseFloat(frame.borderTopWidth) + parseFloat(frame.borderBottomWidth),
+              styles:{ whiteSpace:trigger.whiteSpace, textOverflow:trigger.textOverflow, overflowX:trigger.overflowX,
+                minHeight:trigger.minHeight, paddingRight:trigger.paddingRight, labelWhiteSpace:label.whiteSpace,
+                overflowWrap:label.overflowWrap },
+            }
+          })
+          const detail = JSON.stringify(layout)
+          assert.equal(layout.text, expected)
+          assert.ok(layout.lines > 0 && !layout.clipped.length, `Подпись обрезана или заходит на стрелку: ${detail}`)
+          assert.ok(layout.horizontalOverflow.every(value => value <= 1) && layout.verticalOverflow <= 1, `Поле переполнено: ${detail}`)
+          assert.ok(layout.touchHeight >= 44, `Зона касания ниже 44 px: ${detail}`)
+          if (width === 1365 || (width === 390 && !long)) assert.equal(layout.lines, 1, detail)
+          if (width === 320 && long) assert.ok(layout.lines > 1, detail)
+
+          if (width === 320) {
+            const name = `320-${theme}${long ? '-long' : ''}`
+            await captureChannels(page, `${name}-closed`)
+            await field.focus()
+            await page.keyboard.press('Enter')
+            const menu = channelMenu(page)
+            await menu.waitFor()
+            assert.equal(await menu.getByRole('option', {name:expected,exact:true}).getAttribute('aria-selected'), 'true')
+            await captureChannels(page, `${name}-open`)
+            await page.keyboard.press('Escape')
+            await menu.waitFor({state:'hidden'})
+            assert.ok(await dialog.isVisible())
+            assert.ok(await field.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle === 'solid'))
+          }
+          assert.deepEqual(errors, [])
+        } finally { await page.close() }
+      })
+    }
+  } finally { await h.close() }
+})
+
+test('Каналы: одноимённые объявления, аккаунты и профили не сливаются', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    const title = 'Одинаковое объявление о длинной программе для зимнего праздника и вечера в кругу друзей'
+    const own = {...controlAvito, itemTitle:title}
+    const sibling = {...own, _id:'listing-2', eventId:'event-2'}
+    const readOnly = {...controlMax, canReply:false}
+    const second = {...controlMax, _id:'profile-2', source:12}
+    const third = {...second, _id:'profile-3'}
+    const otherChats = Array.from({length:8}, (_, i) => ({...controlTelegram, _id:`tg-${i}`}))
+    const conversations = [own, sibling, readOnly, second, third, ...otherChats]
+    const sources = [source, {...source,id:12}, {...source,id:18}, {...controlVk,id:8}, {...source,id:20,allowReply:false}]
+    const messages = [own, sibling, readOnly, second, third].map((c, i) => localMessage(`row-${i}`, `Реплика №${i}`, i + 10, c))
+    const sent = [], pages = []
+    const {page, button, errors} = await prepare(h, 'channel-event', 320, true, (url, body, method) => {
+      if (url.pathname === '/api/clients/messenger-summary') return {hasChatIntegration:true, ...summary(5)}
+      if (url.pathname === '/api/clients/client') return client
+      if (url.pathname === '/api/clients') return [client]
+      if (url.pathname !== '/api/clients/client/messenger') return
+      const eventId = url.searchParams.get('eventId')
+      if (method === 'POST') {
+        sent.push({eventId,...body})
+        messages.push(localMessage('sent',body.text,20,sibling))
+      }
+      if (url.searchParams.has('before')) {
+        pages.push([url.searchParams.get('provider'), eventId, url.searchParams.get('before')])
+        return { messages:[localMessage('past','История другого объявления',1,sibling),localMessage('past-own','Скрытая история заявки',2,own)] }
+      }
+      if (eventId === 'event-1') return {conversations:[own], messages:[messages[0]]}
+      return {conversations, messages, radistSources:sources, older:pages.length ? {} : {avito:'all-avito-cursor'}}
+    })
+    const stream = page.getByRole('log')
+    await button('Открыть чат Авито по заявке').click()
+    await stream.getByText('Реплика №0').waitFor()
+    await channelField(page).click()
+    const menu = channelMenu(page)
+    const options = menu.getByRole('option')
+    const optionLabels = await options.allTextContents()
+    assert.equal(new Set(optionLabels).size, conversations.length + 2)
+    assert.match(await channelOption(page, 'radist:new').innerText(), /аккаунт №8/)
+    assert.match(await channelOption(page, 'radist:profile-2').innerText(), /аккаунт №12/)
+    assert.notEqual(await channelOption(page, 'radist:profile-2').innerText(), await channelOption(page, 'radist:profile-3').innerText())
+    assert.notEqual(await channelOption(page, 'avito:listing').innerText(), await channelOption(page, 'avito:listing-2').innerText())
+    assert.deepEqual(await menu.locator('[data-value^="start:"]').evaluateAll(nodes => nodes.map(n => n.dataset.value)), ['start:max_personal:18','start:vk_direct:8'])
+    assert.equal(await options.first().evaluate(el => getComputedStyle(el).cursor), 'pointer')
+    assert.ok(await menu.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await menu.hover()
+    await page.mouse.wheel(0, 340)
+    await page.waitForFunction(() => document.querySelector('[role=listbox]').parentElement.scrollTop > 0)
+    await page.keyboard.press('Escape')
+
+    await chooseChannel(page, 'radist:new')
+    await stream.getByText('Реплика №2').waitFor()
+    await page.getByText(/Только чтение/).waitFor()
+    assert.equal(await button('Отправить').isDisabled(), true)
+    await chooseChannel(page, 'radist:profile-3')
+    await stream.getByText('Реплика №4').waitFor()
+    assert.equal(await stream.getByText('Реплика №3').count(), 0)
+    await chooseChannel(page, 'avito:listing-2')
+    await stream.getByText('Реплика №1').waitFor()
+    assert.equal(await stream.getByText('Реплика №0').count(), 0)
+    await button('Показать более ранние сообщения').click()
+    await stream.getByText('История другого объявления').waitFor()
+    assert.equal(await stream.getByText('Скрытая история заявки').count(), 0)
+    assert.deepEqual(pages, [['avito',null,'all-avito-cursor']])
+    await page.getByLabel('Написать клиенту').fill('Отвечаю по соседнему объявлению')
+    await button('Отправить').click()
+    await stream.getByText('Отвечаю по соседнему объявлению').waitFor()
+    assert.deepEqual(sent, [{eventId:'event-2',provider:'avito',conversationId:'listing-2',text:'Отвечаю по соседнему объявлению'}])
+    await button('Закрыть окно').click()
+    await stream.waitFor({state:'detached'})
+    await button('Открыть конкретную ветку').click()
+    await stream.getByText('Реплика №2').waitFor()
+    await stream.getByText('Реплика №0').waitFor()
+    assert.equal(await channelValue(page), 'radist:new')
+    await page.evaluate(() => window.limitRadist())
+    await page.getByText('Выбранный канал недоступен').waitFor()
+    assert.equal(await stream.getByText('Реплика №2').count(), 0)
+    await channelField(page).click()
+    assert.equal(await menu.locator('[data-value^="radist:"], [data-value^="start:"]').count(), 0)
+    await page.keyboard.press('Escape')
+    await checkPage(page, errors, 'channel-duplicates')
+  } finally { await h.close() }
+})
+
+test('Каналы: нет чата заявки, исчез получатель, закрытие отменяет запоздалое чтение', runs, async () => {
+  const h = await startHarness(entry, seams)
+  const {promise:late, resolve:finishLate} = Promise.withResolvers()
+  try {
+    const writes = []
+    let stage = 'initial'
+    const telegram = localMessage('tg','История Телеграма',10,controlTelegram)
+    const payload = (radistSources) => ({conversations:[controlTelegram], messages:[telegram], radistSources, defaultProvider:'telegram', defaultConversationId:'telegram'})
+    const {page, button, errors} = await prepare(h, 'channel-event', 390, false, (url, body, method) => {
+      if (url.pathname === '/api/clients/messenger-summary') return {hasChatIntegration:true, ...summary(1)}
+      if (url.pathname === '/api/clients/client') return client
+      if (url.pathname === '/api/clients') return [client]
+      if (method !== 'GET') { writes.push(body); return {} }
+      if (url.pathname !== '/api/clients/client/messenger') return
+      if (url.searchParams.has('eventId')) return {conversations:[], messages:[]}
+      if (stage === 'late') return late
+      return payload([{...controlVk,targets:stage === 'initial' ? controlVk.targets : [controlVk.targets[0]]}])
+    })
+    const dialog = page.getByRole('dialog', { name:'Диалог с клиентом',exact:true })
+    const text = page.getByLabel('Написать клиенту')
+    const opener = button('Открыть чат Авито по заявке')
+    await opener.click()
+    await dialog.getByText(/Чат Авито для этой заявки недоступен/).waitFor()
+    assert.equal(await channelField(page).innerText(), 'Выберите канал')
+    assert.equal(await dialog.getByText(telegram.text).count(), 0)
+    assert.equal(await button('Отправить').isDisabled(), true)
+    await chooseChannel(page, 'start:vk_direct:9')
+    const address = page.getByLabel('Получатель')
+    await address.selectOption('username')
+    await text.fill('Черновик для ВКонтакте')
+    stage = 'removed'
+    await button('Обновить сообщения').click()
+    await address.getByRole('option', {name:'Адрес недоступен. Выберите другой'}).waitFor({state:'attached'})
+    assert.equal(await address.inputValue(), '')
+    assert.equal(await text.inputValue(), 'Черновик для ВКонтакте')
+    assert.equal(await button('Отправить').isDisabled(), true)
+    await button('Закрыть').click()
+    const warning = page.getByRole('dialog', {name:'Несохранённые изменения'})
+    await warning.getByRole('button', {name:'Продолжить редактирование'}).click()
+    await warning.waitFor({state:'detached'})
+    assert.equal(await text.inputValue(), 'Черновик для ВКонтакте')
+    assert.equal(await button('Отправить').isDisabled(), true)
+
+    stage = 'late'
+    const reading = page.waitForRequest(req => req.method()==='GET' && req.url().endsWith('/api/clients/client/messenger'))
+    await button('Обновить сообщения').click()
+    const req = await reading
+    await button('Закрыть окно').click()
+    const aborted = page.waitForEvent('requestfailed', {predicate:item => item === req})
+    await warning.getByRole('button', {name:'Выйти без сохранения'}).click()
+    await aborted
+    await dialog.waitFor({state:'detached'})
+    finishLate(payload([controlVk]))
+    stage = 'removed'
+    await opener.click()
+    await dialog.getByText(/Чат Авито для этой заявки недоступен/).waitFor()
+    assert.equal(await channelField(page).innerText(), 'Выберите канал')
+    assert.equal(await text.inputValue(), '')
+    await chooseChannel(page, 'telegram:telegram')
+    await dialog.getByText(telegram.text).waitFor()
+    assert.equal(await text.isEnabled(), true)
+    assert.deepEqual(writes, [])
+    await checkPage(page, errors, 'channel-missing')
+  } finally {
+    finishLate({conversations:[],messages:[]})
+    await h.close()
+  }
+})
+
 test('Диалог: тихий поиск один раз, с сохранением черновика, канала, страниц и прокрутки', runs, async () => {
   const h = await startHarness(entry, seams)
   try {
@@ -183,7 +603,6 @@ test('Диалог: тихий поиск один раз, с сохранени
       }, true)
       const dialog = page.getByRole('dialog', {name:'Диалог с клиентом'})
       const stream = dialog.getByRole('log', {name:'Переписка'})
-      const select = dialog.getByLabel('Ответить через')
       const text = dialog.getByLabel('Написать клиенту')
       await page.getByLabel('Сводка диалогов').getByText('1').waitFor()
       assert.deepEqual(reads, [])
@@ -191,7 +610,7 @@ test('Диалог: тихий поиск один раз, с сохранени
       await button('Открыть диалог').click()
       await stream.getByText('Местное сообщение №24', {exact:true}).waitFor()
       assert.equal(await stream.getByText(discovered.text).count(), 0)
-      await select.selectOption('start:8:target-1')
+      await chooseChannel(page, 'start:max_personal:8')
       await text.fill('Незаконченный ответ')
       assert.equal(await button('Отправить').isEnabled(), true)
       await checkPage(page, errors, `radist-discover-pending-${width}-${dark}`)
@@ -218,8 +637,9 @@ test('Диалог: тихий поиск один раз, с сохранени
       assert.equal(await button('Обновить сообщения').isEnabled(), true)
       assert.equal(await button('Показать более ранние сообщения').count(), 0)
       assert.equal(await stream.getByText(old.text).count(), 1)
-      assert.equal(await select.inputValue(), 'start:8:target-1')
+      assert.equal(await channelField(page).innerText(), 'Выбранный канал недоступен')
       assert.equal(await text.inputValue(), 'Незаконченный ответ')
+      assert.equal(await button('Отправить').isDisabled(), true)
       assert.equal(await button('Привязать чат').isVisible(), true)
       assert.deepEqual(reads, [null, 'local-page', null])
 
@@ -230,7 +650,7 @@ test('Диалог: тихий поиск один раз, с сохранени
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       assert.ok(Math.abs((await offset()) - beforeRefresh) <= 2)
       assert.equal(await text.inputValue(), 'Незаконченный ответ')
-      assert.equal(await select.inputValue(), 'start:8:target-1')
+      assert.equal(await channelField(page).innerText(), 'Выбранный канал недоступен')
       await stream.getByText(discovered.text).scrollIntoViewIfNeeded()
       await checkPage(page, errors, `radist-discovered-${width}-${dark}`)
       const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
@@ -448,7 +868,7 @@ test('Диалог: закрытие отменяет поиск, повторн
     found = true
     finishSecond({changed:true})
     await dialog.getByRole('log').getByText(discovered.text).waitFor()
-    assert.equal(await dialog.getByLabel('Ответить через').inputValue(), 'radist:new')
+    assert.equal(await channelValue(page), 'radist:new')
     assert.equal(await dialog.getByLabel('Написать клиенту').isEnabled(), true)
     assert.deepEqual(posts, [searchBody, searchBody])
     assert.equal(reads, 3)
@@ -476,7 +896,9 @@ test('Диалог: первый старт не перенаправляет о
         conversations = [start, oldChat]
         return { threadId:'new' }
       })
-      await page.getByLabel('Ответить через').selectOption({ label: 'Начать · МАКС · Рабочий · Тестовый контакт · …1234' })
+      await chooseChannel(page, 'start:max_personal:8')
+      await page.getByText(/Кому: Тестовый контакт/).waitFor()
+      assert.equal(await page.getByLabel('Получатель').count(), 0)
       const text = page.getByLabel('Написать клиенту')
       await text.fill('Первое сообщение')
       await checkPage(page, errors, `radist-chat-${width}-${dark}`)
@@ -486,7 +908,7 @@ test('Диалог: первый старт не перенаправляет о
       assert.equal(await text.inputValue(), 'Первое сообщение')
       assert.equal(attempts.length, 1)
       await button('Отправить').click()
-      await page.waitForFunction(() => document.querySelector('select').value === 'radist:new')
+      await page.waitForFunction(() => document.querySelector('[role=combobox]').nextElementSibling.value === 'radist:new')
       assert.equal(await text.inputValue(), '')
       assert.equal(attempts.length, 2)
       assert.match(attempts[0].requestId, /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i)
@@ -497,6 +919,227 @@ test('Диалог: первый старт не перенаправляет о
     }
   } finally { await h.close() }
 })
+
+const firstText = 'Первое сообщение с потерянным подтверждением'
+
+async function prepareLostStart(h, width, dark) {
+  const attempts = [], outgoing = [], replies = []
+  let visibleThread = start
+  let visibleSources = [source]
+  const browser = await prepare(h, 'chat', width, dark, (url, body, method) => {
+    if (url.pathname === '/api/clients/client') return client
+    if (url.pathname === '/api/clients') return [client]
+    if (url.pathname === '/api/integrations/radist' && body?.action === 'start') {
+      attempts.push(body)
+      if (attempts.length === 1) {
+        outgoing.push(localMessage('first-start', body.text, 45, start))
+        return lostResponse
+      }
+      assert.deepEqual(body, attempts[0])
+      return { threadId:start._id }
+    }
+    if (url.pathname !== '/api/clients/client/messenger') return
+    if (method === 'POST') {
+      replies.push(body)
+      outgoing.push(localMessage('reply', body.text, 46, start))
+    }
+    return { conversations:outgoing.length ? [visibleThread] : [], messages:outgoing.slice(), radistSources:visibleSources }
+  })
+  const { page, button } = browser
+  const text = page.getByLabel('Написать клиенту')
+  await chooseChannel(page, 'start:max_personal:8')
+  await text.fill(firstText)
+  await button('Отправить').click()
+  await page.getByRole('alert').getByText(/Проверьте переписку/).waitFor()
+  return { ...browser, text, attempts, outgoing, replies, setSources: value => { visibleSources = value },
+    setThread: value => { visibleThread = value } }
+}
+
+test('Диалог: первый старт после потери ответа и появления ветки повторяется без дубля', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix.filter(([width]) => width !== 320)) {
+      const { page, button, errors, text, attempts, outgoing, replies, setSources } = await prepareLostStart(h, width, dark)
+      const stream = page.getByRole('log')
+      if (dark) setSources([{ ...source, targets:[{ key:'target-2', label:'Другой профиль' }, ...source.targets] }])
+      await button('Обновить сообщения').click()
+      await stream.getByText(firstText, { exact:true }).waitFor()
+      assert.equal(await text.inputValue(), firstText)
+      assert.equal(attempts.length, 1)
+      await channelField(page).click()
+      assert.deepEqual(await channelMenu(page).getByRole('option').evaluateAll(nodes => nodes.map(n => n.dataset.value)), ['radist:new'])
+      if (dark) await channelOption(page, 'radist:new').click()
+      else await page.keyboard.press('Escape')
+      assert.equal(attempts.length, 1)
+      assert.deepEqual(replies, [])
+      assert.equal(await button('Проверить отправку').count(), 1, 'Нужен явный повтор исходной отправки вместо обычного ответа')
+      assert.equal(await page.getByText('Кому: Тестовый контакт · …1234 · Аккаунт: МАКС · Рабочий', { exact:true }).count(), 1)
+      await button('Проверить отправку').click()
+      await page.waitForFunction(() => document.querySelector('textarea').value === '' && document.querySelector('[role=combobox]').nextElementSibling.value === 'radist:new')
+      assert.equal(attempts.length, 2)
+      assert.match(attempts[0].requestId, /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i)
+      assert.deepEqual(attempts[1], { action:'start', clientId:'client', source:8, target:'target-1', text:firstText, requestId:attempts[0].requestId })
+      assert.deepEqual(replies, [])
+      assert.equal(outgoing.length, 1)
+      assert.equal(await stream.getByText(firstText, { exact:true }).count(), 1)
+
+      // Тот же текст после подтверждения — уже новое действие пользователя.
+      await text.fill(firstText)
+      await button('Отправить').click()
+      await stream.locator('[data-message]').nth(1).waitFor()
+      assert.deepEqual(replies, [{ provider:'radist', conversationId:'new', text:firstText }])
+      assert.equal(attempts.length, 2)
+      assert.deepEqual(errors, [])
+      await page.close()
+    }
+  } finally { await h.close() }
+})
+
+test('Диалог: первый старт с исчезнувшим адресом или отозванным правом не превращается в ответ', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const reason of ['адрес', 'аккаунт', 'ветка']) {
+      const { page, button, errors, text, attempts, outgoing, replies, setSources, setThread } = await prepareLostStart(h, 390, false)
+      if (reason === 'адрес') setSources([{ ...source, targets:[{ key:'target-2', label:source.targets[0].label }] }])
+      if (reason === 'аккаунт') setSources([{ ...source, allowReply:false }])
+      if (reason === 'ветка') setThread({ ...start, canReply:false })
+      await button('Обновить сообщения').click()
+      await page.getByRole('log').getByText(firstText, { exact:true }).waitFor()
+      await chooseChannel(page, 'radist:new')
+      assert.equal(await text.inputValue(), firstText)
+      const action = page.getByRole('button', { name:/^(Отправить|Проверить отправку)$/ })
+      assert.equal(await action.isDisabled(), true, reason)
+      await action.evaluate(el => el.click())
+      assert.equal(attempts.length, 1)
+      assert.deepEqual(replies, [])
+      assert.equal(outgoing.length, 1)
+      assert.deepEqual(errors, [])
+      await page.close()
+    }
+  } finally { await h.close() }
+})
+
+for (const [first, close] of [[true, false], [false, false], [true, true]]) {
+  const scenario = close ? 'закрытие до запоздалого подтверждения первого сообщения' :
+    `отзыв доступа во время подтверждения ${first ? 'первого сообщения' : 'обычного ответа'}`
+  test(`Диалог: ${scenario}`, runs, async () => {
+    const h = await startHarness(entry, seams)
+    const { promise: confirmation, resolve: confirmSend } = Promise.withResolvers()
+    try {
+      const attempts = [], replies = [], outgoing = []
+      const sentText = first ? firstText : 'Подтверждённый обычный ответ'
+      const payload = () => ({ conversations:!first || outgoing.length ? [start] : [],
+        messages:[...outgoing], radistSources:[source] })
+      let limited = false, reads = 0, summaries = 0
+      const { page, button, errors } = await prepare(h, 'discover', 390, false, (url, body, method) => {
+        if (url.pathname === '/api/clients/messenger-summary') { summaries++; return summary(outgoing.length ? 1 : 0) }
+        if (url.pathname === '/api/clients/client') return client
+        if (url.pathname === '/api/clients') return [client]
+        if (url.pathname === '/api/integrations/radist' && body?.action === 'start') {
+          attempts.push(body)
+          if (attempts.length > 1) return confirmation
+          outgoing.push(localMessage('start', body.text, 45, start))
+          return lostResponse
+        }
+        if (url.pathname !== '/api/clients/client/messenger') return
+        if (method === 'POST') {
+          replies.push(body)
+          outgoing.push(localMessage(`reply-${replies.length}`, body.text, 46, start))
+          if (!first && replies.length === 1) return confirmation
+        } else {
+          reads++
+          if (limited) return { conversations:[], messages:[], radistSources:[] }
+        }
+        return payload()
+      })
+      const dialog = page.getByRole('dialog', { name:'Диалог с клиентом' })
+      const text = dialog.getByLabel('Написать клиенту')
+      const stream = dialog.getByRole('log')
+      const refresh = button('Обновить сообщения')
+      await button('Открыть диалог').click()
+      await chooseChannel(page, first ? 'start:max_personal:8' : 'radist:new')
+      await text.fill(sentText)
+      if (first) {
+        await button('Отправить').click()
+        await dialog.getByRole('alert').getByText(/Проверьте переписку/).waitFor()
+        await refresh.click()
+        await stream.getByText(sentText, { exact:true }).waitFor()
+        await chooseChannel(page, 'radist:new')
+      }
+
+      const pending = page.waitForRequest(req => req.method() === 'POST' && req.postDataJSON()?.text === sentText)
+      await button(first ? 'Проверить отправку' : 'Отправить').click()
+      const req = await pending
+      if (first) assert.deepEqual(attempts[1], { action:'start', clientId:'client', source:8,
+        target:'target-1', text:sentText, requestId:attempts[0].requestId })
+
+      if (close) {
+        await button('Закрыть окно').click()
+        await button('Выйти без сохранения').click()
+        await dialog.waitFor({ state:'detached' })
+        await button('Открыть диалог').click()
+        await chooseChannel(page, 'radist:new')
+        const newDraft = 'Черновик в повторно открытом окне'
+        await text.fill(newDraft)
+        const before = { reads, summaries }
+        const finished = page.waitForEvent('requestfinished', { predicate:item => item === req })
+        confirmSend({ threadId:start._id })
+        assert.equal((await (await finished).response()).ok(), true)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert.deepEqual({ reads, summaries }, before, 'Закрытый диалог не должен запускать чтение')
+        assert.equal(await text.inputValue(), newDraft)
+        assert.equal(await channelValue(page), 'radist:new')
+        assert.equal(outgoing.length, 1)
+        assert.deepEqual(replies, [])
+        assert.deepEqual(errors, [])
+        return
+      }
+
+      limited = true
+      const restrictedRead = page.waitForEvent('requestfinished', { predicate:item =>
+        item.method() === 'GET' && item.url().endsWith('/api/clients/client/messenger') })
+      await page.evaluate(() => window.limitRadist())
+      await restrictedRead
+      await dialog.getByText('Выбранный канал недоступен', { exact:true }).waitFor()
+      assert.equal(await stream.getByText(sentText, { exact:true }).count(), 0)
+      assert.equal(await text.isDisabled(), true)
+      assert.equal(await text.inputValue(), sentText, 'До подтверждения черновик должен сохраниться')
+      const restrictedReads = { reads, summaries }
+
+      const response = page.waitForResponse(item => item.request() === req)
+      const staleRow = localMessage('stale-reply', 'История из устаревшего ответа', 48)
+      confirmSend(first ? { threadId:start._id } : { ...payload(), conversations:[start, oldChat],
+        messages:[...outgoing, staleRow] })
+      assert.equal((await response).ok(), true)
+      await button('Отправить').waitFor()
+      assert.equal(await stream.getByText(staleRow.text).count(), 0)
+      const readsAfterConfirmation = { reads, summaries }
+
+      limited = false
+      await page.evaluate(() => window.restoreRadist())
+      await chooseChannel(page, 'radist:new')
+      await stream.getByText(sentText, { exact:true }).waitFor()
+      assert.deepEqual({ draft:await text.inputValue(), canSend:await button('Отправить').isEnabled() },
+        { draft:'', canSend:false }, 'Подтверждённый текст остался в открытом окне и доступен для повторной отправки')
+      assert.deepEqual(readsAfterConfirmation, restrictedReads, 'Ответ не должен запускать чтение с прежними правами')
+      assert.equal(outgoing.length, 1)
+
+      // Тот же текст можно отправить отдельно, заново введя его после подтверждения.
+      await text.fill(sentText)
+      await button('Отправить').click()
+      await stream.locator('[data-message]').nth(1).waitFor()
+      assert.equal(await text.inputValue(), '')
+      assert.equal(attempts.length, first ? 2 : 0)
+      assert.deepEqual(replies, Array.from({ length:first ? 1 : 2 }, () => ({
+        provider:'radist', conversationId:'new', text:sentText,
+      })))
+      assert.deepEqual(errors, [])
+    } finally {
+      confirmSend({})
+      await h.close()
+    }
+  })
+}
 
 test('Неразобранные: загрузка по запросу, существующий и новый клиент, личное исключение', runs, async () => {
   const h = await startHarness(entry, seams)
@@ -595,14 +1238,16 @@ test('Заявка Авито: после переключения доступ�
       const eventId = 'event-1'
       const archive = { _id:'archive', eventId, provider:'avito', archived:true, canReply:false }
       const active = { ...start, kind:'avito', eventId, providerLabel:'Авито', unreadCount:1 }
+      const alternate = { ...active, _id:'alternate', source:12 }
       const sibling = { ...active, _id:'sibling', eventId:'event-2' }
       const wrongKind = { ...active, _id:'wrong-kind', kind:'vk_direct' }
       const row = (thread, _id, text, n, extras = {}) => ({ _id, provider:thread.provider, conversationId:thread._id, text,
         sentAt:new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString(), direction:'incoming', unread:false, ...extras })
       const current = row(active, 'current', 'Входящее после переключения', 10, {unread:true})
-      const initial = { conversations:[archive, active, sibling, wrongKind], defaultProvider:'avito', defaultConversationId:'archive',
+      const initial = { conversations:[archive, active, alternate, sibling, wrongKind], defaultProvider:'avito', defaultConversationId:'archive',
         radistSources:[{...source,history:true}], older:{avito:'archive-cursor',radist:'radist-cursor'}, messages:[
         row(archive, 'archive-now', 'Входящее до переключения', 9), current, row(sibling, 'sibling-now', 'Соседнее объявление', 12),
+        row(alternate, 'alternate-now', 'Другой аккаунт Авито', 11, {unread:true}),
         row(wrongKind, 'wrong-kind-now', 'Другой мессенджер', 13), row({...active,provider:'vk'}, 'wrong-provider', 'Совпавший идентификатор', 14),
       ] }
       const pages = [], replies = [], marks = [], history = []
@@ -623,6 +1268,7 @@ test('Заявка Авито: после переключения доступ�
           replies.push({event, body})
           return { conversations:[active], messages:[current,sent], sentMessageId:sent._id }
         }
+        if (!event && !before) return initial
         if (event !== eventId) return
         if (!before) return replies.length ? {...initial,messages:[...initial.messages,sent]} : initial
         pages.push([provider,event,before])
@@ -631,19 +1277,18 @@ test('Заявка Авито: после переключения доступ�
       })
       await button('Открыть чат Авито по заявке').click()
       assert.deepEqual(await page.evaluate(() => window.opened), ['client',{avitoEventId:eventId}])
-      const select = page.getByLabel('Ответить через')
       const stream = page.getByRole('log', {name:'Переписка'})
       await stream.getByText(current.text, {exact:true}).waitFor()
-      assert.equal(await select.inputValue(), 'radist:new')
+      assert.equal(await channelValue(page), 'radist:new')
       await stream.getByText('Входящее до переключения', {exact:true}).waitFor()
       if (!marks.length) await page.waitForRequest(req => req.method()==='PATCH' && req.postDataJSON()?.conversationId==='new')
-      await select.selectOption('avito:archive')
+      await chooseChannel(page, 'avito:archive')
       await page.getByText(/Это архив прямого подключения/).waitFor()
       assert.equal(await page.getByLabel('Написать клиенту').isDisabled(), true)
       await button('Обновить сообщения').click()
       await page.waitForFunction(() => !document.querySelector('[aria-label="Обновить сообщения"]').disabled)
-      assert.equal(await select.inputValue(), 'avito:archive')
-      await select.selectOption('radist:new')
+      assert.equal(await channelValue(page), 'avito:archive')
+      await chooseChannel(page, 'radist:new')
       await button('Показать более ранние сообщения').click()
       await stream.getByText('Старая страница архива').waitFor()
       await stream.getByText(local.text).waitFor()
@@ -656,8 +1301,10 @@ test('Заявка Авито: после переключения доступ�
       await stream.getByText('принято к отправке', {exact:false}).waitFor()
       await stream.getByText('Старая страница архива').waitFor()
       await stream.getByText('Догруженная история Авито').waitFor()
-      assert.deepEqual(await select.locator('option').evaluateAll(options => options.map(o => o.value)), ['avito:archive','radist:new'])
-      assert.equal(await stream.getByText(/Соседнее объявление|Другой мессенджер|Совпавший идентификатор|Старая страница соседа/).count(), 0)
+      await channelField(page).click()
+      assert.deepEqual(await channelMenu(page).getByRole('option').evaluateAll(options => options.map(o => o.dataset.value)), ['avito:archive','radist:new','radist:alternate','radist:sibling','radist:wrong-kind','start:max_personal:8'])
+      await page.keyboard.press('Escape')
+      assert.equal(await stream.getByText(/Соседнее объявление|Другой аккаунт Авито|Другой мессенджер|Совпавший идентификатор|Старая страница соседа/).count(), 0)
       assert.deepEqual(pages.slice(0,2).sort(), [['avito',eventId,'archive-cursor'],['radist',eventId,'radist-cursor']])
       assert.deepEqual(pages.slice(2), [['radist',eventId,`${Date.parse(local.sentAt)}:${local._id}`]])
       assert.deepEqual(history, [{action:'older',id:'new'}])
