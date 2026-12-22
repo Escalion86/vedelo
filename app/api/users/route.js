@@ -108,7 +108,7 @@ export const POST = async (req) => {
       'tariffPeriods', 'tariffGifts', 'pendingBillingReceipt', 'bonusBalance', 'walletSources', 'walletCredits',
       'tariffActiveUntil', 'nextChargeAt', 'trialEndsAt', 'registrationOffer',
       'tariffAutoRenew', 'subscriptionCancellations', 'balance', 'billingRevision', 'manualBalanceCharges',
-      'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets'].includes(key.split('.')[0]))
+      'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets', 'aiUsageWallet'].includes(key.split('.')[0]))
       delete payload[key]
   }
 

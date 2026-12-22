@@ -116,6 +116,7 @@ export const requestAiChatCompletion = async ({
   operationId,
   groupId = '',
   prepaidImport = false,
+  onDispatch,
   timeoutMs,
   requireVision = false,
 }) => {
@@ -181,13 +182,16 @@ export const requestAiChatCompletion = async ({
   let response
   let payload
   try {
+    const serializedBody = JSON.stringify(body)
+    await onDispatch?.()
+    await platformBilling?.markPlatformAiDispatched(reservation)
     response = await fetch(provider.apiUrl, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${provider.apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: serializedBody,
       ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     })
     payload = await response.json().catch(() => null)

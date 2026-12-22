@@ -15,6 +15,8 @@ const { startHarness } = require('./periodPickerHarness.cjs')
 const entry = `
 import {createRoot} from 'react-dom/client'
 import {Provider, createStore} from 'jotai'
+import {QueryClient} from '@tanstack/react-query'
+import {bindQueryStore} from '@state/queryCollectionBridge'
 import SectionsContent from '@layouts/content/SectionsContent'
 import ContentWrapper from '@layouts/wrappers/ContentWrapper'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
@@ -24,6 +26,7 @@ import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 const params = new URLSearchParams(location.search)
 document.body.classList.toggle('theme-dark', params.has('dark'))
 const store = createStore()
+bindQueryStore(store, new QueryClient())
 const until = '2026-12-17T12:00:00+07:00'
 store.set(loggedUserAtom, {
   _id: 'owner', role: params.get('role'),

@@ -90,6 +90,9 @@ function load(file, customMocks = mocks) {
       return load(path.extname(target) ? target : target + '.js')
     }
     if (id.startsWith('./') || id.startsWith('../')) {
+      if (id === './eventFormValues' || id === './ImportantNoteEditor') {
+        return load(path.resolve(path.dirname(filename), id + '.js'), customMocks)
+      }
       if (filename.includes(path.sep + 'modalsFunc' + path.sep)) return noop
       const target = path.resolve(path.dirname(filename), id)
       return load(path.extname(target) ? target : target + '.js')

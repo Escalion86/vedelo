@@ -18,7 +18,8 @@ import { getTenantAiSettings } from '@server/aiSettings'
 import {
   getAiBillingSettings,
   getAverageAiChargeKopecks,
-  getTenantAiIncludedState,
+  reserveFileImportAiBudget,
+  releaseTenantAiIncluded,
 } from '@server/aiBilling'
 import {
   getAiAnalysisProviderConfig,
@@ -216,6 +217,7 @@ export const readFileImport = async (id, tenantId) => {
 
 const journalBudget = async (job, id, budget) => {
   if (!budget) return
+  await Promise.all([AiUsage.init(), Payments.init()])
   for (const [key, operation] of Object.entries(budget.operations || {})) {
     if (operation.status !== 'succeeded') continue
     const operationId = `file:${id}:${key}`
@@ -228,6 +230,7 @@ const journalBudget = async (job, id, budget) => {
           userId: job.userId,
           operationId,
           groupId: String(job._id),
+          includedMonth: budget.includedMonth || null,
           feature: budget.feature,
           provider: operation.result.provider,
           model: budget.model,
@@ -278,6 +281,25 @@ const closeBudget = async (job) => {
   if (!job.budgetId) return
   const budget = await budgetStore(job.tenantId).close(job.budgetId)
   await journalBudget(job, job.budgetId, budget)
+  await releaseTenantAiIncluded(budget?.includedLock)
+}
+
+export { closeBudget as closeFileImportBudget }
+
+// Внутренняя операция администратора после сверки у провайдера; не маршрут
+// и не автоматическое продолжение импорта. Привязка к точному этапу задания.
+export const reconcileFileImportOperation = async ({ tenantId, jobId, budgetId, operationId, token, result, confirmedNoCharge = false, evidence }) => {
+  await dbConnect()
+  const job = await FileImports.findOne({ _id: jobId, tenantId, budgetIds: budgetId }).lean()
+  if (!job) throw new Error('Задание сверки не найдено')
+  const store = budgetStore(tenantId)
+  const budget = await store.read(budgetId)
+  if (budget?.includedLock && budget.includedLock.token !== token) throw new Error('Владелец резерва не совпадает')
+  await store.reconcile(budgetId, operationId, { result, confirmedNoCharge, evidence })
+  const closed = await store.close(budgetId)
+  await journalBudget(job, budgetId, closed)
+  await releaseTenantAiIncluded(closed?.includedLock)
+  return closed
 }
 
 // Once the durable job checkpoint exists, keep only billing metadata in Users.
@@ -437,28 +459,14 @@ export const changeFileImport = async (id, context, body) => {
           $addToSet: { budgetIds: budgetId },
         }
       )
-      const includedState = await getTenantAiIncludedState({
-        tenantId: context.tenantId,
-      })
-      // Сколько себестоимости эта стадия импорта может взять на себя по тарифу.
-      const coveredProviderKopecks = includedState.coveredByTariff
-        ? Math.max(
-            0,
-            Math.min(
-              Math.round(includedState.remainingRub * 100),
-              Math.ceil(
-                job.quote.amountKopecks / Math.max(1, Number(job.quote.markup) || 1)
-              )
-            )
-          )
-        : 0
-      await budgetStore(context.tenantId).reserve(budgetId, {
+      await reserveFileImportAiBudget({ tenantId: context.tenantId,
+        budgetId, store: budgetStore(context.tenantId), options: {
         amountKopecks: job.quote.amountKopecks,
         markup: job.quote.markup,
         platform: provider.name === 'artistcrm',
         feature: analyzing ? 'file_analysis' : 'file_import',
         model: provider.model,
-        coveredProviderKopecks,
+        },
       })
       await FileImports.updateOne(
         { _id: job._id, tenantId: context.tenantId, leaseToken: token },
@@ -720,13 +728,14 @@ export const runFileImport = async (id, tenantId) => {
       )
     const store = budgetStore(tenantId)
     const request = (operation, messages, maxTokens) =>
-      store.execute(job.budgetId, operation, async () => {
+      store.execute(job.budgetId, operation, async (onDispatch) => {
         await requireFileImportTariff(context)
         return requestAiChatCompletion({
           settings,
           messages,
           maxTokens,
           prepaidImport: true,
+          onDispatch,
           timeoutMs: 60000,
           feature: job.status === 'analyzing' ? 'file_analysis' : 'file_import',
           groupId: String(job._id),
@@ -890,6 +899,7 @@ export const cleanupFileImports = async () => {
     for (const id of job.budgetIds) {
       const budget = await store.close(id)
       await journalBudget(job, id, budget)
+      await releaseTenantAiIncluded(budget?.includedLock)
       await Users.collection.updateOne(
         { _id: job.tenantId, [`aiFileImportBudgets.${id}.closed`]: true },
         { $unset: { [`aiFileImportBudgets.${id}`]: '' } }

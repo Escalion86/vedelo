@@ -1,25 +1,19 @@
-import { useEffect } from 'react'
 import { useAtom } from 'jotai'
-import AppButton from '@components/AppButton'
-import Notice from '@components/Notice'
 import servicesAtom from '@state/atoms/servicesAtom'
 import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
+import AppButton from '@components/AppButton'
+import Notice from '@components/Notice'
 import { useServicesQuery } from '@helpers/useEntityQueries'
 
 export default function useEventServices(siteSettings) {
-  const [localServices, setLocalServices] = useAtom(servicesAtom)
+  // Адаптер читает тот же Query, не зеркало. До полного чтения он также
+  // сохраняет локальную правку, ожидающую синхронизации.
+  const [localServices] = useAtom(servicesAtom)
   // История не загружает услуги на сервере. Пустой атом нельзя передавать
   // как initialData, иначе Query сочтёт его свежим каталогом.
   const { data, isError, refetch } = useServicesQuery()
-  const keepLocal = localServices.length > 0 && resolveServerSyncDisabled(siteSettings)
-
-  // Вложенные окна выбора и правки услуги читают Jotai. В локальном режиме
-  // они же записывают туда изменения, которых ещё нет на сервере.
-  useEffect(() => {
-    if (data && !keepLocal) setLocalServices(data)
-  }, [data, keepLocal, setLocalServices])
-
-  const services = keepLocal ? localServices : data
+  const services = resolveServerSyncDisabled(siteSettings) && (data !== undefined || localServices.length)
+    ? localServices : data
   const servicesStatus = services ? null : isError ? (
     <Notice tone="error" role="alert" className="flex flex-wrap items-center gap-2">
       Не удалось загрузить услуги.

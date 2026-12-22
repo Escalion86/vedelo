@@ -2,7 +2,8 @@ import { workItemToasts } from '@helpers/workItemToasts.mjs'
 import { postData, putData, deleteData } from '@helpers/CRUD'
 import isSiteLoadingAtom from './atoms/isSiteLoadingAtom'
 
-import { getAtomValue, setAtomValue } from '@state/storeHelpers'
+import { getAtomValue } from '@state/storeHelpers'
+import { getActiveStore } from '@state/store'
 import addErrorModalSelector from './selectors/addErrorModalSelector'
 import setLoadingSelector from './selectors/setLoadingSelector'
 import setNotLoadingSelector from './selectors/setNotLoadingSelector'
@@ -169,7 +170,6 @@ const commonMessages = {
   // },
 }
 
-const setFunc = (atom) => (value) => setAtomValue(atom, value)
 
 const createLocalId = (itemName) =>
   `local-${itemName}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
@@ -194,7 +194,9 @@ const getCurrentItemById = (itemName, itemId) => {
 // const setFamilyFunc = (selector) => (id, value) =>
 //   setRecoil(selector(id), value)
 
-const props = {
+const createProps = (store) => {
+  const setFunc = (atom) => (value) => store.set(atom, value)
+  return {
   setLoading: setFunc(isSiteLoadingAtom),
   addErrorModal: setFunc(addErrorModalSelector),
   setLoadingCard: setFunc(setLoadingSelector),
@@ -228,6 +230,7 @@ const props = {
   // setServicesUser: setFunc(servicesUsersEditSelector),
   // deleteServicesUser: setFunc(servicesUsersDeleteSelector),
   // setRoles: setFunc(rolesAtom),
+  }
 }
 
 const itemsFuncGenerator = (
@@ -251,6 +254,7 @@ const itemsFuncGenerator = (
     // 'eventsTag',
   ]
 ) => {
+  const props = createProps(getActiveStore())
   const messages = { ...commonMessages, event: workItemToasts(options?.siteSettings) }
   const disableServerSync = Boolean(options?.disableServerSync)
   const eventActions = options?.eventActions
@@ -311,7 +315,6 @@ const itemsFuncGenerator = (
             if (isUpdate) setLoadingCard(itemName + item._id)
             try {
               const data = await serverActions.set(item, clone)
-              if (itemName === 'service') props.setService(data)
               if (isUpdate) setNotLoadingCard(itemName + item._id)
               if (!noSnackbar) {
                 const message = isUpdate
@@ -427,12 +430,6 @@ const itemsFuncGenerator = (
             setLoadingCard(itemName + itemId)
             try {
               await serverActions.delete(itemId)
-              if (itemName === 'service') {
-                props.deleteService(itemId)
-              }
-              if (itemName === 'serviceGroup') {
-                props.deleteServiceGroup(itemId)
-              }
               setNotLoadingCard(itemName + itemId)
               if (messages[itemName]?.delete?.success)
                 snackbar.success(messages[itemName].delete.success)

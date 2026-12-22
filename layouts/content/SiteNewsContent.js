@@ -1,6 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { apiJson } from '@helpers/apiClient'
 import { useAtomValue } from 'jotai'
 import ContentHeader from '@components/ContentHeader'
 import Icon from '@components/CabinetIcon'
@@ -76,41 +78,22 @@ const SiteNewsContent = () => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const loggedUserActiveRole = useAtomValue(loggedUserActiveRoleSelector)
   const canEdit = loggedUserActiveRole?.dev === true
-  const [newsList, setNewsList] = useState([])
   const [picked, setPicked] = useState('')
   const wide = useSplitView()
-  const [isLoading, setIsLoading] = useState(true)
-  const [errorText, setErrorText] = useState('')
-
-  const loadNews = useCallback(async () => {
-    setIsLoading(true)
-    setErrorText('')
-    try {
-      const response = await fetch('/api/news?all=1')
-      const json = await response.json().catch(() => null)
-      if (response.ok && json?.success && Array.isArray(json.data)) {
-        setNewsList(json.data)
-      } else {
-        setNewsList([])
-        setErrorText(json?.error || 'Не удалось загрузить новости')
-      }
-    } catch {
-      setNewsList([])
-      setErrorText('Не удалось загрузить новости')
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!canEdit) return undefined
-
-    const timeoutId = window.setTimeout(() => {
-      void loadNews()
-    }, 0)
-
-    return () => window.clearTimeout(timeoutId)
-  }, [canEdit, loadNews])
+  const [writeError, setErrorText] = useState('')
+  const newsQuery = useQuery({
+    queryKey: ['news', { scope: 'all' }],
+    enabled: canEdit,
+    queryFn: async ({ signal }) => {
+      const payload = await apiJson('/api/news?all=1', { signal })
+      if (payload?.success === false || !Array.isArray(payload?.data)) throw new Error('Не удалось загрузить новости')
+      return payload.data
+    },
+  })
+  const newsList = newsQuery.data ?? []
+  const isLoading = newsQuery.isPending
+  const errorText = writeError || (newsQuery.isError ? 'Не удалось загрузить новости' : '')
+  const loadNews = () => { setErrorText(''); void newsQuery.refetch() }
 
   const handleTogglePublish = (item) => {
     setErrorText('')

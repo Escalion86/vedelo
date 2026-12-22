@@ -7,6 +7,7 @@ const { tmpdir } = require('node:os')
 const app = `
   import { createRoot } from 'react-dom/client'
   import { Provider, createStore } from 'jotai'
+  import { bindQueryStore } from './state/queryCollectionBridge'
   import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
   import { queryKeys } from '@helpers/queryKeys'
   import loggedUserAtom from '@state/atoms/loggedUserAtom'
@@ -20,6 +21,7 @@ const app = `
   localStorage.setItem('theme', params.get('theme'))
   const store = createStore()
   const query = new QueryClient({defaultOptions:{queries:{enabled:false, staleTime:Infinity}}})
+  bindQueryStore(store, query)
   const settings = {custom:{eventFormVariant:'classic', primaryEntityTerminology:'orders'}}
   const event = {_id:'one', status:'active', eventType:'Юбилей', eventDate:'2099-06-02T18:00'}
   query.setQueryData(queryKeys.siteSettings, settings)

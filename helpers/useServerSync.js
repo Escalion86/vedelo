@@ -17,7 +17,7 @@ import {
   updateServerSyncQueueItem,
 } from '@helpers/serverSyncQueue'
 
-const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar }) => {
+const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
   const privacyWarningShownRef = useRef(false)
 
   useEffect(() => {
@@ -97,6 +97,7 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar }) => {
 
       try {
         appendServerSyncQueueItem({
+          ownerKey,
           id: `queue-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
           url: `${url.pathname}${url.search}`,
           method,
@@ -184,13 +185,14 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar }) => {
     return () => {
       window.fetch = nativeFetch
     }
-  }, [serverSyncDisabled, snackbar])
+  }, [serverSyncDisabled, snackbar, ownerKey])
 }
 
 const useServerSyncQueueFlush = ({
   queryClient,
   serverSyncDisabled,
   snackbar,
+  ownerKey,
 }) => {
   const syncFlushInProgressRef = useRef(false)
 
@@ -203,6 +205,7 @@ const useServerSyncQueueFlush = ({
       window.clearTimeout(retryTimer)
       if (disposed || serverSyncDisabled || !navigator.onLine) return
       const retryTimes = readServerSyncQueue()
+        .filter((item) => item.ownerKey === ownerKey)
         .filter((item) => item.status === 'failed' && item.nextRetryAt)
         .map((item) => new Date(item.nextRetryAt).getTime())
         .filter(Number.isFinite)
@@ -222,7 +225,10 @@ const useServerSyncQueueFlush = ({
 
       const initialQueue = readServerSyncQueue()
       if (initialQueue.length === 0) return
-      const initialSummary = getServerSyncQueueSummary(initialQueue)
+      if (initialQueue.some(item => !item.ownerKey)) {
+        snackbar.warning('В очереди есть старые изменения без владельца. Автоматическая отправка остановлена для этих записей.')
+      }
+      const initialSummary = getServerSyncQueueSummary(initialQueue.filter(item => item.ownerKey === ownerKey))
       if (initialSummary.ready === 0) {
         scheduleRetry()
         return
@@ -235,9 +241,9 @@ const useServerSyncQueueFlush = ({
         let failed = 0
         let conflicts = 0
 
-        while (true) {
+        while (!disposed) {
           const queue = readServerSyncQueue()
-          const item = getReadyServerSyncQueueItems(queue)[0]
+          const item = getReadyServerSyncQueueItems(queue.filter(row => row.ownerKey === ownerKey))[0]
           if (!item) break
 
           updateServerSyncQueueItem(item.id, (current) =>
@@ -353,7 +359,7 @@ const useServerSyncQueueFlush = ({
       window.removeEventListener(SERVER_SYNC_FLUSH_NOW_EVENT, handleFlush)
       window.removeEventListener(SERVER_SYNC_QUEUE_CHANGED_EVENT, handleFlush)
     }
-  }, [queryClient, serverSyncDisabled, snackbar])
+  }, [queryClient, serverSyncDisabled, snackbar, ownerKey])
 }
 
 const useServerSync = (options) => {

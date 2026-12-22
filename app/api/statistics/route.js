@@ -5,6 +5,7 @@ import Services from '@models/Services'
 import Transactions from '@models/Transactions'
 import { transactionEventFilter, transactionsForStatistics } from '@helpers/transactionAllocations.mjs'
 import dbConnect from '@server/dbConnect'
+import { statisticsResponse } from '@server/statisticsResponse.mjs'
 import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 
@@ -41,8 +42,10 @@ const getEventComputedStatus = (event) => {
   return new Date(dateRaw).getTime() < Date.now() ? 'finished' : 'active'
 }
 
-const buildEventQuery = ({ tenantId, year, town }) => {
+const buildEventQuery = ({ tenantId, year, town, status }) => {
   const conditions = [{ tenantId }]
+  // Эти статусы не зависят от дат; вычисляемые active/finished оставляем JS.
+  if (['draft', 'closed', 'canceled'].includes(status)) conditions.push({ status })
   if (year) {
     conditions.push({
       eventDate: {
@@ -82,7 +85,7 @@ export const GET = async (req) => {
     const status = EVENT_STATUSES.has(statusRaw) ? statusRaw : 'all'
 
     const [eventsSource, clients, services] = await Promise.all([
-      Events.find(buildEventQuery({ tenantId, year, town }))
+      Events.find(buildEventQuery({ tenantId, year, town, status }))
         .sort({ eventDate: -1, createdAt: -1 })
         .lean(),
       Clients.find({ tenantId }).sort({ firstName: 1 }).lean(),
@@ -122,26 +125,21 @@ export const GET = async (req) => {
             .lean()
         : []
 
-    return NextResponse.json(
+    return statisticsResponse(
       {
         success: true,
         data: {
           events,
           clients,
           services,
-          // Полную выборку использует и экспорт с одной строкой на платёж.
+          // Статистика не является полным журналом: экспорт читает его отдельно.
           transactions: year || town || status !== 'all'
             ? transactionsForStatistics(transactions, eventIds)
             : transactions,
           filters: { year, town, status },
         },
       },
-      {
-        status: 200,
-        headers: {
-          'Cache-Control': 'private, max-age=30, stale-while-revalidate=120',
-        },
-      }
+      req.headers?.get('accept-encoding') || ''
     )
   } catch (error) {
     console.log('Statistics GET error', error)

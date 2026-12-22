@@ -25,7 +25,9 @@ import { queryKeys } from '@helpers/queryKeys'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { buildAgenda } from '@layouts/content/WorkAgendaData.mjs'
 const cache = new QueryClient({defaultOptions:{queries:{retry:false}}})
+import { bindQueryStore } from '@state/queryCollectionBridge'
 const store = createStore()
+bindQueryStore(store, cache)
 window.account = (_id, tenantId) => store.set(loggedUserAtom, {_id, tenantId})
 window.account('owner','one')
 window.partial = () => {

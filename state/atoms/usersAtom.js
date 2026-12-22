@@ -1,5 +1,5 @@
-import { atom } from 'jotai'
+import { collectionAtom } from '../queryCollectionBridge'
 
-const usersAtom = atom([])
+const usersAtom = collectionAtom('users')
 
 export default usersAtom

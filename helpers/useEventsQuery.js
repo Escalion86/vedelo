@@ -2,20 +2,18 @@
 
 import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSetAtom } from 'jotai'
 import { apiJson } from '@helpers/apiClient'
 import { reachGoalOnce } from '@helpers/metrikaGoals'
 import { queryKeys } from '@helpers/queryKeys'
-import eventsAtom from '@state/atoms/eventsAtom'
-import transactionsAtom from '@state/atoms/transactionsAtom'
+import { writeEventQueries, optimisticEventOptions } from '@helpers/eventQueryCache'
 
-const normalizeEventsPayload = (payload, fallbackMeta = {}) => ({
-  data: Array.isArray(payload?.data) ? payload.data : [],
-  meta:
-    payload?.meta && typeof payload.meta === 'object'
-      ? payload.meta
-      : fallbackMeta,
-})
+const normalizeEventsPayload = (payload, fallbackMeta = {}) => {
+  if (payload?.success === false || !Array.isArray(payload?.data)) throw new Error('Не удалось загрузить работы')
+  return {
+    data: payload.data,
+    meta: payload?.meta && typeof payload.meta === 'object' ? payload.meta : fallbackMeta,
+  }
+}
 
 const buildEventsUrl = ({ scope, limit, before, dateFrom, dateTo, onlyCanceled } = {}) => {
   const search = new URLSearchParams()
@@ -97,16 +95,7 @@ const updateEventInClientRelations = async (queryClient, eventId, event) => {
 }
 
 const setEventInQueries = (queryClient, event) => {
-  if (!event?._id) return
-  queryClient.setQueryData(queryKeys.event(event._id), event)
-  queryClient.setQueriesData({ queryKey: ['events'] }, (prev) => {
-    if (!prev || !Array.isArray(prev?.data)) return prev
-    return {
-      ...prev,
-      data: replaceEventById(prev.data, event),
-    }
-  })
-  void queryClient.invalidateQueries({ queryKey: ['statistics'] })
+  writeEventQueries(queryClient, event)
 }
 
 const deleteEventFromQueries = (queryClient, eventId) => {
@@ -131,9 +120,9 @@ export const useEventsQuery = ({
 } = {}) =>
   useQuery({
     queryKey: queryKeys.events({ scope: scope || 'all', dateFrom, dateTo }),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       normalizeEventsPayload(
-        await apiJson(buildEventsUrl({ scope, dateFrom, dateTo })),
+        await apiJson(buildEventsUrl({ scope, dateFrom, dateTo }), { signal }),
         initialMeta
       ),
     ...(Array.isArray(initialData)
@@ -150,8 +139,8 @@ export const useEventsQuery = ({
 export const useEventQuery = (eventId, initialData) =>
   useQuery({
     queryKey: queryKeys.event(eventId),
-    queryFn: async () => {
-      const payload = await apiJson(`/api/events/${eventId}`)
+    queryFn: async ({ signal }) => {
+      const payload = await apiJson(`/api/events/${eventId}`, { signal })
       return payload?.data
     },
     enabled: Boolean(eventId),
@@ -160,8 +149,6 @@ export const useEventQuery = (eventId, initialData) =>
 
 export const useLoadMorePastEventsMutation = () => {
   const queryClient = useQueryClient()
-  const setEvents = useSetAtom(eventsAtom)
-  const setTransactions = useSetAtom(transactionsAtom)
 
   return useMutation({
     mutationFn: async ({ before, limit = 120, onlyCanceled } = {}) => {
@@ -193,21 +180,19 @@ export const useLoadMorePastEventsMutation = () => {
           ? { ...prev?.meta, canceledPage: payload.meta }
           : payload.meta ?? prev?.meta ?? {},
       }))
-      setEvents((prev) => appendUniqueById(prev, payload.data))
 
-      queryClient.setQueryData(queryKeys.transactionsAll, (prev) =>
+      queryClient.setQueryData(['transactions', { scope: 'past' }], (prev) =>
         appendUniqueById(prev, payload.transactions)
       )
-      setTransactions((prev) => appendUniqueById(prev, payload.transactions))
     },
   })
 }
 
 export const useEventActions = () => {
   const queryClient = useQueryClient()
-  const setEvents = useSetAtom(eventsAtom)
 
   const { mutateAsync: saveEvent } = useMutation({
+    ...optimisticEventOptions(queryClient),
     mutationFn: async ({ item, clone } = {}) => {
       const isUpdate = Boolean(item?._id && !clone)
       if (isUpdate) {
@@ -228,7 +213,6 @@ export const useEventActions = () => {
     },
     onSuccess: async (event, variables) => {
       setEventInQueries(queryClient, event)
-      setEvents((prev) => replaceEventById(prev, event))
       await updateEventInClientRelations(queryClient, event?._id, event)
       const isCreate = !variables?.item?._id || variables?.clone
       if (!isCreate) return
@@ -256,12 +240,12 @@ export const useEventActions = () => {
     },
     onSuccess: async (eventId) => {
       deleteEventFromQueries(queryClient, eventId)
-      setEvents((prev) => removeEventById(prev, eventId))
       await updateEventInClientRelations(queryClient, eventId)
     },
   })
 
   const { mutateAsync: updateEventStatus } = useMutation({
+    ...optimisticEventOptions(queryClient),
     mutationFn: async ({ eventId, status }) => {
       const payload = await apiJson(`/api/events/${eventId}`, {
         method: 'PUT',
@@ -271,7 +255,6 @@ export const useEventActions = () => {
     },
     onSuccess: async (event) => {
       setEventInQueries(queryClient, event)
-      setEvents((prev) => replaceEventById(prev, event))
       await updateEventInClientRelations(queryClient, event?._id, event)
     },
   })

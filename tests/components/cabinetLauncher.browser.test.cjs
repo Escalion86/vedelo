@@ -21,8 +21,11 @@ import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import newsAtom from '@state/atoms/newsAtom'
 import {modalsFuncAtom} from '@state/atoms'
+import {bindQueryStore} from '@state/queryCollectionBridge'
 
 const store = createStore()
+const queryClient = new QueryClient()
+bindQueryStore(store, queryClient)
 const params = new URLSearchParams(location.search)
 const now = Date.now()
 store.set(loggedUserAtom, {
@@ -47,7 +50,7 @@ store.set(modalsFuncAtom, {
 document.body.classList.toggle('theme-dark', params.has('dark'))
 createRoot(document.getElementById('root')).render(
   <Provider store={store}>
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <CabinetDock mobile={innerWidth <= 603} />
     </QueryClientProvider>
   </Provider>

@@ -20,7 +20,9 @@ import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import tariffsAtom from '@state/atoms/tariffsAtom'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import {useMessengerSummaryQuery} from '@helpers/useMessengerSummary'
+import {bindQueryStore} from '@state/queryCollectionBridge'
 const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:'user',tariffId:'plan'}
+bindQueryStore(store,cache)
 store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}])
 store.set(loggedUserAtom,user)
 window.limitRadist=()=>store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:false}])

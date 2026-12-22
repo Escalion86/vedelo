@@ -60,7 +60,6 @@ const ClientsContent = ({ onHeaderCountChange }) => {
   const { data: clients = [] } = clientsQuery
   const { data: eventsPayload } = useEventsQuery({
     scope: 'all',
-    enabled: false,
   })
   const events = useMemo(() => eventsPayload?.data ?? [], [eventsPayload?.data])
   const modalsFunc = useAtomValue(modalsFuncAtom)

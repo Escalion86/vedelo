@@ -30,8 +30,16 @@ export const GET = async (req) => {
   const items = await ProposalTemplates.find({ tenantId })
     .sort({ updatedAt: -1 })
     .lean()
-  // Шаблоны старого формата отдаём уже с вариантами.
-  const services = await Services.find({ tenantId }).sort({ index: 1 }).lean()
+  // Услуги нужны только для преобразования шаблонов старого формата.
+  const serviceIds = [...new Set(items.flatMap((item) => {
+    const defaults = normalizeProposalTemplateDefaults(item.defaults)
+    return defaults.packages.length ? [] : defaults.servicesIds
+  }))]
+  const services = serviceIds.length
+    ? await Services.find({ tenantId, _id: { $in: serviceIds } })
+        .select('_id title description price')
+        .lean()
+    : []
   const data = items.map((item) => ({
     ...item,
     defaults: materializeProposalTemplateDefaults(item.defaults, services),

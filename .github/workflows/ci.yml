@@ -1,0 +1,68 @@
+name: Проверки веба и Android
+
+on:
+  push:
+    branches: [codex]
+  pull_request:
+    branches: [codex]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Сервер и изолированная MongoDB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.1'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Установить отдельный mongod
+        run: |
+          curl --fail --silent --show-error --location --retry 3 https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2204-7.0.14.tgz -o "$RUNNER_TEMP/mongodb.tgz"
+          curl --fail --silent --show-error --location --retry 3 https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2204-7.0.14.tgz.sha256 -o "$RUNNER_TEMP/mongodb.sha256"
+          (cd "$RUNNER_TEMP" && mv mongodb.tgz mongodb-linux-x86_64-ubuntu2204-7.0.14.tgz && sha256sum --check mongodb.sha256)
+          tar -xzf "$RUNNER_TEMP/mongodb-linux-x86_64-ubuntu2204-7.0.14.tgz" -C "$RUNNER_TEMP"
+          echo "MONGOD_BINARY=$RUNNER_TEMP/mongodb-linux-x86_64-ubuntu2204-7.0.14/bin/mongod" >> "$GITHUB_ENV"
+      - run: node --test scripts/ci/server.test.cjs
+      - run: node scripts/ci/server.cjs
+  android:
+    name: Android — типы и тесты
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.1'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test -- --ci
+  build:
+    name: Сборка веба
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      CIRCLE_NODE_TOTAL: '2'
+      MONGODB_URI: mongodb://127.0.0.1:27099/vedelo_ci_build
+      MONGODB_DBNAME: vedelo_ci_build
+      NEXTAUTH_URL: http://127.0.0.1:3000
+      NEXTAUTH_SECRET: ci-only-synthetic-secret-not-for-production-000000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.1'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build

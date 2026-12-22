@@ -9,6 +9,8 @@ import { useEventsQuery } from './useEventsQuery'
 import { useTransactionsQuery } from './useTransactionsQuery'
 import { apiJson } from './apiClient'
 import { queryKeys } from './queryKeys'
+import { statisticsOptions } from './useStatisticsQuery'
+import { ledgerQueryOptions } from './ledgerQueryOptions'
 
 const endpoint = '/api/personal-items'
 
@@ -46,11 +48,32 @@ export const usePersonalItems = (enabled = true) => {
 // Отдельный ключ защищает полную выборку, общий префикс сохраняет обновления после мутаций.
 const useAgendaOptions = (key, enabled) => {
   const [, tenant, owner] = usePersonalKey()
+  const client = useQueryClient()
   return useMemo(() => {
     // Сохранение работы обновляет сразу несколько списков по префиксу ['events'].
     const belongs = row => !row.tenantId || String(row.tenantId) === String(tenant)
     return {
       queryKey: key({ scope: 'agenda', tenant, owner }),
+      queryFn: async ({ signal }) => {
+        // На странице статистики её полный ответ уже нужен основному экрану.
+        // Для счётчика используем те же работы и их платежи, но не выдаём
+        // статистический набор операций за полный журнал экспорта.
+        if (typeof window !== 'undefined' && window.location.pathname === '/cabinet/statistics') {
+          const stats = await client.fetchQuery({ ...statisticsOptions, staleTime: 60_000 })
+          return key === queryKeys.events ? { data: stats.events, meta: {} } : stats.transactions
+        }
+        if (key === queryKeys.transactions) {
+          // fetchQuery дедуплицирует одновременно смонтированный список и меню.
+          // Успешный пустой журнал также полный; его не нужно читать повторно.
+          return client.fetchQuery({
+            ...ledgerQueryOptions(client),
+            staleTime: 60_000,
+          })
+        }
+        const payload = await apiJson('/api/events', { signal })
+        if (payload?.success === false || !Array.isArray(payload?.data)) throw new Error('Не удалось получить работы')
+        return payload
+      },
       enabled: enabled && Boolean(tenant && owner),
       staleTime: 60_000,
       refetchOnWindowFocus: true,
@@ -59,7 +82,7 @@ const useAgendaOptions = (key, enabled) => {
         ? payload => ({ ...payload, data: payload.data.filter(belongs) })
         : rows => rows.filter(belongs),
     }
-  }, [key, tenant, owner, enabled])
+  }, [key, tenant, owner, enabled, client])
 }
 
 export const useAgendaEvents = (enabled = true) =>

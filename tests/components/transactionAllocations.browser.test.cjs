@@ -12,12 +12,14 @@ const app = `
   import {modalsAtom, modalsFuncAtom} from '@state/atoms'
   import addModalSelector from '@state/selectors/addModalSelector'
   import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
+  import {bindQueryStore} from '@state/queryCollectionBridge'
   const store = createStore()
+  const client = new QueryClient({defaultOptions:{queries:{retry:false, staleTime:0}}})
+  bindQueryStore(store, client)
   const add = props => store.set(addModalSelector, props)
   store.set(modalsFuncAtom, {add, client:{select:fn=>fn('client')}})
   const terms = new URLSearchParams(location.search).get('terms') || 'orders'
   store.set(siteSettingsAtom, {custom:{primaryEntityTerminology:terms}})
-  const client = new QueryClient({defaultOptions:{queries:{retry:false, staleTime:0}}})
   window.cardCallbacks = []
   const open = options => add(transactionFunc({
     ...options,

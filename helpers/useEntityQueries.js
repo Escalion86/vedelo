@@ -8,8 +8,10 @@ import { moveServicesFromGroupToUngrouped } from '@helpers/serviceGroups'
 
 // ============ SERVICES ============
 
-const normalizeListPayload = (payload) =>
-  Array.isArray(payload?.data) ? payload.data : []
+const normalizeListPayload = (payload) => {
+  if (payload?.success === false || !Array.isArray(payload?.data)) throw new Error('Не удалось загрузить список')
+  return payload.data
+}
 
 const upsertById = (items = [], nextItem) => {
   if (!nextItem?._id) return Array.isArray(items) ? items : []
@@ -44,10 +46,20 @@ export const useServiceQuery = (serviceId, initialData) =>
     initialData,
   })
 
+const confirmService = (client, id, expected) => {
+  const key = ['localChanges', 'services']
+  const changes = client.getQueryData(key)
+  if (!changes) return
+  const remaining = changes.filter(change => change.id !== String(id) || change !== expected)
+  if (remaining.length) client.setQueryData(key, remaining)
+  else client.removeQueries({ queryKey: key, exact: true })
+}
+
 export const useServiceActions = () => {
   const queryClient = useQueryClient()
 
   const { mutateAsync: saveService } = useMutation({
+    onMutate: ({ item }) => queryClient.getQueryData(['localChanges', 'services'])?.find(change => change.id === String(item?._id)),
     mutationFn: async ({ item, clone } = {}) => {
       const isUpdate = Boolean(item?._id && !clone)
       if (isUpdate) {
@@ -65,8 +77,9 @@ export const useServiceActions = () => {
       })
       return payload?.data
     },
-    onSuccess: (service) => {
+    onSuccess: (service, variables, localChange) => {
       if (!service?._id) return
+      confirmService(queryClient, service._id, localChange)
       queryClient.setQueryData(queryKeys.service(service._id), service)
       queryClient.setQueriesData({ queryKey: ['services'] }, (prev) => {
         if (!Array.isArray(prev)) return prev
@@ -76,6 +89,7 @@ export const useServiceActions = () => {
   })
 
   const { mutateAsync: deleteService } = useMutation({
+    onMutate: (id) => queryClient.getQueryData(['localChanges', 'services'])?.find(change => change.id === String(id)),
     mutationFn: async (serviceId) => {
       await apiJson(`/api/services/${serviceId}`, {
         method: 'DELETE',
@@ -83,7 +97,8 @@ export const useServiceActions = () => {
       })
       return serviceId
     },
-    onSuccess: (serviceId) => {
+    onSuccess: (serviceId, variables, localChange) => {
+      confirmService(queryClient, serviceId, localChange)
       queryClient.removeQueries({ queryKey: queryKeys.service(serviceId) })
       queryClient.setQueriesData({ queryKey: ['services'] }, (prev) => {
         if (!Array.isArray(prev)) return prev

@@ -1,49 +1,16 @@
-# AGENTS.md — правила работы с проектом «Ведело»
+# Ведело — правила работы в репозитории
 
-## Язык и назначение
+Отвечай по-русски. Ведело (ранее ArtistCRM) — CRM для частных специалистов и малого бизнеса. Сохраняй цепочку «заявка → следующий контакт → заказ → деньги и документы» между веб-кабинетом, установленной веб-версией и Android.
 
-- Всегда отвечай пользователю на русском языке.
-- «Ведело» — CRM для малого бизнеса и частных специалистов: заявки/заказы, клиенты, следующие контакты, оплаты, документы и интеграции.
-- Продукт ранее назывался ArtistCRM. Старое имя сохраняется только там, где оно нужно для обратной совместимости и переходного периода.
-- Перед любой содержательной работой полностью прочитай `docs/AI_HANDOFF.md`, затем релевантные разделы `docs/ROADMAP.md`.
+## Перед изменениями
 
-## Источники правды
-
-1. `docs/ROADMAP.md` — приоритеты, backlog и статусы.
-2. `docs/AI_HANDOFF.md` — актуальная архитектура, ограничения и карта кода.
-3. Специализированные документы в `docs/` — контракты интеграций и runbook.
-4. Код и тесты — окончательная истина, если старый документ расходится с реализацией.
-
-Статусы roadmap:
-
-- `[ ]` — не начато;
-- `[-]` — в работе;
-- `[x]` — выполнено;
-- `[*]` — отложено.
-
-Если задача закрывает пункт roadmap, обнови его и добавь короткую запись в `Выполнено` или `Журнал изменений плана`. При закрытии пункта обязательно повысить версию в `package.json`: patch по умолчанию, minor для совместимого функционального блока, major только после явного подтверждения пользователя.
-
-## Быстрый вход
-
-Прочитай в таком порядке:
-
-1. `docs/AI_HANDOFF.md`.
-2. Актуальные части `docs/ROADMAP.md`.
-3. `app/cabinet/[page]/page.js` и `app/cabinet/[page]/cabinet.js`.
-4. `server/fetchProps.js` и `components/StateLoader.js`.
-5. `layouts/content/contentsMap.js`, `helpers/constants.js`.
-6. Для CRUD: `state/itemsFuncGenerator.js` и соответствующий `app/api/**/route.js`.
-
-## Архитектура
-
-- Web: Next.js App Router, React, JavaScript.
-- UI: MUI для сложных контролов и Tailwind CSS для компоновки/утилит.
-- Server state: TanStack Query. Jotai остаётся для UI state и временного compatibility bridge.
-- Auth: NextAuth credentials/VK ID/служебные providers; защищённые серверные действия получают tenant через `server/getTenantContext.js`.
-- DB: MongoDB + Mongoose (`models/`, `schemas/`).
-- Mobile: активный Expo/React Native Android-клиент в `mobile/`.
-- PWA: собственный service worker из `server/serviceWorkerScript.js`, доступный через `/sw.js` и `/service-worker.js`. Не предполагай наличие `next-pwa`.
-- Модалки: `modalsAtom` → `layouts/modals/ModalsPortal.js` → `layouts/modals/modalsFuncGenerator.js`.
+1. Проверь `git remote -v`, `git status -sb`, `git log -1 --oneline`. Рабочая линия `Escalion86/vedelo` — `codex`, не старый `main` и не репозиторий ArtistCRM. Перед синхронизацией сверь `git fetch origin codex` и `git rev-list --left-right --count origin/codex...HEAD`. Не переключай ветку и не включай чужие правки автоматически.
+2. Открой [карту проекта](docs/AI_HANDOFF.md) и найди задачу в [плане](docs/ROADMAP.md) по коду или названию. Для плана приоритет у статуса задачи, для поведения — у текущего кода и тестов. Старые отчёты не задают рабочую ветку и не подтверждают выпуск.
+3. Выбери нужный сценарий:
+   - Заявка, «Важное», следующий контакт, КП, задаток — [переходы и проверки](.agents/skills/vedelo-crm-workflows/SKILL.md).
+   - Интерфейс кабинета — [проектирование и приёмка](.agents/skills/vedelo-ui-design/SKILL.md) и [правила компонентов](docs/UI_CONVENTIONS.md). Для публичного лендинга — [дизайн](DESIGN.md) и [контракт](design-contract.md).
+   - Сравнение Android и мобильного веба — [границы работ](docs/mobile-parity/CODEX-PROMPT-FINAL.md). Помощник, речь, импорт, расходы — раздел «ИИ внутри продукта» в карте.
+4. Определи, кто вызывает изменяемый код, что сохраняется и как результат загружается повторно. При запросе на аудит ограничься выводами. Для реализации меняй только согласованный сценарий. Коммит, публикация, миграция и выкладка требуют поручения владельца.
 
 ## Неизменяемые контракты ребрендинга
 
@@ -62,19 +29,6 @@
 - Используй формы из resolver, не собирай склонения вручную и не делай глобальный поиск-замену внутренних идентификаторов.
 - Публичный общий маркетинг говорит о заказах; артистические SEO-страницы могут говорить о мероприятиях.
 
-## Ключевые области кода
-
-- Список/карточка/форма работы: `layouts/content/EventsContent.js`, `layouts/cards/EventCard.js`, `layouts/modals/modalsFunc/eventFunc.js`, `eventViewFunc.js`.
-- API работы: `app/api/events/route.js`, `app/api/events/[id]/route.js`; всегда проверять create и update/delete ветки.
-- Клиенты: `app/api/clients/**`, `helpers/useClientsQuery.js`, клиентские модалки и карточки.
-- Статусы работы: `draft`, `active`, `canceled`, `closed`.
-- Следующие контакты/напоминания: `additionalEvents[]`; бизнес-логика в `helpers/additionalEvents.js` и push-сервисах.
-- Google Calendar: `server/CRUD.js`, `server/googleUserCalendarClient.js`, `app/api/google-calendar/**`, `app/api/events/google-*`.
-- Документы: `components/DocumentsEditor.js`, `helpers/entityDocuments.js`, `server/entityDocumentFiles.js`, `server/entityDocumentRouteHandlers.js`, `docs/DOCX_DOCUMENTS_GUIDE.md`.
-- Публичные лиды/Tilda: `app/api/public/lead/**`, `docs/PUBLIC_LEADS_API.md`.
-- PWA-переезд: `helpers/domainMigration.mjs`, `server/domainMigration.js`, `components/DomainMigrationBanner.js`, `app/migrate/**`, `proxy.js`, `docs/BRAND_AND_PWA_MIGRATION.md`.
-- Навигация кабинета: `layouts/content/contentsMap.js`, `helpers/constants.js`, `components/MobileBottomNav.js`.
-
 ## Tenant, безопасность и данные
 
 - Каждый защищённый API обязан проверять сессию/tenant через `getTenantContext()` или mobile-эквивалент.
@@ -85,54 +39,13 @@
 - Учитывай требования РФ по персональным данным.
 - Для файлов повторно проверяй tenant, тариф и принадлежность события/клиента перед upload, signed URL и delete.
 
-## UI и mobile-first
+## Проверка и завершение
 
-- Для дизайна и проверки удобства кабинета Web/PWA и Android применяй проектный навык [vedelo-ui-design](.agents/skills/vedelo-ui-design/SKILL.md). Корневой `DESIGN.md` относится к публичному лендингу.
-- Общие правила UI описаны в `docs/UI_CONVENTIONS.md`; перед изменением кнопок, плашек, полей и модалок прочитай этот файл. Используй существующие компоненты и токены темы вместо локальных цветовых решений.
-- Основные сценарии обязаны работать на узком экране.
-- React-компоненты функциональные; соблюдай существующий стиль файла.
-- Интерактивные элементы должны иметь понятные состояния и `cursor: pointer` в web.
-- Полноразмерные предупреждения/успех/ошибки делай через `components/Notice.js`; нестандартные цветные блоки должны иметь явную dark-theme проверку.
-- Базовые поля ввода строятся через `components/InputWrapper.js` и существующие контролы.
-- Не создавай бинарные ассеты без явного запроса пользователя.
-
-## Работа с git и чужими изменениями
-
-- Репозиторий: `https://github.com/Escalion86/vedelo.git`, основная ветка `main`.
-- Перед правками выполняй `git status --short`. Рабочая копия может быть грязной: сохраняй пользовательские и параллельные изменения.
-- Не применяй `git reset --hard`, `git checkout --`, массовое удаление или переписывание истории без явного запроса.
-- Делай минимально достаточные изменения; не проводи массовую «чистку» исторического кода вместе с продуктовой задачей.
-
-## Проверка
-
-Основные команды:
-
-```bash
-npm run dev
-npm run build
-npm run lint
-cd mobile && npm run typecheck
-cd mobile && npm test
-```
-
-Для точечных изменений предпочитай:
-
-```bash
-npx eslint path/to/file.js
-node --test path/to/test.mjs
-```
-
-`npm run lint` может показывать исторические предупреждения; новые ошибки в изменённых файлах недопустимы. Для API/данных добавляй tenant-negative test. Для UI проверяй desktop и mobile viewport, console и реальное взаимодействие. Для PWA отдельно проверяй оба origin, service worker, manifest и push.
-
-## Мини-чеклист завершения
-
-- Требование реализовано полностью, а не только описано.
-- Tenant isolation и авторизация проверены.
-- Внутренние `events`-контракты и legacy-совместимость не сломаны.
-- Mobile-first и dark theme проверены, если затронут UI.
-- Тесты/ESLint/build выполнены пропорционально риску.
-- Документация и roadmap синхронизированы.
-- PartyCRM не затронут.
+- Веб: функциональные компоненты, существующие элементы MUI и классы Tailwind, токены темы, `components/Notice.js` для полноразмерных уведомлений, `components/InputWrapper.js` для полей. Проверь состояния, `cursor: pointer`, реальный клик, консоль, узкий и широкий экраны в обеих темах. Бинарные материалы создавай только по запросу.
+- Из корня: `npm run dev` для разработки, `npx eslint <файлы>` и `node --test <файлы тестов>` по затронутому пути. Для API проверь отказ с чужим идентификатором. Для PWA — оба домена, сервис-воркер, манифест и уведомления. Для Android в `mobile/` выполни отдельно `npm run typecheck` и `npm test`.
+- Перед выпуском: `npm run build` до кода выхода 0. Не выдавай компиляцию за полную сборку, тест с подменой за реальный сервис, а проверку компонента за проверку на телефоне.
+- При закрытии задачи обнови статус и короткую запись в «Выполнено» или журнале `docs/ROADMAP.md`. Повысь версию в `package.json`: исправление — patch, совместимый функциональный блок — minor, major только с явного согласия. Правка документации сама по себе не закрывает задачу. Не дублируй журнал в карте.
+- Проверь `git diff --check`, состав изменённых и новых файлов. Не откатывай чужие изменения и не переписывай историю. В ответе отдели сделанное, результаты проверок и непроверенное.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

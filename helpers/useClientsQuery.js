@@ -2,12 +2,8 @@
 
 import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSetAtom } from 'jotai'
 import { apiJson } from '@helpers/apiClient'
 import { queryKeys } from '@helpers/queryKeys'
-import clientsAtom from '@state/atoms/clientsAtom'
-import eventsAtom from '@state/atoms/eventsAtom'
-import transactionsAtom from '@state/atoms/transactionsAtom'
 
 const upsertById = (items = [], nextItem) => {
   if (!nextItem?._id) return Array.isArray(items) ? items : []
@@ -24,11 +20,6 @@ const removeById = (items = [], itemId) => {
   return list.filter((item) => String(item?._id) !== String(itemId))
 }
 
-const mergeUniqueById = (prevItems = [], nextItems = []) => {
-  const list = Array.isArray(prevItems) ? prevItems : []
-  const next = Array.isArray(nextItems) ? nextItems : []
-  return next.reduce((acc, item) => upsertById(acc, item), list)
-}
 
 const setClientInQueries = (queryClient, client) => {
   if (!client?._id) return
@@ -39,7 +30,8 @@ const setClientInQueries = (queryClient, client) => {
   })
 }
 
-const deleteClientFromQueries = (queryClient, clientId) => {
+export const deleteClientFromQueries = (queryClient, clientId) => {
+  queryClient.setQueryData(['compat', 'clients'], prev => Array.isArray(prev) ? removeById(prev, clientId) : prev)
   queryClient.removeQueries({ queryKey: queryKeys.client(clientId) })
   queryClient.setQueriesData({ queryKey: ['clients'] }, (prev) => {
     if (!Array.isArray(prev)) return prev
@@ -74,8 +66,6 @@ export const useClientQuery = (clientId, initialData) =>
   })
 
 export const useClientRelationsQuery = (clientId) => {
-  const setEvents = useSetAtom(eventsAtom)
-  const setTransactions = useSetAtom(transactionsAtom)
 
   return useQuery({
     queryKey: queryKeys.clientRelations(clientId),
@@ -93,8 +83,6 @@ export const useClientRelationsQuery = (clientId) => {
         throw new Error('Не удалось загрузить связанные данные клиента')
       }
 
-      setEvents((prev) => mergeUniqueById(prev, relations.events))
-      setTransactions((prev) => mergeUniqueById(prev, relations.transactions))
 
       return relations
     },
@@ -104,7 +92,6 @@ export const useClientRelationsQuery = (clientId) => {
 
 export const useClientActions = () => {
   const queryClient = useQueryClient()
-  const setClients = useSetAtom(clientsAtom)
 
   const { mutateAsync: saveClient } = useMutation({
     mutationFn: async ({ item, clone } = {}) => {
@@ -127,7 +114,7 @@ export const useClientActions = () => {
     },
     onSuccess: (client) => {
       setClientInQueries(queryClient, client)
-      setClients((prev) => upsertById(prev, client))
+      void queryClient.invalidateQueries({ queryKey: ['statistics'] })
     },
   })
 
@@ -141,7 +128,7 @@ export const useClientActions = () => {
     },
     onSuccess: (clientId) => {
       deleteClientFromQueries(queryClient, clientId)
-      setClients((prev) => removeById(prev, clientId))
+      void queryClient.invalidateQueries({ queryKey: ['statistics'] })
     },
   })
 

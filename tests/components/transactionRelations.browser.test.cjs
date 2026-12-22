@@ -17,8 +17,10 @@ const app = `
   import addModalSelector from '@state/selectors/addModalSelector'
   import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
   import { queryKeys } from '@helpers/queryKeys'
+  import { bindQueryStore } from '@state/queryCollectionBridge'
   const store = createStore()
   const query = new QueryClient({defaultOptions:{queries:{retry:false, staleTime:Infinity}}})
+  bindQueryStore(store, query)
   const clients = [
     {_id:'one', firstName:'Проверка очень длинного имени в поле клиента транзакции', phone:79990000001},
     {_id:'two', firstName:'Второй клиент'},

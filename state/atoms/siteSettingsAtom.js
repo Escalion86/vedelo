@@ -1,6 +1,6 @@
-import { atom } from 'jotai'
+import { queryValueAtom } from '../queryCollectionBridge'
 
-const siteSettingsAtom = atom({
+const siteSettingsAtom = queryValueAtom(['siteSettings'], {
   email: null,
   phone: null,
   whatsapp: null,

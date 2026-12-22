@@ -295,21 +295,23 @@ test('финансы сохраняют полный кэш при частич�
     props: { transactions: [], transactionsComplete: true },
     reply: async (route) => {
       requests++
-      await route.fulfill(requests === 1 ? failed : response([today, newTomorrow]))
+      await route.fulfill(requests === 1 ? response([today, tomorrow]) : requests === 2 ? failed : response([today, newTomorrow]))
     },
   })
   await page.getByText('Пока нет ни одной транзакции').waitFor()
   await waitCount(page, 0)
   assert.equal(requests, 0)
 
-  await page.evaluate((items) => window.hydrateAgain({ transactions: items, transactionsComplete: true }), [today, tomorrow])
+  // Новый подтверждённый GET заменяет даже успешно пустой полный список.
+  // SSR не имеет времени снимка и не должен перетирать более свежий GET.
+  await page.evaluate(() => window.readLedger())
   await page.getByText('Оплата сегодня', { exact: true }).waitFor()
   await waitCount(page, 2)
   await page.evaluate((items) => window.hydrateAgain({ page: 'attention', transactions: items }), [today])
-  await page.waitForFunction(() => window.readCaches().legacy.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.readCaches().list.map(row => row._id)), ['today', 'tomorrow'])
   assert.equal(await page.getByText('Оплата завтра', { exact: true }).isVisible(), true)
   await page.evaluate(() => window.hydrateAgain({ transactions: [], transactionsComplete: false }))
-  await page.waitForFunction(() => window.readCaches().legacy.length === 0)
+  assert.deepEqual(await page.evaluate(() => window.readCaches().legacy.map(row => row._id)), ['today', 'tomorrow'])
   await waitCount(page, 2)
 
   await page.evaluate(() => window.readLedger())
@@ -333,9 +335,9 @@ test('финансы сохраняют полный кэш при частич�
   await filters.click()
   await waitCount(page, 2)
   assert.equal(await page.getByText('Оплата сегодня', { exact: true }).isVisible(), true)
-  assert.equal(requests, 2)
+  assert.equal(requests, 3) // Полное чтение + ровно два запроса обновления (503 и повтор).
 
-  assert.deepEqual(await page.evaluate(() => window.readCaches().legacy), [])
+  assert.deepEqual(await page.evaluate(() => window.readCaches().legacy.map(row => row._id)), ['today', 'new-tomorrow'])
   await page.getByText('Новая оплата завтра', { exact: true }).click()
   await page.getByRole('button', { name: 'Изменить операцию', exact: true }).click()
   const editor = page.getByRole('region', { name: 'Редактирование транзакции' })

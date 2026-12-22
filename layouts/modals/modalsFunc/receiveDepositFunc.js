@@ -13,6 +13,8 @@ import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import transactionsAtom from '@state/atoms/transactionsAtom'
 import eventsAtom from '@state/atoms/eventsAtom'
 import { queryKeys } from '@helpers/queryKeys'
+import { writeTransactionQueries } from '@helpers/transactionQueryCache'
+import { writeEventQueries } from '@helpers/eventQueryCache'
 
 const methods = TRANSACTION_PAYMENT_METHODS.filter(
   (item) => item.value !== 'obligation'
@@ -27,10 +29,17 @@ const upsert = (items = [], value) => [
 // загруженный журнал этой работы, без отдельного запроса и записи в storage.
 const recordedDeposit = (queryClient, event) => {
   if (event.status !== 'draft') return
+  const user = queryClient.getQueryData(queryKeys.loggedUser)
+  const agendaKeys = queryClient.getQueryCache().getAll().filter(query => {
+    const [root, params] = query.queryKey
+    return root === 'transactions' && params?.scope === 'agenda' &&
+      String(params.tenant) === String(event.tenantId) &&
+      (!user?._id || String(params.owner) === String(user._id))
+  }).map(query => query.queryKey)
   const [latest] = [
     queryKeys.eventTransactions(event._id),
-    queryKeys.transactionsAll,
     queryKeys.transactionsList,
+    ...agendaKeys,
   ]
     .map((key) => queryClient.getQueryState(key))
     .filter((state) => state?.status === 'success' && Array.isArray(state.data))
@@ -97,17 +106,12 @@ export const ReceiveDepositForm = ({
           method: 'POST',
           body: JSON.stringify({ amount: Number(amount), paymentMethod }),
         })
-        queryClient.setQueryData(queryKeys.transactionsAll, (items) =>
-          upsert(items, result.data)
-        )
         setTransactions((items) => upsert(items, result.data))
         setEvents((items) => upsert(items, result.event))
-        queryClient.setQueryData(queryKeys.event(event._id), result.event)
-        queryClient.setQueriesData({ queryKey: ['events'] }, (previous) =>
-          previous?.data
-            ? { ...previous, data: upsert(previous.data, result.event) }
-            : previous
-        )
+        writeTransactionQueries(queryClient, result.data)
+        writeEventQueries(queryClient, result.event)
+        void queryClient.invalidateQueries({ queryKey: ['statistics'] })
+        void queryClient.invalidateQueries({ queryKey: ['clientRelations'] })
         closeModal()
       } catch (requestError) {
         setError(

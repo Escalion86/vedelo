@@ -1,5 +1,6 @@
 import {
   failPlatformAiUsage,
+  markPlatformAiDispatched,
   reservePlatformAiUsage,
   settlePlatformAiUsage,
 } from '@server/aiBilling'
@@ -152,6 +153,7 @@ const transcribeBlobWithOpenAiCompatible = async ({
   let response
   let payload
   try {
+    if (reservation) await markPlatformAiDispatched(reservation)
     response = await fetch(provider.apiUrl, {
       method: 'POST',
       headers: provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {},

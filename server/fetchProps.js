@@ -50,6 +50,10 @@ const buildSafeDefaultPayload = (serverDateTime, user, extra = {}) => ({
   // null — список не получен; [] допустим только после успешного чтения.
   clients: null,
   events: [],
+  eventsLoaded: false,
+  servicesComplete: false,
+  usersComplete: false,
+  serviceGroupsComplete: false,
   eventsPaging: {
     scope: 'all',
     hasMore: false,
@@ -157,7 +161,7 @@ const SERVICES_PAYLOAD_PAGES = new Set([
 ])
 
 const buildEventsPayload = async (tenantId, page) => {
-  if (!EVENTS_PAYLOAD_PAGES.has(page)) {
+  if (page === 'statistics' || !EVENTS_PAYLOAD_PAGES.has(page)) {
     return {
       events: [],
       paging: {
@@ -200,7 +204,7 @@ const buildEventsPayload = async (tenantId, page) => {
   }
 
   return {
-    events: await Events.find({ tenantId }).lean(),
+    events: await Events.find({ tenantId }).sort({ eventDate: -1, createdAt: -1 }).lean(),
     paging: {
       scope: 'all',
       hasMore: false,
@@ -253,9 +257,10 @@ const fetchProps = async (user, page = 'eventsUpcoming') => {
     const canManageAllUsers = ['dev', 'admin'].includes(user?.role)
     const shouldFetchUsers =
       USER_LIST_PAGES.has(page) || (page === 'feedback' && canManageAllUsers)
-    const shouldFetchClients = CLIENTS_PAYLOAD_PAGES.has(page)
-    const shouldFetchTransactions = TRANSACTIONS_PAYLOAD_PAGES.has(page)
-    const shouldFetchServices = SERVICES_PAYLOAD_PAGES.has(page)
+    // Статистика загружается отдельно; её ответ не является полным журналом операций.
+    const shouldFetchClients = page !== 'statistics' && CLIENTS_PAYLOAD_PAGES.has(page)
+    const shouldFetchTransactions = page !== 'statistics' && TRANSACTIONS_PAYLOAD_PAGES.has(page)
+    const shouldFetchServices = page !== 'statistics' && SERVICES_PAYLOAD_PAGES.has(page)
     const usersQuery = canManageAllUsers ? {} : { tenantId: tenantObjectId }
 
     const [
@@ -300,13 +305,13 @@ const fetchProps = async (user, page = 'eventsUpcoming') => {
             })
         : Promise.resolve(null),
       shouldFetchTransactions && transactionsQuery
-        ? Transactions.find(transactionsQuery).lean().catch(() => {
+        ? Transactions.find(transactionsQuery).sort({ date: -1, createdAt: -1 }).lean().catch(() => {
             console.warn('[fetchProps] transactions unavailable', { requestId, page })
             return null
           })
         : Promise.resolve([]),
       shouldFetchServices
-        ? Services.find({ tenantId: tenantObjectId }).lean()
+        ? Services.find({ tenantId: tenantObjectId }).sort({ index: 1, title: 1 }).lean()
         : Promise.resolve([]),
     ])
 
@@ -347,6 +352,7 @@ const fetchProps = async (user, page = 'eventsUpcoming') => {
       loggedUser: JSON.parse(JSON.stringify(safeLoggedUser)),
       clients: JSON.parse(JSON.stringify(clients)),
       events: JSON.parse(JSON.stringify(eventsPayload.events.map(withEventImportantNote))),
+      eventsLoaded: eventsPayload.paging.scope !== 'none',
       eventsPaging: JSON.parse(JSON.stringify(eventsPayload.paging)),
       siteSettings: JSON.parse(
         JSON.stringify(
@@ -358,9 +364,12 @@ const fetchProps = async (user, page = 'eventsUpcoming') => {
       ),
       transactions: JSON.parse(JSON.stringify(transactions ?? [])),
       transactionsComplete:
-        FULL_TRANSACTIONS_PAGES.has(page) && Array.isArray(transactions),
+        shouldFetchTransactions && FULL_TRANSACTIONS_PAGES.has(page) && Array.isArray(transactions),
       news: JSON.parse(JSON.stringify(newsList)),
       services: JSON.parse(JSON.stringify(services)),
+      servicesComplete: shouldFetchServices,
+      usersComplete: shouldFetchUsers,
+      serviceGroupsComplete: false,
       tariffs: JSON.parse(
         JSON.stringify(await withAiIncludedEstimates(tariffs.filter((tariff) => canManageAllUsers || canSelectTariff(loggedUser, tariff))))
       ),

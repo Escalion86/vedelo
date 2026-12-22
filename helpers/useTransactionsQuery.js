@@ -1,12 +1,12 @@
 'use client'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSetAtom } from 'jotai'
 import { apiJson } from '@helpers/apiClient'
 import { reachGoal } from '@helpers/metrikaGoals'
 import { queryKeys } from '@helpers/queryKeys'
+import { writeTransactionQueries } from '@helpers/transactionQueryCache'
+import { ledgerQueryOptions } from '@helpers/ledgerQueryOptions'
 import { hasAllocations } from '@helpers/transactionAllocations.mjs'
-import transactionsAtom from '@state/atoms/transactionsAtom'
 
 const fetchTransactions = async (url, options) => {
   const payload = await apiJson(url, options)
@@ -14,13 +14,14 @@ const fetchTransactions = async (url, options) => {
   return payload.data
 }
 
-export const useTransactionsQuery = (initialData, options = {}) =>
-  useQuery({
-    queryKey: queryKeys.transactionsAll,
-    queryFn: () => fetchTransactions('/api/transactions'),
+export const useTransactionsQuery = (initialData, options = {}) => {
+  const client = useQueryClient()
+  return useQuery({
+    ...ledgerQueryOptions(client),
     initialData,
     ...options,
   })
+}
 
 export const useEventTransactionsQuery = (eventId) =>
   useQuery({
@@ -36,18 +37,9 @@ export const useEventTransactionsQuery = (eventId) =>
     staleTime: 0,
   })
 
-const upsertTransaction = (items, transaction) => {
-  if (!Array.isArray(items)) return transaction?._id ? [transaction] : []
-  if (!transaction?._id) return items
-  const exists = items.some((item) => item?._id === transaction._id)
-  if (!exists) return [...items, transaction]
-  return items.map((item) => (item?._id === transaction._id ? transaction : item))
-}
-
 const updateCachedTransactions = (queryClient, update) => {
-  queryClient.setQueryData(queryKeys.transactionsAll, update)
-  queryClient.setQueryData(queryKeys.transactionsList, (items) =>
-    items === undefined ? undefined : update(items)
+  queryClient.setQueriesData({ queryKey: ['transactions'] }, (items) =>
+    Array.isArray(items) ? update(items) : items
   )
 }
 
@@ -59,7 +51,6 @@ const invalidateTransactions = (queryClient) => {
 
 export const useCreateTransactionMutation = () => {
   const queryClient = useQueryClient()
-  const setTransactions = useSetAtom(transactionsAtom)
 
   return useMutation({
     mutationFn: async (payload) =>
@@ -70,10 +61,7 @@ export const useCreateTransactionMutation = () => {
     onSuccess: (payload) => {
       const transaction = payload?.data
       if (!transaction?._id) return
-      updateCachedTransactions(queryClient, (prev = []) =>
-        upsertTransaction(prev, transaction)
-      )
-      setTransactions((prev) => upsertTransaction(prev, transaction))
+      writeTransactionQueries(queryClient, transaction)
       reachGoal('transaction_created', {
         transactionId: transaction._id,
         type: transaction.type,
@@ -86,7 +74,6 @@ export const useCreateTransactionMutation = () => {
 
 export const useUpdateTransactionMutation = () => {
   const queryClient = useQueryClient()
-  const setTransactions = useSetAtom(transactionsAtom)
 
   return useMutation({
     mutationFn: async ({ transactionId, payload }) =>
@@ -97,10 +84,7 @@ export const useUpdateTransactionMutation = () => {
     onSuccess: (payload) => {
       const transaction = payload?.data
       if (!transaction?._id) return
-      updateCachedTransactions(queryClient, (prev = []) =>
-        upsertTransaction(prev, transaction)
-      )
-      setTransactions((prev) => upsertTransaction(prev, transaction))
+      writeTransactionQueries(queryClient, transaction)
     },
     onSettled: () => invalidateTransactions(queryClient),
   })
@@ -108,7 +92,6 @@ export const useUpdateTransactionMutation = () => {
 
 export const useDeleteTransactionMutation = () => {
   const queryClient = useQueryClient()
-  const setTransactions = useSetAtom(transactionsAtom)
 
   return useMutation({
     mutationFn: async (transaction) => {
@@ -128,7 +111,6 @@ export const useDeleteTransactionMutation = () => {
           ? prev.filter((item) => item?._id !== transactionId)
           : prev
       updateCachedTransactions(queryClient, removeTransaction)
-      setTransactions(removeTransaction)
     },
     onSettled: () => invalidateTransactions(queryClient),
   })

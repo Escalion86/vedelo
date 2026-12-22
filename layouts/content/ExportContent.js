@@ -10,7 +10,10 @@ import tariffsAtom from '@state/atoms/tariffsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import { buildExportDatasets, downloadCsv } from '@helpers/csvExport'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
-import { useStatisticsQuery } from '@helpers/useStatisticsQuery'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiJson } from '@helpers/apiClient'
+import { loadExportSnapshot } from '@helpers/exportSnapshot.mjs'
+import { queryKeys } from '@helpers/queryKeys'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import styles from './CabinetServices.module.css'
@@ -19,7 +22,24 @@ const ExportContent = () => {
   const router = useRouter()
   const tariffs = useAtomValue(tariffsAtom)
   const loggedUser = useAtomValue(loggedUserAtom)
-  const statisticsQuery = useStatisticsQuery()
+  const client = useQueryClient()
+  const tenant = loggedUser?.tenantId || loggedUser?._id
+  const owner = loggedUser?._id
+  const statisticsQuery = useQuery({
+    queryKey: ['exportSnapshot', tenant, owner],
+    enabled: Boolean(owner && getUserTariffAccess(loggedUser, tariffs).allowStatistics),
+    queryFn: async ({ signal }) => {
+      const snapshot = await loadExportSnapshot({ read: apiJson, tenant, signal })
+      const current = client.getQueryData(queryKeys.loggedUser)
+      if (current?._id !== owner || (current?.tenantId || current?._id) !== tenant) throw new Error('Сессия изменилась')
+      client.setQueryData(queryKeys.transactionsList, snapshot.transactions)
+      return snapshot
+    },
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  })
   const terms = useWorkItemTerminology()
   const siteSettings = useAtomValue(siteSettingsAtom)
   const exportOptions = [
@@ -39,11 +59,16 @@ const ExportContent = () => {
     [siteSettings, statisticsQuery.data]
   )
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    const result = await statisticsQuery.refetch()
+    if (result.isError || !result.data) return
+    const current = client.getQueryData(queryKeys.loggedUser)
+    if (current?._id !== owner || (current?.tenantId || current?._id) !== tenant) return
+    const freshDatasets = buildExportDatasets({ ...result.data, siteSettings })
     const fileSuffix = 'all-all-with-requests'
     exportOptions.forEach(({ key }) => {
       if (!selected[key]) return
-      const dataset = datasets[key]
+      const dataset = freshDatasets[key]
       downloadCsv(
         `vedelo-${key}-${fileSuffix}.csv`,
         dataset.headers,
@@ -100,14 +125,15 @@ const ExportContent = () => {
           {statisticsQuery.isError ? (
             <div className="text-sm text-red-600">
               Не удалось загрузить данные для экспорта
+              <Button name="Повторить загрузку" onClick={() => statisticsQuery.refetch()} />
             </div>
           ) : null}
           <div>
             <Button
               name="Экспортировать в CSV"
-              onClick={statisticsQuery.isLoading ? undefined : handleExport}
-              disabled={!hasSelection || statisticsQuery.isError}
-              loading={statisticsQuery.isLoading}
+              onClick={statisticsQuery.isFetching ? undefined : handleExport}
+              disabled={!hasSelection || !statisticsQuery.isSuccess || statisticsQuery.isFetching}
+              loading={statisticsQuery.isFetching}
             />
           </div>
         </div>

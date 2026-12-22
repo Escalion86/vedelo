@@ -7,6 +7,7 @@ import Tariffs from '@models/Tariffs'
 import Users from '@models/Users'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import dbConnect from '@server/dbConnect'
+import { acquireIncludedReservation, releaseIncludedReservation } from './aiIncludedArbitration.mjs'
 import {
   debitWallet,
   releaseWalletHold,
@@ -43,28 +44,38 @@ const ownerScope = (tenantId) => ({
   $or: [{ tenantId }, { tenantId: null }],
 })
 
-const updateAiWallet = async (tenantId, calculate) => {
-  const scope = ownerScope(tenantId)
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const before = await Users.findOne(scope)
-      .select('balance bonusBalance billingRevision walletSources')
-      .lean()
-    if (!before) throw new Error('Владелец баланса не найден')
-    const after = calculate(before)
-    if (!after) return null
-    const result = await Users.updateOne(
-      { ...scope, ...walletSnapshot(before) },
-      { $set: walletFields(after), $inc: { billingRevision: 1 } }
-    )
-    if (result.matchedCount) return { before, after }
-  }
-  throw new Error('Не удалось изменить баланс из-за параллельных операций')
-}
-
 const toObjectId = (value) =>
   mongoose.Types.ObjectId.isValid(String(value || ''))
     ? new mongoose.Types.ObjectId(String(value))
     : null
+
+// Контрольная запись и движение кошелька — один документ, без транзакций.
+// Повтор после падения возвращает сохранённый результат, не двигая деньги.
+const updateUsageWallet = async (tenantId, usageId, stage, calculate, allowMissing = false) => {
+  const scope = ownerScope(toObjectId(tenantId))
+  const key = String(usageId)
+  if (!/^[a-f0-9]{24}$/.test(key)) throw new Error('Некорректная операция кошелька')
+  const checkpoint = `aiUsageWallet.${key}`
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const user = await Users.collection.findOne(scope, { projection: {
+      balance: 1, bonusBalance: 1, walletSources: 1, billingRevision: 1, [checkpoint]: 1,
+    } })
+    if (!user) throw new Error('Владелец баланса не найден')
+    const previous = user.aiUsageWallet?.[key]
+    if (previous?.stage === stage || ['settled', 'failed'].includes(previous?.stage)) return previous
+    if (stage !== 'reserved' && previous?.stage !== 'reserved' && !(allowMissing && stage === 'failed' && !previous))
+      throw new Error('Нет устойчивого резерва кошелька')
+    const result = calculate(user, previous)
+    if (!result) return null
+    const value = { ...result.checkpoint, stage }
+    const changed = await Users.collection.updateOne(
+      { ...scope, ...walletSnapshot(user), [checkpoint]: previous ? previous : { $exists: false } },
+      { $set: { ...walletFields(result.wallet), [checkpoint]: value }, $inc: { billingRevision: 1 } }
+    )
+    if (changed.matchedCount) return value
+  }
+  throw new Error('Параллельное изменение кошелька')
+}
 
 const roundRubles = (value) =>
   Math.round(toNonNegativeNumber(value) * 100) / 100
@@ -110,7 +121,13 @@ export const getAiIncludedProviderCostMicrorubles = async ({
         tenantId: tenantObjectId,
         status: 'succeeded',
         coveredByTariff: true,
-        createdAt: { $gte: getAiLimitMonthStart(now) },
+        $or: [
+          { includedMonth: getAiLimitMonthStart(now) },
+          { includedMonth: null, createdAt: {
+            $gte: getAiLimitMonthStart(now),
+            $lt: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+          } },
+        ],
       },
     },
     {
@@ -284,6 +301,67 @@ export const getPlatformAiAccessQuote = async ({
   }
 }
 
+const includedCollection = () => mongoose.connection.db.collection('aiIncludedReservations')
+
+export const acquireTenantAiIncluded = async ({ tenantId, operationId, now = new Date() }) => {
+  await dbConnect()
+  const monthStart = getAiLimitMonthStart(now)
+  const month = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`
+  const lock = await acquireIncludedReservation(includedCollection(), { tenantId, month, operationId })
+  if (!lock) throw Object.assign(new Error('Лимит ИИ занят незавершённой операцией. Повторите после её завершения.'), { code: 'AI_INCLUDED_BUSY', status: 409 })
+  // Повторное чтение только после атомарного межпроцессного захвата.
+  // При сбое чтения захват сохраняется для явной сверки, не истекает.
+  return { lock, state: await getTenantAiIncludedState({ tenantId, now: monthStart }), monthStart }
+}
+
+export const releaseTenantAiIncluded = async (lock) => {
+  if (lock) await releaseIncludedReservation(includedCollection(), lock)
+}
+
+// Смета этапа неизменна. Под общим захватом пересчитывается только доля
+// тарифа; при недостаточном остатке не повышать согласованный hold с баланса.
+export const reserveFileImportAiBudget = async ({ tenantId, budgetId, store, options, now = new Date() }) => {
+  const existing = await store.read(budgetId)
+  if (existing) return existing
+  let state = options.platform ? await getTenantAiIncludedState({ tenantId, now }) : null
+  let lock = null
+  let monthStart = null
+  if (state?.enabled) {
+    const acquired = await acquireTenantAiIncluded({ tenantId, operationId: `file:${budgetId}`, now })
+    lock = acquired.lock
+    monthStart = acquired.monthStart
+    state = acquired.state
+  }
+  const coveredProviderKopecks = state?.coveredByTariff
+    ? Math.max(0, Math.min(Math.round(state.remainingRub * 100),
+      Math.ceil(options.amountKopecks / Math.max(1, Number(options.markup) || 1)))) : 0
+  if (!coveredProviderKopecks && lock) {
+    await releaseTenantAiIncluded(lock)
+    lock = null
+  }
+  try {
+    return await store.reserve(budgetId, { ...options, coveredProviderKopecks, includedLock: lock, includedMonth: monthStart })
+  } catch (error) {
+    if (error?.code === 'AI_BALANCE_INSUFFICIENT') await releaseTenantAiIncluded(lock)
+    throw error
+  }
+}
+
+const usageIdentity = (reservation) => ({
+  _id: reservation.usageId, tenantId: reservation.tenantId,
+  operationId: reservation.operationId,
+  $or: [{ coveredByTariff: false }, { 'includedLock.token': reservation.includedLock?.token || '' }],
+})
+
+export const markPlatformAiDispatched = async (reservation) => {
+  if (!reservation?.usageId) return
+  const claimed = await AiUsage.updateOne(
+    { ...usageIdentity(reservation), status: 'reserved' },
+    { $set: { status: 'dispatching' } }
+  )
+  if (!claimed.matchedCount) throw Object.assign(new Error('Операция уже отправлена или закрыта'), { code: 'AI_OPERATION_INTERRUPTED' })
+}
+
 export const reservePlatformAiUsage = async ({
   tenantId,
   userId,
@@ -291,6 +369,7 @@ export const reservePlatformAiUsage = async ({
   model = '',
   groupId = '',
   operationId = randomUUID(),
+  now = new Date(),
 }) => {
   await dbConnect()
   const { markupCoefficient } = await getAiBillingSettings()
@@ -299,10 +378,23 @@ export const reservePlatformAiUsage = async ({
     markupCoefficient
   )
   const reserveRub = kopecksToRubles(reserveKopecks)
-  const includedState = await getTenantAiIncludedState({ tenantId })
+  let includedState = await getTenantAiIncludedState({ tenantId, now })
+  let includedLock = null
+  if (includedState.enabled) {
+    const acquired = await acquireTenantAiIncluded({ tenantId, operationId, now })
+    includedLock = acquired.lock
+    includedState = acquired.state
+    if (!includedState.coveredByTariff) {
+      await releaseTenantAiIncluded(includedLock)
+      includedLock = null
+    }
+  }
   const coveredByTariff = includedState.coveredByTariff
 
-  const usage = await AiUsage.create({
+  let usage
+  try {
+    await AiUsage.init()
+    usage = await AiUsage.create({
     tenantId,
     userId: userId || tenantId,
     operationId,
@@ -312,10 +404,18 @@ export const reservePlatformAiUsage = async ({
     model,
     source: 'platform',
     status: 'reserving',
+    // Явный признак новой версии; исторические записи не размечаются задним числом.
+    walletProtocol: 1,
     coveredByTariff,
+    includedLock,
+    includedMonth: coveredByTariff ? getAiLimitMonthStart(now) : null,
     reservedKopecks: coveredByTariff ? 0 : reserveKopecks,
     markupCoefficient,
-  })
+    })
+  } catch (error) {
+    if (error?.code === 11000) await releaseTenantAiIncluded(includedLock)
+    throw error
+  }
   const usageScope = { _id: usage._id, tenantId }
 
   // Тариф платит за запрос: баланс не трогаем, лимит месяца спишется по факту.
@@ -324,11 +424,12 @@ export const reservePlatformAiUsage = async ({
       .select('balance')
       .lean()
     const balance = toNonNegativeNumber(currentUser?.balance)
-    await AiUsage.findOneAndUpdate(usageScope, {
+    const activated = await AiUsage.findOneAndUpdate({ ...usageScope, status: 'reserving', 'includedLock.token': includedLock.token }, {
       status: 'reserved',
       balanceBefore: balance,
       balanceAfter: balance,
     })
+    if (!activated) throw Object.assign(new Error('Резерв уже закрыт сверкой'), { code: 'AI_OPERATION_INTERRUPTED' })
     return {
       usageId: usage._id,
       tenantId,
@@ -339,21 +440,27 @@ export const reservePlatformAiUsage = async ({
       reserveKopecks: 0,
       markupCoefficient,
       coveredByTariff: true,
+      includedLock,
     }
   }
 
-  const hold = await updateAiWallet(tenantId, (user) =>
-    rublesToKopecks(user.balance) > reserveKopecks ? debitWallet(user, reserveKopecks) : null
-  )
+  const hold = await updateUsageWallet(tenantId, usage._id, 'reserved', (user) => {
+    if (rublesToKopecks(user.balance) <= reserveKopecks) return null
+    const wallet = debitWallet(user, reserveKopecks)
+    return { wallet, checkpoint: { balanceBefore: user.balance, balanceAfter: wallet.balance,
+      reserveKopecks, walletFunding: walletFunding(wallet) } }
+  })
 
   if (!hold) {
     const currentUser = await Users.findOne(ownerScope(tenantId)).select('balance').lean()
-    await AiUsage.findOneAndUpdate(usageScope, {
+    const declined = await AiUsage.findOneAndUpdate({ ...usageScope, status: 'reserving' }, {
       status: 'failed',
       errorCode: 'AI_BALANCE_INSUFFICIENT',
       balanceBefore: toNonNegativeNumber(currentUser?.balance),
       balanceAfter: toNonNegativeNumber(currentUser?.balance),
     })
+    if (!declined) throw Object.assign(new Error('Резерв уже закрыт сверкой'), { code: 'AI_OPERATION_INTERRUPTED' })
+    await refundUsageWallet({ tenantId, usageId: usage._id }, true)
     throw new AiBalanceError({
       requiredBalanceRub: reserveRub,
       balanceRub: toNonNegativeNumber(currentUser?.balance),
@@ -361,12 +468,14 @@ export const reservePlatformAiUsage = async ({
     })
   }
 
-  const balanceBefore = toNonNegativeNumber(hold.before.balance)
-  await AiUsage.findOneAndUpdate(usageScope, {
+  if (hold.stage !== 'reserved') throw Object.assign(new Error('Резерв кошелька уже закрыт'), { code: 'AI_OPERATION_INTERRUPTED' })
+  const balanceBefore = toNonNegativeNumber(hold.balanceBefore)
+  const activated = await AiUsage.findOneAndUpdate({ ...usageScope, status: 'reserving' }, {
     status: 'reserved',
     balanceBefore,
-    balanceAfter: hold.after.balance,
+    balanceAfter: hold.balanceAfter,
   })
+  if (!activated) throw Object.assign(new Error('Резерв уже закрыт сверкой'), { code: 'AI_OPERATION_INTERRUPTED' })
 
   return {
     usageId: usage._id,
@@ -376,7 +485,7 @@ export const reservePlatformAiUsage = async ({
     feature,
     model,
     reserveKopecks,
-    walletFunding: walletFunding(hold.after),
+    walletFunding: hold.walletFunding,
     markupCoefficient,
     coveredByTariff: false,
   }
@@ -395,108 +504,76 @@ const getUsageNumbers = (providerUsage = {}) => ({
 
 export const settlePlatformAiUsage = async (reservation, providerUsage = {}) => {
   if (!reservation?.usageId) return null
-  const scope = { _id: reservation.usageId, tenantId: reservation.tenantId }
-  const claimedUsage = await AiUsage.findOneAndUpdate(
-    { ...scope, status: 'reserved' },
-    { $set: { status: 'settling' } },
-    { returnDocument: 'after' }
-  ).lean()
-  if (!claimedUsage) {
-    return AiUsage.findOne(scope).lean()
+  const scope = usageIdentity(reservation)
+  const existing = await AiUsage.findOne(scope).lean()
+  if (!existing) return null
+  if (existing.coveredByTariff) {
+    if (existing.includedLock?.token !== reservation.includedLock?.token) return null
+    if (['succeeded', 'failed'].includes(existing.status)) {
+      await releaseTenantAiIncluded(existing.includedLock)
+      return existing
+    }
+    const cost = Number(providerUsage?.cost_rub)
+    if (providerUsage?.cost_rub == null || providerUsage.cost_rub === '' || !Number.isFinite(cost) || cost < 0) {
+      await AiUsage.updateOne({ ...scope, status: { $in: ['reserved', 'dispatching'] } },
+        { $set: { status: 'reconciliation', errorCode: 'AI_COST_UNAVAILABLE' } })
+      throw Object.assign(new Error('Требуется сверка стоимости операции'), { code: 'AI_RECONCILIATION_REQUIRED' })
+    }
+    await AiUsage.updateOne(
+      { ...scope, status: { $in: ['reserved', 'dispatching', 'reconciliation'] } },
+      { $set: { status: 'succeeded', providerCostMicrorubles: Math.round(cost * 1_000_000),
+        chargedKopecks: 0, uncoveredKopecks: 0, errorCode: '', ...getUsageNumbers(providerUsage) } }
+    )
+    const saved = await AiUsage.findOne(scope).lean()
+    // Повтор после сбоя между журналом и освобождением безопасен: журнал уже
+    // содержит единственную стоимость; удаляется только прежний владелец.
+    if (saved?.status === 'succeeded') await releaseTenantAiIncluded(saved.includedLock)
+    return saved
   }
   const rawCostRub = Number(providerUsage?.cost_rub)
-  const costKnown = Number.isFinite(rawCostRub) && rawCostRub >= 0
-  const providerCostMicrorubles = costKnown
-    ? Math.max(0, Math.round(rawCostRub * 1_000_000))
-    : 0
-  const numbers = getUsageNumbers(providerUsage)
-
-  // Запрос оплачивает тариф: баланс не трогаем, себестоимость уходит в лимит месяца.
-  if (claimedUsage.coveredByTariff) {
-    const currentUser = await Users.findOne(ownerScope(reservation.tenantId))
-      .select('balance')
-      .lean()
-    return AiUsage.findOneAndUpdate(
-      scope,
-      {
-        status: 'succeeded',
-        coveredByTariff: true,
-        providerCostMicrorubles,
-        chargedKopecks: 0,
-        uncoveredKopecks: 0,
-        balanceAfter: toNonNegativeNumber(currentUser?.balance),
-        errorCode: costKnown ? '' : 'AI_COST_UNAVAILABLE',
-        ...numbers,
-      },
-      { returnDocument: 'after' }
-    ).lean()
+  const costKnown = providerUsage?.cost_rub != null && providerUsage.cost_rub !== '' && Number.isFinite(rawCostRub) && rawCostRub >= 0
+  if (!costKnown && ['dispatching', 'reconciliation'].includes(existing.status)) {
+    await failPlatformAiUsage(reservation, 'AI_COST_UNAVAILABLE')
+    throw Object.assign(new Error('Требуется сверка стоимости операции'), { code: 'AI_RECONCILIATION_REQUIRED' })
   }
-
-  const targetChargeKopecks = costKnown
-    ? Math.max(
-        rawCostRub > 0 ? 1 : 0,
-        Math.ceil(rawCostRub * claimedUsage.markupCoefficient * 100)
-      )
-    : claimedUsage.reservedKopecks
-  const differenceKopecks = targetChargeKopecks - claimedUsage.reservedKopecks
-  let chargedKopecks = claimedUsage.reservedKopecks
-  let uncoveredKopecks = 0
-
-  if (differenceKopecks < 0) {
-    await updateAiWallet(reservation.tenantId, (user) =>
-      releaseWalletHold(
-        user, reservation.walletFunding, claimedUsage.reservedKopecks, targetChargeKopecks
-      )
-    )
-    chargedKopecks = targetChargeKopecks
-  } else if (differenceKopecks > 0) {
-    const extra = await updateAiWallet(reservation.tenantId, (user) =>
-      debitWallet(user, Math.min(differenceKopecks, rublesToKopecks(user.balance)))
-    )
-    const collected = Math.min(differenceKopecks, rublesToKopecks(extra.before.balance))
-    chargedKopecks += collected
-    uncoveredKopecks = differenceKopecks - collected
+  const settlement = {
+    providerCostMicrorubles: costKnown ? Math.round(rawCostRub * 1_000_000) : 0,
+    targetChargeKopecks: costKnown
+      ? Math.max(rawCostRub > 0 ? 1 : 0, Math.ceil(rawCostRub * existing.markupCoefficient * 100))
+      : existing.reservedKopecks,
+    errorCode: costKnown ? '' : 'AI_COST_UNAVAILABLE', ...getUsageNumbers(providerUsage),
   }
-
-  const currentUser = await Users.findOne(ownerScope(reservation.tenantId))
-    .select('balance')
-    .lean()
-  const usage = await AiUsage.findOneAndUpdate(
-    scope,
-    {
-      status: 'succeeded',
-      providerCostMicrorubles,
-      chargedKopecks,
-      uncoveredKopecks,
-      balanceAfter: toNonNegativeNumber(currentUser?.balance),
-      errorCode: costKnown ? '' : 'AI_COST_UNAVAILABLE',
-      ...numbers,
-    },
-    { returnDocument: 'after' }
-  ).lean()
-
-  if (chargedKopecks > 0) {
-    await Payments.create({
-      tenantId: reservation.tenantId,
-      userId: reservation.userId,
-      amount: kopecksToRubles(chargedKopecks),
-      type: 'charge',
-      source: 'system',
-      status: 'succeeded',
-      purpose: 'ai',
-      provider: 'aitunnel',
-      idempotenceKey: `ai:${reservation.operationId}`,
-      paidAt: new Date(),
-      comment: `ИИ Ведело: ${reservation.feature}`,
-    }).catch((error) => {
-      console.error('[ai-billing] payment ledger failed', {
-        usageId: String(reservation.usageId),
-        message: error?.message,
-      })
-    })
+  await AiUsage.updateOne(
+    { ...scope, status: { $in: ['reserved', 'dispatching', 'reconciliation'] } },
+    { $set: { status: 'settling', settlement } }
+  )
+  const claimedUsage = await AiUsage.findOne(scope).lean()
+  if (!['settling', 'succeeded'].includes(claimedUsage?.status)) return claimedUsage
+  const outcome = await updateUsageWallet(reservation.tenantId, reservation.usageId, 'settled', (user, hold) => {
+    const target = claimedUsage.settlement.targetChargeKopecks
+    const difference = target - hold.reserveKopecks
+    const collected = difference > 0 ? Math.min(difference, rublesToKopecks(user.balance)) : 0
+    const wallet = difference < 0
+      ? releaseWalletHold(user, hold.walletFunding, hold.reserveKopecks, target)
+      : debitWallet(user, collected)
+    return { wallet, checkpoint: { chargedKopecks: difference < 0 ? target : hold.reserveKopecks + collected,
+      uncoveredKopecks: Math.max(0, difference - collected), balanceAfter: wallet.balance } }
+  })
+  if (outcome.stage !== 'settled') return AiUsage.findOne(scope).lean()
+  const { targetChargeKopecks: _target, ...usageNumbers } = claimedUsage.settlement
+  await AiUsage.updateOne({ ...scope, status: 'settling' }, { $set: {
+    status: 'succeeded', ...usageNumbers, chargedKopecks: outcome.chargedKopecks,
+    uncoveredKopecks: outcome.uncoveredKopecks, balanceAfter: outcome.balanceAfter,
+  } })
+  if (outcome.chargedKopecks > 0) {
+    const paymentScope = { _id: reservation.usageId, tenantId: reservation.tenantId, userId: claimedUsage.userId }
+    await Payments.updateOne(paymentScope, { $setOnInsert: {
+      amount: kopecksToRubles(outcome.chargedKopecks), type: 'charge', source: 'system', status: 'succeeded',
+      purpose: 'ai', provider: 'aitunnel', idempotenceKey: `ai:${reservation.operationId}`,
+      paidAt: new Date(), comment: `ИИ Ведело: ${claimedUsage.feature}`,
+    } }, { upsert: true }).catch((error) => { if (error?.code !== 11000) throw error })
   }
-
-  return usage
+  return AiUsage.findOne(scope).lean()
 }
 
 export const failPlatformAiUsage = async (
@@ -504,8 +581,14 @@ export const failPlatformAiUsage = async (
   errorCode = 'AI_PROVIDER_FAILED'
 ) => {
   if (!reservation?.usageId) return
+  // После границы отправки ни HTTP-ошибка, ни пустой ответ, ни тайм-аут
+  // не доказывают нулевой расход. Не возвращать резерв автоматически.
+  await AiUsage.updateOne(
+    { ...usageIdentity(reservation), status: 'dispatching' },
+    { $set: { status: 'reconciliation', errorCode: String(errorCode).slice(0, 120) } }
+  )
   const usage = await AiUsage.findOneAndUpdate(
-    { _id: reservation.usageId, tenantId: reservation.tenantId, status: 'reserved' },
+    { ...usageIdentity(reservation), status: 'reserved' },
     {
       $set: {
         status: 'failed',
@@ -515,12 +598,77 @@ export const failPlatformAiUsage = async (
     },
     { returnDocument: 'before' }
   ).lean()
-  if (!usage) return
+  if (!usage) {
+    const saved = await AiUsage.findOne(usageIdentity(reservation)).lean()
+    if (saved?.status === 'failed' && saved.coveredByTariff)
+      await releaseTenantAiIncluded(saved.includedLock)
+    if (saved?.status === 'failed' && !saved.coveredByTariff && saved.errorCode !== 'AI_BALANCE_INSUFFICIENT')
+      await refundUsageWallet(reservation)
+    return
+  }
   // У запроса, оплаченного тарифом, баланс не трогали, поэтому возвращать нечего.
-  if (usage.coveredByTariff) return
-  await updateAiWallet(reservation.tenantId, (user) =>
-    releaseWalletHold(user, reservation.walletFunding, usage.reservedKopecks)
+  if (usage.coveredByTariff) {
+    await releaseTenantAiIncluded(usage.includedLock)
+    return
+  }
+  await refundUsageWallet(reservation)
+}
+
+const refundUsageWallet = (reservation, allowMissing = false) => updateUsageWallet(
+  reservation.tenantId, reservation.usageId, 'failed', (user, hold) => {
+    // Отказ до удержания: только необратимая отметка в документе кошелька.
+    // Поздний CAS удержания проиграет проверке отсутствия этой записи.
+    if (!hold) return { wallet: user, checkpoint: { balanceAfter: user.balance } }
+    const wallet = releaseWalletHold(user, hold.walletFunding, hold.reserveKopecks)
+    return { wallet, checkpoint: { balanceAfter: wallet.balance } }
+  }, allowMissing
+)
+
+// Только внутренний сервис сверки, не HTTP-маршрут. Оператор подтверждает
+// точную операцию и свидетельство провайдера; новых запросов здесь нет.
+export const reconcileIncludedAiUsage = async ({ tenantId, operationId, token, providerUsage, confirmedNoCharge = false, evidence }) => {
+  if (!String(evidence || '').trim() || !token) throw new Error('Требуется основание сверки и владелец резерва')
+  await dbConnect()
+  const usage = await AiUsage.findOne({ tenantId, operationId, coveredByTariff: true, 'includedLock.token': token }).lean()
+  if (!usage) throw new Error('Операция сверки не найдена')
+  return reconcileIncludedSnapshot(usage, { tenantId, operationId, token, providerUsage, confirmedNoCharge })
+}
+
+// Оба входа сверки опираются на первое чтение: повторное чтение может
+// незаметно перенести основание отмены на уже отправленную операцию.
+const reconcileIncludedSnapshot = async (usage, { tenantId, operationId, token, providerUsage, confirmedNoCharge }) => {
+  if (!token || usage.includedLock?.token !== token) throw new Error('Операция сверки не найдена')
+  const reservation = { tenantId, usageId: usage._id, operationId, includedLock: usage.includedLock }
+  if (!confirmedNoCharge) return settlePlatformAiUsage(reservation, providerUsage)
+  await AiUsage.updateOne(
+    { ...usageIdentity(reservation), coveredByTariff: true,
+      status: { $eq: usage.status, $in: ['reserving', 'reserved', 'dispatching', 'reconciliation'] } },
+    { $set: { status: 'failed', errorCode: 'AI_RECONCILED_NO_CHARGE' } }
   )
+  const saved = await AiUsage.findOne(usageIdentity(reservation)).lean()
+  if (['failed', 'succeeded'].includes(saved?.status)) await releaseTenantAiIncluded(saved.includedLock)
+  return saved
+}
+
+export const reconcilePlatformAiUsage = async ({ tenantId, operationId, usageId, token, providerUsage, confirmedNoCharge = false, evidence }) => {
+  if (!String(evidence || '').trim() || !usageId) throw new Error('Требуется точная операция и основание сверки')
+  await dbConnect()
+  const usage = await AiUsage.findOne({ _id: usageId, tenantId, operationId }).lean()
+  if (!usage) throw new Error('Операция не найдена')
+  if (usage.coveredByTariff) return reconcileIncludedSnapshot(usage, { tenantId, operationId, token, providerUsage, confirmedNoCharge })
+  const reservation = { tenantId, operationId, usageId }
+  if (!confirmedNoCharge) return settlePlatformAiUsage(reservation, providerUsage)
+  if (usage.walletProtocol !== 1) throw new Error('Восстановление платной операции старой версии требует отдельного доказательства')
+  // Выиграть переход точно прочитанного состояния ПЕРЕД возвратом.
+  // Устаревшее reserving не отменяет уже активированную/отправленную операцию.
+  await AiUsage.updateOne(
+    { ...usageIdentity(reservation), walletProtocol: 1,
+      status: { $eq: usage.status, $in: ['reserving', 'reserved', 'dispatching', 'reconciliation'] } },
+    { $set: { status: 'failed', errorCode: 'AI_RECONCILED_NO_CHARGE' } }
+  )
+  const saved = await AiUsage.findOne(usageIdentity(reservation)).lean()
+  if (saved?.status === 'failed') await refundUsageWallet(reservation, true)
+  return saved
 }
 
 export const isAiBalanceError = (error) =>

@@ -13,7 +13,7 @@ export const queryKeys = {
   expiredProposals: ['expiredProposals'],
   eventProposals: (eventId) => ['eventProposals', eventId],
   transactions: (params = {}) => ['transactions', params],
-  transactionsAll: ['transactions', {}],
+  transactionsAll: ['transactions', { scope: 'list' }],
   transactionsList: ['transactions', { scope: 'list' }],
   eventTransactions: (eventId) => ['transactions', 'event', eventId],
   statistics: (params = {}) => ['statistics', params],

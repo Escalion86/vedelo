@@ -102,7 +102,7 @@ export const PUT = async (req, { params }) => {
     'promoRedemptions', 'allowedTariffIds', 'pendingTariffChange', 'pendingBillingReceipt',
     'ozonBillingCredits', 'tariffPaymentCredits', 'billingRevision', 'bankRefundAdjustments',
     'tariffPeriods', 'tariffGifts', 'walletSources', 'walletCredits', 'bonusBalance', 'tariffAutoRenew', 'subscriptionCancellations',
-    'manualBalanceCharges', 'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets',
+    'manualBalanceCharges', 'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets', 'aiUsageWallet',
   ]
   if (Object.keys(body).some((key) => key.startsWith('$') || key.includes('.') || protectedKeys.includes(key))) {
     return NextResponse.json({ success: false, error: 'Используйте управление доступом к тарифам' }, { status: 400 })

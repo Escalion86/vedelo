@@ -1,23 +1,24 @@
 import { atom } from 'jotai'
-import { getData } from '@helpers/CRUD'
-import { DEFAULT_EVENT } from '@helpers/constants'
-import isLoadedAtom from '@state/atoms/isLoadedAtom'
-// import eventsAtom from '@state/atoms/eventsAtom'
-import { atomWithDefault } from 'jotai/utils'
 import { atomFamily } from 'jotai-family'
-import { setAtomValue } from '@state/storeHelpers'
+import { apiJson } from '@helpers/apiClient'
+import { queryClientAtom, queryValueAtom } from '../queryCollectionBridge'
 
-export const eventFullSelectorAsync = atomFamily((id) =>
-  atom(async () => {
-    if (!id) return DEFAULT_EVENT
-    const res = await getData('/api/events/' + id, {}, null, null, false)
-    setAtomValue(isLoadedAtom('eventFullAtomAsync' + id), true)
-    return res
-  })
-)
-
-const eventFullAtomAsync = atomFamily((id) =>
-  atomWithDefault((get) => get(eventFullSelectorAsync(id)))
-)
-
+// Сохранён старый интерфейс, но отдельного atomWithDefault с копией нет.
+const eventFullAtomAsync = atomFamily((id) => {
+  const cached = queryValueAtom(['event', id], null)
+  return atom(
+    (get) => {
+      const value = get(cached)
+      if (value || !id) return value
+      const client = get(queryClientAtom)
+      return client?.fetchQuery({ queryKey: ['event', id], queryFn: async ({ signal }) => {
+        const payload = await apiJson(`/api/events/${encodeURIComponent(id)}`, { signal })
+        if (!payload?.data?._id) throw new Error('Не удалось загрузить работу')
+        return payload.data
+      } }) ?? null
+    },
+    (get, set, value) => set(cached, value)
+  )
+})
+export const eventFullSelectorAsync = eventFullAtomAsync
 export default eventFullAtomAsync

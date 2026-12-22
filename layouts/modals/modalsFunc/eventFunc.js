@@ -4,8 +4,7 @@ import { normalizeTransactionCategory } from '@helpers/transactionCategory.mjs'
 import { transactionDeletePrompt, transactionsForEvent } from '@helpers/transactionAllocations.mjs'
 import useSnackbar from '@helpers/useSnackbar'
 import { paymentSummary } from '@helpers/paymentSummary.mjs'
-import { IMPORTANT_NOTE_MAX_LENGTH } from '@helpers/eventImportantNote.mjs'
-import CabinetIcon from '@components/CabinetIcon'
+import ImportantNoteEditor from './ImportantNoteEditor'
 import CompactEventForm from '@components/CompactEventForm'
 import { EVENT_STATUSES } from '@helpers/constants'
 import DateTimePicker from '@components/DateTimePicker'
@@ -32,7 +31,6 @@ import ClientPicker from '@components/ClientPicker'
 import ColleaguePicker from '@components/ColleaguePicker'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
-  DEFAULT_ADDRESS,
   DEFAULT_EVENT,
   TRANSACTION_CATEGORIES,
   TRANSACTION_TYPES,
@@ -100,165 +98,14 @@ import { shouldShowColleagueTransferControls } from '@helpers/firstRunWizard.mjs
 import { canUseProposalBuilder } from '@helpers/proposalAccess'
 import { resolveWorkItemTerminology } from '@helpers/workItemTerminology.mjs'
 
-const normalizeAddressValue = (rawAddress) => {
-  const normalized = { ...DEFAULT_ADDRESS }
-
-  if (!rawAddress) return normalized
-
-  if (typeof rawAddress === 'string') {
-    return { ...normalized, comment: rawAddress }
-  }
-
-  if (typeof rawAddress !== 'object') return normalized
-
-  Object.keys(DEFAULT_ADDRESS).forEach((key) => {
-    if (
-      key in rawAddress &&
-      rawAddress[key] !== undefined &&
-      rawAddress[key] !== null
-    ) {
-      normalized[key] = rawAddress[key]
-    }
-  })
-
-  return normalized
-}
-
-const getChangedPastDate = (value, previousValue, today) => {
-  if (!value) return null
-  const date = dayjs(value)
-  if (!date.isBefore(today, 'day')) return null
-  if (previousValue && date.isSame(dayjs(previousValue), 'day')) return null
-  return date.format('DD.MM.YYYY')
-}
-
-const normalizeOtherContacts = (contacts) => {
-  if (!Array.isArray(contacts)) return []
-  return contacts
-    .map((item) => {
-      if (!item || typeof item !== 'object') return null
-      return {
-        clientId: item.clientId ?? null,
-        comment: typeof item.comment === 'string' ? item.comment : '',
-      }
-    })
-    .filter(Boolean)
-}
-
-const normalizeAdditionalEvents = (items) => {
-  if (!Array.isArray(items)) return []
-  return items
-    .map((item) => {
-      if (!item || typeof item !== 'object') return null
-      const kind = item.kind === 'event' ? 'event' : 'task'
-      const done = kind === 'task' && Boolean(item.done)
-      return {
-        _id: item._id,
-        kind,
-        googleSyncMode: item.googleSyncMode,
-        googleDurationMinutes: item.googleDurationMinutes,
-        title: typeof item.title === 'string' ? item.title : '',
-        description:
-          typeof item.description === 'string' ? item.description : '',
-        date: item.date ?? null,
-        done,
-        doneAt: done ? item.doneAt ?? null : null,
-        googleCalendarEventId:
-          typeof item.googleCalendarEventId === 'string'
-            ? item.googleCalendarEventId
-            : '',
-      }
-    })
-    .filter(Boolean)
-}
-
-const requiresStartDate = (status) => status !== 'draft' && status !== 'canceled'
-
-const getSuggestedDecisionAdditionalEventDate = (eventDateValue) => {
-  const now = new Date()
-  const suggested = new Date(now)
-  suggested.setDate(suggested.getDate() + 3)
-  suggested.setSeconds(0, 0)
-
-  if (!eventDateValue) return suggested.toISOString()
-  const eventDate = new Date(eventDateValue)
-  if (Number.isNaN(eventDate.getTime())) return suggested.toISOString()
-
-  const latestAllowed = new Date(eventDate)
-  latestAllowed.setDate(latestAllowed.getDate() - 1)
-  latestAllowed.setSeconds(0, 0)
-
-  return (
-    suggested.getTime() > latestAllowed.getTime() ? latestAllowed : suggested
-  ).toISOString()
-}
-
-function ImportantNoteEditor({ value, onChange, locked }) {
-  const [opened, setOpened] = useState(false)
-  const editor = useRef(null)
-  const moveFocus = useRef(false)
-  const expanded = opened || Boolean(value)
-  useEffect(() => {
-    if (!moveFocus.current) return
-    moveFocus.current = false
-    editor.current?.querySelector(expanded ? 'textarea' : 'button')?.focus()
-  }, [expanded])
-
-  if (locked && !value) return null
-  const pin = <CabinetIcon name="pushpin" size={16} />
-  const action = 'inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-(--cabinet-accent) hover:bg-(--cabinet-selected) focus-visible:outline-2 focus-visible:outline-(--cabinet-accent)'
-  return (
-    <div ref={editor} className="min-w-0 py-1">
-      {expanded ? (
-        <>
-          <Textarea
-            label={<span className="flex items-center gap-1.5 text-(--cabinet-accent)">{pin}Важно</span>}
-            ariaLabel="Важно"
-            inputClassName="min-w-0 resize-y"
-            value={value}
-            onChange={(text) => {
-              setOpened(true)
-              onChange(text)
-            }}
-            maxLength={IMPORTANT_NOTE_MAX_LENGTH}
-            fullWidth
-            smallMargin
-          />
-          {!locked && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="px-1 text-xs tabular-nums text-(--cabinet-muted)">
-                {value.length} / {IMPORTANT_NOTE_MAX_LENGTH}
-              </span>
-              <button
-                type="button"
-                className={action}
-                aria-label="Убрать важное"
-                onClick={() => {
-                  moveFocus.current = true
-                  setOpened(false)
-                  onChange('')
-                }}
-              >
-                Убрать
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <button
-          type="button"
-          className={action}
-          onClick={() => {
-            moveFocus.current = true
-            setOpened(true)
-          }}
-        >
-          {pin}Добавить важное
-        </button>
-      )}
-    </div>
-  )
-}
+import {
+  normalizeAddressValue,
+  getChangedPastDate,
+  normalizeOtherContacts,
+  normalizeAdditionalEvents,
+  requiresStartDate,
+  getSuggestedDecisionAdditionalEventDate,
+} from './eventFormValues'
 
 const eventFunc = (
   eventId,

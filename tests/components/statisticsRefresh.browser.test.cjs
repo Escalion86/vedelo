@@ -11,9 +11,11 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import StatisticsContent from './layouts/content/StatisticsContent';
 import {useEventActions} from './helpers/useEventsQuery';
 import {modalsFuncAtom} from '@state/atoms';
+import {bindQueryStore} from './state/queryCollectionBridge';
 import loggedUserAtom from './state/atoms/loggedUserAtom';
 const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
 const store=createStore();
+bindQueryStore(store, client);
 store.set(loggedUserAtom,{_id:'qa',trialEndsAt:'2099-01-01'});
 function App(){
   const [modal,setModal]=useState(null);

@@ -36,6 +36,8 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       feature,
       model,
       coveredProviderKopecks = 0,
+      includedLock = null,
+      includedMonth = null,
     }
   ) => {
     const path = pathFor(id)
@@ -58,6 +60,8 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
     const budget = {
       amountKopecks,
       holdKopecks,
+      includedLock,
+      includedMonth,
       coveredProviderKopecks: coveredProvider,
       spentKopecks: 0,
       spentCoveredProviderKopecks: 0,
@@ -120,6 +124,8 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
         'Резерв закрыт. Рассчитайте стоимость повторно.',
         'AI_BUDGET_CLOSED'
       )
+    if (Object.values(budget.operations || {}).some((operation) => !['succeeded', 'failed'].includes(operation.status)))
+      throw new FileImportError('Требуется завершение или сверка предыдущей операции.', 'AI_RECONCILIATION_REQUIRED', 409)
     if (
       budget.platform &&
       budget.spentKopecks >= Number(budget.holdKopecks ?? budget.amountKopecks) &&
@@ -133,11 +139,12 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
     const claimed = await users.updateOne(
       {
         ...scope,
+        [`${path}.version`]: budget.version,
         [`${path}.closed`]: false,
         [operationPath]: { $exists: false },
       },
       {
-        $set: { [operationPath]: { status: 'running', startedAt: new Date() } },
+        $set: { [operationPath]: { status: 'prepared', startedAt: new Date() } },
         $inc: { [`${path}.version`]: 1 },
       }
     )
@@ -149,53 +156,33 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       )
     let result
     try {
-      result = await request()
+      // Транспорт обязан вызвать этот барьер непосредственно перед fetch.
+      // Неудача до барьера доказанно не отправлена, после — требует сверки.
+      result = await request(async () => {
+        const marked = await users.updateOne(
+          { ...scope, [`${path}.closed`]: false, [`${operationPath}.status`]: 'prepared' },
+          { $set: { [`${operationPath}.status`]: 'running' }, $inc: { [`${path}.version`]: 1 } }
+        )
+        if (!marked.matchedCount) throw new FileImportError('Операция уже отправлена или закрыта.', 'AI_OPERATION_INTERRUPTED')
+      })
       if (!result)
         throw new FileImportError('ИИ-провайдер недоступен.', 'AI_UNAVAILABLE')
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const current = await read(id)
-        if (current.closed)
-          throw new FileImportError('Резерв закрыт.', 'AI_BUDGET_CLOSED')
-        const charge = current.platform
-          ? getFileImportCharge(current, result.usage)
-          : { charged: 0, uncovered: 0 }
-        const saved = await users.updateOne(
-          {
-            ...scope,
-            [`${path}.version`]: current.version,
-            [`${operationPath}.status`]: 'running',
-            [`${path}.closed`]: false,
-          },
-          {
-            $set: {
-              [operationPath]: {
-                status: 'succeeded',
-                result,
-                ...charge,
-                finishedAt: new Date(),
-              },
-            },
-            $inc: {
-              [`${path}.spentKopecks`]: charge.charged,
-              [`${path}.spentCoveredProviderKopecks`]:
-                charge.coveredProviderKopecks || 0,
-              [`${path}.version`]: 1,
-            },
-          }
-        )
-        if (saved.matchedCount) return result
-      }
-      throw new FileImportError(
-        'Не удалось сохранить результат запроса.',
-        'AI_CHECKPOINT_FAILED'
-      )
+      const saved = await reconcile(id, operationId, { result, evidence: 'provider-response' })
+      if (saved.status !== 'succeeded')
+        throw new FileImportError('Операция закрыта сверкой.', 'AI_OPERATION_INTERRUPTED')
+      return saved.result
     } catch (error) {
+      await users.updateOne(
+        { ...scope, [`${operationPath}.status`]: 'prepared' },
+        { $set: { [operationPath]: { status: 'failed', errorCode: error.code || 'AI_BEFORE_DISPATCH_FAILED', finishedAt: new Date() } },
+          $inc: { [`${path}.version`]: 1 } }
+      )
       await users.updateOne(
         { ...scope, [`${operationPath}.status`]: 'running' },
         {
           $set: {
             [operationPath]: {
-              status: 'failed',
+              status: 'reconciliation',
               errorCode: error.code || 'AI_PROVIDER_FAILED',
               finishedAt: new Date(),
             },
@@ -211,6 +198,8 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       const budget = await read(id)
       if (!budget || budget.closed) return budget
+      if (Object.values(budget.operations || {}).some((operation) => !['succeeded', 'failed'].includes(operation.status)))
+        throw new FileImportError('Требуется сверка незавершённой операции. Резерв сохранён.', 'AI_RECONCILIATION_REQUIRED', 409)
       // Only the job lease owner closes a budget, after its requests have stopped.
       const holdKopecks = Number(budget.holdKopecks ?? budget.amountKopecks ?? 0)
       const refund = holdKopecks > budget.spentKopecks
@@ -239,5 +228,34 @@ export const createFileImportBudgetStore = ({ users, ownerId }) => {
       'AI_REFUND_PENDING'
     )
   }
-  return { read, reserve, execute, close }
+  // Внутреннее восстановление по точному бюджету и операции. Без сетевого
+  // вызова и без смены идентичности/владельца. CAS защищает поздний ответ.
+  const reconcile = async (id, operationId, { result, confirmedNoCharge = false, evidence } = {}) => {
+    if (!/^[a-z0-9_]+$/.test(operationId) || !String(evidence || '').trim())
+      throw new Error('Требуется точная операция и основание сверки')
+    const path = pathFor(id)
+    const operationPath = `${path}.operations.${operationId}`
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const budget = await read(id)
+      const operation = budget?.operations?.[operationId]
+      if (!operation) throw new Error('Операция не найдена')
+      if (['succeeded', 'failed'].includes(operation.status)) return operation
+      if (budget.closed) throw new Error('Резерв закрыт')
+      const charge = confirmedNoCharge || !budget.platform
+        ? { charged: 0, uncovered: 0, coveredProviderKopecks: 0 }
+        : getFileImportCharge(budget, result?.usage)
+      if (!confirmedNoCharge && !result) throw new Error('Требуется подтверждённый результат')
+      const saved = await users.updateOne(
+        { ...scope, [`${path}.version`]: budget.version, [`${path}.closed`]: false,
+          [`${operationPath}.status`]: operation.status },
+        { $set: { [operationPath]: { status: confirmedNoCharge ? 'failed' : 'succeeded',
+          ...(confirmedNoCharge ? { errorCode: 'AI_RECONCILED_NO_CHARGE' } : { result, ...charge }), finishedAt: new Date() } },
+          $inc: { [`${path}.spentKopecks`]: charge.charged,
+            [`${path}.spentCoveredProviderKopecks`]: charge.coveredProviderKopecks || 0, [`${path}.version`]: 1 } }
+      )
+      if (saved.matchedCount) return (await read(id)).operations[operationId]
+    }
+    throw new FileImportError('Сверка конфликтует с завершением операции.', 'AI_OPERATION_BUSY', 409)
+  }
+  return { read, reserve, execute, close, reconcile }
 }

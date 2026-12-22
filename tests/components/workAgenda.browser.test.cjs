@@ -26,7 +26,10 @@ import settingsAtom from '@state/atoms/siteSettingsAtom'
 import ModalsPortal from '@layouts/modals/ModalsPortal'
 import modalsAtom from '@state/atoms/modalsAtom'
 import windowDimensionsAtom from '@state/atoms/windowDimensionsAtom'
+import { bindQueryStore } from '@state/queryCollectionBridge'
 const store = createStore()
+const queryClient = new QueryClient()
+bindQueryStore(store, queryClient)
 store.set(windowDimensionsAtom, {width: innerWidth, height: innerHeight})
 store.set(loggedUserAtom, {_id: 'owner', tenantId: 'company'})
 store.set(settingsAtom, {custom:{primaryEntityTerminology:'orders'}})
@@ -72,7 +75,7 @@ const props = {
   notices:{messages:<div id="attention-messages">Одно сообщение</div>,past:<div>Две заявки</div>},
 }
 createRoot(document.querySelector('#root')).render(
-  <Provider store={store}><QueryClientProvider client={new QueryClient()}>
+  <Provider store={store}><QueryClientProvider client={queryClient}>
   <SnackbarProvider autoHideDuration={800}>
     <main className="cabinet-canvas"><AttentionWorkspace {...props} /></main>
     <CabinetDock mobile={innerWidth<604}/><ModalsPortal />

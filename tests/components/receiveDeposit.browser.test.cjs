@@ -4,12 +4,13 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 
-test(
-  'attention: deposit, task postponement and expanded lists, 390/1365 light/dark',
+for (const scope of ['list', 'agenda']) test(
+  `attention: deposit, task postponement and expanded lists, 390/1365 light/dark (${scope})`,
   { timeout: 120000 },
   async () => {
+    const ledgerKey = ['transactions', scope === 'list' ? { scope } : { scope, tenant: 'demo', owner: 'demo' }]
     const esbuild = require('../../mobile/node_modules/esbuild')
-    const { chromium } = require('playwright')
+    const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
     const mocks = {
       '@state/atoms':
         'import {atom} from "jotai"; export const modalsFuncAtom=atom({});',
@@ -19,7 +20,7 @@ test(
       '@helpers/useEventsQuery': `import {useQuery} from '@tanstack/react-query';
       export const useEventsQuery=({scope})=>useQuery({queryKey:['events',{scope}],queryFn:async()=>({data:scope==='drafts'&&window.event.status!=='draft'?[]:[window.event]}),initialData:{data:[window.event]}});
       export const useEventQuery=(id,event)=>({data:event});`,
-      '@helpers/useTransactionsQuery': `import {useQuery} from '@tanstack/react-query'; export const useTransactionsQuery=()=>useQuery({queryKey:['transactions',{}],queryFn:async()=>window.transactions,initialData:[]});`,
+      '@helpers/useTransactionsQuery': `import {useQuery} from '@tanstack/react-query'; export const useTransactionsQuery=()=>useQuery({queryKey:${JSON.stringify(ledgerKey)},queryFn:async()=>window.transactions,initialData:[]});`,
       '@helpers/useClientsQuery':
         'export const useClientsQuery=()=>({data:window.clients});',
       '@components/PastRequests': 'export default ()=>null;',
@@ -47,10 +48,11 @@ test(
       window.event={_id:'event',tenantId:'demo',status:'draft',eventType:'Корпоратив',waitDeposit:true,depositDueAt:due.toISOString(),depositExpectedAmount:15000,eventDate:date.toISOString(),address:{town:'Красноярск'}};
       window.clients=[];window.transactions=[];window.opened=0;window.postponed=0;
       const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});window.client=client;
-      const store=createStore();store.set(siteSettingsAtom,{custom:{primaryEntityTerminology:'orders'}});
+      import {bindQueryStore} from './state/queryCollectionBridge';
+      const store=createStore();bindQueryStore(store,client);store.set(siteSettingsAtom,{custom:{primaryEntityTerminology:'orders'}});
       store.set(modalsFuncAtom,{event:{view(){window.opened++}},confirm:({onConfirm})=>onConfirm(),add(props){store.set(modalsAtom,[{id:'deposit',props}])}});
       store.set(itemsFuncAtom,{event:{async set(patch){window.postponed++;window.event={...window.event,...patch};client.setQueriesData({queryKey:['events']},()=>({data:[window.event]}))}}});
-      function Badge(){const {data}=useQuery({queryKey:['events',{scope:'upcoming'}]});const {data:transactions=[]}=useQuery({queryKey:['transactions',{}]});return <section id="event-card"><EventCard eventId="event" event={data?.data[0]||window.event} transactions={transactions}/></section>}
+      function Badge(){const {data}=useQuery({queryKey:['events',{scope:'upcoming'}]});const {data:transactions=[]}=useQuery({queryKey:${JSON.stringify(ledgerKey)}});return <section id="event-card"><EventCard eventId="event" event={data?.data[0]||window.event} transactions={transactions}/></section>}
       createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={client}>
         <main className="cabinet-canvas" style={{padding:16,maxWidth:1280,margin:'auto'}}><h1>Важное</h1><Badge/><UpcomingEventsOverview/></main><ModalsPortal/>
       </QueryClientProvider></Provider>);
@@ -275,7 +277,7 @@ test(
             .waitFor()
           assert.match(await input.inputValue(), /12.?000/)
           if (dark) {
-            await page.waitForFunction(() => window.client.getQueryData(['transactions', {}])?.length === 4)
+            await page.waitForFunction(key => window.client.getQueryData(key)?.length === 4, ledgerKey)
             await page.keyboard.press('Escape')
             await input.waitFor({ state: 'detached' })
             await page.getByRole('button', { name: 'Задаток получен', exact: true }).click()

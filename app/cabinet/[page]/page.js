@@ -28,6 +28,7 @@ const normalizeCabinetProps = (input, sessionUser, page) => {
         : null,
     clients: Array.isArray(source.clients) ? source.clients : null,
     events: Array.isArray(source.events) ? source.events : [],
+    eventsLoaded: source.eventsLoaded === true && Array.isArray(source.events),
     eventsPaging:
       source.eventsPaging && typeof source.eventsPaging === 'object'
         ? source.eventsPaging
@@ -47,6 +48,10 @@ const normalizeCabinetProps = (input, sessionUser, page) => {
       source.transactionsComplete === true && Array.isArray(source.transactions),
     news: Array.isArray(source.news) ? source.news : [],
     services: Array.isArray(source.services) ? source.services : [],
+    servicesComplete: source.servicesComplete === true && Array.isArray(source.services),
+    usersComplete: source.usersComplete === true && Array.isArray(source.users),
+    serviceGroupsComplete: source.serviceGroupsComplete === true && Array.isArray(source.serviceGroups),
+    serviceGroups: Array.isArray(source.serviceGroups) ? source.serviceGroups : [],
     tariffs: Array.isArray(source.tariffs) ? source.tariffs : [],
     users: Array.isArray(source.users) ? source.users : [],
     serverSettings:

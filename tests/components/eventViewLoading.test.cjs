@@ -123,6 +123,9 @@ function loadComponent(file) {
       )
     }
     if (id.startsWith('./')) {
+      if (id === './EventOperationRow') {
+        return loadComponent(path.resolve(path.dirname(filename), id + '.js'))
+      }
       if (filename.startsWith(path.resolve('helpers') + path.sep)) {
         const helperFile = path.resolve(path.dirname(filename), id)
         return loadComponent(path.extname(helperFile) ? helperFile : `${helperFile}.js`)

@@ -130,6 +130,26 @@ test(
       assert.equal(plainQuote.available, false, 'без лимита нужен баланс')
       assert.equal(plainQuote.tariffIncluded.enabled, false)
 
+      // Пока первый вызов не завершён, одновременные операции не должны
+      // бесконечно использовать один и тот же остаток тарифа.
+      const concurrentUser = await Users.create({
+        balance: 0,
+        tariffId: includedTariff._id,
+        phone: '+790****0099',
+        email: 'concurrent@vedelo.test',
+      })
+      const concurrent = await Promise.allSettled(
+        ['parallel-a', 'parallel-b'].map((operationId) =>
+          billing.reservePlatformAiUsage({
+            tenantId: String(concurrentUser._id),
+            feature: 'event_draft',
+            operationId,
+          })
+        )
+      )
+      assert.equal(concurrent.filter((entry) => entry.status === 'fulfilled').length, 1,
+        'только одна незавершённая операция может занять последний лимит')
+
       const reservation = await billing.reservePlatformAiUsage({
         tenantId: coveredTenantId,
         feature: 'event_draft',

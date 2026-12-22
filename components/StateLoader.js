@@ -20,11 +20,13 @@ import { pages } from '@helpers/constants'
 import isPageAllowedForRole from '@helpers/pageAccess'
 import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
 import { sendClientLog } from '@helpers/clientLog'
-import { useEventActions } from '@helpers/useEventsQuery'
+import { useEventActions, useEventsQuery } from '@helpers/useEventsQuery'
 import { useClientActions } from '@helpers/useClientsQuery'
 import {
   useServiceActions,
   useServiceGroupActions,
+  useServiceGroupsQuery,
+  useSiteSettingsQuery,
 } from '@helpers/useEntityQueries'
 import { isPushSupported, syncPushSubscription } from '@helpers/pushClient'
 import useCabinetPerformanceMetrics from '@helpers/useCabinetPerformanceMetrics'
@@ -33,6 +35,7 @@ import { canEditActivityProfile, getActivityProfile } from '@helpers/activityPro
 import ActivityProfileDialog from '@components/ActivityProfileDialog'
 import useCabinetStateHydration from '@helpers/useCabinetStateHydration'
 import useServerSync from '@helpers/useServerSync'
+import { cabinetOwnerKey } from '@components/CabinetStateBoundary'
 import { reachGoalOnce } from '@helpers/metrikaGoals'
 import LearningVisitTracker from '@components/LearningVisitTracker'
 import GoogleTasksBetaPoller from '@components/GoogleTasksBetaPoller'
@@ -65,9 +68,15 @@ const StateLoader = (props) => {
   const clientActions = useClientActions()
   const serviceActions = useServiceActions()
   const serviceGroupActions = useServiceGroupActions()
+  useServiceGroupsQuery()
+  useSiteSettingsQuery()
+  useEventsQuery({
+    scope: props.eventsPaging?.scope === 'none' ? 'all' : (props.eventsPaging?.scope || 'all'),
+    enabled: props.eventsPaging?.scope !== 'none',
+  })
 
   useCabinetStateHydration(props)
-  useServerSync({ queryClient, serverSyncDisabled, snackbar })
+  useServerSync({ queryClient, serverSyncDisabled, snackbar, ownerKey: cabinetOwnerKey(loggedUser) })
 
   useWindowDimensionsRecoil()
 

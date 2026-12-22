@@ -58,10 +58,15 @@ const aiUsageSchema = {
   },
   status: {
     type: String,
-    enum: ['reserving', 'reserved', 'settling', 'succeeded', 'failed'],
+    enum: ['reserving', 'reserved', 'dispatching', 'reconciliation', 'settling', 'succeeded', 'failed'],
     default: 'reserving',
     index: true,
   },
+  includedMonth: { type: Date, default: null },
+  // Отсутствие/0 — историческая запись, без автоматического восстановления.
+  walletProtocol: { type: Number, default: 0 },
+  includedLock: { type: Schema.Types.Mixed, default: null },
+  settlement: { type: Schema.Types.Mixed, default: null },
   providerCostMicrorubles: {
     type: Number,
     default: 0,

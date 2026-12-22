@@ -16,8 +16,7 @@ import ContentWrapper from '@layouts/wrappers/ContentWrapper'
 // import loggedUserActiveRoleSelector from '@state/selectors/loggedUserActiveRoleSelector'
 // import { getSession } from 'next-auth/react'
 // import { useRouter } from 'next/router'
-import { Provider } from 'jotai'
-import store from '@state/store'
+import CabinetStateBoundary from '@components/CabinetStateBoundary'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import DomainMigrationBanner from '@components/DomainMigrationBanner'
@@ -113,7 +112,7 @@ function CabinetPage(props) {
   return (
     <>
       {/* <button onClick={() => signOut()}>SignOut</button> */}
-      <Provider store={store}>
+      <CabinetStateBoundary initial={props}>
         <StateLoader {...props}>
           {/* {loggedUser && ( */}
           <CabinetWrapper calendar={calendar} selectedDate={selectedDate}>
@@ -148,7 +147,7 @@ function CabinetPage(props) {
           </CabinetWrapper>
           {/* )} */}
         </StateLoader>
-      </Provider>
+      </CabinetStateBoundary>
     </>
   )
 }

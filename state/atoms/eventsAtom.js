@@ -1,5 +1,5 @@
-import { atom } from 'jotai'
+import { collectionAtom } from '../queryCollectionBridge'
 
-const eventsAtom = atom([])
+const eventsAtom = collectionAtom('events')
 
 export default eventsAtom
