@@ -667,7 +667,7 @@ test('Заявка Авито: после переключения доступ�
   } finally { await h.close() }
 })
 
-test('Меню: только Радист, переход к неразобранным через «Переписку»', runs, async () => {
+test('Меню: только Радист, без «Переписки», переход к неразобранным через «Важное» и прямую ссылку', runs, async () => {
   const h = await startHarness(entry, seams)
   try {
     for (const [width, dark] of matrix.filter(([width]) => width !== 320)) {
@@ -677,20 +677,55 @@ test('Меню: только Радист, переход к неразобра�
         if (url.pathname === '/api/clients/messenger-summary') return {hasChatIntegration:true,radistEnabled:true,radistUnassignedCount:1}
         if (url.pathname === '/api/integrations/radist' && body?.action === 'inbox') return {threads:[{id:'one',name:'Новый собеседник',kind:'avito',label:'Авито'}]}
       })
-      await page.getByRole('link',{name:'Переписка',exact:true}).press('Enter')
-      await page.waitForURL('**/cabinet/attention#attention-messages')
+      await page.getByRole('heading', {name:'Меню',exact:true}).waitFor()
+      const link = page.locator('a[href="/cabinet/attention#attention-messages"]')
+      assert.equal(await link.count(), 0)
+      assert.equal(await page.getByRole('link',{name:'Переписка',exact:true}).count(), 0)
+      await button('Поиск раздела').click()
+      const search = page.getByRole('searchbox', {name:'Поиск раздела'})
+      await search.fill('переписка')
+      await page.getByRole('status').filter({hasText:'Раздел не найден'}).waitFor()
+      assert.equal(await link.count(), 0)
+      assert.equal(await page.getByRole('link',{name:'Переписка',exact:true}).count(), 0)
+      assert.deepEqual(calls, [])
+      await search.fill('Важное')
+      await page.getByRole('link',{name:'Важное',exact:true}).press('Enter')
+      await page.waitForURL('**/cabinet/attention')
+      await button('Переписки').click()
       await button('Неразобранные · 1').waitFor()
       assert.ok(calls.every(path => path === '/api/clients/messenger-summary'))
       await button('Неразобранные · 1').click()
       await page.getByText('Новый собеседник',{exact:true}).waitFor()
       await checkPage(page, errors, `radist-menu-${width}-${dark}`)
+      assert.deepEqual(calls, ['/api/clients/messenger-summary', '/api/integrations/radist'])
+      await page.goto(h.origin + '/cabinet/menu?menu')
+      await page.getByRole('heading', {name:'Меню',exact:true}).waitFor()
+      calls.length = 0
+      await page.goto(h.origin + '/cabinet/attention#attention-messages')
+      await button('Неразобранные · 1').waitFor()
+      assert.deepEqual(calls, ['/api/clients/messenger-summary'])
+      await button('Неразобранные · 1').click()
+      await page.getByText('Новый собеседник',{exact:true}).waitFor()
+      assert.deepEqual(calls, ['/api/clients/messenger-summary', '/api/integrations/radist'])
+      assert.deepEqual(errors, [])
       await page.close()
     }
     const calls = []
-    const {page} = await prepare(h, 'menu-limited', 390, false, url => { calls.push(url.pathname) })
+    const {page, errors, button} = await prepare(h, 'menu-limited', 390, false, url => { calls.push(url.pathname) })
     await page.getByRole('heading', {name:'Меню',exact:true}).waitFor()
     assert.equal(await page.getByRole('link',{name:'Переписка',exact:true}).count(), 0)
+    assert.equal(await page.locator('a[href="/cabinet/attention#attention-messages"]').count(), 0)
+    await button('Поиск раздела').click()
+    const search = page.getByRole('searchbox', {name:'Поиск раздела'})
+    await search.fill('переписка')
+    await page.getByRole('status').filter({hasText:'Раздел не найден'}).waitFor()
+    assert.equal(await page.getByRole('link',{name:'Переписка',exact:true}).count(), 0)
+    assert.equal(await page.locator('a[href="/cabinet/attention#attention-messages"]').count(), 0)
+    await search.fill('Важное')
+    await page.getByRole('link',{name:'Важное',exact:true}).waitFor()
     assert.deepEqual(calls, [])
+    assert.deepEqual(errors, [])
+    await page.close()
   } finally { await h.close() }
 })
 

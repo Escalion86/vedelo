@@ -368,7 +368,7 @@ test(
 )
 
 test(
-  '«Переписка» видна только при чат-интеграции, подпись «Звонков» зависит от доступа к помощнику',
+  '«Переписка» отсутствует в меню при любых чат-интеграциях и ролях, подпись «Звонков» зависит от доступа к помощнику',
   { timeout: 180000 },
   async () => {
     const harness = await startHarness(
@@ -414,16 +414,23 @@ test(
         assert.deepEqual(errors, [])
         await page.close()
       }
-      for (const flag of ['avito', 'vk', 'telegram']) {
-        const { page, errors } = await open(`role=user&${flag}=1`)
-        const link = page.locator('a[href="/cabinet/attention#attention-messages"]:visible')
-        assert.equal(await link.count(), 1, flag)
-        assert.match(await link.innerText(), /Переписка/)
-        await page.getByRole('button', { name: 'Поиск раздела', expanded: false }).click()
-        await page.getByRole('searchbox', { name: 'Поиск раздела' }).fill('переписка')
-        await link.waitFor()
-        assert.deepEqual(errors, [])
-        await page.close()
+      for (const role of ['user', 'admin', 'dev']) {
+        for (const flag of ['', 'avito', 'vk', 'telegram']) {
+          const { page, errors } = await open(`role=${role}${flag ? `&${flag}=1` : ''}`)
+          const link = page.locator('a[href="/cabinet/attention#attention-messages"]')
+          assert.equal(await link.count(), 0, `${role}: ${flag}`)
+          assert.equal(await page.getByRole('link', { name: 'Переписка', exact: true }).count(), 0)
+          await page.getByRole('button', { name: 'Поиск раздела', expanded: false }).click()
+          const search = page.getByRole('searchbox', { name: 'Поиск раздела' })
+          await search.fill('переписка')
+          await page.getByRole('status').filter({ hasText: 'Раздел не найден' }).waitFor()
+          assert.equal(await link.count(), 0)
+          assert.equal(await page.getByRole('link', { name: 'Переписка', exact: true }).count(), 0)
+          await search.fill('Важное')
+          await page.locator('a[href="/cabinet/attention"]').waitFor()
+          assert.deepEqual(errors, [])
+          await page.close()
+        }
       }
       {
         const { page, errors } = await open('role=user&coach=1')

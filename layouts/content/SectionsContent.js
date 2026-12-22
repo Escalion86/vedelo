@@ -1,8 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useContext, useRef, useState } from 'react'
-import { QueryClientContext } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
 import getPersonFullName from '@helpers/getPersonFullName'
 import useCabinetPlan from '@helpers/useCabinetPlan'
 import { useAtomValue } from 'jotai'
@@ -12,9 +11,6 @@ import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import { canUseCallCoach } from '@helpers/callCoachAccess'
 import { resolveServerSyncDisabled } from '@helpers/serverSyncMode'
-import { getCustomValue } from '@helpers/customSettings'
-import useRadistAccess from '@helpers/useRadistAccess'
-import { useMessengerSummaryQuery } from '@helpers/useMessengerSummary'
 import { useSupportSummaryQuery } from '@helpers/useSupportTickets'
 import { useMissingPaymentReceiptsCountQuery } from '@helpers/usePaymentOperationsQuery'
 import { modalsFuncAtom } from '@state/atoms'
@@ -33,12 +29,6 @@ const chapters = [
     'Работа с клиентами',
     [
       ['calls', 'phone', null, 'Журнал и помощник аудио телефония входящие'],
-      [
-        'attention#attention-messages',
-        'chat',
-        'Переписка',
-        'Сообщения диалог Telegram Неразобранные',
-      ],
       ['client-reviews', 'star', null, 'Анкета'],
     ],
   ],
@@ -114,28 +104,13 @@ const known = new Set([
 const normalize = (text) =>
   text.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е')
 
-function SectionsWithRadistSummary(props) {
-  const { data } = useMessengerSummaryQuery({ enabled: !props.hasDirectChatIntegration })
-  return <SectionsMenu {...props} radistEnabled={data?.radistEnabled === true} />
-}
-
 export default function SectionsContent() {
   const user = useAtomValue(loggedUserAtom)
-  const radistAllowed = useRadistAccess(user)
   const siteSettings = useAtomValue(siteSettingsAtom)
-  const queryClient = useContext(QueryClientContext)
-  const hasDirectChatIntegration = [
-    'telegramBusinessEnabled',
-    'avitoEnabled',
-    'vkGroupEnabled',
-  ].some(key => getCustomValue(siteSettings?.custom, key) === true)
-  const props = { user, siteSettings, hasDirectChatIntegration }
-  return queryClient && radistAllowed
-    ? <SectionsWithRadistSummary {...props} />
-    : <SectionsMenu {...props} />
+  return <SectionsMenu user={user} siteSettings={siteSettings} />
 }
 
-function SectionsMenu({ user, siteSettings, hasDirectChatIntegration, radistEnabled }) {
+function SectionsMenu({ user, siteSettings }) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const searchButton = useRef(null)
@@ -261,8 +236,6 @@ function SectionsMenu({ user, siteSettings, hasDirectChatIntegration, radistEnab
   const sections = sources.map(([heading, rows], i) => {
     const links = rows
       .map(([key, icon, title, keywords = '']) => {
-        if (key === 'attention#attention-messages' && !hasDirectChatIntegration && !radistEnabled)
-          return null
         const page = pages.find((p) => p.href === key)
         if (page && !isPageAllowedForRole(page.accessRoles, user?.role))
           return null
