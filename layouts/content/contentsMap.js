@@ -1,41 +1,42 @@
 import EventsContent from './EventsContent'
-import PromoCodesContent from './PromoCodesContent'
+import createDeferredSection from './createDeferredSection'
 import AttentionContent from './AttentionContent'
 import TasksContent from './TasksContent'
 import ClientsContent from './ClientsContent'
 import CallsContent from './CallsContent'
-import DevContent from './DevContent'
 import TransactionsContent from './TransactionsContent'
 import SettingsContent from './SettingsContent'
-import IntegrationsContent from './IntegrationsContent'
-import ImportExportContent from './ImportExportContent'
 import DocumentsContent from './DocumentsContent'
 import ProposalsContent from './ProposalsContent'
 import ListsContent from './ListsContent'
 import NotificationsContent from './NotificationsContent'
 import ReferralsContent from './ReferralsContent'
-import SiteReferralSettingsContent from './SiteReferralSettingsContent'
-import AiUsageAdminContent from './AiUsageAdminContent'
-import RegistrationTrialSettingsContent from './RegistrationTrialSettingsContent'
-import SiteContactsSettingsContent from './SiteContactsSettingsContent'
-import SiteBillingProviderContent from './SiteBillingProviderContent'
-import PhoneAuthSettingsContent from './PhoneAuthSettingsContent'
 import StatisticsContent from './StatisticsContent'
 import ServicesContent, { ServiceHeaderAction } from './ServicesContent'
 import UsersContent from './UsersContent'
 import ProfileContent from './ProfileContent'
-import TariffsContent from './TariffsContent'
 import SectionsContent from './SectionsContent'
-import SiteNewsContent from './SiteNewsContent'
 import TariffSelectContent from './TariffSelectContent'
 import HistoryContent from './HistoryContent'
 import ClientReviewsContent from './ClientReviewsContent'
 import ReviewPageSettingsContent from './ReviewPageSettingsContent'
 import FeedbackContent from './FeedbackContent'
 import BillingHistoryContent from './BillingHistoryContent'
-import BillingOperationsContent from './BillingOperationsContent'
-import ServiceAnalyticsContent from './ServiceAnalyticsContent'
-import LearningContent from './LearningContent'
+const PromoCodesContent = createDeferredSection('promo-codes', () => import('./PromoCodesContent'))
+const DevContent = createDeferredSection('dev', () => import('./DevContent'))
+const IntegrationsContent = createDeferredSection('integrations', () => import('./IntegrationsContent'))
+const ImportExportContent = createDeferredSection('import', () => import('./ImportExportContent'))
+const SiteReferralSettingsContent = createDeferredSection('site-referrals', () => import('./SiteReferralSettingsContent'))
+const AiUsageAdminContent = createDeferredSection('ai-usage', () => import('./AiUsageAdminContent'))
+const RegistrationTrialSettingsContent = createDeferredSection('registration-trial', () => import('./RegistrationTrialSettingsContent'))
+const SiteContactsSettingsContent = createDeferredSection('site-contacts', () => import('./SiteContactsSettingsContent'))
+const SiteBillingProviderContent = createDeferredSection('site-billing-provider', () => import('./SiteBillingProviderContent'))
+const PhoneAuthSettingsContent = createDeferredSection('phone-auth', () => import('./PhoneAuthSettingsContent'))
+const SiteNewsContent = createDeferredSection('site-news', () => import('./SiteNewsContent'))
+const TariffsContent = createDeferredSection('tariffs', () => import('./TariffsContent'))
+const BillingOperationsContent = createDeferredSection('billing-operations', () => import('./BillingOperationsContent'))
+const ServiceAnalyticsContent = createDeferredSection('service-analytics', () => import('./ServiceAnalyticsContent'))
+const LearningContent = createDeferredSection('learning', () => import('./LearningContent'))
 
 const UpcomingEventsContent = (props) => (
   <EventsContent filter="upcoming" {...props} />

@@ -1,11 +1,11 @@
 {
   "name": "vedelo",
-  "version": "1.72.10",
+  "version": "1.72.11",
   "private": true,
   "scripts": {
     "test:file-import": "node --test server/fileImport.test.mjs server/fileImportBudget.integration.test.mjs server/aiChatCompletion.test.js",
     "dev": "next dev --webpack",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "coach:setup": "node scripts/telephony/setup.mjs",
     "coach:line": "node scripts/telephony/line.mjs",
