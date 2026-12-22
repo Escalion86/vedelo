@@ -18,7 +18,7 @@ describe('mobile voice event draft', () => {
   it('applies only valid recognized fields and keeps missing values', () => {
     expect(applyVoiceDraftFields(current, {
       eventType: ' Свадьба ',
-      eventDate: '2026-08-15T18:30:00+07:00',
+      eventDate: new Date(2026, 7, 15, 18, 30).toISOString(),
       contractSum: 50_000.4,
       depositExpectedAmount: 10_000,
       address: { town: ' Сосновоборск ', street: 'Весенняя', house: '12' },
@@ -33,6 +33,14 @@ describe('mobile voice event draft', () => {
       street: 'Весенняя',
       house: '12',
     })
+  })
+
+  it('сохраняет момент времени при переводе из +07:00 в местное время формы', () => {
+    const { eventDate } = applyVoiceDraftFields(current, {
+      eventDate: '2026-08-15T18:30:00+07:00',
+    }, new Set())
+    expect(eventDate).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    expect(new Date(eventDate.replace(' ', 'T')).toISOString()).toBe('2026-08-15T11:30:00.000Z')
   })
 
   it('does not accept an unknown client or invalid amounts and dates', () => {

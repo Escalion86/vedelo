@@ -122,9 +122,14 @@ it('serialization сохраняет точность исходных дат и
   const result = serializeEventDraft(draft, allowed)
   expect(result).toMatchObject({ eventDate: fixture.eventDate, dateEnd: fixture.dateEnd,
     description: fixture.description, clientId: 'local-client', servicesIds: ['archived-service'] })
-  draft.values.eventDate = '2026-10-03 10:30'
+  // Местное начало должно предшествовать окончанию с фиксированным смещением +07:00.
+  draft.values.eventDate = '2026-10-02 10:30'
   draft.values.description = 'Новый текст'
-  expect(serializeEventDraft(draft, allowed)).toMatchObject({ eventDate: new Date(2026, 9, 3, 10, 30).toISOString(), description: 'Новый текст' })
+  expect(serializeEventDraft(draft, allowed)).toMatchObject({
+    eventDate: new Date(2026, 9, 2, 10, 30).toISOString(),
+    dateEnd: fixture.dateEnd,
+    description: 'Новый текст',
+  })
 })
 it('фильтрует неизвестные услуги и не переносит служебные и web-only поля', () => {
   const draft = createEventDraft({ ...fixture, tenantId: ' чужой ', role: 'admin', showOnSite: true } as Event)
