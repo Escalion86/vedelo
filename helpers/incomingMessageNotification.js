@@ -82,6 +82,16 @@ export const buildIncomingMessagePushPayload = ({
     clientId || conversationId || messageId || Date.now()
   )
 
+  let url = eventId
+    ? `/cabinet/eventsUpcoming?openEvent=${eventId}`
+    : '/cabinet/clients'
+  if (target === 'web' && !isRecording && clientId) {
+    url = `/cabinet/clients?openMessenger=${encodeURIComponent(String(clientId))}`
+    if (provider === 'avito' && conversationId) {
+      url += `&messengerProvider=avito&messengerConversationId=${encodeURIComponent(String(conversationId))}`
+    }
+  }
+
   return {
     title: isRecording
       ? `Получена запись звонка · ${safeClientName}`
@@ -96,12 +106,7 @@ export const buildIncomingMessagePushPayload = ({
     silent: isRecording ? false : !isFirstInSeries,
     requireInteraction: isRecording ? true : isFirstInSeries,
     data: {
-      url:
-        target === 'web' && !isRecording && clientId
-          ? `/cabinet/clients?openMessenger=${encodeURIComponent(String(clientId))}`
-          : eventId
-            ? `/cabinet/eventsUpcoming?openEvent=${eventId}`
-            : '/cabinet/clients',
+      url,
       clientId: String(clientId || ''),
       eventId,
       provider,

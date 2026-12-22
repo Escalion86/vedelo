@@ -285,6 +285,7 @@ test(
           assert.equal((await call({ ozonBillingCredits: {} })).status, 400)
           assert.equal((await call({ tariffPeriods: [{ amount: 10000 }] })).status, 400)
           assert.equal((await call({ tariffGifts: [{ count: 100 }] })).status, 400)
+          assert.equal((await call({ tariffTrialAdjustments: [{ days: 100 }] })).status, 400)
           assert.equal((await call({ tariffActiveUntil: '2099-01-01' })).status, 403)
           const limited = await Tariffs.create({ title: 'Год без помесячной оплаты', price: 2500, allowedMonths: [12] })
           assert.equal((await call({ tariffId: String(limited._id) })).status, 409)
@@ -1108,6 +1109,185 @@ test(
         assert.equal(+(await read(actor._id)).tariffActiveUntil, +end)
         await Users.updateOne(access.billingIdentity(owner), { $set: { archive: true } })
         assert.equal((await send({ expectedUntil: data.tariffActiveUntil })).status, 403)
+      })
+      const createTrial = async (update = {}) => {
+        const id = new mongoose.Types.ObjectId()
+        const startedAt = new Date(Date.now() - 3_600_000)
+        const endsAt = new Date(+startedAt + 14 * 86_400_000)
+        await Users.create({
+          _id: id, tenantId: id, balance: 1500, tariffId: business._id, trialUsed: true,
+          trialActivatedAt: startedAt, trialEndsAt: endsAt, tariffActiveUntil: endsAt,
+          registrationOffer: {
+            tariffId: business._id, tariffTitle: business.title, startedAt, endsAt,
+            welcomeMessage: 'Прежние условия', featureKeys: ['allowAi'], featureLabels: ['ИИ'],
+          },
+          ...update,
+        })
+        return read(id)
+      }
+      const createTrialDeveloper = async () => {
+        const actor = await fresh()
+        await Users.updateOne(access.billingIdentity(actor), { $set: { role: 'dev' } })
+        return { user: { ...actor, role: 'dev' }, tenantId: String(actor.tenantId), authType: 'web' }
+      }
+      const trialCommand = (user, fields = {}) => ({
+        action: 'switchTrial', tariffId: String(free._id), expectedTariffId: String(user.tariffId),
+        expectedUntil: user.trialEndsAt.toISOString(), expectedRevision: user.billingRevision ?? 0, ...fields,
+      })
+      await t.test('developer switches and extends a registration trial without payment; reload, rights and atomic audit', async () => {
+        const { getUserTariffAccess } = await import('../helpers/tariffAccess.js')
+        const target = await createTrial()
+        const alternative = await Tariffs.create({ title: 'Документы', price: 1800, allowedMonths: [6], allowDocuments: true })
+        context = await createTrialDeveloper()
+        const send = (body) => routes.POST(request(target._id, body))
+        const reload = async () => (await (await routes.GET(request(target._id))).json()).data
+        const choice = trialCommand(target, { tariffId: String(alternative._id) })
+        assert.equal((await reload()).registrationTrial?.endsAt, choice.expectedUntil)
+        assert.equal(getUserTariffAccess(target, [business, alternative]).allowDocuments, false)
+        const switched = await send(choice)
+        assert.equal(switched.status, 200)
+        const { data } = await switched.json()
+        assert.deepEqual((await reload()).registrationTrial, data.registrationTrial)
+        assert.equal(data.canGiftTariff, false)
+        assert.equal(data.tariffTrialAdjustments, undefined)
+        const after = await read(target._id)
+        assert.equal(String(after.tariffId), String(alternative._id))
+        assert.equal(+after.trialEndsAt, +target.trialEndsAt)
+        assert.equal(+after.tariffActiveUntil, +target.trialEndsAt)
+        assert.equal(+after.trialActivatedAt, +target.trialActivatedAt)
+        assert.equal(+after.registrationOffer.startedAt, +target.registrationOffer.startedAt)
+        assert.equal(String(after.registrationOffer.tariffId), String(after.tariffId))
+        assert.equal(after.registrationOffer.tariffTitle, alternative.title)
+        assert.ok(after.registrationOffer.featureKeys.includes('allowDocuments'))
+        assert.ok(!after.registrationOffer.featureKeys.includes('allowAi'))
+        assert.equal(after.registrationOffer.welcomeMessage, '')
+        assert.equal(getUserTariffAccess(after, [business, alternative]).allowDocuments, true)
+        assert.equal(getUserTariffAccess(after, [business, alternative]).registrationOfferActive, true)
+        const { tariffId: _destination, ...extend } = trialCommand(after, { action: 'extendTrial', days: 7 })
+        const replies = await Promise.all([send(extend), send(extend)])
+        assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 409])
+        assert.equal((await send(extend)).status, 409)
+        assert.equal((await send(choice)).status, 409)
+        const saved = await Users.findOne(access.billingIdentity(target))
+          .select('+tariffTrialAdjustments +tariffGifts +tariffPeriods +walletSources').lean()
+        const expected = +target.trialEndsAt + 7 * 86_400_000
+        for (const date of [saved.trialEndsAt, saved.tariffActiveUntil, saved.registrationOffer.endsAt])
+          assert.equal(+date, expected)
+        assert.equal((await reload()).registrationTrial.endsAt, new Date(expected).toISOString())
+        assert.equal(String(saved.tariffId), String(alternative._id))
+        assert.equal(saved.balance, target.balance)
+        assert.equal(saved.bonusBalance, target.bonusBalance)
+        assert.equal(saved.nextChargeAt, null)
+        assert.equal(saved.pendingTariffChange, null)
+        assert.equal(saved.trialUsed, true)
+        assert.equal(saved.tariffGifts, undefined)
+        assert.equal(saved.tariffPeriods, undefined)
+        assert.equal(saved.walletSources, undefined)
+        assert.equal((await read(target._id)).tariffTrialAdjustments, undefined)
+        const audits = saved.tariffTrialAdjustments
+        assert.deepEqual(audits.map((entry) => [entry.action, String(entry.developerId), +entry.previousUntil, +entry.endsAt]), [
+          ['switchTrial', String(context.user._id), +target.trialEndsAt, +target.trialEndsAt],
+          ['extendTrial', String(context.user._id), +target.trialEndsAt, expected],
+        ])
+        assert.equal(String(audits[0].previousTariffId), String(business._id))
+        assert.equal(String(audits[0].tariffId), String(alternative._id))
+        assert.equal(audits[1].days, 7)
+        assert.equal(await Payments.countDocuments({ tenantId: target.tenantId, userId: target._id }), 0)
+      })
+      await t.test('registration trial commands reject permissions, stale data and ineligible subscriptions', async () => {
+        const target = await createTrial()
+        const developer = await createTrialDeveloper()
+        const send = (fields = {}, user = target) => routes.POST(request(user._id, trialCommand(user, fields)))
+        context = {}
+        assert.equal((await send()).status, 401)
+        for (const denied of [
+          { ...developer, user: target, tenantId: String(target.tenantId) },
+          { ...developer, user: { ...developer.user, role: 'admin' } },
+          { ...developer, user: { ...developer.user, archive: true } },
+          { ...developer, user: { ...developer.user, impersonation: { active: true } } },
+          { ...developer, session: { user: { impersonation: { active: true } } } },
+          { ...developer, authType: 'mobile' },
+          { ...developer, tenantId: String(target.tenantId) },
+        ]) {
+          context = denied
+          assert.equal((await send()).status, 403)
+        }
+        context = developer
+        for (const invalid of [
+          { tariffId: { $ne: null } }, { expectedTariffId: 'broken' }, { expectedUntil: null },
+          { expectedRevision: '0' }, { expectedRevision: -1 }, { balance: 0 }, { tenantId: String(target._id) },
+        ]) assert.equal((await send(invalid)).status, 400)
+        const { tariffId: _destination, ...extend } = trialCommand(target, { action: 'extendTrial' })
+        for (const days of [undefined, '1', 0, 1.5, 366, { $gt: 1 }])
+          assert.equal((await routes.POST(request(target._id, { ...extend, days }))).status, 400)
+        assert.equal((await send({ tariffId: String(secret._id) })).status, 403)
+        assert.equal((await send({ tariffId: String(new mongoose.Types.ObjectId()) })).status, 404)
+        assert.equal((await send({ tariffId: String(business._id) })).status, 409)
+        assert.equal((await send({ expectedRevision: target.billingRevision + 1 })).status, 409)
+        assert.equal((await send({ expectedUntil: new Date(+target.trialEndsAt + 1).toISOString() })).status, 409)
+        assert.deepEqual(await read(target._id), target)
+        const expired = new Date(Date.now() - 60_000)
+        const gift = { tariffId: business._id, startsAt: new Date(), endsAt: target.trialEndsAt }
+        for (const fields of [
+          { nextChargeAt: target.trialEndsAt },
+          { tariffActiveUntil: expired, trialEndsAt: expired, registrationOffer: { ...target.registrationOffer, endsAt: expired } },
+          { pendingTariffChange: { tariffId: free._id, startsAt: target.trialEndsAt } },
+          { registrationOffer: null }, { trialUsed: false }, { pendingBillingReceipt: { key: 'pending' } },
+          { tariffPeriods: [{ ...gift, months: 1, amount: 1000 }] },
+          { tariffPeriods: [{ ...gift, gift: true, amount: 0 }] }, { tariffGifts: [gift] },
+        ]) {
+          const user = await createTrial(fields)
+          const { data } = await (await routes.GET(request(user._id))).json()
+          assert.equal(data.registrationTrial, null)
+          assert.equal((await send({}, user)).status, 409)
+          assert.deepEqual(await read(user._id), user)
+        }
+        const arch = await createTrial({ archive: true })
+        assert.equal((await send({}, arch)).status, 403)
+        await Users.updateOne(access.billingIdentity(developer.user), { $set: { role: 'admin' } })
+        assert.equal((await send()).status, 403)
+      })
+      await t.test('switch accepts a granted hidden plan and rejects an old request after returning to the same plan', async () => {
+        context = await createTrialDeveloper()
+        const user = await createTrial({ allowedTariffIds: [bro._id] })
+        const command = trialCommand(user, { tariffId: String(bro._id) })
+        const send = (body) => routes.POST(request(user._id, body))
+        const forged = { ...user, tenantId: context.user.tenantId }
+        assert.equal((await service.adjustRegistrationTrial({
+          user: forged, developerId: context.user._id, command,
+        })).status, 409)
+        assert.equal((await send(command)).status, 200)
+        const hidden = await read(user._id)
+        assert.equal(String(hidden.tariffId), String(bro._id))
+        assert.deepEqual(hidden.allowedTariffIds, user.allowedTariffIds)
+        assert.equal((await send(trialCommand(hidden, { tariffId: String(business._id) }))).status, 200)
+        assert.equal((await send(command)).status, 409)
+        const current = await read(user._id)
+        assert.equal(String(current.tariffId), String(user.tariffId))
+        assert.equal(+current.trialEndsAt, +user.trialEndsAt)
+        assert.equal(current.billingRevision, user.billingRevision + 2)
+      })
+      await t.test('registration trial edit and a concurrent purchase cannot both apply the same billing snapshot', async () => {
+        context = await createTrialDeveloper()
+        const user = await createTrial()
+        const paid = await Tariffs.create({ title: 'Покупка', price: 700 })
+        const { tariffId: _destination, ...extend } = trialCommand(user, { action: 'extendTrial', days: 1 })
+        const [trial, purchase] = await Promise.all([
+          routes.POST(request(user._id, extend)), service.change({ user, tariff: paid }),
+        ])
+        assert.equal(Number(trial.ok) + Number(purchase.ok), 1)
+        const current = await read(user._id)
+        assert.equal(current.billingRevision, user.billingRevision + 1)
+        if (purchase.ok) {
+          assert.equal(String(current.tariffId), String(paid._id))
+          assert.equal(current.trialEndsAt, null)
+          assert.ok(current.nextChargeAt)
+          assert.equal(current.balance, user.balance - 700)
+        } else {
+          assert.equal(+current.trialEndsAt, +user.trialEndsAt + 86_400_000)
+          assert.equal(current.balance, user.balance)
+        }
+        assert.equal((await routes.POST(request(user._id, extend))).status, 409)
       })
       await t.test('three-month purchase, calendar month gift and renewal preserve prepaid value', async () => {
         const developerId = new mongoose.Types.ObjectId()

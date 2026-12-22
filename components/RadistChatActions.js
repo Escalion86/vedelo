@@ -98,7 +98,7 @@ export function RadistAttach({ sources, clientId, onAttached }) {
   )
 }
 
-export function RadistThreadActions({ conversation, clientId, onChanged }) {
+export function RadistThreadActions({ conversation, clientId, onChanged, label }) {
   const cache = useQueryClient()
   const { busy, error, run } = useRadistAction()
   const [confirm, setConfirm] = useState(false)
@@ -146,22 +146,26 @@ export function RadistThreadActions({ conversation, clientId, onChanged }) {
     <details className="max-h-[34dvh] shrink-0 overflow-y-auto">
       <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium" onClick={(event) => {
         if (!event.currentTarget.parentElement.open && !thread) void check()
-      }}>Действия чата</summary>
+      }}>Настройки рабочего чата</summary>
       <fieldset disabled={busy || checking} aria-busy={busy || checking} className="flex min-w-0 flex-col gap-2 pb-2">
         {(busy || checking || note) && <p role="status">{busy || checking ? 'Обновляем…' : note}</p>}
         {(error || checkError) && <Notice tone="error" role="alert">{error || checkError} {checkError && <ChatAction onClick={check}>Повторить</ChatAction>}</Notice>}
-        {confirm ? <PrivateChatConfirmation busy={busy} onConfirm={() => act('private')} onCancel={() => setConfirm(false)} /> : draft ? <>
-          <label className="flex min-h-11 cursor-pointer items-center gap-2"><input type="checkbox" checked={draft.allowReply} onChange={(e) => setDraft({ ...draft, allowReply: e.target.checked })} />Разрешить ответы из Ведело</label>
-          {!thread.hasLead && <label className="flex min-h-11 cursor-pointer items-center gap-2"><input type="checkbox" checked={draft.autoLead} onChange={(e) => setDraft({ ...draft, autoLead: e.target.checked })} />Создать заявку при следующем входящем</label>}
+        {thread && <p className="text-sm font-medium [overflow-wrap:anywhere]">{label}</p>}
+        {thread && (confirm ? <PrivateChatConfirmation busy={busy} onConfirm={() => act('private')} onCancel={() => setConfirm(false)} /> : draft ? <>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2"><input type="checkbox" checked={draft.allowReply} onChange={(e) => setDraft({ ...draft, allowReply: e.target.checked })} />Разрешить отправку ответов из Ведело в этот чат</label>
+          {!thread.hasLead && <label className="flex min-h-11 cursor-pointer items-center gap-2"><input type="checkbox" checked={draft.autoLead} onChange={(e) => setDraft({ ...draft, autoLead: e.target.checked })} />Создать черновик заявки при следующем входящем сообщении</label>}
           <div className="flex flex-wrap gap-2"><ChatAction variant="primary" onClick={() => act('update', draft)}>{thread.active ? 'Сохранить' : 'Возобновить'}</ChatAction><ChatAction onClick={() => setDraft(null)}>Отмена</ChatAction></div>
-        </> : <div className="flex flex-wrap gap-2">
-          {thread && <ChatAction onClick={() => setDraft({ allowReply: !!thread.allowReply, autoLead: !!thread.autoLead })}>{thread.active ? 'Разрешения чата' : 'Снять с паузы'}</ChatAction>}
-          {thread?.active && <>
-            <ChatAction onClick={() => act('pause')}>Пауза</ChatAction>
-            {historyAllowed && <ChatAction onClick={() => act('sync')}>Загрузить последние 20 сообщений</ChatAction>}
-          </>}
-          <ChatAction onClick={() => setConfirm(true)}>Личная переписка</ChatAction>
-        </div>}
+        </> : <>
+          <p className="text-sm text-(--cabinet-muted)">Здесь можно настроить ответы и создание заявок. Пауза временно останавливает обмен сообщениями в Ведело. Личная переписка скрывает чат из рабочих и отключает приём новых сообщений.</p>
+          <div className="flex flex-wrap gap-2">
+            <ChatAction onClick={() => setDraft({ allowReply: !!thread.allowReply, autoLead: !!thread.autoLead })}>{thread.active ? 'Ответы и заявки' : 'Снять с паузы'}</ChatAction>
+            {thread.active && <>
+              <ChatAction onClick={() => act('pause')}>Пауза</ChatAction>
+              {historyAllowed && <ChatAction onClick={() => act('sync')}>Загрузить последние 20 сообщений</ChatAction>}
+            </>}
+            <ChatAction onClick={() => setConfirm(true)}>Личная переписка</ChatAction>
+          </div>
+        </>)}
         {thread?.active && source?.rules?.history === false && <p className="text-sm text-(--cabinet-muted)">Загрузка истории выключена в настройках аккаунта.</p>}
       </fieldset>
     </details>

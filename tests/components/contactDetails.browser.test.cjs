@@ -149,7 +149,7 @@ test(
           ])
           await page.goto(harness.origin + '/chat')
           await page.getByText('Пример сообщения').waitFor()
-          const channel = page.getByRole('combobox', { name: 'Канал связи' })
+          const channel = page.getByRole('combobox', { name: 'Канал ответа' })
           await channel.click()
           await page.getByRole('option', { name:'Телеграм' }).click()
           assert.equal(await channel.innerText(), 'Телеграм')

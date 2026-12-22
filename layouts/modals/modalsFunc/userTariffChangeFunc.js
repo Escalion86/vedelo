@@ -1,10 +1,12 @@
 import PersonalTariffSettings from '@components/PersonalTariffSettings'
 import TariffGift from '@components/TariffGift'
+import TariffTrial from '@components/TariffTrial'
 import FormWrapper from '@components/FormWrapper'
 import ComboBox from '@components/ComboBox'
 import AppButton from '@components/AppButton'
 import Notice from '@components/Notice'
 import tariffsAtom from '@state/atoms/tariffsAtom'
+import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import userSelector from '@state/selectors/userSelector'
 import userEditSelector from '@state/selectors/userEditSelector'
 import { modalsFuncAtom } from '@state/atoms'
@@ -18,6 +20,7 @@ import getPersonFullName from '@helpers/getPersonFullName'
 const userTariffChangeFunc = (userId, onSuccess) => {
   const UserTariffChangeModal = ({ closeModal }) => {
     const initialTariffs = useAtomValue(tariffsAtom)
+    const loggedUser = useAtomValue(loggedUserAtom)
     const user = useAtomValue(userSelector(userId))
     const setUser = useSetAtom(userEditSelector)
     const modalsFunc = useAtomValue(modalsFuncAtom)
@@ -37,6 +40,8 @@ const userTariffChangeFunc = (userId, onSuccess) => {
         : 'Бесплатно'
 
     const preferences = usePersonalTariffs(userId)
+    const canAdjustTrial = loggedUser?.role === 'dev' && !loggedUser.archive &&
+      !loggedUser.impersonation?.active && Boolean(preferences.data?.registrationTrial)
     const tariffs = preferences.data?.tariffs ?? initialTariffs
 
     const options = useMemo(
@@ -142,6 +147,15 @@ const userTariffChangeFunc = (userId, onSuccess) => {
           Текущий баланс пользователя:{' '}
           {Number(user.balance ?? 0).toLocaleString('ru-RU')} руб.
         </div>
+        {canAdjustTrial && (
+          <>
+            <TariffTrial user={user} preferences={preferences} disabled={isSaving} onSuccess={onSuccess} />
+            <div className="border-t border-[var(--surface-card-border)] pt-3">
+              <h3 className="font-semibold">Обычное подключение тарифа</h3>
+              <p className="text-sm">Это не смена пробного тарифа: подключение заменит пробный период и может списать деньги с баланса.</p>
+            </div>
+          </>
+        )}
         <ComboBox
           label="Тариф"
           items={options}

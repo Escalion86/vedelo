@@ -252,6 +252,7 @@ const ContactsIconsButtons = ({
   forceTelegram = true,
   forceMax = true,
   showChat = false,
+  allowNovofon = showChat,
   avitoEventId,
   compactButtons = false,
   cabinetIcons = false,
@@ -408,7 +409,7 @@ const ContactsIconsButtons = ({
             buttonClassName={compactButtonClassName}
           />
         ) : null
-      ) : user?.phone || (showChat && user?.whatsapp) ? (
+      ) : user?.phone || (allowNovofon && user?.whatsapp) ? (
         <NovofonCallButton
           client={user}
           phoneIcon={
@@ -421,7 +422,7 @@ const ContactsIconsButtons = ({
             ) : undefined
           }
           withTitle={withTitle}
-          allowNovofon={showChat}
+          allowNovofon={allowNovofon}
           preferred={preferredChannel === 'phone'}
           className={compactButtonClassName}
         />

@@ -11,6 +11,9 @@ import { billingIdentity, canSelectTariff } from '@helpers/personalTariffs.mjs'
 const fail = (error, status) =>
   NextResponse.json({ success: false, error }, { status })
 
+const trialActions = ['switchTrial', 'extendTrial']
+const trialFields = '+tariffPeriods +tariffGifts +pendingBillingReceipt'
+
 const resolve = async (req) => {
   const context = await getRequestContext(req)
   if (!context.user?._id || !context.tenantId)
@@ -23,9 +26,16 @@ const resolve = async (req) => {
   if (!admin && id !== String(context.user._id))
     return { error: fail('Нет доступа', 403) }
   await dbConnect()
-  const target = admin ? await Users.findById(id).lean() : context.user
+  const target = admin ? await Users.findById(id).select('tenantId').lean() : context.user
   if (!target) return { error: fail('Пользователь не найден', 404) }
-  const user = await Users.findOne(billingIdentity(target)).lean()
+  const developer = context.user.role === 'dev' && !context.user.archive &&
+    !context.user.impersonation?.active && !context.session?.user?.impersonation?.active &&
+    String(context.user.tenantId ?? context.user._id) === String(context.tenantId)
+  const trialDeveloper = developer && context.authType === 'web' && await Users.exists({
+    ...billingIdentity(context.user), role: 'dev', archive: { $ne: true },
+  })
+  const query = Users.findOne(billingIdentity(target))
+  const user = await (trialDeveloper ? query.select(trialFields) : query).lean()
   if (
     !user ||
     (!admin && String(user.tenantId || user._id) !== String(context.tenantId))
@@ -34,13 +44,17 @@ const resolve = async (req) => {
   const self = id === String(context.user._id) &&
     String(user.tenantId ?? user._id) === String(context.tenantId) &&
     !context.user.impersonation?.active && !context.session?.user?.impersonation?.active && !user.archive
-  const developer = context.user.role === 'dev' && !context.user.archive &&
-    !context.user.impersonation?.active && !context.session?.user?.impersonation?.active &&
-    String(context.user.tenantId ?? context.user._id) === String(context.tenantId)
-  return { user, admin, self, developerId: developer ? context.user._id : null }
+  return { user, admin, self, developerId: developer ? context.user._id : null, trialDeveloper: Boolean(trialDeveloper) }
 }
 
-const response = async (user, { admin, developerId }) => {
+const response = async (user, context) => {
+  const { admin, developerId, trialDeveloper } = context
+  if (trialDeveloper && user !== context.user) {
+    // Reload with the private state used for eligibility, without returning it.
+    user = await Users.findOne(billingIdentity(user)).select(trialFields).lean()
+    if (!user) return fail('Пользователь не найден', 404)
+  }
+  const registrationTrial = trialDeveloper ? personalTariffs.registrationTrial(user) : null
   const all = await Tariffs.find({}).sort({ price: 1, title: 1 }).lean()
   const tariffs = await withAiIncludedEstimates(
     all.filter((tariff) => admin || canSelectTariff(user, tariff))
@@ -60,7 +74,13 @@ const response = async (user, { admin, developerId }) => {
         tariffId: user.tariffId,
         tariffActiveUntil: user.tariffActiveUntil ?? null,
         nextChargeAt: user.nextChargeAt ?? null,
-        canGiftTariff: Boolean(developerId && !user.archive && tariffs.some(
+        registrationTrial,
+        ...(trialDeveloper ? {
+          registrationOffer: user.registrationOffer ?? null,
+          trialEndsAt: user.trialEndsAt ?? null,
+          billingRevision: user.billingRevision ?? 0,
+        } : {}),
+        canGiftTariff: Boolean(developerId && !registrationTrial && !user.archive && tariffs.some(
           (tariff) => String(tariff._id) === String(user.tariffId) && tariff.price > 0
         )),
         pendingTariffChange: pending
@@ -86,8 +106,16 @@ export const POST = async (req) => {
   const context = await resolve(req)
   if (context.error) return context.error
   const body = await req.json().catch(() => null)
-  if (!body || !['grant', 'schedule', 'cancel', 'autoRenew', 'terminate', 'gift'].includes(body.action))
+  if (!body || !['grant', 'schedule', 'cancel', 'autoRenew', 'terminate', 'gift', ...trialActions].includes(body.action))
     return fail('Некорректное действие', 400)
+  if (trialActions.includes(body.action)) {
+    if (!context.trialDeveloper) return fail('Нет доступа', 403)
+    const result = await personalTariffs.adjustRegistrationTrial({
+      user: context.user, developerId: context.developerId, command: body,
+    })
+    if (!result.ok) return fail(result.error, result.status)
+    return response(result.user, context)
+  }
   if (body.action === 'gift') {
     if (!context.developerId || context.user.archive) return fail('Нет доступа', 403)
     if (Object.keys(body).some((key) => !['action', 'tariffId', 'expectedUntil', 'unit', 'count'].includes(key)))

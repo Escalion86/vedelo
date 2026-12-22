@@ -15,13 +15,17 @@ const { startHarness } = require('./periodPickerHarness.cjs')
 const entry = `
   import { createRoot } from 'react-dom/client'
   import { Provider, createStore } from 'jotai'
+  import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
   import { DEFAULT_TARIFF } from './helpers/constants'
   import modalsAtom from './state/atoms/modalsAtom'
   import itemsFuncAtom from './state/atoms/itemsFuncAtom'
   import tariffsAtom from './state/atoms/tariffsAtom'
+  import { bindQueryStore } from './state/queryCollectionBridge'
   import tariffFunc from './layouts/modals/modalsFunc/tariffFunc'
   import ModalsPortal from './layouts/modals/ModalsPortal'
   const store = createStore()
+  const query = new QueryClient()
+  bindQueryStore(store, query)
   window.saved = []
   store.set(itemsFuncAtom, { tariff: { set: (tariff, clone) => {
     window.saved.push({ tariff, clone })
@@ -29,7 +33,9 @@ const entry = `
   } } })
   store.set(tariffsAtom, [{ ...DEFAULT_TARIFF, _id: 'paid', title: 'Профи', price: 500 }])
   window.openPlan = (id, clone = false) => store.set(modalsAtom, [{ id: 'editor', props: tariffFunc(id, clone) }])
-  createRoot(document.getElementById('root')).render(<Provider store={store}><ModalsPortal /></Provider>)
+  createRoot(document.getElementById('root')).render(
+    <Provider store={store}><QueryClientProvider client={query}><ModalsPortal /></QueryClientProvider></Provider>
+  )
 `
 
 test('Редактор тарифа сохраняет выбор сроков и не разрешает пустой набор', { timeout: 240000 }, async (t) => {

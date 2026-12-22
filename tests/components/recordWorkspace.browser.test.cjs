@@ -30,7 +30,8 @@ const mocks = {
     const log = key => id => window.actions.push(key+':'+id)
     export const modalsFuncAtom=atom({
       event:{view:log('event'),edit:log('edit'),statusEdit:log('status'),additionalEvents:log('task')},
-      client:{view:log('client'),edit:log('change'),events:log('history'),add:log('new'),createEvent:log('work')},
+      client:{view:log('client'),edit:log('change'),events:log('history'),add:log('new'),createEvent:log('work'),
+        messenger:(id, options)=>window.actions.push([id,options])},
       transaction:{add:log('payment')}
     })`,
   '@state/atoms/siteSettingsAtom': `import {atom} from 'jotai'
@@ -97,6 +98,25 @@ test.before(async () => {
   harness = await startHarness(app, mocks, '#root{height:100dvh;margin:0}')
 })
 test.after(() => harness?.close())
+
+test('Ссылка из уведомления открывает указанный чат только у доступного клиента', async () => {
+  const page = await harness.browser.newPage()
+  try {
+    await page.goto(harness.origin + '/cabinet/clients?clients&openMessenger=one&messengerProvider=telegram&messengerConversationId=thread-1')
+    await page.waitForFunction(() => window.actions?.length === 1)
+    assert.deepEqual(await page.evaluate(() => window.actions), [['one', {
+      provider:'telegram', conversationId:'thread-1', radistThreadId:'', openLatest:true,
+    }]])
+    await page.goto(harness.origin + '/cabinet/clients?clients&openMessenger=two')
+    await page.waitForFunction(() => window.actions?.length === 1)
+    assert.deepEqual(await page.evaluate(() => window.actions), [['two', {
+      provider:'', conversationId:'', radistThreadId:'', openLatest:true,
+    }]])
+    await page.goto(harness.origin + '/cabinet/clients?clients&openMessenger=absent&radistThreadId=private')
+    await page.getByText('Клиенты не найдены', {exact:true}).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.actions), [])
+  } finally { await page.close() }
+})
 
 const checkCounts = async (page, counts) => {
   const filters = page.getByRole('group', { name: 'Быстрые фильтры' })

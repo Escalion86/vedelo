@@ -4,9 +4,11 @@ import { channelStore, channelsFor } from '@server/messengerChannels'
 import { historyPage, parseBefore } from '@server/messengerHistory'
 import { configs, sourceFor } from '@server/radistApi'
 import { radistSourcesForClient } from '@server/radistContacts'
+import { canUseRadistPhotos, isRadistPhoto, radistPhotoThreadSource } from '@server/radistPhotos'
 import { replyAllowed, sourceLabel } from '@server/radistRules'
 import { archivedDirect } from '@server/radistRouting'
 import { acknowledge, validMessageIds } from '@server/messengerState'
+import { acknowledgeAvito } from '@server/avitoReadReceipts'
 import {
   isMessenger,
   messengerChannels,
@@ -80,19 +82,27 @@ const normalizeConversation = (provider, conversation, cfg) => {
   })
 }
 
-const normalizeMessage = (provider, message, label) => ({
-  _id: String(message._id),
-  conversationId: String(message.conversationId),
-  provider,
-  providerLabel: label || channelName(provider, message),
-  direction: message.direction,
-  unread: message.unread,
-  text: message.text || '',
-  attachments: Array.isArray(message.attachments) ? message.attachments : [],
-  sentAt: message.sentAt || message.createdAt || null,
-  createdAt: message.createdAt || null,
-  status: message.status || '',
-})
+const normalizeMessage = (provider, message, label, allowedPhotoClientId) => {
+  const radist = provider === 'radist'
+  const isPhoto = radist && isRadistPhoto(message)
+  const photoClientId = isPhoto ? allowedPhotoClientId : null
+  return {
+    _id: String(message._id),
+    conversationId: String(message.conversationId),
+    provider,
+    providerLabel: label || channelName(provider, message),
+    direction: message.direction,
+    unread: message.unread,
+    text: (photoClientId && message.photoCaption) || message.text || '',
+    ...(radist ? { isPhoto } : {}),
+    attachments: radist
+      ? photoClientId ? [{ photoUrl: `/api/clients/${photoClientId}/messenger/photos/${message._id}` }] : []
+      : Array.isArray(message.attachments) ? message.attachments : [],
+    sentAt: message.sentAt || message.createdAt || null,
+    createdAt: message.createdAt || null,
+    status: message.status || '',
+  }
+}
 
 const formatCallMessageText = (call) => {
   const direction =
@@ -150,6 +160,7 @@ const loadClientMessenger = async ({
   clientId,
   access,
   radistAllowed,
+  radistPhotos = false,
   summary = false,
   provider,
   before,
@@ -176,7 +187,7 @@ const loadClientMessenger = async ({
           : {}),
       })
         .select(
-          'clientId eventId lastMessageText lastMessageAt lastIncomingAt unreadCount avitoItemTitle avitoItemId avitoAccountId raw.payload.value.user_id raw.value.user_id businessConnectionId businessAccountUserId kind clientName status allowReply connectionId companyId historyExhausted'
+          'clientId eventId lastMessageText lastMessageAt lastIncomingAt unreadCount avitoItemTitle avitoItemId avitoAccountId raw.payload.value.user_id raw.value.user_id businessConnectionId businessAccountUserId kind clientName status allowReply connectionId companyId historyExhausted threadKey chatId sourceChatId accountId'
         )
         .sort({ lastMessageAt: -1, _id: -1 })
         .lean(),
@@ -237,9 +248,16 @@ const loadClientMessenger = async ({
     pages.filter((p) => p.before).map((p) => [p.provider, p.before])
   )
   const labels = new Map(conversations.map((c) => [c._id, c.providerLabel]))
+  const radistThreads = groups.find((group) => group.provider === 'radist')?.threads || []
+  const photoThreads = new Set(radistPhotos && client
+    ? radistThreads.filter((thread) => radistPhotoThreadSource(cfg, thread)).map((thread) => String(thread._id))
+    : [])
   const messages = [
     ...pages.flatMap((page) =>
-      page.messages.map((m) => normalizeMessage(page.provider, m, labels.get(String(m.conversationId))))
+      page.messages.map((m) => {
+        const id = String(m.conversationId)
+        return normalizeMessage(page.provider, m, labels.get(id), photoThreads.has(id) ? clientId : null)
+      })
     ),
     ...calls.map((item) => normalizeCallMessage(item, clientId)),
   ].sort(orderMessages)
@@ -299,6 +317,7 @@ export const GET = async (req, { params }) => {
     return jsonError('Нет доступа', 403, 'forbidden')
   const data = await loadClientMessenger({
     radistAllowed,
+    radistPhotos: canUseRadistPhotos(context, access),
     tenantId,
     clientId,
     access,
@@ -373,6 +392,15 @@ export const PATCH = async (req, { params }) => {
     ])
     if (thread && archivedDirect(cfg?.sources, provider, thread)) return jsonError('Прямой канал в архиве.', 409, 'archived')
   }
+  if (provider === 'avito') {
+    const result = await acknowledgeAvito({ scope, messageIds })
+    if (!result) return jsonError('Переписка не найдена', 404, 'not_found')
+    const { conversation, ...receipt } = result
+    return NextResponse.json({
+      success: true,
+      data: { provider, conversationId, unreadCount: conversation.unreadCount, ...receipt },
+    })
+  }
   const thread = await acknowledge({
     ...channelStore(provider),
     scope,
@@ -442,6 +470,7 @@ export const POST = async (req, { params }) => {
     })
     const data = await loadClientMessenger({
       radistAllowed,
+      radistPhotos: canUseRadistPhotos(context, access),
       tenantId,
       clientId,
       access,
@@ -450,7 +479,7 @@ export const POST = async (req, { params }) => {
     })
     return NextResponse.json(
       { success: true, data: { ...data, sentMessageId: String(message._id) } },
-      { status: 201 }
+      { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
     )
   } catch (error) {
     const failure = replyError(error)

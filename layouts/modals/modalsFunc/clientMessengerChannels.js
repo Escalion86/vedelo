@@ -5,6 +5,7 @@ const BRANDS = {
   vk: ['vk', 'ВКонтакте'],
   telegram: ['telegram', 'Телеграм'],
   whatsapp: ['whatsapp', 'WhatsApp'],
+  novofon: ['phone', 'Новофон'],
 }
 
 export const conversationKey = (row) => `${row.provider}:${row._id}`
@@ -30,7 +31,7 @@ export function channelOptions(conversations, sources) {
     const identity = provider === 'radist' ? sourceKey(kind, source) : null
     if (identity) existing.add(identity)
     return {
-      key: conversationKey(conversation), icon, conversation,
+      key: conversationKey(conversation), icon, brand, conversation,
       label: `${brand}${itemTitle ? ` — ${itemTitle}` : ''}${archived ? ' · архив' : ''}`,
       account: bySource.get(identity)?.name || (providerLabel?.includes(' · ') ? providerLabel.split(' · ').slice(1).join(' · ') : ''),
       sourceId: provider === 'radist' ? source : null,
@@ -62,6 +63,29 @@ export function channelOptions(conversations, sources) {
       const suffix = id.slice(-6)
       const collision = options.some((other) => other !== option && other.conversation?._id.slice(-6) === suffix)
       option.label += ` · ${collision ? option.key : `№${suffix}`}`
+    }
+  }
+  for (const option of options) {
+    option.description = [
+      option.label,
+      option.account && !option.label.includes(` · ${option.account}`) ? `Аккаунт: ${option.account}` : '',
+      option.sourceId != null && !option.label.includes(`аккаунт №${option.sourceId}`) ? `аккаунт №${option.sourceId}` : '',
+    ].filter(Boolean).join(' · ')
+  }
+  const byIcon = new Map()
+  for (const option of options) {
+    if (!option.conversation) continue
+    if (!byIcon.has(option.icon)) byIcon.set(option.icon, [])
+    byIcon.get(option.icon).push(option)
+  }
+  for (const group of byIcon.values()) {
+    if (group.length < 2) continue
+    for (const option of group) {
+      const peers = group.filter((other) => other !== option)
+      option.sourceCaption = peers.some((other) => other.sourceId === option.sourceId)
+        ? `№${option.conversation._id.slice(-6)}`
+        : option.sourceId == null ? 'Прямой'
+          : option.account && !peers.some((other) => other.account === option.account) ? option.account : `№${option.sourceId}`
     }
   }
   return options

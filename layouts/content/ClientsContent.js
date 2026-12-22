@@ -65,6 +65,9 @@ const ClientsContent = ({ onHeaderCountChange }) => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const searchParams = useSearchParams()
   const messengerClientId = searchParams.get('openMessenger') || ''
+  const messengerProvider = searchParams.get('messengerProvider') || ''
+  const messengerConversationId = searchParams.get('messengerConversationId') || ''
+  const radistThreadId = searchParams.get('radistThreadId') || ''
   const messengerClient = clients.find(
     (client) => client._id === messengerClientId
   )
@@ -90,6 +93,9 @@ const ClientsContent = ({ onHeaderCountChange }) => {
     if (messengerClientId) {
       const url = new URL(window.location.href)
       url.searchParams.delete('openMessenger')
+      url.searchParams.delete('messengerProvider')
+      url.searchParams.delete('messengerConversationId')
+      url.searchParams.delete('radistThreadId')
       window.history.replaceState(
         null,
         '',
@@ -117,15 +123,21 @@ const ClientsContent = ({ onHeaderCountChange }) => {
       openedMessenger.current = ''
       return
     }
+    const destination = JSON.stringify([messengerClientId, messengerProvider, messengerConversationId, radistThreadId])
     if (
       !messengerClient ||
       !modalsFunc.client?.messenger ||
-      openedMessenger.current === messengerClientId
+      openedMessenger.current === destination
     )
       return
-    openedMessenger.current = messengerClientId
-    modalsFunc.client.messenger(messengerClientId)
-  }, [messengerClientId, messengerClient, modalsFunc.client])
+    openedMessenger.current = destination
+    modalsFunc.client.messenger(messengerClientId, {
+      provider: messengerProvider,
+      conversationId: messengerConversationId,
+      radistThreadId,
+      openLatest: true,
+    })
+  }, [messengerClientId, messengerProvider, messengerConversationId, radistThreadId, messengerClient, modalsFunc.client])
 
   const groupedEvents = useMemo(() => {
     const groups = new Map()

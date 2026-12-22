@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
 import CabinetIcon from '@components/CabinetIcon'
 import AppButton from '@components/AppButton'
-import ClientMessengerChannelSelect from './ClientMessengerChannelSelect'
+import ClientMessengerChannelSelect, { ChannelIcon } from './ClientMessengerChannelSelect'
 import styles from './RecordDetails.module.css'
 import details from './ContactDetails.module.css'
 import {
@@ -14,11 +14,9 @@ import {
   messageThreadKey,
   messagesForThreads,
 } from './clientMessengerChannels'
-import formatDateTime from '@helpers/formatDateTime'
 import getPersonFullName from '@helpers/getPersonFullName'
 import useSnackbar from '@helpers/useSnackbar'
 import { useClientQuery, useClientsQuery } from '@helpers/useClientsQuery'
-import NovofonCallButton from '@components/NovofonCallButton'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
 import AudioPlayer from '@components/AudioPlayer'
 import Notice from '@components/Notice'
@@ -31,44 +29,27 @@ import {
 } from '@helpers/useMessengerStream'
 import { modalsFuncAtom } from '@state/atoms'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
+import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import useRadistAccess from '@helpers/useRadistAccess'
 import { accountLabel, invalidateRadist, radistRequest, supportedRadist } from '@helpers/radistWeb'
 import { queryKeys } from '@helpers/queryKeys'
 import { RadistAttach, RadistThreadActions } from '@components/RadistChatActions'
 
-const PROVIDER_LABELS = {
-  avito: 'Авито',
-  vk: 'ВК',
-  telegram: 'Телеграм',
-  novofon: 'Novofon',
+const messageCalendar = (zone) => {
+  let timeZone
+  try { timeZone = new Intl.DateTimeFormat('ru', { timeZone: zone || undefined }).resolvedOptions().timeZone }
+  catch { timeZone = undefined }
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const time = new Intl.DateTimeFormat('ru-RU', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const shortDate = new Intl.DateTimeFormat('ru-RU', { timeZone, day: 'numeric', month: 'long' })
+  const longDate = new Intl.DateTimeFormat('ru-RU', { timeZone, day: 'numeric', month: 'long', year: 'numeric' })
+  return { day, time, shortDate, longDate }
 }
 
-const getAudioAttachments = (message) => {
-  const attachments = Array.isArray(message?.attachments)
-    ? message.attachments
-    : []
-  return attachments.filter((attachment) => attachment?.audioUrl)
-}
-
-const getPhotoAttachments = (message) => {
-  const attachments = Array.isArray(message?.attachments)
-    ? message.attachments
-    : []
-  return attachments.filter((attachment) => attachment?.photoUrl)
-}
-
-const getVideoAttachments = (message) => {
-  const attachments = Array.isArray(message?.attachments)
-    ? message.attachments
-    : []
-  return attachments.filter((attachment) => attachment?.videoUrl)
-}
-
-const getFileAttachments = (message) => {
-  const attachments = Array.isArray(message?.attachments)
-    ? message.attachments
-    : []
-  return attachments.filter((attachment) => attachment?.fileUrl)
+const attachmentUrl = (value, provider) => {
+  if (typeof value !== 'string' || /[\s\\]/.test(value)) return ''
+  if (/^\/(?!\/)/.test(value)) return value
+  return provider !== 'radist' && /^https?:\/\//i.test(value) ? value : ''
 }
 
 const formatFileSize = (size) => {
@@ -79,12 +60,59 @@ const formatFileSize = (size) => {
   return `${(bytes / 1024 / 1024).toFixed(1)} МБ`
 }
 
-const MessageBubble = ({ message, label }) => {
-  const audioAttachments = getAudioAttachments(message)
-  const photoAttachments = getPhotoAttachments(message)
-  const videoAttachments = getVideoAttachments(message)
-  const fileAttachments = getFileAttachments(message)
+const PhotoUnavailable = ({ provider }) => (
+  <div className={details.photoMissing}>
+    <span>Фото недоступно</span>
+    {provider === 'radist' && <small>Попробуйте обновить историю в настройках чата, если загрузка доступна.</small>}
+  </div>
+)
+
+const MessagePhoto = ({ attachment, provider }) => {
+  const [failed, setFailed] = useState(false)
+  const url = attachmentUrl(attachment.photoUrl, provider)
+  if (failed || !url) return <PhotoUnavailable provider={provider} />
+  return (
+    <a className={details.photo} href={url} target="_blank" rel="noreferrer" aria-label="Открыть фото">
+      {/* eslint-disable-next-line @next/next/no-img-element -- История может содержать подписанные ссылки и защищённые маршруты. */}
+      <img src={url} alt={attachment.title || 'Фото'} loading="lazy" onError={() => setFailed(true)} />
+    </a>
+  )
+}
+
+const deliveryLabels = { sent: 'Отправлено', delivered: 'Доставлено', read: 'Прочитано' }
+const MessageDelivery = ({ status }) => {
+  if (status === 'failed' || status === 'pending' || status === 'sending') {
+    return (
+      <span className={details.delivery} data-status={status}>
+        {status === 'failed' ? 'Ошибка отправки' : <><CabinetIcon name="clock" size={13} />Ожидает отправки</>}
+      </span>
+    )
+  }
+  const label = Object.hasOwn(deliveryLabels, status) ? deliveryLabels[status] : null
+  if (!label) return null
+  return (
+    <svg className={details.delivery} data-status={status} width="18" height="14" viewBox="0 0 20 16" role="img" aria-label={label}>
+      <title>{label}</title>
+      <path d={status === 'sent' ? 'm3 8 4 4 8-8' : 'm1 8 4 4 8-8m-4 7 1 1 8-8'} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+const MessageBubble = ({ message, channel, date, time, mediaRevision }) => {
+  const attachments = Array.isArray(message.attachments) ? message.attachments : []
+  const photoAttachments = attachments.filter((item) => item?.photoUrl || item?.type === 'photo')
+  const audioAttachments = attachments.filter((item) => attachmentUrl(item?.audioUrl, message.provider))
+  const videoAttachments = attachments.filter((item) => attachmentUrl(item?.videoUrl, message.provider))
+  const fileAttachments = attachments.filter((item) => attachmentUrl(item?.fileUrl, message.provider))
   const isOutgoing = message.direction === 'outgoing'
+  const isCall = message.provider === 'novofon'
+  const original = message.text || ''
+  const hasPhoto = message.isPhoto === true || photoAttachments.length > 0
+  const text = hasPhoto
+    ? original.replace(/^(?:\s*\[Фото\](?=\s|$))+\s*|(?:\s*\[Фото\])+\s*$/giu, '')
+    : original
+  const author = isCall ? '' : isOutgoing ? 'Вы' : 'Клиент'
+  const source = [channel?.description || message.providerLabel || 'Чат', author].filter(Boolean).join(' · ')
 
   return (
     <div
@@ -92,36 +120,14 @@ const MessageBubble = ({ message, label }) => {
       className={`flex shrink-0 ${isOutgoing ? 'justify-end' : 'justify-start'}`}
     >
       <div className={details.bubble} data-outgoing={isOutgoing}>
-        <strong>
-          {label ||
-            message.providerLabel ||
-            PROVIDER_LABELS[message.provider] ||
-            'Чат'}
-          {' · '}
-          {isOutgoing ? 'Вы' : 'Клиент'}
-        </strong>
-        <div className="break-words whitespace-pre-wrap">{message.text}</div>
-        {photoAttachments.length > 0 ? (
-          <div className="mt-2 grid grid-cols-1 gap-2">
-            {photoAttachments.map((attachment, index) => (
-              <a
-                key={`${message._id}-photo-${index}`}
-                href={attachment.photoUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="overflow-hidden"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={attachment.photoUrl}
-                  alt={attachment.title || 'Фото'}
-                  className="max-h-72 w-full max-w-80 object-contain"
-                  loading="lazy"
-                />
-              </a>
-            ))}
+        {hasPhoto && (
+          <div className={details.photos}>
+            {photoAttachments.length > 0 ? photoAttachments.map((attachment, index) => (
+              <MessagePhoto key={`${index}:${attachment.photoUrl}:${mediaRevision}`} attachment={attachment} provider={message.provider} />
+            )) : <PhotoUnavailable provider={message.provider} />}
           </div>
-        ) : null}
+        )}
+        {text && <div className={details.messageText}>{text}</div>}
         {videoAttachments.length > 0 ? (
           <div className="mt-2 flex flex-col gap-2">
             {videoAttachments.map((attachment, index) =>
@@ -184,24 +190,22 @@ const MessageBubble = ({ message, label }) => {
             ))}
           </div>
         ) : null}
-        <small data-failed={message.status === 'failed'}>
-          {formatDateTime(message.sentAt || message.createdAt)}
-          {message.status === 'failed' ? ' · ошибка отправки' : ''}
-          {message.provider === 'radist' &&
-            message.direction === 'outgoing' &&
-            ({
-              read: ' · прочитано',
-              delivered: ' · доставлено',
-              sent: ' · принято к отправке',
-            }[message.status] ||
-              '')}
-        </small>
+        <div className={details.messageMeta}>
+          <span className={details.messageSource} title={source} role="img" aria-label={source}>
+            <ChannelIcon icon={channel?.icon || 'chat'} className={details.messageBrand} />
+            {channel?.sourceCaption && <span className={details.sourceCaption}>{channel.sourceCaption}</span>}
+          </span>
+          {date && <time dateTime={date.toISOString()}>{time}</time>}
+          {!isCall && isOutgoing && <MessageDelivery status={message.status} />}
+        </div>
       </div>
     </div>
   )
 }
 
 const emptyHistory = { conversations: [], messages: [], older: {} }
+const allChats = { key: 'all', icon: 'chat', label: 'Все чаты' }
+const eventChat = { key: 'event', icon: 'avito', label: 'Чат заявки' }
 const available = (row, owner) => row.provider !== 'radist' || owner
 const isThreadFromStartSource = (thread, { kind, payload }) =>
   thread?.provider === 'radist' && thread.kind === kind && String(thread.source) === String(payload.source)
@@ -209,15 +213,17 @@ const historySnapshot = (data, threads, saved) => {
   const rows = messagesForThreads(data.messages, threads)
   return {
     conversations: threads,
-    messages: saved ? mergePages(messagesForThreads(saved.messages, threads), rows) : rows,
+    messages: mergePages(saved ? messagesForThreads(saved.messages, threads) : [], rows),
     older: { ...data.older, ...saved?.older },
   }
 }
 
 const clientMessengerFunc = (
   clientId,
-  { avitoEventId, radistThreadId } = {}
+  { avitoEventId, radistThreadId, provider, conversationId, openLatest = false } = {}
 ) => {
+  const requestedKey = radistThreadId ? `radist:${radistThreadId}` : isMessenger(provider) && conversationId
+    ? conversationKey({ provider, _id: conversationId }) : ''
   const endpoint = `/api/clients/${clientId}/messenger`
   const eventUrl = (id) => `${endpoint}?provider=avito&eventId=${encodeURIComponent(id)}`
   const matchesEvent = (c) =>
@@ -234,6 +240,9 @@ const clientMessengerFunc = (
     const snackbar = useSnackbar()
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const owner = useRadistAccess(useAtomValue(loggedUserAtom))
+    const timeZone = useAtomValue(siteSettingsAtom)?.timeZone
+    const calendar = useMemo(() => messageCalendar(timeZone), [timeZone])
+    const today = calendar.day.format(Date.now())
     const cache = useQueryClient()
     const { data: clients = [] } = useClientsQuery()
     const initialClient = useMemo(
@@ -247,8 +256,11 @@ const clientMessengerFunc = (
     const [history, setHistory] = useState({ all: emptyHistory, event: emptyHistory })
     const [sources, setSources] = useState([])
     const [closedHistory, setClosedHistory] = useState([])
-    const [selection, setSelection] = useState(() => radistThreadId && !avitoEventId ? { key: `radist:${radistThreadId}` } : null)
-    const [defaultKey, setDefaultKey] = useState(null)
+    const [selection, setSelection] = useState(() => requestedKey ? { key: requestedKey } : null)
+    const [feed, setFeed] = useState(requestedKey || (avitoEventId ? 'event' : openLatest ? null : 'all'))
+    const [defaultReply, setDefaultReply] = useState(null)
+    const defaultKey = defaultReply?.key ?? null
+    const [mediaRevision, setMediaRevision] = useState(0)
     const [attach, setAttach] = useState(false)
     const [starting, setStarting] = useState(false)
     const [startError, setStartError] = useState('')
@@ -276,16 +288,17 @@ const clientMessengerFunc = (
       return [...byKey.values()].filter((c) => available(c, owner))
     }, [history, owner])
     const replyConversations = useMemo(() => conversations.filter((c) => isMessenger(c.provider)), [conversations])
-    const options = channelOptions(replyConversations, radistSources)
+    const allOptions = useMemo(() => channelOptions(conversations, owner ? sources : []), [conversations, owner, sources])
+    const options = allOptions.filter((option) => option.conversation?.provider !== 'novofon')
     const starters = options.filter((option) => option.source)
-    const selectedKey = selection?.key ?? (defaultKey || (!avitoEventId && starters.length === 1 ? starters[0].key : ''))
+    const selectedKey = selection?.key ?? defaultKey ?? ''
     const hasEventThread = history.event.conversations.some((c) => conversationKey(c) === selectedKey)
     const selected = options.find((option) => option.key === selectedKey &&
       (!avitoEventId || selection || hasEventThread) &&
       (selection?.eventId === undefined || option.conversation?.eventId === selection.eventId) &&
       (!selection?.requiresEventHistory || hasEventThread))
     const selectedConversation = selected?.conversation
-    const targetKey = selection ? selection.targetKey : selected?.targets?.length === 1 ? selected.targets[0].key : ''
+    const targetKey = (selection ?? defaultReply)?.targetKey ?? ''
     const selectedTarget = selected?.targets?.find((target) => target.key === targetKey)
     const nextText = text.trim()
     const channelAttempts = startAttempts.filter((attempt) =>
@@ -304,15 +317,25 @@ const clientMessengerFunc = (
     const canReply = Boolean(selectedTarget || (selectedConversation && canReplyTo(selectedConversation)))
     const canSend = checkingStart ? Boolean(retryTarget) : canReply
     const canEditDraft = canReply || (!selected && channelAttempts.length > 0)
-    const scope = hasEventThread && selectedConversation ? 'event' : 'all'
+    const feedKey = feed ?? (defaultKey || 'all')
+    const filteredEvent = history.event.conversations.some((c) => conversationKey(c) === feedKey)
+    const scope = feedKey === 'event' || filteredEvent ? 'event' : 'all'
     const currentHistory = history[scope]
-    const visibleKey = avitoEventId ? selected?.key ?? '' : null
-    const includeArchive = scope === 'event' && !selectedConversation?.archived
-    const visibleConversations = useMemo(() => currentHistory.conversations.filter((c) => available(c, owner) &&
-      (visibleKey === null || conversationKey(c) === visibleKey || (includeArchive && c.archived))),
-    [currentHistory.conversations, includeArchive, owner, visibleKey])
-    const messages = useMemo(() => messagesForThreads(currentHistory.messages, visibleConversations), [currentHistory.messages, visibleConversations])
-    const readableConversations = useMemo(() => visibleConversations.filter((c) => !c.archived), [visibleConversations])
+    const visibleConversations = useMemo(() => {
+      if (feedKey === 'all') return conversations
+      if (feedKey === 'event') {
+        const primary = history.event.conversations.find((c) => conversationKey(c) === defaultKey && available(c, owner))
+        return history.event.conversations.filter((c) => available(c, owner) &&
+          (c === primary || (primary && !primary.archived && c.archived)))
+      }
+      return conversations.filter((c) => conversationKey(c) === feedKey)
+    }, [conversations, defaultKey, feedKey, history.event.conversations, owner])
+    const messages = useMemo(() => {
+      const rows = feedKey === 'all' && history.event.messages.length > 0
+        ? mergePages(history.event.messages, currentHistory.messages) : currentHistory.messages
+      return messagesForThreads(rows, visibleConversations)
+    }, [currentHistory.messages, feedKey, history.event.messages, visibleConversations])
+    const readableConversations = useMemo(() => visibleConversations.filter((c) => !c.archived && isMessenger(c.provider)), [visibleConversations])
     const older = Object.fromEntries(Object.entries(currentHistory.older).filter(
       ([provider, cursor]) => cursor != null && isMessenger(provider) && visibleConversations.some((c) => c.provider === provider)
     ))
@@ -335,7 +358,13 @@ const clientMessengerFunc = (
       setSelection(option ? pinChannel(option, option.targets?.length === 1 ? option.targets[0].key : '') : { key })
       setStartError('')
     }
-    const threadLabels = new Map(options.filter((option) => option.conversation).map(({ key, label }) => [key, label]))
+    const byThread = new Map(allOptions.filter((option) => option.conversation).map((option) => [option.key, option]))
+    const viewOptions = [allChats, ...(avitoEventId ? [eventChat] : []), ...byThread.values()]
+    const selectedView = viewOptions.find((option) => option.key === feedKey)
+    const settingsThread = feedKey === 'all' ? selectedConversation
+      : visibleConversations.find((c) => conversationKey(c) === (feedKey === 'event' ? defaultKey : feedKey))
+    const replyOutsideView = feedKey !== 'all' && selectedConversation &&
+      !visibleConversations.some((c) => conversationKey(c) === selectedKey)
 
     const applyPayload = useCallback((data, event, preservePosition = false) => {
       const allThreads = data.conversations.filter((c) => available(c, owner))
@@ -345,14 +374,23 @@ const clientMessengerFunc = (
         all: historySnapshot(data, allThreads, localPages.current.all),
         event: event ? historySnapshot(event, eventThreads, localPages.current.event) : emptyHistory,
       })
-      setSources(owner ? (data.radistSources || []).filter(supportedRadist) : [])
+      const nextSources = owner ? (data.radistSources || []).filter(supportedRadist) : []
+      setSources(nextSources)
       const threads = event ? eventThreads : allThreads.filter((c) => isMessenger(c.provider))
       const preferred = threads.find((c) => c.provider === (event || data).defaultProvider && c._id === (event || data).defaultConversationId)
+      const recentIncoming = !event && openLatest && !preferred
+        ? data.messages.findLast((message) => message.direction === 'incoming' && isMessenger(message.provider) && available(message, owner)) : null
       const ranked = preferred ? [preferred, ...threads] : threads
-      const initial = (event && (ranked.find(canReplyTo) || ranked.find((c) => !c.archived))) || ranked[0]
-      const key = initial ? conversationKey(initial) : ''
-      // Фоновое чтение не выбирает другой чат заявки вместо открытого.
-      setDefaultKey((current) => event ? (current ?? key) : key)
+      const initial = (event && (ranked.find(canReplyTo) || ranked.find((c) => !c.archived))) ||
+        (recentIncoming && ranked.find((c) => conversationKey(c) === messageThreadKey(recentIncoming))) || ranked[0]
+      const firstContacts = !initial && !event && !openLatest ? channelOptions([], nextSources) : []
+      const firstContact = firstContacts.length === 1 ? firstContacts[0] : null
+      const next = initial ? { key: conversationKey(initial) } : {
+        key: firstContact?.key || '',
+        targetKey: firstContact?.targets.length === 1 ? firstContact.targets[0].key : '',
+      }
+      // Первый доступный адрес может появиться после фонового поиска, но не заменяет уже показанный.
+      setDefaultReply((current) => current?.key ? current : next)
       setFailure(false)
     }, [owner, rememberPosition])
 
@@ -495,9 +533,9 @@ const clientMessengerFunc = (
       }
     }
 
-    const loadExternalOlder = async () => {
-      if (busy || !owner || older.radist || selectedConversation?.provider !== 'radist' || !selectedConversation.canLoadMore) return
-      const id = selectedConversation._id
+    const loadExternalOlder = async (thread) => {
+      if (busy || !owner || older.radist || thread?.provider !== 'radist' || !thread.canLoadMore) return
+      const id = thread._id
       const controller = new AbortController()
       request.current?.controller.abort()
       request.current = { controller }
@@ -506,7 +544,7 @@ const clientMessengerFunc = (
       try {
         const result = await radistRequest({ action: 'older', id }, controller.signal)
         if (controller.signal.aborted) return
-        const first = messages.find((row) => messageThreadKey(row) === conversationKey(selectedConversation))
+        const first = messages.find((row) => messageThreadKey(row) === conversationKey(thread))
         if (result.added && first?._id) {
           const before = `${first.sentAt == null ? 'null' : new Date(first.sentAt).getTime()}:${first._id}`
           const page = await fetchOlderPage('radist', before, controller.signal)
@@ -577,7 +615,8 @@ const clientMessengerFunc = (
         if (Array.isArray(result.messages)) {
           const rows = messagesForThreads(result.messages, [selectedConversation])
           setHistory((state) => ({
-            ...state, [scope]: { ...state[scope], messages: mergePages(state[scope].messages, rows) },
+            all: { ...state.all, messages: mergePages(state.all.messages, rows) },
+            event: hasEventThread ? { ...state.event, messages: mergePages(state.event.messages, rows) } : state.event,
           }))
         }
         await refresh()
@@ -587,6 +626,9 @@ const clientMessengerFunc = (
     }
 
     const clientName = getPersonFullName(client, { fallback: 'Клиент' })
+    const syncHistory = async (options) => {
+      if (await refresh(options)) setMediaRevision((revision) => revision + 1)
+    }
 
     if (loading && defaultKey === null) {
       return (
@@ -614,7 +656,7 @@ const clientMessengerFunc = (
         <div className={details.heading}>
           <button
             type="button"
-            className={styles.identityLine}
+            className={`${styles.identityLine} ${details.clientCardButton}`}
             onClick={() => modalsFunc.client.view(clientId)}
             title="Открыть карточку клиента"
             aria-label={`Открыть карточку клиента ${clientName}`}
@@ -629,17 +671,13 @@ const clientMessengerFunc = (
               user={client}
               compactButtons
               cabinetIcons
+              allowNovofon
               className={styles.contactButtons}
-            />
-            <NovofonCallButton
-              client={client}
-              className="contact-quick-button"
-              size="sm"
             />
             <button
               type="button"
               aria-label="Обновить сообщения"
-              onClick={() => refresh({ showSuccess: true })}
+              onClick={() => syncHistory({ showSuccess: true })}
               disabled={busy}
               title="Обновить сообщения"
             >
@@ -653,9 +691,9 @@ const clientMessengerFunc = (
         </div>
 
         {problem}
-        {!failure && avitoEventId && !selectedKey && (
+        {!failure && feedKey === 'event' && !visibleConversations.length && (
           <Notice tone="info" className="text-xs">
-            Чат Авито для этой заявки недоступен.{options.length ? ' Выберите другой канал связи.' : ' Проверьте подключение и привязку клиента.'}
+            Чат Авито для этой заявки недоступен. Выберите другую переписку или проверьте привязку клиента.
           </Notice>
         )}
         {!avitoEventId && ((owner && radistSources.length > 0) || !options.length) && (
@@ -676,6 +714,14 @@ const clientMessengerFunc = (
             void refresh()
           }} />
         )}
+        <ClientMessengerChannelSelect
+          label="История"
+          options={viewOptions}
+          selected={selectedView}
+          placeholder="Чат недоступен"
+          disabled={busy}
+          onChange={setFeed}
+        />
         <div
           ref={stream}
           className={details.stream}
@@ -693,28 +739,37 @@ const clientMessengerFunc = (
               {paging ? 'Загружаем…' : 'Показать более ранние сообщения'}
             </AppButton>
           )}
-          {owner && !older.radist && selectedConversation?.provider === 'radist' && selectedConversation.canLoadMore && !closedHistory.includes(selectedConversation._id) && (
-            <AppButton variant="secondary" className="min-h-11 shrink-0" disabled={busy} onClick={loadExternalOlder}>
+          {owner && !older.radist && settingsThread?.provider === 'radist' && settingsThread.canLoadMore && !closedHistory.includes(settingsThread._id) && (
+            <AppButton variant="secondary" className="min-h-11 shrink-0" disabled={busy} onClick={() => loadExternalOlder(settingsThread)} title={byThread.get(conversationKey(settingsThread))?.description}>
               {paging ? 'Загружаем…' : 'Загрузить ещё'}
             </AppButton>
           )}
           {messages.length === 0 ? (
             <div className={styles.muted}>Сообщений пока нет.</div>
           ) : (
-            messages.map((message) => (
-              <MessageBubble
-                key={`${message.provider}-${message._id}`}
-                message={message}
-                label={threadLabels.get(
-                  messageThreadKey(message)
-                )}
-              />
-            ))
+            messages.map((message, index) => {
+              const sent = message.sentAt || message.createdAt
+              const previous = messages[index - 1]
+              const previousSent = previous?.sentAt || previous?.createdAt
+              const date = sent && Number.isFinite(Date.parse(sent)) ? new Date(sent) : null
+              const day = date && calendar.day.format(date)
+              const newDay = day && day !== today && !(previousSent && Number.isFinite(Date.parse(previousSent)) && calendar.day.format(new Date(previousSent)) === day)
+              return (
+                <Fragment key={messageKey(message)}>
+                  {newDay && (
+                    <div className={details.day}>
+                      <time dateTime={day}>{(day.slice(0, 4) === today.slice(0, 4) ? calendar.shortDate : calendar.longDate).format(date)}</time>
+                    </div>
+                  )}
+                  <MessageBubble message={message} channel={byThread.get(messageThreadKey(message))} date={date} time={date && calendar.time.format(date)} mediaRevision={mediaRevision} />
+                </Fragment>
+              )
+            })
           )}
         </div>
 
-        {owner && selectedConversation?.provider === 'radist' && (
-          <RadistThreadActions key={selectedConversation._id} conversation={selectedConversation} clientId={clientId} onChanged={refresh} />
+        {owner && settingsThread?.provider === 'radist' && (
+          <RadistThreadActions key={settingsThread._id} conversation={settingsThread} clientId={clientId} onChanged={syncHistory} label={byThread.get(conversationKey(settingsThread))?.description} />
         )}
         {(options.length > 0 || selectedKey || text) ? (
           <div className="flex shrink-0 flex-col gap-2">
@@ -725,6 +780,9 @@ const clientMessengerFunc = (
               disabled={busy}
               onChange={selectChannel}
             />
+            {replyOutsideView && canReply && (
+              <p className="text-xs text-(--cabinet-muted)">Ответ уйдёт в выбранный канал, а не в открытый чат.</p>
+            )}
             {selected?.targets && (selected.targets.length > 1 || !selectedTarget) && (
               <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
                 Получатель
@@ -760,7 +818,6 @@ const clientMessengerFunc = (
             )}
             {selectedConversation?.archived ? (
               <Notice tone="info" className="text-xs">Это архив прямого подключения. Ответьте через действующий аккаунт или откройте мессенджер кнопкой рядом с именем клиента.
-                {avitoEventId && <AppButton variant="ghost" size="sm" onClick={() => modalsFunc.client.messenger(clientId)}>Все переписки клиента</AppButton>}
               </Notice>
             ) : selectedConversation?.provider === 'radist' && !canReply ? (
               <Notice tone="warning" className="rounded text-xs">

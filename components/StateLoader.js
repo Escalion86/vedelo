@@ -76,7 +76,12 @@ const StateLoader = (props) => {
   })
 
   useCabinetStateHydration(props)
-  useServerSync({ queryClient, serverSyncDisabled, snackbar, ownerKey: cabinetOwnerKey(loggedUser) })
+  useServerSync({
+    queryClient,
+    serverSyncDisabled,
+    snackbar,
+    ownerKey: loggedUser?._id ? cabinetOwnerKey(loggedUser) : null,
+  })
 
   useWindowDimensionsRecoil()
 

@@ -107,7 +107,7 @@ exports.exerciseLeadCard = async ({
       await page.getByText('Вопрос по второй заявке', { exact: true }).count(),
       0
     )
-    const channel = page.getByRole('combobox', { name:'Канал связи' })
+    const channel = page.getByRole('combobox', { name:'Канал ответа' })
     await channel.click()
     assert.equal(await page.locator(`[role=option][data-value="avito:${threadId}"]`).getAttribute('aria-selected'), 'true')
     await page.keyboard.press('Escape')

@@ -32,6 +32,8 @@ export function useMessengerStream({
   const stream = useRef(null)
   const position = useRef(null)
   const acknowledged = useRef(new Set())
+  const retries = useRef(new Map())
+  const wake = useRef(null)
   const queryClient = useQueryClient()
   const rememberPosition = useCallback((unlessAtBottom = false) => {
     const node = stream.current
@@ -57,40 +59,63 @@ export function useMessengerStream({
   useEffect(() => {
     const node = stream.current
     if (!node || !enabled || !window.IntersectionObserver) return
-    const unseen = new Set(
+    const threads = new Map(
       conversations
-        .filter((c) => c.unreadCount > 0)
-        .map((c) => `${c.provider || provider}:${c._id}`)
+        .filter((c) => !c.archived)
+        .map((c) => [`${c.provider || provider}:${c._id}`, c])
     )
     const candidates = new Map()
     for (const message of messages) {
       const channel = message.provider || provider,
         thread = message.conversationId || conversationId
+      const current = threads.get(`${channel}:${thread}`)
       if (
         isMessenger(channel) &&
+        current && (clientId || thread === conversationId) &&
         message.direction === 'incoming' &&
-        message.unread !== false &&
-        unseen.has(`${channel}:${thread}`)
+        ((message.unread !== false && current.unreadCount > 0) ||
+          // После локальной отметки квитанция Авито ещё может ждать повтора.
+          (channel === 'avito' && message.unread === false))
       ) {
         candidates.set(messageKey(message), {
           provider: channel,
           conversationId: thread,
           id: message._id,
+          eventId: channel === 'avito' ? current.eventId : null,
         })
       }
     }
     if (!candidates.size) return
     const seen = acknowledged.current
     const visible = new Set()
-    let timer,
+    const retry = retries.current
+    let timer, due,
       active = true
-    const mark = async ({ provider, conversationId, rows }) => {
-      const url = clientId
+    const schedule = (delay = 150) => {
+      if (!active || document.visibilityState !== 'visible') return
+      const at = Date.now() + delay
+      if (timer && due <= at) return
+      clearTimeout(timer)
+      due = at
+      timer = setTimeout(flush, delay)
+    }
+    const mark = async ({ provider, conversationId, eventId, rows }) => {
+      const path = clientId
         ? `/api/clients/${clientId}/messenger`
         : `/api/integrations/${provider}/conversations/${conversationId}`
+      const url = eventId ? `${path}?eventId=${encodeURIComponent(eventId)}` : path
       const messageIds = rows.map((r) => r.id)
-      const keys = messageIds.map((id) => `${provider}:${conversationId}:${id}`)
+      const keys = messageIds.map((id) => `${provider}:${conversationId}:${eventId || ''}:${id}`)
       keys.forEach((key) => seen.add(key))
+      const defer = (delay) => {
+        keys.forEach((key) => {
+          const attempts = (retry.get(key)?.attempts || 0) + 1
+          if (attempts > 2) return
+          seen.delete(key)
+          retry.set(key, { attempts, at: Date.now() + delay })
+        })
+        wake.current?.()
+      }
       try {
         const response = await fetch(url, {
           method: 'PATCH',
@@ -101,13 +126,20 @@ export function useMessengerStream({
               : { markRead: true, messageIds }
           ),
         })
-        if (!response.ok || !(await response.json()).success)
+        // Ошибки доступа и устаревшие связи не повторяем по таймеру.
+        if (provider === 'avito' && response.status >= 400 && response.status < 500) return
+        const result = await response.json()
+        if (!response.ok || !result.success)
           throw new Error('Не удалось подтвердить прочтение')
         void queryClient.invalidateQueries({
           queryKey: queryKeys.messengerSummary,
         })
+        if (provider === 'avito' && result.data?.externalRead === 'pending')
+          defer(Math.max(1000, result.data.retryAfterMs || 0))
+        else keys.forEach((key) => retry.delete(key))
       } catch {
-        keys.forEach((key) => seen.delete(key))
+        if (provider === 'avito') defer(5000)
+        else keys.forEach((key) => seen.delete(key))
       }
     }
     const flush = () => {
@@ -118,7 +150,7 @@ export function useMessengerStream({
       for (const row of visible) {
         const meta = candidates.get(row.dataset.message)
         if (!meta || !row.isConnected) continue
-        const key = `${meta.provider}:${meta.conversationId}`
+        const key = `${meta.provider}:${meta.conversationId}:${meta.eventId || ''}`
         if (seen.has(`${key}:${meta.id}`)) continue
         const rect = row.getBoundingClientRect()
         const top = Math.max(rect.top, bounds.top, 0),
@@ -131,6 +163,11 @@ export function useMessengerStream({
           (top + bottom) / 2
         )
         if (!hit || !row.contains(hit)) continue
+        const at = retry.get(`${key}:${meta.id}`)?.at
+        if (at > Date.now()) {
+          schedule(at - Date.now())
+          continue
+        }
         if (!groups.has(key)) groups.set(key, { ...meta, rows: [] })
         groups.get(key).rows.push(meta)
       }
@@ -142,7 +179,7 @@ export function useMessengerStream({
           if (entry.isIntersecting) visible.add(entry.target)
           else visible.delete(entry.target)
         }
-        if (!timer) timer = setTimeout(flush, 150)
+        schedule()
       },
       { threshold: [0, 0.25, 0.5, 1] }
     )
@@ -157,14 +194,21 @@ export function useMessengerStream({
         }
     }
     sync()
+    wake.current = schedule
     document.addEventListener('visibilitychange', sync)
     window.addEventListener('focus', sync)
+    const onScroll = () => schedule()
+    node.addEventListener('scroll', onScroll, { passive: true })
+    document.addEventListener('focusin', onScroll)
     return () => {
       active = false
+      wake.current = null
       observer.disconnect()
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', sync)
       window.removeEventListener('focus', sync)
+      node.removeEventListener('scroll', onScroll)
+      document.removeEventListener('focusin', onScroll)
     }
   }, [
     messages,

@@ -17,8 +17,8 @@ test('автономная очередь хранит владельца и н�
   Object.defineProperty(global, 'navigator', { value: dom.window.navigator, configurable: true })
   global.IS_REACT_ACT_ENVIRONMENT = true
   const oldFetch = global.fetch
-  const requests = [], notices = []
-  window.fetch = async (url, options) => { requests.push({ url, options }); return new Response('{}', { status: 200 }) }
+  const requests = [], notices = [], noticeKeys = [], statuses = new Map()
+  window.fetch = async (url, options) => { requests.push({ url, options }); return new Response('{}', { status: statuses.get(url) ?? 200 }) }
   global.fetch = (...args) => window.fetch(...args)
   const cache = new Map()
   const load = file => {
@@ -31,24 +31,69 @@ test('автономная очередь хранит владельца и н�
   const useSync = load('helpers/useServerSync.js').default
   const queue = load('helpers/serverSyncQueue.js')
   const q = new QueryClient()
-  const snackbar = Object.fromEntries(['warning', 'success', 'error'].map(name => [name, text => notices.push(text)]))
+  const snackbar = Object.fromEntries(['warning', 'success', 'error'].map(name => [name, (text, options) => {
+    notices.push(text)
+    if (options?.key) noticeKeys.push(options.key)
+  }]))
   function Harness({ ownerKey, disabled }) { useSync({ queryClient: q, ownerKey, serverSyncDisabled: disabled, snackbar }); return null }
   const root = createRoot(document.getElementById('root'))
-  const render = (ownerKey, disabled) => React.act(async () => { root.render(React.createElement(Harness, { ownerKey, disabled })); await new Promise(resolve => setTimeout(resolve, 20)) })
+  const settle = () => new Promise(resolve => setTimeout(resolve, 25))
+  const render = async (ownerKey, disabled) => {
+    await React.act(async () => root.render(React.createElement(Harness, { ownerKey, disabled })))
+    await settle()
+  }
+  const legacyWarnings = () => notices.filter(text => text.includes('старых изменений') || text.includes('старые изменения'))
   try {
     await render('a', true)
     const response = await window.fetch('/api/events/one', { method: 'PUT', body: JSON.stringify({ status: 'draft' }) })
     assert.equal(response.status, 202)
     assert.equal(queue.readServerSyncQueue()[0].ownerKey, 'a')
-    queue.appendServerSyncQueueItem({ id: 'legacy', url: '/api/events/legacy', method: 'PUT', body: '{}' })
+    const activeId = queue.readServerSyncQueue()[0].id
+    queue.appendServerSyncQueueItem({ id: activeId, url: '/api/events/legacy', method: 'PUT', body: '{}' })
+    queue.appendServerSyncQueueItem({ id: 'older-synced', url: '/api/events/old', status: 'synced' })
+    queue.appendServerSyncQueueItem({ id: 'other', ownerKey: 'b', status: 'syncing' })
+    const preserved = queue.readServerSyncQueue().slice(1)
+    await render(undefined, false)
+    await render(null, false)
     await render('b', false)
     assert.equal(requests.length, 0)
     await render('a', false)
-    await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(requests.length, 1)
     assert.equal(requests[0].url, '/api/events/one')
-    assert.ok(queue.readServerSyncQueue().some(item => item.id === 'legacy'))
-    assert.ok(notices.some(text => text.includes('без владельца')))
+    assert.deepEqual(queue.readServerSyncQueue(), preserved)
+    window.dispatchEvent(new Event('online'))
+    await render('b', false)
+    assert.equal(legacyWarnings().length, 1, notices.join('\n'))
+    assert.match(window.localStorage.getItem(queue.LEGACY_SYNC_WARNING_KEY), /^[a-f0-9]{64}$/)
+
+    queue.appendServerSyncQueueItem({ url: '/api/events/no-id', body: 'fixture-only' })
+    await settle()
+    assert.equal(legacyWarnings().length, 2)
+    assert.equal(new Set(noticeKeys).size, 2)
+    const mixed = queue.readServerSyncQueue()
+    window.localStorage.setItem(queue.SERVER_SYNC_QUEUE_KEY, JSON.stringify(mixed.toReversed()))
+    window.dispatchEvent(new Event('online'))
+    await render(undefined, false)
+    assert.equal(legacyWarnings().length, 2)
+    assert.equal(requests.length, 1)
+
+    const errorUrl = '/api/events/failure'
+    statuses.set(errorUrl, 502)
+    queue.appendServerSyncQueueItem({ id: 'failure', ownerKey: 'a', url: errorUrl })
+    await render('a', false)
+    const failed = queue.readServerSyncQueue().find(item => item.id === 'failure')
+    assert.equal(failed.status, 'failed')
+    assert.equal(failed.attempts, 1)
+    assert.ok(Date.parse(failed.nextRetryAt) > Date.now())
+    assert.ok(notices.some(text => text.includes('Повторим позже')))
+    statuses.set(errorUrl, 409)
+    queue.updateServerSyncQueueItem('failure', (item) => ({ ...item, nextRetryAt: null }), 'a')
+    await settle()
+    assert.equal(queue.readServerSyncQueue().find(item => item.id === 'failure').status, 'conflict')
+    assert.ok(notices.some(text => text.includes('Есть конфликт')))
+    assert.equal(legacyWarnings().length, 2)
+    assert.deepEqual(requests.map(({ url }) => url), ['/api/events/one', errorUrl, errorUrl])
+    assert.deepEqual(queue.readServerSyncQueue().filter(item => item.id !== 'failure'), mixed.toReversed())
   } finally {
     await React.act(async () => root.unmount())
     q.clear(); dom.window.close(); global.fetch = oldFetch; global.Event = oldEvent; global.CustomEvent = oldCustomEvent

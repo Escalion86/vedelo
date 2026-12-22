@@ -23,6 +23,7 @@ exports.exerciseRadist = async ({ api, messenger, clientId, threadId }) => {
     {
       jotai: 'export const useAtomValue=value=>value',
       '@state/atoms/loggedUserAtom': "export default {_id:'owner',role:'user',tariffId:'plan'}",
+      '@state/atoms/siteSettingsAtom': "export default {timeZone:'Asia/Krasnoyarsk'}",
       '@state/atoms/tariffsAtom': "export default [{_id:'plan',allowAvitoIntegration:true,allowTelegramIntegration:true,allowVkIntegration:true}]",
       '@state/atoms':
         'export const modalsFuncAtom={client:{messenger:(...args)=>window.showChat(...args)}}',
@@ -30,7 +31,6 @@ exports.exerciseRadist = async ({ api, messenger, clientId, threadId }) => {
       '@helpers/useSnackbar':
         'const s={success(){},error:msg=>window.error=msg};export default ()=>s',
       '@components/ContactsIconsButtons': 'export default ()=>null',
-      '@components/NovofonCallButton': 'export default ()=>null',
       '@components/AudioPlayer': 'export default ()=>null',
     }
   )
@@ -71,7 +71,7 @@ exports.exerciseRadist = async ({ api, messenger, clientId, threadId }) => {
     await page.goto(harness.origin)
     await page.getByRole('button', { name: 'Открыть чат с клиентом', exact: true }).click()
     await page.getByText('Добрый день', { exact: true }).first().waitFor()
-    const accounts = page.getByRole('combobox', { name: 'Канал связи' })
+    const accounts = page.getByRole('combobox', { name: 'Канал ответа' })
     await accounts.click()
     const option = page.locator(`[role=option][data-value="radist:${threadId}"]`)
     assert.match(await option.innerText(), /ВКонтакте/)

@@ -26,13 +26,13 @@ import {useMessengerSummaryQuery} from '@helpers/useMessengerSummary'
 import {bindQueryStore} from '@state/queryCollectionBridge'
 const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:'user',tariffId:'plan'}
 bindQueryStore(store,cache)
-const initialTariffs=[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}]
+const initialTariffs=[{_id:'plan',allowTelephony:true,allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}]
 store.set(tariffsAtom,initialTariffs)
 store.set(loggedUserAtom,user)
 window.limitRadist=()=>store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:false}])
 window.restoreRadist=()=>store.set(tariffsAtom,initialTariffs)
 window.confirmModal=(props)=>store.set(modalsAtom,items=>[...items,{id:1,props:confirm(props)}])
-store.set(siteSettingsAtom,{custom:{telegramBusinessEnabled:false,avitoEnabled:false,vkGroupEnabled:false}})
+store.set(siteSettingsAtom,{timeZone:'Asia/Krasnoyarsk',custom:{novofonEnabled:location.search==='?channel-feed',telegramBusinessEnabled:false,avitoEnabled:false,vkGroupEnabled:false}})
 const Chat=chat('client').Children
 const now=new Date()
 function View(){
@@ -48,7 +48,8 @@ function View(){
 }
 function ChannelEntry({event}){
  return <><ClientChatButton clientId="client" avitoEventId={event?'event-1':undefined} withTitle/>
- <button onClick={()=>window.showEventChat('client',{radistThreadId:'new'})}>Открыть конкретную ветку</button><ModalsPortal/></>
+ <button onClick={()=>window.showEventChat('client',{radistThreadId:'new'})}>Открыть конкретную ветку</button>
+ <button onClick={()=>window.showEventChat('client',{provider:'telegram',conversationId:'telegram',openLatest:true})}>Перейти из уведомления</button><ModalsPortal/></>
 }
 function DiscoverDialog(){
  const {data}=useMessengerSummaryQuery({refetchInterval:false})
@@ -90,20 +91,23 @@ async function checkPage(page, errors, name) {
 }
 
 async function prepare(h, mode, width, dark, handler, clock = false) {
-  const page = await h.browser.newPage({ viewport: { width, height: 900 } })
+  const height = mode === 'channel-feed' && width <= 390 ? (width === 320 ? 640 : 844) : 900
+  const page = await h.browser.newPage({ viewport: { width, height }, timezoneId:'UTC' })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', item => { if (item.type() === 'error' && !item.text().startsWith('Failed to load resource:')) errors.push(item.text()) })
   page.setDefaultTimeout(2500)
-  if (clock) await page.clock.install()
+  if (clock instanceof Date) await page.clock.setFixedTime(clock)
+  else if (clock) await page.clock.install()
   await page.addInitScript(dark => document.addEventListener('DOMContentLoaded', () => document.body.classList.toggle('theme-dark', dark)), dark)
-  await page.route('**/*', async route => {
+  await page.context().route('**/*', async route => {
     const url = new URL(route.request().url())
     if (url.origin !== h.origin) return route.abort()
     if (!url.pathname.startsWith('/api/')) return route.continue()
     const req = route.request(), body = req.postDataJSON()
     const data = await handler(url, body, req.method())
     if (data === lostResponse) return route.abort('connectionreset')
+    if (data instanceof Buffer) return route.fulfill({ contentType:'image/svg+xml', body:data })
     if (data?.error) return route.fulfill({ status: data.status || 409, json: { success: false, error: data.error } })
     if (data === undefined) { errors.push(url.pathname); return route.abort() }
     return route.fulfill({ json: { success: true, data } })
@@ -113,8 +117,9 @@ async function prepare(h, mode, width, dark, handler, clock = false) {
 }
 
 const matrix = [320, 390, 1365].flatMap(width => [false, true].map(dark => [width, dark]))
-const channelField = (page) => page.getByRole('combobox', { name:'Канал связи', exact:true })
-const channelMenu = (page) => page.getByRole('listbox', { name:'Канал связи', exact:true })
+const channelFrame = (page) => page.getByText('Канал ответа', {exact:true}).locator('..')
+const channelField = (page) => page.getByRole('combobox', { name:'Канал ответа', exact:true })
+const channelMenu = (page) => page.getByRole('listbox', { name:'Канал ответа', exact:true })
 const channelOption = (page, key) => channelMenu(page).locator(`[role=option][data-value="${key}"]`)
 const chooseChannel = async (page, key) => {
   await channelField(page).click()
@@ -150,7 +155,7 @@ async function captureChannels(page, name) {
     assert.equal(await saved.locator('script').count(), 0)
     assert.equal(await saved.locator('[role=listbox]').count(), Number(open))
     if (open) assert.equal(await saved.getByRole('option').count(), 4)
-    const field = (item) => item.locator('[role=combobox]').evaluate(el => {
+    const field = (item) => channelFrame(item).locator('[role=combobox]').evaluate(el => {
       const { width, height } = el.getBoundingClientRect()
       return { width, height, color:getComputedStyle(el).color }
     })
@@ -217,6 +222,181 @@ const controlMax = { ...start, itemTitle:'Тестовый контакт', even
 const controlTelegram = { _id:'telegram', provider:'telegram', canReply:true }
 const controlCall = { _id:'novofon-client', provider:'novofon' }
 const controlVk = { id:9, kind:'vk_direct', allowReply:true, targets:[{key:'phone',label:'+79000001234'},{key:'username',label:'@test'}] }
+
+const chooseHistory = async (page, key) => {
+  await page.getByRole('combobox', {name:'История', exact:true}).click()
+  await page.getByRole('listbox', {name:'История', exact:true}).locator(`[role=option][data-value="${key}"]`).click()
+}
+const photoPath = '/api/integrations/radist/media/test-photo'
+const testPhoto = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120"><rect width="240" height="120" fill="#d5bb94"/><circle cx="175" cy="42" r="24" fill="#fad288"/><path d="M0 102l62-63 63 81H0m80 0l82-61 78 43v18" fill="#325d57"/></svg>')
+
+async function captureFeed(page, name) {
+  const dir = process.env.VMX_QA_DIR
+  if (!dir) return
+  await fs.mkdir(dir, {recursive:true})
+  const html = await page.evaluate(({photoPath, image}) => {
+    const snapshot = document.documentElement.cloneNode(true)
+    snapshot.querySelectorAll('script, link, style, iframe').forEach(el => el.remove())
+    const css = [...document.styleSheets].flatMap(sheet => {
+      try { return [...sheet.cssRules].filter(rule => rule.type !== CSSRule.IMPORT_RULE).map(rule => rule.cssText) }
+      catch { return [] }
+    }).join('\n').replace(/url\(([^)]*)\)/gi, (token, url) => /^['"]?(?:data:|#)/i.test(url.trim()) ? token : 'url("data:,")')
+    const style = document.createElement('style')
+    style.textContent = css
+    snapshot.querySelector('head').append(style)
+    snapshot.querySelectorAll(`img[src="${photoPath}"]`).forEach(el => el.setAttribute('src', image))
+    snapshot.querySelectorAll(`a[href="${photoPath}"]`).forEach(el => el.setAttribute('href', image))
+    return '<!doctype html>' + snapshot.outerHTML
+  }, {photoPath, image:`data:image/svg+xml;base64,${testPhoto.toString('base64')}`})
+  assert.doesNotMatch(html, /<script\b/i)
+  await fs.writeFile(path.join(dir, `${name}.html`), html)
+  await page.screenshot({path:path.join(dir, `${name}.png`), animations:'disabled'})
+}
+
+test('Лента клиента: независимый фильтр, звонки, фото, время, статусы и чтение', runs, async (t) => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix) await t.test(`${width}/${dark ? 'тёмная' : 'светлая'}`, async () => {
+      const max = {...start, unreadCount:1, itemTitle:'Длинное синтетическое имя собеседника из МАКСа'}
+      const maxSecond = {...max, _id:'another', source:19, unreadCount:0}
+      const tg = {...controlTelegram, unreadCount:1}
+      const sameTime = '2026-12-22T18:20:00.000Z'
+      const makeRow = (_id, thread, data) => ({...localMessage(_id, '', 0, thread), sentAt:sameTime, ...data})
+      const rows = [
+        makeRow('year', max, {text:'Год назад', sentAt:'2025-12-22T15:10:00.000Z'}),
+        makeRow('prev', max, {text:'Предыдущий день', sentAt:'2026-12-22T15:10:00.000Z'}),
+        makeRow('a-photo', max, {text:'[Фото]\nПодпись к фото', attachments:[{photoUrl:photoPath}], direction:'incoming', unread:true}),
+        makeRow('b-incoming', tg, {text:'Сообщение в ту же минуту', direction:'incoming', unread:true}),
+        makeRow('b-second', maxSecond, {text:'Другой аккаунт МАКСа', status:'unknown'}),
+        makeRow('c-read', max, {text:'Статус прочтения', status:'read'}),
+        makeRow('d-delivered', tg, {text:'Статус доставки', status:'delivered'}),
+        makeRow('e-sent', max, {text:'Статус отправки', status:'sent'}),
+        makeRow('f-pending', max, {text:'Ожидание', status:'pending'}),
+        makeRow('g-failed', max, {text:'Ошибка', status:'failed'}),
+        makeRow('h-old-photo', max, {text:'[Фото]', isPhoto:true}),
+        makeRow('i-broken-photo', max, {text:'[Фото]\nПодпись к старому фото', attachments:[{photoUrl:photoPath + '-missing'}]}),
+        makeRow('j-call', controlCall, {text:'Звонок Новофона'}),
+        makeRow('k-photo-text', max, {text:'[Фото]', isPhoto:false, direction:'incoming'}),
+        makeRow('l-photo-instruction', max, {text:'[Фото] инструкция', isPhoto:false, direction:'incoming'}),
+      ]
+      const marks = [], replies = []
+      const {page, button, errors} = await prepare(h, 'channel-feed', width, dark, (url, body, method) => {
+        if (url.pathname === photoPath) return testPhoto
+        if (url.pathname === photoPath + '-missing') return {status:404,error:{message:'Фото отсутствует'}}
+        if (url.pathname === '/api/clients/messenger-summary') return {hasChatIntegration:true, ...summary(3)}
+        if (url.pathname === '/api/clients/client') return client
+        if (url.pathname === '/api/clients') return [client]
+        if (url.pathname !== '/api/clients/client/messenger') return
+        if (method === 'PATCH') { marks.push(body); return {} }
+        if (method === 'POST') { replies.push(body); rows.push(makeRow('z-sent', max, {text:body.text})) }
+        return {conversations:[max, maxSecond, tg, controlCall], messages:rows,
+          radistSources:[source, {...source, id:19, name:'Второй рабочий'}], defaultProvider:'radist', defaultConversationId:max._id}
+      }, new Date('2026-12-23T09:00:00.000Z'))
+      try {
+        await button('Открыть конкретную ветку').click()
+        const stream = page.getByRole('log', {name:'Переписка'})
+        const msg = id => stream.locator(`[data-message="${id}"]`)
+        await stream.getByText('Подпись к фото', {exact:true}).waitFor()
+        const cardTarget = await button('Открыть карточку клиента Тестовый').evaluate(el => {
+          const {width, height} = el.getBoundingClientRect()
+          return {width, height}
+        })
+        assert.ok(cardTarget.width >= 24 && cardTarget.height >= 40,
+          `Кнопка карточки клиента: ${cardTarget.width}×${cardTarget.height}, минимум 24×40`)
+        const history = page.getByRole('combobox', {name:'История', exact:true})
+        assert.match(await history.innerText(), /МАКС/)
+        assert.equal(await stream.getByText('Сообщение в ту же минуту').count(), 0)
+        assert.equal(await stream.getByText('Звонок Новофона').count(), 0)
+        const image = msg('radist:a-photo').getByRole('img', {name:'Фото',exact:true})
+        await image.scrollIntoViewIfNeeded()
+        await page.waitForFunction(() => document.querySelector('img[src$="test-photo"]')?.naturalWidth === 240)
+        if (!marks.length) await page.waitForResponse(res => res.request().method()==='PATCH' && res.request().postDataJSON()?.messageIds?.includes('a-photo'))
+        const opened = page.waitForEvent('popup')
+        await msg('radist:a-photo').getByRole('link', {name:'Открыть фото',exact:true}).click()
+        const preview = await opened
+        assert.equal(new URL(preview.url()).pathname, photoPath)
+        await preview.close()
+        for (const [id, text] of [['k-photo-text', '[Фото]'], ['l-photo-instruction', '[Фото] инструкция']]) {
+          const bubble = msg(`radist:${id}`)
+          assert.equal(await bubble.getByText(text, {exact:true}).count(), 1, `Текст «${text}» показан целиком`)
+          assert.equal(await bubble.getByText('Фото недоступно', {exact:true}).count(), 0)
+        }
+        assert.equal(await stream.getByText('[Фото]', {exact:true}).count(), 1)
+        assert.equal(await msg('radist:a-photo').locator('[data-brand=max]').count(), 1)
+        assert.match(await msg('radist:a-photo').locator('[title]').first().getAttribute('title'), /Рабочий/)
+        assert.equal(await msg('radist:a-photo').locator('time').innerText(), '01:20')
+        assert.equal(await stream.getByText('22 декабря', {exact:true}).count(), 1)
+        assert.equal(await stream.getByText('22 декабря 2025 г.', {exact:true}).count(), 1)
+        assert.equal(await stream.getByText('23 декабря', {exact:true}).count(), 0)
+        for (const [id, label] of [['c-read','Прочитано'], ['e-sent','Отправлено']])
+          assert.equal(await msg(`radist:${id}`).getByRole('img', {name:label,exact:true}).count(), 1)
+        await stream.getByText('Ошибка отправки', {exact:true}).waitFor()
+        await stream.getByText('Ожидает отправки', {exact:true}).waitFor()
+        await msg('radist:i-broken-photo').scrollIntoViewIfNeeded()
+        await msg('radist:i-broken-photo').getByText('Фото недоступно').waitFor()
+        await msg('radist:h-old-photo').getByText('Фото недоступно').waitFor()
+        assert.equal(await stream.getByText('Фото недоступно', {exact:true}).count(), 2)
+        assert.equal(await msg('radist:i-broken-photo').getByRole('link').count(), 0)
+        assert.ok(marks.every(mark => mark.conversationId === 'new'))
+
+        const call = button('Выбрать способ звонка')
+        assert.equal(await call.count(), 1)
+        assert.equal(await page.getByRole('button', {name:/^Позвонить на /}).count(), 0)
+        await call.click()
+        await page.getByRole('menuitem', {name:'Позвонить',exact:true}).waitFor()
+        await page.getByRole('menuitem', {name:'Позвонить через Novofon',exact:true}).waitFor()
+        await page.keyboard.press('Escape')
+        await page.getByRole('menu').waitFor({state:'hidden'})
+        assert.ok(await call.isVisible())
+        if (width === 390) {
+          await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+          await call.click({delay:620})
+          assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `+${client.phone}`)
+          assert.equal(await page.getByRole('menu').count(), 0)
+          await page.evaluate(() => { window.open = url => { window.called = url } })
+          await call.click()
+          await page.getByRole('menuitem', {name:'Позвонить',exact:true}).click()
+          assert.equal(await page.evaluate(() => window.called), `tel:+${client.phone}`)
+        }
+
+        const text = page.getByRole('textbox',{name:'Написать клиенту'})
+        await text.fill('Черновик только для МАКСа')
+        await chooseHistory(page, 'all')
+        assert.equal(await history.innerText(), 'Все чаты')
+        await stream.getByText('Сообщение в ту же минуту').waitFor()
+        await stream.getByText('Звонок Новофона').waitFor()
+        assert.equal(await msg('telegram:b-incoming').locator('time').innerText(), '01:20')
+        assert.notEqual(await msg('radist:a-photo').locator('[data-brand]').getAttribute('data-brand'), await msg('telegram:b-incoming').locator('[data-brand]').getAttribute('data-brand'))
+        assert.match(await msg('radist:b-second').getByRole('img', {name:/Второй рабочий/}).innerText(), /Второй рабочий/)
+        assert.equal(await msg('radist:b-second').locator('[data-status]').count(), 0)
+        assert.equal(await msg('telegram:d-delivered').getByRole('img', {name:'Доставлено',exact:true}).count(), 1)
+        assert.notEqual(await msg('radist:c-read').getByRole('img', {name:'Прочитано'}).evaluate(el => getComputedStyle(el).color),
+          await msg('telegram:d-delivered').getByRole('img', {name:'Доставлено'}).evaluate(el => getComputedStyle(el).color))
+        await chooseHistory(page, 'telegram:telegram')
+        assert.equal(await msg('radist:a-photo').count(), 0)
+        assert.equal(await text.inputValue(), 'Черновик только для МАКСа')
+        assert.match(await channelField(page).innerText(), /МАКС/)
+        await page.getByText('Ответ уйдёт в выбранный канал, а не в открытый чат.', {exact:true}).waitFor()
+        if (!marks.some(mark => mark.conversationId === 'telegram'))
+          await page.waitForRequest(req => req.method()==='PATCH' && req.postDataJSON()?.conversationId==='telegram')
+        await button('Отправить').click()
+        assert.deepEqual(replies, [{provider:'radist',conversationId:'new',text:'Черновик только для МАКСа'}])
+        await chooseHistory(page, 'radist:new')
+        await stream.getByText('Черновик только для МАКСа').waitFor()
+        await image.scrollIntoViewIfNeeded()
+        await page.waitForFunction(() => document.querySelector('img[src$="test-photo"]')?.naturalWidth === 240)
+        await captureFeed(page, `lenta-${width}-${dark ? 'dark' : 'light'}`)
+        await button('Закрыть окно').click()
+        await button('Перейти из уведомления').click()
+        await stream.getByText('Сообщение в ту же минуту').waitFor()
+        assert.equal(await channelValue(page), 'telegram:telegram')
+        assert.equal(await msg('radist:a-photo').count(), 0)
+        assert.deepEqual(errors, [])
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      } finally { await page.close() }
+    })
+  } finally { await h.close() }
+})
 
 test('Каналы: один пункт для действующего МАКСа и один для двух адресов ВКонтакте', runs, async () => {
   const h = await startHarness(entry, seams)
@@ -296,6 +476,11 @@ test('Каналы: один пункт для действующего МАКС
 
       await channelField(page).click()
       await menu.getByRole('option', {name:expected[1],exact:true}).click()
+      if (event) {
+        assert.equal(await stream.getByText(row.text).count(), 1)
+        assert.equal(await stream.getByText('Только из МАКСа').count(), 0)
+        await chooseHistory(page, 'radist:new')
+      }
       await stream.getByText('Только из МАКСа').waitFor()
       if (event) {
         assert.equal(await stream.getByText(row.text).count(), 0)
@@ -331,6 +516,10 @@ test('Каналы: один пункт для действующего МАКС
       assert.equal(await address.inputValue(), 'username')
       assert.equal(await text.inputValue(), 'Первое сообщение в ВКонтакте')
       await send.click()
+      if (event) {
+        await page.waitForFunction(() => !document.querySelector('[aria-label="Обновить сообщения"]').disabled)
+        await chooseHistory(page, 'all')
+      }
       await stream.getByText('Первое сообщение в ВКонтакте').waitFor()
       assert.deepEqual(starts, [{ action:'start', clientId:'client', source:9, target:'username', text:'Первое сообщение в ВКонтакте', requestId:starts[0].requestId }])
       assert.equal(await channelField(page).innerText(), 'ВКонтакте — Тестовый адресат')
@@ -473,13 +662,16 @@ test('Каналы: одноимённые объявления, аккаунт�
     await page.keyboard.press('Escape')
 
     await chooseChannel(page, 'radist:new')
+    await chooseHistory(page, 'radist:new')
     await stream.getByText('Реплика №2').waitFor()
     await page.getByText(/Только чтение/).waitFor()
     assert.equal(await button('Отправить').isDisabled(), true)
     await chooseChannel(page, 'radist:profile-3')
+    await chooseHistory(page, 'radist:profile-3')
     await stream.getByText('Реплика №4').waitFor()
     assert.equal(await stream.getByText('Реплика №3').count(), 0)
     await chooseChannel(page, 'avito:listing-2')
+    await chooseHistory(page, 'avito:listing-2')
     await stream.getByText('Реплика №1').waitFor()
     assert.equal(await stream.getByText('Реплика №0').count(), 0)
     await button('Показать более ранние сообщения').click()
@@ -494,11 +686,15 @@ test('Каналы: одноимённые объявления, аккаунт�
     await stream.waitFor({state:'detached'})
     await button('Открыть конкретную ветку').click()
     await stream.getByText('Реплика №2').waitFor()
+    assert.equal(await stream.getByText('Реплика №0').count(), 0)
+    await chooseHistory(page, 'all')
     await stream.getByText('Реплика №0').waitFor()
+    await chooseHistory(page, 'radist:new')
     assert.equal(await channelValue(page), 'radist:new')
     await page.evaluate(() => window.limitRadist())
     await page.getByText('Выбранный канал недоступен').waitFor()
     assert.equal(await stream.getByText('Реплика №2').count(), 0)
+    assert.equal(await page.getByText('Настройки рабочего чата', {exact:true}).count(), 0)
     await channelField(page).click()
     assert.equal(await menu.locator('[data-value^="radist:"], [data-value^="start:"]').count(), 0)
     await page.keyboard.press('Escape')
@@ -565,6 +761,7 @@ test('Каналы: нет чата заявки, исчез получател�
     assert.equal(await channelField(page).innerText(), 'Выберите канал')
     assert.equal(await text.inputValue(), '')
     await chooseChannel(page, 'telegram:telegram')
+    await chooseHistory(page, 'telegram:telegram')
     await dialog.getByText(telegram.text).waitFor()
     assert.equal(await text.isEnabled(), true)
     assert.deepEqual(writes, [])
@@ -908,7 +1105,7 @@ test('Диалог: первый старт не перенаправляет о
       assert.equal(await text.inputValue(), 'Первое сообщение')
       assert.equal(attempts.length, 1)
       await button('Отправить').click()
-      await page.waitForFunction(() => document.querySelector('[role=combobox]').nextElementSibling.value === 'radist:new')
+      await page.waitForFunction(input => input.value === 'radist:new', await channelFrame(page).locator('input').elementHandle())
       assert.equal(await text.inputValue(), '')
       assert.equal(attempts.length, 2)
       assert.match(attempts[0].requestId, /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i)
@@ -975,7 +1172,7 @@ test('Диалог: первый старт после потери ответа
       assert.equal(await button('Проверить отправку').count(), 1, 'Нужен явный повтор исходной отправки вместо обычного ответа')
       assert.equal(await page.getByText('Кому: Тестовый контакт · …1234 · Аккаунт: МАКС · Рабочий', { exact:true }).count(), 1)
       await button('Проверить отправку').click()
-      await page.waitForFunction(() => document.querySelector('textarea').value === '' && document.querySelector('[role=combobox]').nextElementSibling.value === 'radist:new')
+      await page.waitForFunction(input => document.querySelector('textarea').value === '' && input.value === 'radist:new', await channelFrame(page).locator('input').elementHandle())
       assert.equal(attempts.length, 2)
       assert.match(attempts[0].requestId, /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i)
       assert.deepEqual(attempts[1], { action:'start', clientId:'client', source:8, target:'target-1', text:firstText, requestId:attempts[0].requestId })
@@ -1212,7 +1409,7 @@ test('Привязка: поиск из карточки, продолжение
     await button('Собеседник').click()
     assert.equal(calls.length, 2)
     await button('Подтвердить привязку').click()
-    await page.getByText('Действия чата', {exact:true}).click()
+    await page.getByText('Настройки рабочего чата', {exact:true}).click()
     await button('Пауза').click()
     await button('Снять с паузы').click()
     await button('Возобновить').click()
@@ -1220,7 +1417,7 @@ test('Привязка: поиск из карточки, продолжение
     await page.getByText('История обновлена.', {exact:true}).waitFor()
     await button('Личная переписка').click()
     await button('Пометить как личную').click()
-    await page.getByText('Действия чата', {exact:true}).waitFor({state:'detached'})
+    await page.getByText('Настройки рабочего чата', {exact:true}).waitFor({state:'detached'})
     assert.deepEqual(calls, [
       {action:'chats',source:8,query:'Собеседник'},
       {action:'chats',source:8,query:'Собеседник',cursor:'следующая'},
@@ -1298,7 +1495,7 @@ test('Заявка Авито: после переключения доступ�
       await page.getByLabel('Написать клиенту').fill(sent.text)
       await button('Отправить').click()
       await stream.getByText(sent.text, {exact:true}).waitFor()
-      await stream.getByText('принято к отправке', {exact:false}).waitFor()
+      await stream.getByRole('img', {name:'Отправлено', exact:true}).waitFor()
       await stream.getByText('Старая страница архива').waitFor()
       await stream.getByText('Догруженная история Авито').waitFor()
       await channelField(page).click()
@@ -1408,7 +1605,7 @@ test('Активный чат с выключенной историей не п
         actions.push(body)
         return {configured:true,sources:[{id:8,active:true,rules:{...rules,history:false}}],threads:[{id:'new',source:8,clientId:'client',active:true}]}
       })
-      await page.getByText('Действия чата',{exact:true}).click()
+      await page.getByText('Настройки рабочего чата',{exact:true}).click()
       await button('Пауза').waitFor()
       assert.equal(await button('Загрузить последние 20 сообщений').count(), 0)
       await page.getByText('Загрузка истории выключена в настройках аккаунта.',{exact:true}).waitFor()

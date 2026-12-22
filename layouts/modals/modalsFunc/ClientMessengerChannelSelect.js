@@ -11,8 +11,8 @@ import styles from './ClientMessengerChannelSelect.module.css'
 
 const brandIcons = { telegram: faTelegramPlane, vk: faVk, whatsapp: faWhatsapp }
 
-const ChannelIcon = ({ icon }) => {
-  const props = { className: styles.brand, 'aria-hidden': true, 'data-brand': icon }
+export const ChannelIcon = ({ icon, className = styles.brand }) => {
+  const props = { className, 'aria-hidden': true, 'data-brand': icon }
   if (brandIcons[icon]) return <FontAwesomeIcon icon={brandIcons[icon]} {...props} />
   if (icon === 'avito') {
     return (
@@ -30,17 +30,17 @@ const ChannelIcon = ({ icon }) => {
 const Arrow = (props) => <CabinetIcon name="down" size={18} {...props} />
 
 const ChannelLabel = ({ option }) => (
-  <span className={styles.label}>
+  <span className={styles.label} title={option.description}>
     <ChannelIcon icon={option.icon} />
     <span>{option.label}</span>
   </span>
 )
 
-export default function ClientMessengerChannelSelect({ options, selected, placeholder, onChange, disabled }) {
+export default function ClientMessengerChannelSelect({ label = 'Канал ответа', options, selected, placeholder, onChange, disabled }) {
   const labelId = useId()
   return (
     <div className={styles.field}>
-      <span className={styles.caption} id={labelId}>Канал связи</span>
+      <span className={styles.caption} id={labelId}>{label}</span>
       <Select
         labelId={labelId}
         displayEmpty

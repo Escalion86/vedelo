@@ -11,8 +11,24 @@ import { fundSubscription } from './subscriptionFunding.mjs'
 import { isRegistrationOfferTariff } from '../helpers/tariffAccess.js'
 import { hasMonthlyTariff, tariffMonthsMessage } from '../helpers/tariffMonths.mjs'
 import { tariffGiftUntil } from '../helpers/tariffGift.mjs'
+import { getTariffFeatureKeys, getTariffFeatureLabels } from '../helpers/tariffFeatures.js'
+import { extendTariffTrialUntil, TARIFF_TRIAL_MAX_DAYS } from '../helpers/tariffTrial.mjs'
 
 const failure = (error, status = 409) => ({ ok: false, error, status })
+const objectId = (value) => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value)
+
+const registrationTrial = (user, now = new Date()) => {
+  if (user.archive || user.billingStatus !== 'active' || user.trialUsed !== true || user.pendingTariffChange ||
+      user.pendingBillingReceipt || user.tariffPeriods?.length || !isRegistrationOfferTariff(user) ||
+      user.tariffGifts?.some((gift) => new Date(gift.endsAt) > now)) return null
+  const offer = user.registrationOffer
+  const startedAt = offer.startedAt && new Date(offer.startedAt)
+  const endsAt = new Date(offer.endsAt)
+  if (!startedAt || !(startedAt <= now && endsAt > now) ||
+      +startedAt !== +new Date(user.trialActivatedAt) ||
+      +endsAt !== +new Date(user.trialEndsAt) || +endsAt !== +new Date(user.tariffActiveUntil)) return null
+  return { tariffId: user.tariffId, endsAt, revision: user.billingRevision ?? 0 }
+}
 
 export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBillingConfig = async () => ({}) }) => {
   const pricing = createTariffPricing({ Users, Tariffs, Payments, getBillingConfig })
@@ -229,6 +245,69 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
     return updated ? { ok: true, user: updated } : changed()
   }
 
+  const adjustRegistrationTrial = async ({ user, developerId, command }) => {
+    if (!developerId || user.archive) return failure('Нет доступа', 403)
+    const { action, tariffId, days, expectedTariffId, expectedUntil, expectedRevision } = command
+    const switching = action === 'switchTrial'
+    const keys = ['action', 'expectedTariffId', 'expectedUntil', 'expectedRevision', switching ? 'tariffId' : 'days']
+    const expectedDate = typeof expectedUntil === 'string' && new Date(expectedUntil)
+    if (!(switching || action === 'extendTrial') || Object.keys(command).some((key) => !keys.includes(key)) ||
+        !objectId(expectedTariffId) || !expectedDate || !Number.isFinite(+expectedDate) ||
+        expectedDate.toISOString() !== expectedUntil || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+        (switching && !objectId(tariffId))) return failure('Некорректные данные пробного периода', 400)
+    const now = new Date()
+    const until = switching ? expectedDate : extendTariffTrialUntil(expectedDate, days)
+    if (!until) return failure(`Укажите целое число от 1 до ${TARIFF_TRIAL_MAX_DAYS} дней`, 400)
+    const changed = () => failure('Данные пробного периода изменились. Откройте окно заново и проверьте условия')
+    const trial = registrationTrial(user, now)
+    if (!trial || !sameTariffId(trial.tariffId, expectedTariffId) ||
+        +trial.endsAt !== +expectedDate || trial.revision !== expectedRevision) return changed()
+
+    // The original greeting can name a different tariff, deadline or duration.
+    const fields = { 'registrationOffer.welcomeMessage': '' }
+    if (switching) {
+      const tariff = await Tariffs.findById(tariffId).lean()
+      if (!tariff) return failure('Тариф не найден', 404)
+      if (!canSelectTariff(user, tariff)) return failure('Тариф недоступен пользователю', 403)
+      if (sameTariffId(trial.tariffId, tariff._id)) return failure('Этот пробный тариф уже подключён')
+      fields.tariffId = tariff._id
+      fields['registrationOffer.tariffId'] = tariff._id
+      fields['registrationOffer.tariffTitle'] = tariff.title
+      fields['registrationOffer.featureKeys'] = getTariffFeatureKeys(tariff)
+      fields['registrationOffer.featureLabels'] = getTariffFeatureLabels(tariff)
+    } else {
+      fields.tariffActiveUntil = until
+      fields.trialEndsAt = until
+      fields['registrationOffer.endsAt'] = until
+    }
+
+    const updated = await Users.findOneAndUpdate({
+      ...billingSnapshot(user),
+      archive: { $ne: true },
+      billingStatus: 'active',
+      trialUsed: true,
+      trialActivatedAt: user.trialActivatedAt,
+      trialEndsAt: trial.endsAt,
+      'registrationOffer.startedAt': user.registrationOffer.startedAt,
+      'registrationOffer.endsAt': trial.endsAt,
+      'registrationOffer.tariffId': trial.tariffId,
+      'tariffPeriods.0': { $exists: false },
+      tariffGifts: { $not: { $elemMatch: { endsAt: { $gt: now } } } },
+      pendingBillingReceipt: null,
+      // Check the deadline when Mongo applies the write, not just at the earlier read.
+      $expr: { $gt: ['$trialEndsAt', '$$NOW'] },
+    }, {
+      $set: fields,
+      $inc: { billingRevision: 1 },
+      $push: { tariffTrialAdjustments: {
+        action, developerId, changedAt: now, previousTariffId: trial.tariffId,
+        tariffId: fields.tariffId ?? trial.tariffId, previousUntil: trial.endsAt, endsAt: until,
+        ...(switching ? {} : { days }),
+      } },
+    }, { returnDocument: 'after', runValidators: true }).lean()
+    return updated ? { ok: true, user: updated } : changed()
+  }
+
   const schedule = async ({
     user,
     tariff,
@@ -423,5 +502,6 @@ export const createPersonalTariffService = ({ Users, Tariffs, Payments, getBilli
     }
     return changed
   }
-  return { ...pricing, change, schedule, cancel, grant, gift, renewScheduled, flushReceipt, setAutoRenew, terminate }
+  return { ...pricing, change, schedule, cancel, grant, gift, renewScheduled, flushReceipt, setAutoRenew, terminate,
+    registrationTrial, adjustRegistrationTrial }
 }

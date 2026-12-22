@@ -108,6 +108,23 @@ export const validMessageIds = (ids) =>
   ids.length > 0 &&
   ids.length <= 500 &&
   ids.every((id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id))
+
+export const unreadIncoming = ({ tenantId, _id }) => ({
+  tenantId, conversationId: _id, direction: 'incoming', unread: true,
+})
+
+// Вызывается под блокировкой диалога после prepareUnread.
+export async function acknowledgePrepared(Conversations, Messages, thread, { messageIds, all = false }) {
+  const filter = unreadIncoming(thread)
+  if (!all) filter._id = { $in: messageIds }
+  await Messages.updateMany(
+    filter,
+    { $set: { unread: false } },
+    { timestamps: false }
+  )
+  return refreshUnread(Conversations, Messages, thread)
+}
+
 export async function acknowledge({
   provider,
   Conversations,
@@ -123,18 +140,6 @@ export async function acknowledge({
     const thread = await Conversations.findOne(scope).lean()
     if (!thread) return null
     await prepareUnread(Conversations, Messages, thread)
-    const filter = {
-      tenantId: scope.tenantId,
-      conversationId: thread._id,
-      direction: 'incoming',
-      unread: true,
-    }
-    if (!all) filter._id = { $in: messageIds }
-    await Messages.updateMany(
-      filter,
-      { $set: { unread: false } },
-      { timestamps: false }
-    )
-    return refreshUnread(Conversations, Messages, thread)
+    return acknowledgePrepared(Conversations, Messages, thread, { messageIds, all })
   })
 }

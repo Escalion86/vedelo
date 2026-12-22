@@ -2,14 +2,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 4px 7px;
   min-width: 0;
   color: var(--cabinet-ink);
 }
 
 .caption {
   flex: none;
-  font-size: .875rem;
+  font-size: .8125rem;
   font-weight: 550;
 }
 
@@ -27,7 +27,7 @@
 .field .input > .trigger[role='combobox'] {
   box-sizing: border-box;
   min-height: 42px;
-  padding: 8px 36px 8px 11px;
+  padding: 8px 32px 8px 9px;
   align-content: center;
   border-radius: inherit;
   font-size: .9375rem;
@@ -53,7 +53,7 @@
 }
 
 .input .arrow {
-  right: 10px;
+  right: 8px;
   top: calc(50% - 9px);
   color: var(--cabinet-muted);
 }
@@ -62,7 +62,7 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -73,8 +73,8 @@
 
 .label .brand {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   color: var(--cabinet-ink);
 }
 

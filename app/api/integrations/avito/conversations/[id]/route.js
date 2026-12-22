@@ -1,5 +1,5 @@
-import AvitoMessages from '@models/AvitoMessages'
-import { acknowledge, validMessageIds } from '@server/messengerState'
+import { acknowledgeAvito } from '@server/avitoReadReceipts'
+import { validMessageIds, withThread } from '@server/messengerState'
 import { configs } from '@server/radistApi'
 import { archivedDirect } from '@server/radistRouting'
 import { NextResponse } from 'next/server'
@@ -31,7 +31,10 @@ export const PATCH = async (req, { params }) => {
   if (!isObjectId(id))
     return jsonError('Некорректный ID переписки', 400, 'bad_id')
 
-  const body = await req.json().catch(() => ({}))
+  const body = (await req.json().catch(() => null)) ?? {}
+  const eventId = new URL(req.url).searchParams.get('eventId')
+  if (eventId !== null && !isObjectId(eventId))
+    return jsonError('Некорректный ID заявки', 400, 'bad_event_id')
   await dbConnect()
 
   const update = {}
@@ -71,39 +74,48 @@ export const PATCH = async (req, { params }) => {
     (body.markRead !== true || !validMessageIds(body.messageIds))
   )
     return jsonError('Проверьте список сообщений', 400, 'bad_receipt')
-  const scope = { _id: id, tenantId }
-  if (Object.keys(update).length || body.markRead === true) {
+  const scope = { _id: id, tenantId, ...(eventId ? { eventId } : {}) }
+  const hasUpdate = Object.keys(update).length > 0
+  let conversation
+  if (hasUpdate || body.markRead === true) {
     const [thread, cfg] = await Promise.all([
       AvitoConversations.findOne(scope).lean(),
       configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } }),
     ])
     if (thread && archivedDirect(cfg?.sources, 'avito', thread))
       return jsonError('Прямой канал в архиве.', 409, 'archived')
+    conversation = thread
+  } else {
+    conversation = await AvitoConversations.findOne(scope).lean()
   }
-  let conversation = Object.keys(update).length
-    ? await AvitoConversations.findOneAndUpdate(
-        scope,
-        { $set: update },
-        { returnDocument: 'after' }
+  if (conversation && hasUpdate) {
+    const { avitoChatId } = conversation
+    conversation = await withThread(tenantId, 'avito', avitoChatId, () =>
+      AvitoConversations.findOneAndUpdate(
+        { ...scope, avitoChatId }, { $set: update }, { returnDocument: 'after' }
       ).lean()
-    : await AvitoConversations.findOne(scope).lean()
+    )
+  }
+  let receipt = {}
   if (conversation && body.markRead === true) {
-    conversation = await acknowledge({
-      provider: 'avito',
-      Conversations: AvitoConversations,
-      Messages: AvitoMessages,
-      scope,
+    const result = await acknowledgeAvito({
+      scope: { ...scope, ...(eventId && hasUpdate ? { eventId: conversation.eventId } : {}) },
       messageIds: body.messageIds,
-      all: body.messageIds === undefined,
+      localOnly: hasUpdate,
     })
+    if (!result) return jsonError('Переписка не найдена', 404, 'not_found')
+    const { conversation: saved, ...readReceipt } = result
+    conversation = saved
+    receipt = readReceipt
   }
 
   if (!conversation) return jsonError('Переписка не найдена', 404, 'not_found')
 
   const safeConversation = conversation.toObject?.() ?? { ...conversation }
   delete safeConversation.raw
+  delete safeConversation.avitoReadReceipt
   return NextResponse.json(
-    { success: true, data: safeConversation },
+    { success: true, data: { ...safeConversation, ...receipt } },
     { status: 200 }
   )
 }

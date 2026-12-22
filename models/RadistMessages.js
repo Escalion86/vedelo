@@ -13,6 +13,11 @@ const schema = new mongoose.Schema(
     // Без default: старые записи не должны становиться новыми при повторной доставке.
     liveReceived: Boolean,
     text: String,
+    isPhoto: Boolean,
+    photoCaption: String,
+    // Внешний адрес может содержать подписанные параметры. Только для защищённого серверного загрузчика.
+    photoSource: { type: String, select: false },
+    photoLookupAt: { type: Date, select: false },
     sentAt: { type: Date, required: true },
     status: String,
   },

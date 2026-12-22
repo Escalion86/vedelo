@@ -101,7 +101,7 @@ export const PUT = async (req, { params }) => {
   const protectedKeys = [
     'promoRedemptions', 'allowedTariffIds', 'pendingTariffChange', 'pendingBillingReceipt',
     'ozonBillingCredits', 'tariffPaymentCredits', 'billingRevision', 'bankRefundAdjustments',
-    'tariffPeriods', 'tariffGifts', 'walletSources', 'walletCredits', 'bonusBalance', 'tariffAutoRenew', 'subscriptionCancellations',
+    'tariffPeriods', 'tariffGifts', 'tariffTrialAdjustments', 'walletSources', 'walletCredits', 'bonusBalance', 'tariffAutoRenew', 'subscriptionCancellations',
     'manualBalanceCharges', 'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets', 'aiUsageWallet',
   ]
   if (Object.keys(body).some((key) => key.startsWith('$') || key.includes('.') || protectedKeys.includes(key))) {
@@ -224,9 +224,11 @@ export const PUT = async (req, { params }) => {
     delete update.upgrade
     delete update.quoteKey
     // Saving a profile must not grant time or overwrite a concurrent extension.
-    for (const key of ['balance', 'tariffActiveUntil', 'nextChargeAt', 'billingStatus', 'trialEndsAt', 'registrationOffer'])
+    for (const key of ['balance', 'tariffActiveUntil', 'nextChargeAt', 'billingStatus', 'trialActivatedAt', 'trialEndsAt', 'trialUsed', 'registrationOffer'])
       delete update[key]
-    if (shouldApplyTariff) delete update.tariffId
+    // Both an applied selection and the unchanged field echoed by a profile
+    // must not write a second time over a concurrent tariff update.
+    if (nextTariffId) delete update.tariffId
     if (normalizedPhone !== null) update.phone = normalizedPhone
     if (update.password) {
       update.password = await bcrypt.hash(update.password, 10)

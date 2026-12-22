@@ -83,7 +83,7 @@ const buildAvitoWebhookUrl = ({ req, token }) => {
   return `${baseUrl}/api/integrations/avito/webhook/${token}`
 }
 
-const requestAvitoAccessToken = async ({ clientId, clientSecret }) => {
+const requestAvitoAccessToken = async ({ clientId, clientSecret, signal }) => {
   const body = new URLSearchParams()
   body.set('grant_type', 'client_credentials')
   body.set('client_id', clientId)
@@ -96,6 +96,7 @@ const requestAvitoAccessToken = async ({ clientId, clientSecret }) => {
       Accept: 'application/json',
     },
     body,
+    signal,
   })
   const payload = await response.json().catch(() => ({}))
 
@@ -108,6 +109,20 @@ const requestAvitoAccessToken = async ({ clientId, clientSecret }) => {
   }
 
   return payload
+}
+
+// Контракт Авито chatRead: без тела, подтверждение всего чата — { ok: true }.
+export async function markAvitoChatRead({ accessToken, userId, chatId }) {
+  const response = await fetch(
+    `${AVITO_API_BASE_URL}/messenger/v1/accounts/${encodeURIComponent(userId)}/chats/${encodeURIComponent(chatId)}/read`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+      redirect: 'error',
+    }
+  )
+  return response.ok && (await response.json())?.ok === true
 }
 
 const registerAvitoWebhook = async ({ accessToken, webhookUrl }) => {

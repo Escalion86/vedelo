@@ -17,7 +17,7 @@ import IconActionButton from '@components/IconActionButton'
 import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
 
 import { useEffect, useRef, useState } from 'react'
-import { useAtom, useAtomValue } from 'jotai'
+import { useAtom, useAtomValue, useStore } from 'jotai'
 import { modalsFuncAtom } from '@state/atoms'
 import AppButton from '@components/AppButton'
 import ActivityProfileDialog from '@components/ActivityProfileDialog'
@@ -26,6 +26,8 @@ import IconCheckBox from '@components/IconCheckBox'
 import ComboBox from '@components/ComboBox'
 import MutedText from '@components/MutedText'
 import LabeledContainer from '@components/LabeledContainer'
+import Notice from '@components/Notice'
+import { cabinetOwnerKey } from '@components/CabinetStateBoundary'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import loggedUserActiveRoleSelector from '@state/selectors/loggedUserActiveRoleSelector'
@@ -35,10 +37,14 @@ import {
   writeServerSyncDisabledToStorage,
 } from '@helpers/serverSyncMode'
 import {
-  clearServerSyncQueue,
-  getServerSyncQueueCount,
+  belongsToServerSyncOwner,
+  getServerSyncQueueSummary,
+  getUnassignedServerSyncRows,
+  isUnassignedServerSyncItem,
+  readServerSyncQueue,
   SERVER_SYNC_FLUSH_NOW_EVENT,
   SERVER_SYNC_QUEUE_CHANGED_EVENT,
+  SERVER_SYNC_QUEUE_KEY,
 } from '@helpers/serverSyncQueue'
 import { useSiteSettingsQuery } from '@helpers/useEntityQueries'
 import { SHOW_COLLEAGUE_TRANSFER_FIELDS_KEY } from '@helpers/firstRunWizard.mjs'
@@ -82,11 +88,28 @@ const EVENT_FORM_VARIANT_OPTIONS = [
   { value: 'compact', name: 'Компактная' },
 ]
 
+const canReviewLegacyChanges = (user) =>
+  Boolean(user?._id) && user.role === 'dev' && !user.impersonation?.active
+
+const SYNC_DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+
+const LEGACY_SYNC_DELETE_ERRORS = {
+  SERVER_SYNC_ROW_AMBIGUOUS: 'Не удалось однозначно определить изменение. Ничего не удалено.',
+  SERVER_SYNC_ROW_CHANGED: 'Запись изменилась или больше не доступна. Ничего не удалено.',
+  SERVER_SYNC_LOCK_BUSY: 'Синхронизация уже выполняется. Дождитесь её завершения.',
+  SERVER_SYNC_LOCK_UNAVAILABLE: 'Этот браузер не поддерживает безопасное удаление из очереди.',
+  SERVER_SYNC_REMOVE_FORBIDDEN: 'Для удаления нужно вернуться в кабинет разработчика.',
+}
+
 const SettingsContent = () => {
   const modals = useAtomValue(modalsFuncAtom)
   const { data: siteSettings = {} } = useSiteSettingsQuery()
   const [siteSettingsState, setSiteSettings] = useAtom(siteSettingsAtom)
   const user = useAtomValue(loggedUserAtom)
+  const store = useStore()
   const snackbar = useSnackbar()
   const startCookieName = getCabinetStartCookieName(user)
   const [startPreference, setStartPreference] = useState(null)
@@ -125,7 +148,8 @@ const SettingsContent = () => {
   const [showActivityEditor, setShowActivityEditor] = useState(false)
   const [darkTheme, setDarkTheme] = useState(false)
   const [defaultEventDuration, setDefaultEventDuration] = useState(60)
-  const [queuedChangesCount, setQueuedChangesCount] = useState(0)
+  const [queueView, setQueueView] = useState(null)
+  const [legacyDeleteError, setLegacyDeleteError] = useState(null)
   const durationTimeoutRef = useRef(null)
   const loggedUserActiveRole = useAtomValue(loggedUserActiveRoleSelector)
 
@@ -151,6 +175,8 @@ const SettingsContent = () => {
   })
   const activityProfile = getActivityProfile(siteSettingsState, canEditActivity)
   const workItemTerms = resolveWorkItemTerminology(siteSettingsState)
+  const syncOwnerKey = user?._id ? cabinetOwnerKey(user) : null
+  const canReviewLegacy = canReviewLegacyChanges(user)
   const serverSyncDisabled = resolveServerSyncDisabled(siteSettingsState)
   const checkBoxColors = darkTheme
     ? { checked: '#f8fafc', unchecked: '#94a3b8' }
@@ -186,20 +212,75 @@ const SettingsContent = () => {
   }
 
   useEffect(() => {
-    // Начальный снимок внешней очереди перед подпиской на её изменения.
-    setQueuedChangesCount(getServerSyncQueueCount())
-    if (typeof window === 'undefined') return undefined
-    const handleQueueChanged = () => {
-      setQueuedChangesCount(getServerSyncQueueCount())
+    const refreshQueueView = () => {
+      const queue = readServerSyncQueue()
+      const own = getServerSyncQueueSummary(queue.filter((item) =>
+        belongsToServerSyncOwner(item, syncOwnerKey)
+      ))
+      setQueueView({
+        ownerKey: syncOwnerKey,
+        waiting: own.total - own.synced,
+        legacyCount: queue.filter(isUnassignedServerSyncItem).length,
+        legacyRows: canReviewLegacy ? getUnassignedServerSyncRows(queue) : [],
+      })
     }
-    window.addEventListener(SERVER_SYNC_QUEUE_CHANGED_EVENT, handleQueueChanged)
+    const handleStorage = (event) => {
+      if (event.key === SERVER_SYNC_QUEUE_KEY || event.key === null) refreshQueueView()
+    }
+    refreshQueueView()
+    window.addEventListener(SERVER_SYNC_QUEUE_CHANGED_EVENT, refreshQueueView)
+    window.addEventListener('storage', handleStorage)
     return () => {
-      window.removeEventListener(
-        SERVER_SYNC_QUEUE_CHANGED_EVENT,
-        handleQueueChanged
-      )
+      window.removeEventListener(SERVER_SYNC_QUEUE_CHANGED_EVENT, refreshQueueView)
+      window.removeEventListener('storage', handleStorage)
     }
-  }, [])
+  }, [syncOwnerKey, canReviewLegacy])
+
+  const syncQueue = queueView?.ownerKey === syncOwnerKey ? queueView : null
+  const legacyCategories = {
+    workItems: workItemTerms.pluralCapitalized,
+    clients: 'Клиенты',
+    payments: 'Платежи',
+    services: 'Услуги',
+    settings: 'Настройки',
+    unknown: 'Неизвестный раздел',
+  }
+  const confirmLegacyRemoval = ({ remove }, description) => {
+    if (!canReviewLegacy) return
+    const canRemove = (currentUser) => canReviewLegacyChanges(currentUser) &&
+      cabinetOwnerKey(currentUser) === syncOwnerKey
+    setLegacyDeleteError(null)
+    modals.add({
+      title: 'Удалить локальное изменение?',
+      Children: function LegacyRemovalPrompt() {
+        const currentUser = useAtomValue(loggedUserAtom)
+        return canRemove(currentUser) ? (
+          <div className="space-y-2">
+            <p>{description}</p>
+            <p>Запись исчезнет только из этого браузера. Если изменение не сохранилось на сервере, оно будет потеряно.</p>
+          </div>
+        ) : <p>Для удаления нужно вернуться в кабинет разработчика.</p>
+      },
+      confirmButtonName: 'Удалить с устройства',
+      confirmButtonVariant: 'danger',
+      compactConfirm: true,
+      focusDecline: true,
+      waitForConfirm: true,
+      onConfirm: async () => {
+        try {
+          await remove(() => canRemove(store.get(loggedUserAtom)))
+          snackbar.info('Локальное изменение удалено с этого устройства')
+        } catch (error) {
+          setLegacyDeleteError({
+            ownerKey: syncOwnerKey,
+            message: Object.hasOwn(LEGACY_SYNC_DELETE_ERRORS, error?.message)
+              ? LEGACY_SYNC_DELETE_ERRORS[error.message]
+              : 'Не удалось удалить локальное изменение. Проверьте доступ к хранилищу браузера.',
+          })
+        }
+      },
+    })
+  }
 
   const savedDuration = Number(
     customSettings?.defaultEventDurationMinutes ?? 60
@@ -480,10 +561,53 @@ const SettingsContent = () => {
             />
             <CatalogRow
               icon="clock"
-              name="Ожидают отправки"
-              badge={queuedChangesCount}
+              name="Ожидают синхронизации"
+              description="Текущий кабинет"
+              badge={syncQueue?.waiting ?? 0}
+            />
+            <CatalogRow
+              icon="history"
+              name="Старые изменения на устройстве"
+              badge={syncQueue?.legacyCount ?? 0}
             />
           </div>
+          {syncQueue?.legacyCount > 0 && (
+            <Notice tone="warning">
+              Эти изменения не привязаны к кабинету и не отправляются на сервер.
+              Сначала проверьте, сохранились ли данные в кабинете.
+            </Notice>
+          )}
+          {canReviewLegacy && syncQueue?.legacyRows.length > 0 && (
+            <>
+              <CatalogHeading>Разбор старых изменений</CatalogHeading>
+              <ul className={`${css.group} list-none`}>
+                {syncQueue.legacyRows.map((row, index) => {
+                  const date = row.time === null ? 'Дата неизвестна' : SYNC_DATE_FORMAT.format(row.time)
+                  const action = `${row.action} · ${legacyCategories[row.category]}`
+                  return (
+                    <li key={index} className={`${css.row} flex-wrap`}>
+                      <span className={css.copy}>
+                        <strong>{action}</strong>
+                        <small>{date}</small>
+                      </span>
+                      <AppButton
+                        variant="secondary"
+                        size="sm"
+                        className="min-h-10 shrink-0 cursor-pointer"
+                        aria-label={`Удалить с устройства: ${action}, ${date}`}
+                        onClick={() => confirmLegacyRemoval(row, `${action} · ${date}`)}
+                      >
+                        Удалить с устройства
+                      </AppButton>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+          {canReviewLegacy && legacyDeleteError?.ownerKey === syncOwnerKey && (
+            <Notice tone="error" role="alert">{legacyDeleteError.message}</Notice>
+          )}
           {loggedUserActiveRole?.dev && (
             <LabeledContainer label="Конфиденциальность" noMargin>
               <div className="flex w-full flex-col gap-3">
@@ -516,39 +640,21 @@ const SettingsContent = () => {
                     ? 'Серверная синхронизация отключена: изменения сохраняются только локально на этом устройстве.'
                     : 'Серверная синхронизация включена: изменения сохраняются в облаке и доступны на других устройствах.'}
                 </MutedText>
-                {serverSyncDisabled ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <MutedText className="text-gray-500">
-                      Локальная очередь запросов: {queuedChangesCount}
-                    </MutedText>
-                    <button
-                      type="button"
-                      className="action-icon-button action-icon-button--warning flex h-9 cursor-pointer items-center justify-center rounded px-3 text-xs font-semibold"
-                      onClick={() => {
-                        clearServerSyncQueue()
-                      }}
-                    >
-                      Очистить очередь
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <MutedText className="text-gray-500">
-                      В очереди к синхронизации: {queuedChangesCount}
-                    </MutedText>
-                    <button
-                      type="button"
-                      className="action-icon-button action-icon-button--warning flex h-9 cursor-pointer items-center justify-center rounded px-3 text-xs font-semibold"
+                {!serverSyncDisabled && (
+                  <div className="flex flex-wrap justify-end">
+                    <AppButton
+                      variant="secondary"
+                      className="min-h-10"
                       onClick={() => {
                         if (typeof window === 'undefined') return
                         window.dispatchEvent(
                           new CustomEvent(SERVER_SYNC_FLUSH_NOW_EVENT)
                         )
                       }}
-                      disabled={queuedChangesCount === 0}
+                      disabled={!syncQueue?.waiting}
                     >
                       Синхронизировать сейчас
-                    </button>
+                    </AppButton>
                   </div>
                 )}
               </div>

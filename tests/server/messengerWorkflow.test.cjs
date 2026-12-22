@@ -13,7 +13,9 @@ let tenantId = owner,
   denied = false,
   sends = 0,
   notifications = 0,
-  failSend = false
+  failSend = false,
+  radistAccess = false
+const actor = () => ({ _id: tenantId, role: 'user' })
 const custom = {
   vkGroupId: '100',
   vkGroupEnabled: true,
@@ -24,13 +26,18 @@ const custom = {
   avitoClientSecret: 'fixture',
 }
 const targets = [],
-  audits = []
+  audits = [],
+  receipts = { calls: [], tokens: 0 }
 const mocks = {
   '@server/rateLimit': { checkRateLimit: async () => ({ ok: true }) },
   '@server/getRequestContext': async () => ({ tenantId }),
-  '@server/getTenantContext': async () => ({ tenantId }),
+  '@server/getTenantContext': async () => ({ tenantId, ...(radistAccess ? {
+    user: actor(), session: { user: actor() },
+  } : {}) }),
   '@server/dbConnect': async () => {},
-  '@server/getUserTariffAccess': async () => ({}),
+  '@server/getUserTariffAccess': async () => radistAccess ? ({
+    user: actor(), allowAvitoIntegration: true, allowVkIntegration: true, allowTelegramIntegration: true,
+  }) : ({}),
   '@server/integrationAccess': {
     isTenantIntegrationAllowed: async () => !denied,
     hasIntegrationAccess: (_, p) => !denied && p !== 'telephony',
@@ -86,11 +93,18 @@ function load(file) {
     }
     return require(id)
   }
-  const transport = async (url) => {
+  const transport = async (url, options) => {
     if (String(url).includes('users.get'))
       return Response.json({ response: [] })
-    if (String(url).includes('/token/'))
+    if (String(url).includes('/token/')) {
+      receipts.tokens++
+      await receipts.onToken?.()
       return Response.json({ access_token: 'test' })
+    }
+    if (new URL(url).pathname.endsWith('/read')) {
+      receipts.calls.push({ path: new URL(url).pathname, options })
+      return receipts.onRead ? receipts.onRead() : Response.json({ ok: true })
+    }
     targets.push(String(url))
     sends++
     if (failSend) throw new Error('test network')
@@ -714,6 +728,19 @@ test(
         )
       }
     )
+
+    await require('./avitoReadReceipts.cjs')(t, {
+      api, av, ac, am, oid, owner, other, clientId, custom, receipts, request, params,
+      direct: load('app/api/integrations/avito/conversations/[id]/route.js'),
+      cfg: load('server/radistApi.js').configs(),
+      setTenant: (value) => { tenantId = value },
+      setDenied: (value) => { denied = value },
+      setRadistAccess: (value) => { radistAccess = value },
+      rc: model('RadistConversations'), rm: model('RadistMessages'),
+      externalCalls: targets,
+      panel: load('app/api/integrations/avito/conversations/route.js'),
+      pushPayload: load('helpers/incomingMessageNotification.js').buildIncomingMessagePushPayload,
+    })
 
     await t.test(
       'Авито: приоритет при наличии телефона, пустом поле и ручном выборе клиента',

@@ -105,8 +105,8 @@ export const POST = async (req) => {
   }
   for (const key of Object.keys(payload)) {
     if (['promoRedemptions', 'ozonBillingCredits', 'tariffPaymentCredits', 'bankRefundAdjustments',
-      'tariffPeriods', 'tariffGifts', 'pendingBillingReceipt', 'bonusBalance', 'walletSources', 'walletCredits',
-      'tariffActiveUntil', 'nextChargeAt', 'trialEndsAt', 'registrationOffer',
+      'tariffPeriods', 'tariffGifts', 'tariffTrialAdjustments', 'pendingBillingReceipt', 'bonusBalance', 'walletSources', 'walletCredits',
+      'tariffActiveUntil', 'nextChargeAt', 'trialActivatedAt', 'trialEndsAt', 'trialUsed', 'registrationOffer',
       'tariffAutoRenew', 'subscriptionCancellations', 'balance', 'billingRevision', 'manualBalanceCharges',
       'paymentReversals', 'referralRewardCredits', 'referralPercentOverride', 'aiFileImportBudgets', 'aiUsageWallet'].includes(key.split('.')[0]))
       delete payload[key]

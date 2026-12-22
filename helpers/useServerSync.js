@@ -4,6 +4,8 @@ import { useEffect, useRef } from 'react'
 import { readServerSyncDisabledFromStorage } from '@helpers/serverSyncMode'
 import {
   appendServerSyncQueueItem,
+  belongsToServerSyncOwner,
+  cleanServerSyncQueueForOwner,
   getReadyServerSyncQueueItems,
   getServerSyncQueueSummary,
   markServerSyncQueueItemConflict,
@@ -11,10 +13,12 @@ import {
   markServerSyncQueueItemSynced,
   markServerSyncQueueItemSyncing,
   readServerSyncQueue,
-  replaceServerSyncQueue,
+  SERVER_SYNC_FLUSH_LOCK,
   SERVER_SYNC_FLUSH_NOW_EVENT,
   SERVER_SYNC_QUEUE_CHANGED_EVENT,
   updateServerSyncQueueItem,
+  warnAboutUnassignedServerSyncItems,
+  withServerSyncQueueWrite,
 } from '@helpers/serverSyncQueue'
 
 const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
@@ -85,7 +89,7 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
       return true
     }
 
-    const queueWrite = (input, init, reason = '') => {
+    const queueWrite = async (input, init, reason = '') => {
       const method = getMethod(input, init)
       const inputUrl =
         typeof input === 'string'
@@ -96,7 +100,7 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
       const url = new URL(inputUrl, window.location.origin)
 
       try {
-        appendServerSyncQueueItem({
+        const item = {
           ownerKey,
           id: `queue-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
           url: `${url.pathname}${url.search}`,
@@ -105,7 +109,8 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
           headers: normalizeHeaders(init?.headers),
           createdAt: new Date().toISOString(),
           lastError: reason,
-        })
+        }
+        await withServerSyncQueueWrite(() => appendServerSyncQueueItem(item))
       } catch (error) {
         const message =
           error?.message === 'SERVER_SYNC_QUEUE_FULL'
@@ -152,7 +157,7 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
           : serverSyncDisabled
 
       if (queueableWrite && disabled) {
-        queueWrite(input, init, 'server_sync_disabled')
+        await queueWrite(input, init, 'server_sync_disabled')
         if (!privacyWarningShownRef.current) {
           snackbar.warning(
             'Серверная синхронизация отключена: запрос сохранен локально'
@@ -163,7 +168,7 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
       }
 
       if (queueableWrite && navigator.onLine === false) {
-        queueWrite(input, init, 'offline')
+        await queueWrite(input, init, 'offline')
         snackbar.warning(
           'Нет сети: изменение сохранено и будет синхронизировано'
         )
@@ -174,7 +179,7 @@ const useServerSyncFetchGate = ({ serverSyncDisabled, snackbar, ownerKey }) => {
         return await nativeFetch(input, init)
       } catch (error) {
         if (!queueableWrite) throw error
-        queueWrite(input, init, error?.message || 'network_error')
+        await queueWrite(input, init, error?.message || 'network_error')
         snackbar.warning(
           'Нет связи: изменение сохранено и будет синхронизировано'
         )
@@ -201,11 +206,14 @@ const useServerSyncQueueFlush = ({
 
     let retryTimer
     let disposed = false
+    const ownItems = (queue) => queue.filter((item) => belongsToServerSyncOwner(item, ownerKey))
+    const updateItem = (item, updater) => withServerSyncQueueWrite(() =>
+      updateServerSyncQueueItem(item.id, updater, ownerKey)
+    )
     const scheduleRetry = () => {
       window.clearTimeout(retryTimer)
-      if (disposed || serverSyncDisabled || !navigator.onLine) return
-      const retryTimes = readServerSyncQueue()
-        .filter((item) => item.ownerKey === ownerKey)
+      if (disposed || !ownerKey || serverSyncDisabled || !navigator.onLine) return
+      const retryTimes = ownItems(readServerSyncQueue())
         .filter((item) => item.status === 'failed' && item.nextRetryAt)
         .map((item) => new Date(item.nextRetryAt).getTime())
         .filter(Number.isFinite)
@@ -219,16 +227,9 @@ const useServerSyncQueueFlush = ({
     }
 
     const flushQueueUnlocked = async () => {
-      if (disposed) return
-      if (syncFlushInProgressRef.current) return
-      if (serverSyncDisabled || !navigator.onLine) return
+      if (disposed || syncFlushInProgressRef.current || !ownerKey || serverSyncDisabled || !navigator.onLine) return
 
-      const initialQueue = readServerSyncQueue()
-      if (initialQueue.length === 0) return
-      if (initialQueue.some(item => !item.ownerKey)) {
-        snackbar.warning('В очереди есть старые изменения без владельца. Автоматическая отправка остановлена для этих записей.')
-      }
-      const initialSummary = getServerSyncQueueSummary(initialQueue.filter(item => item.ownerKey === ownerKey))
+      const initialSummary = getServerSyncQueueSummary(ownItems(readServerSyncQueue()))
       if (initialSummary.ready === 0) {
         scheduleRetry()
         return
@@ -242,13 +243,12 @@ const useServerSyncQueueFlush = ({
         let conflicts = 0
 
         while (!disposed) {
-          const queue = readServerSyncQueue()
-          const item = getReadyServerSyncQueueItems(queue.filter(row => row.ownerKey === ownerKey))[0]
+          const item = getReadyServerSyncQueueItems(ownItems(readServerSyncQueue()))[0]
           if (!item) break
-
-          updateServerSyncQueueItem(item.id, (current) =>
-            markServerSyncQueueItemSyncing(current)
-          )
+          await withServerSyncQueueWrite(() => {
+            if (!disposed) updateServerSyncQueueItem(item.id, markServerSyncQueueItemSyncing, ownerKey)
+          })
+          if (disposed) break
 
           const method = String(item?.method || 'POST').toUpperCase()
           const body =
@@ -274,14 +274,12 @@ const useServerSyncQueueFlush = ({
             const response = await fetch(item.url, { method, headers, body })
             if (response.ok) {
               processed += 1
-              updateServerSyncQueueItem(item.id, (current) =>
-                markServerSyncQueueItemSynced(current)
-              )
+              await updateItem(item, markServerSyncQueueItemSynced)
               continue
             }
             if (response.status === 409) {
               conflicts += 1
-              updateServerSyncQueueItem(item.id, (current) =>
+              await updateItem(item, (current) =>
                 markServerSyncQueueItemConflict(
                   current,
                   `HTTP ${response.status}`
@@ -290,20 +288,20 @@ const useServerSyncQueueFlush = ({
               break
             }
             failed += 1
-            updateServerSyncQueueItem(item.id, (current) =>
+            await updateItem(item, (current) =>
               markServerSyncQueueItemFailed(current, `HTTP ${response.status}`)
             )
             break
           } catch (error) {
             failed += 1
-            updateServerSyncQueueItem(item.id, (current) =>
+            await updateItem(item, (current) =>
               markServerSyncQueueItemFailed(current, error)
             )
             break
           }
         }
 
-        replaceServerSyncQueue(readServerSyncQueue())
+        await withServerSyncQueueWrite(() => cleanServerSyncQueueForOwner(ownerKey))
         if (processed > 0) {
           queryClient.invalidateQueries()
           snackbar.success(`Синхронизировано локальных изменений: ${processed}`)
@@ -333,7 +331,7 @@ const useServerSyncQueueFlush = ({
     const flushQueue = async () => {
       if (navigator.locks?.request) {
         await navigator.locks.request(
-          'artistcrm-server-sync',
+          SERVER_SYNC_FLUSH_LOCK,
           { ifAvailable: true },
           async (lock) => {
             if (lock) await flushQueueUnlocked()
@@ -344,13 +342,21 @@ const useServerSyncQueueFlush = ({
       }
     }
 
-    const handleFlush = () => {
-      flushQueue()
+    const handleFlush = (event) => {
+      if (event?.detail?.localRemoval) return
+      void warnAboutUnassignedServerSyncItems(
+        (marker) => snackbar.warning(
+          'Для старых изменений не удалось определить кабинет. Проверьте раздел «Синхронизация» в общих настройках.',
+          marker ? { key: `legacy-sync-${marker}` } : undefined
+        ),
+        () => !disposed
+      )
+      void flushQueue()
     }
     window.addEventListener('online', handleFlush)
     window.addEventListener(SERVER_SYNC_FLUSH_NOW_EVENT, handleFlush)
     window.addEventListener(SERVER_SYNC_QUEUE_CHANGED_EVENT, handleFlush)
-    flushQueue()
+    handleFlush()
 
     return () => {
       disposed = true

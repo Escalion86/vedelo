@@ -50,6 +50,7 @@ const avitoConversationsSchema = {
     default: null,
   },
   avitoAccountId: String,
+  avitoReadReceipt: { type: Schema.Types.Mixed, select: false },
   readStateReady: Boolean,
   unreadCount: {
     type: Number,

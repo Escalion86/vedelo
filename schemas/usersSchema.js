@@ -24,6 +24,7 @@ const usersSchema = {
   subscriptionCancellations: { type: [Schema.Types.Mixed], default: undefined, select: false },
   // Keep the grant audit after the active periods have been consumed.
   tariffGifts: { type: [Schema.Types.Mixed], default: undefined, select: false },
+  tariffTrialAdjustments: { type: [Schema.Types.Mixed], default: undefined, select: false },
   // Only periods with unused time. Early renewals retain their own purchase prices.
   tariffPeriods: {
     type: [new Schema({

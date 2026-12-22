@@ -32,6 +32,7 @@ test('builds a safe fallback when event is not linked yet', () => {
     provider: 'avito',
     messageId: 'message-2',
     clientName: 'Клиент Avito',
+    conversationId: 'conversation-2',
   })
 
   assert.equal(payload.body, 'Клиент Avito')
@@ -67,6 +68,7 @@ test('uses a stable per-conversation tag and marks repeated updates as silent', 
   assert.equal(second.requireInteraction, false)
   assert.equal(second.silent, true)
   assert.match(second.body, /2 новых сообщения/)
+  assert.equal(second.data.url, '/cabinet/clients?openMessenger=client-1')
   assert.equal(second.data.conversationKey, 'client-1')
   assert.equal(second.data.unreadCount, 2)
 })
@@ -120,6 +122,24 @@ test('opens the client messenger without an event for each messaging provider', 
   }
 })
 
+test('opens the exact Avito conversation on the web when a client has multiple chats', () => {
+  for (const [conversationId, encodedId] of [
+    ['conversation&1', 'conversation%261'],
+    ['conversation/2', 'conversation%2F2'],
+  ]) {
+    const payload = buildIncomingMessagePushPayload({
+      provider: 'avito',
+      clientId: 'client&1',
+      conversationId,
+      event: { _id: 'event-1' },
+    })
+    assert.equal(
+      payload.data.url,
+      `/cabinet/clients?openMessenger=client%261&messengerProvider=avito&messengerConversationId=${encodedId}`
+    )
+  }
+})
+
 test('recordings still open their event even when a client is linked', () => {
   const payload = buildIncomingMessagePushPayload({
     provider: 'novofon',
@@ -132,8 +152,9 @@ test('recordings still open their event even when a client is linked', () => {
 
 test('preserves navigation supported by installed Android versions', () => {
   const payload = buildIncomingMessagePushPayload({
-    provider: 'telegram',
+    provider: 'avito',
     clientId: 'client-1',
+    conversationId: 'conversation-1',
     target: 'mobile',
     event: { _id: 'event-1' },
   })

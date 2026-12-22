@@ -22,12 +22,14 @@ const entry = `
   import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
   import userTariffChange from './layouts/modals/modalsFunc/userTariffChangeFunc'
   import ModalsPortal from './layouts/modals/ModalsPortal'
+  import { bindQueryStore } from '@state/queryCollectionBridge'
   import usersAtom from '@state/atoms/usersAtom'
   import modalsAtom from '@state/atoms/modalsAtom'
   import modalsFuncAtom from '@state/atoms/modalsFuncAtom'
   import { queryKeys } from '@helpers/queryKeys'
   const store = createStore()
   const query = new QueryClient()
+  bindQueryStore(store, query)
   const user = ${JSON.stringify(user)}
   const users = [user, { _id: 'another' }]
   store.set(usersAtom, users)
