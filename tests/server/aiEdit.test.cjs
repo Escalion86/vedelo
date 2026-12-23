@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const mongoose = require('mongoose')
 const { loadBindings, transformSync } = require('next/dist/build/swc')
+const { createLoader } = require('./loadWithAliases.cjs')
 
 function load(file, mocks) {
   const { code } = transformSync(fs.readFileSync(file, 'utf8'), {
@@ -41,18 +42,16 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     }
     const Events = mongoose.model('AiTestEvents', new mongoose.Schema({
       ...base, status: String, eventType: String, clientId: mongoose.Schema.Types.ObjectId,
-      eventDate: Date, dateEnd: Date, contractSum: Number, additionalEvents: [mongoose.Schema.Types.Mixed],
+      eventDate: Date, dateEnd: Date, contractSum: Number, description: String,
+      waitDeposit: Boolean, depositExpectedAmount: Number, depositDueAt: Date,
+      additionalEvents: [mongoose.Schema.Types.Mixed],
     }, { timestamps: true }))
     const Clients = mongoose.model('AiTestClients', new mongoose.Schema({ ...base, firstName: String, phone: Number }, { timestamps: true }))
-    const transactionSchema = new mongoose.Schema({
-      ...base, eventId: mongoose.Schema.Types.ObjectId, clientId: mongoose.Schema.Types.ObjectId,
-      amount: Number, date: Date, type: String, category: String, paymentMethod: String, comment: String,
-      aiEditPaymentFingerprint: String,
-    }, { timestamps: true })
-    transactionSchema.index({ tenantId: 1, aiEditPaymentFingerprint: 1 }, {
-      unique: true, partialFilterExpression: { aiEditPaymentFingerprint: { $type: 'string' } },
-    })
-    const Transactions = mongoose.model('AiTestTransactions', transactionSchema)
+    const Transactions = load('models/Transactions.js', {
+      mongoose,
+      '@schemas/transactionsSchema': load('schemas/transactionsSchema.js', { mongoose }),
+      '@helpers/creationTombstone.mjs': await import('../../helpers/creationTombstone.mjs'),
+    }).default
     await Transactions.init()
     const Plans = load('models/AiEditPlans.js', { mongoose }).default
     let proposal
@@ -66,6 +65,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       '@server/aiSettings': { getTenantAiSettings: async () => ({}) },
       '@server/aiChatCompletion': { requestAiChatCompletion: async (args) => { lastProviderRequest = args; providerCalls++; return { content: JSON.stringify(proposal) } } },
       '@server/activityHistory': { recordActivityHistory: async () => {} },
+      '@server/contractPaymentSlots': load('server/contractPaymentSlots.js', { '@models/Transactions': Transactions }),
       '@server/googleCalendarSyncRequest': { queueSavedEventCalendarSync: async ({ event }) => event },
       '@server/taskPushNotifications': { notifyTaskCreated: async () => {}, notifyTaskUpdated: async () => {}, notifyTaskCompleted: async () => {} },
       '@helpers/aiEditContract.mjs': contract,
@@ -242,6 +242,335 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.equal((await route.GET(new Request(`http://test?planId=${plan.planId}`))).status, 401)
     await Events.deleteOne({ _id: event._id, tenantId })
     await assert.rejects(() => read(plan.planId), /не найден/)
+
+    await t.test('диктовка полной оплаты и расхода через общий плюс не создаёт заявку', async () => {
+      const text = 'за мероприятие 18 декабря в 19:00 Полная оплата; вторая транзакция на 4000 рублей — расход. Обе транзакции указаны на 18 декабря в 20:00.'
+      const editor = await import('../../helpers/aiEventEditor.mjs')
+      let aiCalls = 0, drafts = 0, activeTenant = tenantId
+      const auth = async () => ({ ...context, tenantId: activeTenant })
+      const access = async () => ({ allowAi: true, hasTariff: true })
+      const billing = { isAiBalanceError: () => false }
+      const settings = { getTenantAiSettings: async () => ({}) }
+      const next = { NextResponse: { json: (data, options) => Response.json(data, options) } }
+      const { load: loadRoute } = await createLoader({
+        'next/server': next, '@server/getRequestContext': auth, '@server/getUserTariffAccess': access,
+        '@server/dbConnect': async () => {}, '@server/aiEdit': service, '@server/aiBilling': billing,
+        '@models/Events': Events, '@models/Clients': Clients, '@models/Transactions': Transactions, '@models/AiEditPlans': Plans,
+        '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {} },
+        '@server/googleCalendarSyncQueue': { getGoogleCalendarSyncCreateFields: () => ({}) },
+        '@server/googleCalendarSyncRequest': {}, '@server/personalCalendarSync': {},
+        '@server/activityHistory': {}, '@server/acquisitionFunnel': {}, '@server/taskPushNotifications': {},
+        '@server/aiSettings': settings, '@server/aiRecordDraft': {},
+        '@server/callTranscription': { transcribeAudioBlob: async () => ({ transcript: text }) },
+        '@server/aiChatCompletion': { requestAiChatCompletion: async () => {
+          aiCalls++
+          return { content: JSON.stringify({ intent: 'create', needsClipboardPhone: false }) }
+        } },
+        '@server/eventAiDraft': { processEventAiDraft: async ({ text }) => {
+          drafts++
+          return Response.json({ fields: { description: text } })
+        } },
+      })
+      const api = loadRoute('app/api/events/ai-edit/route.js')
+      const voice = loadRoute('app/api/events/voice-transcript/route.js')
+      const form = new FormData()
+      form.append('audio', new Blob(['запись']), 'test.webm')
+      const heard = await voice.POST(new Request('http://test', { method: 'POST', body: form }))
+      assert.equal(heard.status, 200)
+      const { transcript } = await heard.json()
+      assert.equal(transcript, text)
+      const post = (body) => api.POST(new Request('http://test', { method: 'POST', body: JSON.stringify(body) }))
+      const request = { mode: 'auto', supportsActionPlan: true, text }
+      const year = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Krasnoyarsk', year: 'numeric' }).format(new Date())
+      const work = { status: 'active', eventDate: new Date(`${year}-12-18T19:00:30+07:00`),
+        contractSum: 25000, description: 'Сохранённый комментарий', clientId: client._id }
+      const chosen = await Events.create({ tenantId, ...work })
+      await Events.create({ tenantId: other, ...work })
+      await Events.create({ tenantId, ...work, eventDate: new Date(`${year}-12-18T20:00:00+07:00`) })
+      await Events.create({ tenantId, ...work, eventDate: new Date(`${year}-12-18T19:20:00+07:00`) })
+      const filter = { tenantId, eventId: chosen._id }
+      const history = { ...filter, date: new Date(`${year}-12-17T10:00:00Z`), paymentMethod: 'cash' }
+      await Transactions.insertMany([
+        { ...history, amount: 7000, type: 'income', category: 'deposit' },
+        { ...history, amount: 1200, type: 'expense', category: 'refund' },
+        { ...history, amount: 900, type: 'income', category: 'tips' },
+        { ...history, amount: 2500, type: 'expense', category: 'travel' },
+        { ...history, amount: 800, type: 'income', category: 'final_payment', paymentMethod: 'obligation' },
+        { ...history, eventId: null, amount: 1500, type: 'income', category: 'other',
+          allocations: [{ eventId: chosen._id, amount: 500, category: 'deposit' }] },
+        { ...history, tenantId: other, amount: 8000, type: 'income', category: 'deposit' },
+      ])
+      const eventsBefore = await Events.countDocuments({ tenantId })
+      const before = await Events.findOne({ _id: chosen._id, tenantId }).lean()
+      const paymentsBefore = await Transactions.countDocuments({ tenantId })
+      const callsBefore = providerCalls
+      for (const inputSource of ['voice', 'text']) {
+        const found = await (await post({ ...request, inputSource, text: inputSource === 'voice' ? transcript : text })).json()
+        assert.equal(found.intent, 'edit')
+        assert.deepEqual(found.candidates.map(c => c.id), [String(chosen._id)])
+        assert.match(found.candidates[0].localDateLabel, /19:00/)
+      }
+      for (const bad of [text.replace('19:00', '19:01'), text.replace(' в 19:00', ''), text.replace('19:00', '19:99')]) {
+        const missing = await (await post({ ...request, inputSource: 'voice', text: bad })).json()
+        assert.deepEqual(missing.candidates, [])
+        assert.ok(missing.question)
+        assert.equal(missing.fields, undefined)
+      }
+      const match = await Events.create({ tenantId, ...work })
+      const ambiguous = await (await post({ ...request, inputSource: 'voice' })).json()
+      assert.deepEqual(new Set(ambiguous.candidates.map(c => c.id)), new Set([String(chosen._id), String(match._id)]))
+      assert.equal(ambiguous.planId, undefined)
+      await Events.deleteOne({ tenantId, _id: match._id })
+      for (const [phrase, expected] of [
+        ['Не вноси полную оплату за мероприятие 18 декабря в 19:00.', 'clarify'],
+        ['За мероприятие 18 декабря в 19:00 обещали полную оплату завтра.', 'clarify'],
+        ['Полная оплата за мероприятие 18 декабря в 19:00 уже была?', 'question'],
+      ]) for (const inputSource of ['text', 'voice']) {
+        const response = await (await post({ ...request, inputSource, text: phrase })).json()
+        assert.equal(response.intent, expected)
+        assert.equal(response.planId, undefined)
+        assert.equal(response.fields, undefined)
+      }
+      const selectedRequest = { ...request, inputSource: 'voice', eventId: String(chosen._id) }
+      const clarification = await (await post(selectedRequest)).json()
+      assert.match(clarification.question, /18\s700.*4\s000.*способ/s)
+      assert.equal(clarification.planId, undefined)
+      const asCash = { ...selectedRequest, text: `${text}\nВопрос помощника: ${clarification.question}\nУточнение: обе наличными` }
+      proposal = { actions: [{ entity: 'event', operation: 'update', id: selectedRequest.eventId,
+        patch: { contractSum: 4000, description: 'Лишнее поле', eventDate: `${year}-12-18T19:20:00+07:00` } }] }
+      const preview = await (await post(asCash)).json()
+      assert.ok(preview.planId, JSON.stringify(preview))
+      assert.equal(preview.timeZone, 'Asia/Krasnoyarsk')
+      assert.deepEqual(preview.transactionSummary, { count: 2, income: 18700, expense: 4000, net: 14700 })
+      assert.deepEqual(preview.eventPatch, {})
+      assert.deepEqual(editor.aiEventEditorOptions(preview, before).aiFilledFields, [])
+      assert.equal(await Transactions.countDocuments({ tenantId }), paymentsBefore)
+      assert.deepEqual(await Events.findOne({ _id: chosen._id, tenantId }).lean(), before)
+      const applyBody = { mode: 'apply', planId: preview.planId }
+      activeTenant = other
+      assert.equal((await post(applyBody)).status, 404)
+      activeTenant = tenantId
+      const reviseBody = { ...request, revisePlanId: preview.planId }
+      const override = await (await post({ ...reviseBody, text: 'первая 1' })).json()
+      assert.match(override.question, /рассчитана по остатку/)
+      const revised = await (await post({ ...reviseBody, text: 'вторая 4500' })).json()
+      assert.equal(revised.transactionSummary.expense, 4500)
+      assert.equal((await post(applyBody)).status, 404, 'отредактированный план больше нельзя подтвердить')
+      const newerPayment = await Transactions.create({ ...history, amount: 700, type: 'income', category: 'final_payment' })
+      assert.equal((await (await post({ ...applyBody, planId: revised.planId })).json()).conflict, true)
+      assert.equal(await Transactions.countDocuments({ tenantId }), paymentsBefore + 1)
+      const updated = await (await post(asCash)).json()
+      assert.equal(updated.transactionSummary.income, 18000)
+      for (let i = 0; i < 2; i++)
+        assert.equal((await (await post({ ...applyBody, planId: updated.planId })).json()).done, true)
+      const result = await (await api.GET(new Request(`http://test?planId=${updated.planId}`))).json()
+      assert.equal(result.done, true)
+      const rows = await Transactions.find({ ...filter, _id: { $ne: newerPayment._id },
+        date: new Date(`${year}-12-18T20:00:00+07:00`) }).sort({ type: -1 }).lean()
+      assert.deepEqual(rows.map(row => [row.type, row.amount, row.category, row.paymentMethod, String(row.clientId)]), [
+        ['income', 18000, 'final_payment', 'cash', String(client._id)],
+        ['expense', 4000, 'expense', 'cash', String(client._id)],
+      ])
+      assert.equal(await Transactions.countDocuments({ tenantId }), paymentsBefore + 3)
+      assert.equal(await Events.countDocuments({ tenantId }), eventsBefore)
+      assert.deepEqual(await Events.findOne({ _id: chosen._id, tenantId }).lean(), before)
+      assert.match((await (await post(asCash)).json()).question, /уже оплачен/)
+      await Transactions.updateOne({ _id: newerPayment._id, tenantId }, { $inc: { amount: 1 } })
+      assert.match((await (await post(asCash)).json()).question, /переплата/)
+      await Events.updateOne({ _id: chosen._id, tenantId }, { $set: { contractSum: 0 } })
+      assert.match((await (await post(asCash)).json()).question, /не указана сумма договора/i)
+      assert.equal(aiCalls + drafts + providerCalls - callsBefore, 0)
+      const create = 'Создай новую заявку на встречу 20 декабря.'
+      assert.equal((await (await post({ ...request, inputSource: 'voice', text: create })).json()).fields.description, create)
+      const draft = await Events.create({ tenantId, ...work, status: 'draft', waitDeposit: true, depositExpectedAmount: 7000 })
+      const draftReq = { ...asCash, eventId: String(draft._id) }
+      const draftPlan = await (await post(draftReq)).json()
+      assert.deepEqual(draftPlan.eventPatch, { status: 'active', waitDeposit: false, depositExpectedAmount: null })
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: draft._id }), 0)
+      assert.equal((await Events.findOne({ _id: draft._id, tenantId })).status, 'draft')
+      assert.equal((await (await post({ ...applyBody, planId: draftPlan.planId })).json()).done, true)
+      assert.equal((await Events.findOne({ _id: draft._id, tenantId })).status, 'active')
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: draft._id }), 2)
+    })
+
+    const fullPaymentFixture = async () => {
+      const event = await Events.create({ tenantId, clientId: client._id, status: 'active', contractSum: 25000,
+        eventDate: new Date('2026-12-18T19:00:00+07:00') })
+      const filter = { tenantId, eventId: event._id }
+      await Transactions.create({ ...filter, amount: 7000, type: 'income', category: 'deposit',
+        paymentMethod: 'cash', date: new Date('2026-12-17T20:00:00+07:00') })
+      const prepare = async (method, day) => {
+        const plan = await service.prepareAiEdit({ tenantId, userId: tenantId, eventId: String(event._id),
+          text: `За мероприятие 18 декабря 2026 года в 19:00 полная оплата; расход 4000 рублей. Обе на ${day} декабря в 20:00 ${method}.` })
+        assert.ok(plan.planId, plan.question)
+        return plan.planId
+      }
+      return { filter, prepare }
+    }
+
+    const { load: loadTransactionsRoute } = await createLoader({
+      '@server/getRequestContext': async () => context,
+      '@server/dbConnect': async () => {},
+      '@server/activityHistory': { recordActivityHistory: async () => {} },
+      '@models/Events': Events, '@models/Clients': Clients, '@models/Transactions': Transactions,
+    })
+    const transactionApi = loadTransactionsRoute('app/api/transactions/route.js')
+    const postTransaction = body => transactionApi.POST(new Request('http://test/api/transactions', {
+      method: 'POST', body: JSON.stringify(body),
+    }))
+
+    for (const distributed of [false, true]) await t.test(
+      `ручной ${distributed ? 'распределённый ' : ''}платёж после финального чтения остатка блокирует план ИИ`, async () => {
+        const { filter, prepare } = await fullPaymentFixture()
+        const plan = await prepare('наличными', 18)
+        const payment = { type: 'income', amount: 1000, category: 'final_payment', paymentMethod: 'transfer' }
+        const body = distributed ? {
+          ...payment, amount: 1500, requestId: '00000000-0000-4000-8000-000000000001', clientId: String(client._id),
+          allocations: [
+            { eventId: String((await Events.create({ tenantId, clientId: client._id, status: 'active' }))._id), amount: 500, category: 'deposit' },
+            { eventId: String(filter.eventId), amount: 1000, category: 'final_payment' },
+          ],
+        } : { ...payment, eventId: String(filter.eventId) }
+        const create = Transactions.create
+        let manual
+        // The AI step has passed its last balance read but has not inserted yet.
+        Transactions.create = async function (doc, ...args) {
+          if (doc.aiEditReceipts && doc.category === 'final_payment' && String(doc.eventId) === String(filter.eventId)) {
+            const response = await postTransaction(body)
+            assert.equal(response.status, 201)
+            manual = (await response.json()).data
+          }
+          return create.call(this, doc, ...args)
+        }
+        let outcome
+        try {
+          outcome = await apply(plan)
+        } finally {
+          Transactions.create = create
+        }
+        assert.ok(manual)
+        assert.equal(outcome.conflict, true)
+        assert.match(outcome.error, /Остаток по договору изменился/)
+        assert.deepEqual(outcome.completed, [])
+        assert.deepEqual((await read(plan)).completed, [])
+        const rows = await Transactions.find({ tenantId, $or: [
+          { eventId: filter.eventId }, { 'allocations.eventId': filter.eventId },
+        ] }).lean()
+        assert.equal(rows.length, 2)
+        assert.ok(rows.every(row => row.type === 'income'))
+        assert.equal(rows.find(row => String(row._id) === manual._id)?.amount, body.amount)
+        assert.equal(Object.hasOwn(manual, 'aiEditRemainder'), false)
+        if (distributed) {
+          const repeated = await postTransaction(body)
+          assert.equal(repeated.status, 200)
+          assert.deepEqual((await repeated.json()).data, manual)
+        }
+      }
+    )
+
+    await t.test('ручной платёж не повторяет вставку, если первой проведена полная оплата ИИ', async () => {
+      const { filter, prepare } = await fullPaymentFixture()
+      const plan = await prepare('наличными', 18)
+      const create = Transactions.create
+      Transactions.create = async function (doc, ...args) {
+        if (!doc.aiEditReceipts && doc.comment === 'Ручная оплата') assert.equal((await apply(plan)).done, true)
+        return create.call(this, doc, ...args)
+      }
+      try {
+        const response = await postTransaction({ eventId: String(filter.eventId), type: 'income', amount: 1000,
+          category: 'final_payment', paymentMethod: 'transfer', comment: 'Ручная оплата' })
+        assert.equal(response.status, 409)
+        assert.match((await response.json()).error, /Оплаты по договору изменились/)
+      } finally {
+        Transactions.create = create
+      }
+      const rows = await Transactions.find(filter).lean()
+      assert.deepEqual(rows.map(row => row.amount).sort((a, b) => a - b), [4000, 7000, 18000])
+    })
+
+    for (const [label, method, day] of [
+      ['разные способы', 'переводом', 18],
+      ['разные даты', 'наличными', 19],
+    ]) await t.test(`один остаток нельзя провести одновременно: ${label}`, async () => {
+      const { filter, prepare } = await fullPaymentFixture()
+      const plans = await Promise.all([prepare('наличными', 18), prepare(method, day)])
+      const create = Transactions.create
+      let waiting = 0, release, fail
+      const barrier = new Promise((resolve, reject) => { release = resolve; fail = reject })
+      const timeout = setTimeout(() => fail(new Error('Оба запроса должны дойти до вставки')), 5000)
+      // Both requests must pass the final balance read before either writes to MongoDB.
+      Transactions.create = async function (doc, ...args) {
+        if (String(doc.eventId) === String(filter.eventId) && doc.category === 'final_payment') {
+          if (++waiting === 2) release()
+          await barrier
+        }
+        return create.call(this, doc, ...args)
+      }
+      let outcomes
+      try {
+        outcomes = (await Promise.allSettled(plans.map(id => apply(id)))).map(result => {
+          if (result.status === 'rejected') throw result.reason
+          return result.value
+        })
+      } finally {
+        clearTimeout(timeout)
+        Transactions.create = create
+      }
+      assert.equal(waiting, 2)
+      const rows = await Transactions.find(filter).lean()
+      assert.equal(rows.filter(row => row.type === 'income').reduce((total, row) => total + row.amount, 0), 25000)
+      const winner = outcomes.findIndex(result => result.done)
+      assert.notEqual(winner, -1)
+      assert.equal(outcomes[1 - winner].conflict, true)
+      assert.match(outcomes[1 - winner].error, /Остаток по договору изменился/)
+      assert.deepEqual(outcomes[1 - winner].completed, [])
+      assert.deepEqual(rows.filter(row => row.type === 'expense').map(row => row.amount), [4000])
+      assert.equal((await apply(plans[winner])).done, true)
+      assert.equal((await apply(plans[1 - winner])).conflict, true)
+      assert.equal(await Transactions.countDocuments(filter), 3)
+    })
+
+    await t.test('сбой до записи не занимает остаток, после записи повтор завершает только расход', async () => {
+      const { filter, prepare } = await fullPaymentFixture()
+      const aborted = await prepare('наличными', 18)
+      const winner = await prepare('переводом', 19)
+      const create = Transactions.create
+      Transactions.create = async () => { throw new Error('Вставка не отправлена') }
+      try {
+        await assert.rejects(() => apply(aborted), /Вставка не отправлена/)
+      } finally {
+        Transactions.create = create
+      }
+      assert.equal(await Transactions.countDocuments(filter), 1)
+
+      Transactions.create = async function (...args) {
+        await create.apply(this, args)
+        throw new Error('Ответ о вставке потерян')
+      }
+      try {
+        await assert.rejects(() => apply(winner), /Ответ о вставке потерян/)
+      } finally {
+        Transactions.create = create
+      }
+      assert.equal(await Transactions.countDocuments(filter), 2)
+      const partial = await read(winner)
+      assert.deepEqual(partial.completed, [0])
+      assert.equal(partial.done, false)
+      assert.deepEqual((await read(aborted)).completed, [])
+      assert.equal((await apply(aborted)).conflict, true)
+      for (const resumed of await Promise.all([apply(winner), apply(winner)])) {
+        assert.equal(resumed.done, true)
+        assert.deepEqual(resumed.completed, [0, 1])
+      }
+      assert.equal((await read(winner)).done, true)
+      assert.equal((await apply(winner)).done, true)
+      assert.equal(await Transactions.countDocuments(filter), 3)
+
+      await Transactions.create({ ...filter, amount: 18000, type: 'expense', category: 'refund',
+        paymentMethod: 'transfer', date: new Date('2026-12-20T20:00:00+07:00') })
+      assert.equal((await apply(await prepare('наличными', 21))).done, true, 'возврат снова открывает остаток')
+      assert.equal(await Transactions.countDocuments({ ...filter, category: 'final_payment', amount: 18000 }), 2)
+    })
 
     await t.test('voice start change preserves duration in the preview and saves only after confirmation', async () => {
       const originalDates = { eventDate: new Date('2026-12-28T15:00:00+07:00'), dateEnd: new Date('2026-12-28T16:30:00+07:00') }

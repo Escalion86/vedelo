@@ -10,6 +10,7 @@ import AiEditPlans from '@models/AiEditPlans'
 import { getTenantAiSettings } from '@server/aiSettings'
 import { requestAiChatCompletion } from '@server/aiChatCompletion'
 import { recordActivityHistory } from '@server/activityHistory'
+import { isContractPaymentSlotConflict, nextContractPaymentSlots } from '@server/contractPaymentSlots'
 import { queueSavedEventCalendarSync } from '@server/googleCalendarSyncRequest'
 import { notifyTaskCreated, notifyTaskCompleted, notifyTaskUpdated } from '@server/taskPushNotifications'
 import { buildAiEditSteps, AI_EDIT_FIELDS, AI_EDIT_INVERTED_INTERVAL, editError } from '@helpers/aiEditContract.mjs'
@@ -17,7 +18,7 @@ import { resetClientMessengerAvailability } from '@helpers/clientMessengerAvaila
 import { findClientByAiContacts } from '@helpers/aiEventDraftContacts.mjs'
 import { aiIntentQuestion, aiReadOnlyQuestion, asksAboutPayments, explicitAiEventRequestKind } from '@helpers/aiEventRequestKind.mjs'
 import { aiDebtMonth, aiEventReference, aiTimeZone, paymentDayMentioned } from '@helpers/aiEventReference.mjs'
-import { parseAiTransactionRequest, paymentMethodsInText } from '@helpers/aiTransactionRequest.mjs'
+import { fullPaymentDetails, fullPaymentIntent, parseAiTransactionRequest, paymentMethodsInText } from '@helpers/aiTransactionRequest.mjs'
 import { addMoney, eventPayments, paymentSummary } from '@helpers/paymentSummary.mjs'
 
 const models = { event: Events, client: Clients, transaction: Transactions }
@@ -40,6 +41,10 @@ export const paymentFingerprint = (eventId, patch) => createHash('sha256').updat
 ])).digest('hex')
 
 const money = value => value.toLocaleString('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 })
+const workReferenceQuestion = 'Уточните дату и время начала работы, например «18 декабря в 19:00», или откройте нужную карточку.'
+const paymentRows = (tenantId, eventId) => Transactions.find({ tenantId, ...transactionEventFilter(eventId) })
+  .select('eventId allocations amount category type paymentMethod date +aiEditPaymentFingerprint').lean()
+const remainingPayment = (rows, event) => paymentSummary(transactionsForEvent(rows, event._id), event)
 
 export async function pruneAbandonedAiEditPlans({ now = new Date(), limit = 100 } = {}) {
   const stale = { expiresAt: { $lte: new Date(now.getTime() - 7 * 86400_000) }, executionStartedAt: null, 'completed.0': { $exists: false } }
@@ -90,11 +95,13 @@ export async function searchAiEditEvents({ tenantId, userId, text, clientPhone =
   const site = await SiteSettings.findOne({ tenantId }).select('timeZone').lean()
   const timeZone = aiTimeZone(site?.timeZone)
   const payment = parseAiTransactionRequest(text)
+  const full = fullPaymentIntent(text)
   const summary = asksAboutPayments(text)
   const month = summary && !clientPhone && aiDebtMonth(text, timeZone)
   if (month) return monthlyDebt(tenantId, month)
-  const reference = (payment.requested || summary) && aiEventReference(text, timeZone)
+  const reference = (payment.requested || full === 'edit' || summary) && aiEventReference(text, timeZone)
   if (reference?.question) return { candidates: [], question: reference.question }
+  if (!summary && full === 'edit' && !reference?.hasTime) return { candidates: [], question: workReferenceQuestion }
   // Apply the date filter BEFORE the limit. No payment details or contact
   // information need to be sent to a model for an explicit event date.
   const filter = reference
@@ -167,29 +174,32 @@ export async function prepareAiEdit({ tenantId, userId, eventId, text, inputSour
   const explicit = explicitAiEventRequestKind(text, { allowQuestion: inputSource !== 'voice' })
   if (explicit === 'question') return { intent: 'question', question: aiReadOnlyQuestion }
   if (explicit === 'create' || explicit === 'clarify') return { intent: 'clarify', question: aiIntentQuestion }
+  const full = fullPaymentIntent(text) === 'edit'
   const payment = parseAiTransactionRequest(text)
-  const confirmDraft = payment.requested && event.status === 'draft'
+  const recordsPayment = full || payment.requested
+  const confirmDraft = recordsPayment && event.status === 'draft'
   if (confirmDraft && !event.eventDate)
     return { question: 'У заявки нет даты начала. Укажите её в карточке перед внесением транзакции.' }
-  if (payment.requested && !confirmDraft && event.status !== 'active')
+  if (recordsPayment && !confirmDraft && event.status !== 'active')
     return { question: 'Закрытые и отменённые записи недоступны для добавления транзакций.' }
   const [client, transactions, services, settings] = await Promise.all([
     event.clientId ? Clients.findOne({ _id: event.clientId, tenantId }).select(`${projection('client')} max telegramPhone telegramPhoneUnavailable maxPhoneUnavailable`).lean() : null,
     Transactions.find({ tenantId, ...transactionEventFilter(eventId) })
       .select(`${projection('transaction')} eventId clientId allocations`).lean(),
-    Services.find({ tenantId }).select('_id title price').limit(500).lean(),
+    full ? [] : Services.find({ tenantId }).select('_id title price').limit(500).lean(),
     SiteSettings.findOne({ tenantId }).select('timeZone').lean(),
   ])
   const timeZone = aiTimeZone(settings?.timeZone)
-  const reference = payment.requested && aiEventReference(text, timeZone)
+  const reference = recordsPayment && aiEventReference(text, timeZone)
   if (reference) {
     if (reference.question) return { question: reference.question }
+    if (full && !reference.hasTime) return { question: workReferenceQuestion }
     if (!event.eventDate || new Date(event.eventDate) < reference.start || new Date(event.eventDate) >= reference.end)
       return { question: 'Дата или время выбранной записи не совпадают с запросом. Проверьте выбор.' }
   }
   const spoken = text.split('\nУточнение:').map(part => part.split('\nВопрос помощника:')[0]).join('\n')
-  const methods = paymentMethodsInText(spoken)
-  if (payment.requested && !methods.length) {
+  const methods = full ? [] : paymentMethodsInText(spoken)
+  if (!full && payment.requested && !methods.length) {
     const amounts = payment.items.filter(item => item.amount && item.type).map(item =>
       `${item.type === 'income' ? 'Доход' : 'Расход'} ${item.amount.toLocaleString('ru-RU')} ₽`)
     const dateQuestion = reference && !/(?:вчера|сегодня|\d{1,2}\s+(?:янв|фев|мар|апр|мая|июн|июл|авг|сен|окт|ноя|дек))/iu.test(text.toLowerCase().replace(reference.date, ''))
@@ -204,7 +214,30 @@ export async function prepareAiEdit({ tenantId, userId, eventId, text, inputSour
       : payment
   })
   const snapshot = json({ event, client, transactions: rows, services })
-  const { value: proposal, provider, model } = await complete(tenantId, userId, [
+  let proposal, provider, model, resolvedPayment
+  if (full) {
+    const balance = remainingPayment(transactions, event)
+    if (balance.contractSum <= 0) return { question: 'Не указана сумма договора. Проверьте её в карточке перед внесением полной оплаты.' }
+    if (balance.overpaid) return { question: `По договору уже есть переплата ${money(balance.overpaid)}. Проверьте расчёт в карточке.` }
+    if (!balance.remaining) return { question: 'Договор уже оплачен. Уточните назначение новой операции.' }
+    const year = reference?.year ?? Number(new Intl.DateTimeFormat('ru-RU', { timeZone, year: 'numeric' }).format(event.eventDate || new Date()))
+    const { items, question } = fullPaymentDetails(text, { reference, timeZone, year })
+    if (question) return { question }
+    if (items[0].amount !== undefined && items[0].amount !== balance.remaining)
+      return { question: `Указанная сумма не совпадает с остатком по договору (${money(balance.remaining)}). Уточните платёж.` }
+    items[0].amount = balance.remaining
+    if (items.some(item => !item.amount)) return { question: 'Уточните сумму расхода: она должна быть больше нуля.' }
+    const missingDate = items.some(item => !item.date)
+    const missingMethod = items.some(item => !item.paymentMethod)
+    if (missingDate || missingMethod) {
+      const amounts = items.map(item => `${item.type === 'income' ? 'Полная оплата' : 'Расход'} ${money(item.amount)}`).join(', ')
+      const details = [missingDate && 'дату и время', missingMethod && 'способ оплаты'].filter(Boolean).join(' и ')
+      return { question: `${amounts}. Уточните ${details} для ${items.length === 2 ? 'обеих операций' : 'операции'}.` }
+    }
+    resolvedPayment = { requested: true, count: items.length, items }
+    proposal = { actions: items.map(patch => ({ entity: 'transaction', operation: 'create', patch })) }
+  } else {
+    ({ value: proposal, provider, model } = await complete(tenantId, userId, [
     { role: 'system', content: `Ты помощник CRM малого бизнеса. Подготовь изменения только по явному запросу пользователя.
 Верни JSON {"question":"","actions":[{"entity":"event|client|transaction|task","operation":"update|create","id":"ID","patch":{}}]}.
 event/client разрешают только update. transaction/task — create или update. ID только из контекста; для create ID не нужен.
@@ -235,10 +268,11 @@ ${confirmDraft ? 'Для заявки подготовь запрошенные 
         entity, operation, ...(operation === 'update' ? { id } : {}), patch,
       })),
     }) },
-  ])
+    ]))
+  }
   let built
   try {
-    built = buildAiEditSteps(proposal, snapshot, () => new mongoose.Types.ObjectId().toString(), undefined, text)
+    built = buildAiEditSteps(proposal, snapshot, () => new mongoose.Types.ObjectId().toString(), undefined, text, resolvedPayment)
   } catch (error) {
     if (inputSource === 'voice' && error?.code === AI_EDIT_INVERTED_INTERVAL)
       return { question: 'Окончание получилось раньше начала. Во сколько мероприятие должно начаться и закончиться?', steps: [] }
@@ -250,7 +284,7 @@ ${confirmDraft ? 'Для заявки подготовь запрошенные 
     return step.entity !== old.entity || step.operation !== old.operation ||
       (old.operation === 'update' && (String(step.id) !== String(old.id) || !sameVersion(step.before, old.before)))
   }))) return { question: 'Изменился состав действий или сами записи. Проверьте данные и подготовьте новый запрос.' }
-  if (payment.requested) {
+  if (!full && payment.requested) {
     const payments = built.steps.filter(step => step.entity === 'transaction' && step.operation === 'create')
     if (payments.some(step => !methods.includes(step.patch.paymentMethod)))
       return { question: 'Уточните способ оплаты для каждой операции. В предложении есть способ, которого нет в запросе.' }
@@ -275,11 +309,12 @@ ${confirmDraft ? 'Для заявки подготовь запрошенные 
       ...(step.entity === 'transaction' ? { eventId, clientId: event.clientId } : {}),
     }).validate()
   }
+  if (full) built.steps[0].contractRemainder = resolvedPayment.items[0].amount
   const plan = await AiEditPlans.create({
     tenantId, userId, eventId, eventSnapshot: snapshot.event, steps: built.steps,
     serviceNames: Object.fromEntries(services.map((service) => [String(service._id), service.title])),
     clientName: [client?.firstName, client?.secondName, client?.thirdName].filter(Boolean).join(' '),
-    provider, model, requestText: text, inputSource,
+    provider, model, requestText: text, inputSource, timeZone,
     expiresAt: new Date(Date.now() + 30 * 60 * 1000),
   })
   return planDto(plan)
@@ -294,7 +329,7 @@ export function planDto(plan) {
     planId: String(plan._id), eventId: String(plan.eventId),
     ...(plan.requestText && !plan.executionStartedAt && !plan.completed.length ? { canRevise: true } : {}),
     eventTitle: plan.eventSnapshot.eventType || 'Без названия',
-    eventDate: plan.eventSnapshot.eventDate,
+    eventDate: plan.eventSnapshot.eventDate, timeZone: plan.timeZone,
     clientName: plan.clientName,
     completed: plan.completed, expiresAt: plan.expiresAt,
     // Raw IDs/values for the ordinary editor; display changes below keep service names.
@@ -365,11 +400,15 @@ export async function applyAiEdit({ planId, context, req, access }) {
   // Preflight all existing targets before writing any of them.
   const pendingPayments = plan.steps.filter((step, index) =>
     step.entity === 'transaction' && step.operation === 'create' && !plan.completed.includes(index))
+  const balanceConflict = () => ({ ...planDto(plan), conflict: true,
+    error: 'Остаток по договору изменился. Проверьте оплаты и подготовьте план заново.' })
   if (pendingPayments.length) {
     // A payment may have arrived manually or through another plan after preview.
     // Check *all* rows first, so a known conflict on row 2 cannot leave row 1 saved.
-    const currentRows = await Transactions.find({ tenantId, ...transactionEventFilter(plan.eventId) })
-      .select('eventId allocations amount category type paymentMethod date +aiEditPaymentFingerprint').lean()
+    const currentRows = await paymentRows(tenantId, plan.eventId)
+    const calculated = pendingPayments.find(step => step.contractRemainder !== undefined)
+    if (calculated && remainingPayment(currentRows, plan.eventSnapshot).remaining !== calculated.contractRemainder &&
+      !currentRows.some(row => String(row._id) === String(calculated.id))) return balanceConflict()
     const pending = new Map(pendingPayments.map(step => [paymentFingerprint(plan.eventId, step.patch), String(step.id)]))
     const existing = transactionsForEvent(currentRows, String(plan.eventId))
     if (pending.size !== pendingPayments.length || existing.some(row => {
@@ -418,17 +457,30 @@ export async function applyAiEdit({ planId, context, req, access }) {
       if (step.operation === 'create') {
         // _id is allocated once during preparation. Retries cannot insert a second payment.
         await Model.init()
+        let aiEditRemainder
+        if (step.contractRemainder !== undefined) {
+          // Read the sequence BEFORE the balance: seeing a newly occupied slot must also
+          // mean seeing its payment in the balance read. Competing inserts for the same
+          // slot are rejected by MongoDB, even with different payment dates or methods.
+          aiEditRemainder = await nextContractPaymentSlots(tenantId, [plan.eventId])
+          const currentRows = await paymentRows(tenantId, plan.eventId)
+          if (remainingPayment(currentRows, currentEvent).remaining !== step.contractRemainder &&
+            !await Model.exists({ _id: step.id, tenantId, aiEditReceipts: receipt })) return balanceConflict()
+        }
         const fingerprint = paymentFingerprint(plan.eventId, step.patch)
         try {
           saved = await Model.create({
             ...step.patch, _id: step.id, tenantId, eventId: plan.eventId,
             clientId: currentEvent.clientId, aiEditReceipts: [receipt],
             aiEditPaymentFingerprint: fingerprint,
+            ...(aiEditRemainder && { aiEditRemainder }),
           })
         } catch (error) {
           if (error.code !== 11000) throw error
-          if (!await Model.exists({ _id: step.id, tenantId, aiEditReceipts: receipt }))
+          if (!await Model.exists({ _id: step.id, tenantId, aiEditReceipts: receipt })) {
+            if (isContractPaymentSlotConflict(error)) return balanceConflict()
             return { ...planDto(plan), conflict: true, error: 'Похожая оплата уже добавлена другим запросом. Проверьте транзакции; повторную одинаковую оплату можно внести через обычную форму.' }
+          }
         }
       } else {
         saved = await Model.findOneAndUpdate(

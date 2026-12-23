@@ -3,15 +3,15 @@ const assert = require('node:assert/strict')
 const { aiEventEditorOptions, manualAiEventChanges, saveAiEventReview } = require('../../helpers/aiEventEditor.mjs')
 
 test('ИИ открывает существующий ID с исходным клиентом, raw service IDs и подсветкой; исходник не меняется', () => {
-  const event = {_id:'event',clientId:'client',contractSum:100,servicesIds:['old'],additionalEvents:[{_id:'task',title:'Старая'}]}
+  const event = {_id:'event',clientId:'client',eventDate:'2026-12-18T12:00:00Z',description:'На месте',contractSum:100,servicesIds:['old'],additionalEvents:[{_id:'task',title:'Старая'}]}
   const before=JSON.stringify(event)
-  const plan={planId:'plan',eventId:'event',eventPatch:{contractSum:200,servicesIds:['new']},clientPatch:{_id:'client',firstName:'Анна'}}
+  const plan={planId:'plan',eventId:'event',eventPatch:{contractSum:200,servicesIds:['new'],eventDate:'2026-12-18T19:00:00+07:00',description:'На месте'},clientPatch:{_id:'client',firstName:'Анна'}}
   const options=aiEventEditorOptions(plan,event)
   assert.equal(options.initialEvent._id,'event')
   assert.equal(options.initialEvent.clientId,'client')
   assert.equal(options.initialEvent.contractSum,200)
   assert.deepEqual(options.initialEvent.servicesIds,['new'])
-  assert.deepEqual(options.aiFilledFields,['contractSum','servicesIds','clientId'])
+  assert.deepEqual(options.aiFilledFields,['contractSum','servicesIds'])
   assert.equal(JSON.stringify(event),before)
   assert.throws(()=>aiEventEditorOptions(plan,{_id:'different'}))
 })

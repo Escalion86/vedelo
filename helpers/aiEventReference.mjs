@@ -1,6 +1,7 @@
 import { getAiDraftToday, getZonedParts, localDateTimeToIso } from './aiEventDraftHints.mjs'
 
 const months = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ')
+export const paymentDateTimeSource = String.raw`(?:\d{1,2}\s+(?:${months.join('|')})|\d{1,2}[./]\d{1,2})(?:[./\s]+20\d{2}(?:\s+года)?)?\s+(?:в\s+)?\d{1,2}:\d{2}(?![\d:])`
 const workDate = /(?:^|[^\p{L}])(?:мероприяти[еяюи]|мероприятием|заказ(?:а|у|е|ом)?|заявк[аеиу]|свадьб[аеуы]|юбиле[йяюе]|корпоратив[ауе]?)\s*,?\s*(?:(?:котор(?:ое|ый|ая)\s+)?(?:прош[её]л|прошл[оа]|состоял(?:ся|ось|ась)|был[оа]?|будет|пройд[её]т)\s+)?(?:от\s+|на\s+)?(?:(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)|(\d{1,2})[./](\d{1,2}))(?:[./\s]+(20\d{2})(?:\s+года)?)?(?![\p{L}\d])(?:\s*,?\s*(?:в\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d))?/iu
 
 const offsets = { позавчера: -2, вчера: -1, сегодня: 0, сейчас: 0, завтра: 1, послезавтра: 2 }
@@ -53,19 +54,32 @@ export function aiDebtMonth(text, timeZone, now = new Date()) {
 export function aiEventReference(text, timeZone, now = new Date(), { newWork = false } = {}) {
   const [initial, ...answers] = text.toLowerCase().split('\nвопрос помощника:')
   let request = initial
+  const referenceReplies = []
   for (const turn of answers) {
     const [question, answer] = turn.split('\nуточнение:')
-    if (!answer || !/(совпадений нет|уточните время начала|какую запись|дату и время начала|к какой записи)/u.test(question)) continue
-    if (workDate.test(answer)) request = answer
-    else if (workDate.test('мероприятия ' + answer.trim())) request = 'мероприятия ' + answer.trim()
-    else if (/^\s*(?:в )?\d\d?[:.]\d\d\s*$/u.test(answer))
-      request = request.replace(/\s+в\s+\d\d?[:.]\d\d/u, '').replace(workDate, part => part + ' ' + answer.trim())
+    if (!answer || !/(совпадений нет|уточните время начала|какую запись|дату и время начала|к какой записи|дата или время выбранной записи)/u.test(question)) continue
+    const reply = answer.trim().replace(/[.!]$/u, '')
+    const candidate = workDate.test(reply) ? reply : 'мероприятия ' + reply
+    const found = workDate.exec(candidate)
+    if (found) {
+      request = candidate
+      // Selecting a record does not consume any other instructions in the reply.
+      const before = candidate.slice(0, found.index).trim()
+      const after = candidate.slice(found.index + found[0].length).trim()
+      if ((!before || /^(?:за|для|по|к|в)$/u.test(before)) && !after) referenceReplies.push(answer.trim())
+    } else if (/^(?:в )?\d\d?[:.]\d\d$/u.test(reply) && workDate.test(request)) {
+      request = request.replace(workDate, part => part.replace(/\s*,?\s*(?:в\s+)?\d{1,2}[:.]\d\d$/u, '') + ' ' + reply)
+      referenceReplies.push(answer.trim())
+    }
   }
+  const originalMatch = workDate.exec(initial)
   const match = workDate.exec(request)
   if (!match) return null
   const day = Number(match[1] || match[3])
   const month = match[2] ? months.indexOf(match[2]) + 1 : Number(match[4])
   const hasTime = Boolean(match[6])
+  if (!hasTime && /^\s*,?\s*(?:в\s+)?\d{1,2}[:.]\d/u.test(request.slice(match.index + match[0].length)))
+    return { question: 'Проверьте дату и время начала. Такое время не найдено в календаре.' }
   const hour = Number(match[6] || 0)
   const minute = Number(match[7] || 0)
   let year = Number(match[5]) || getZonedParts(now, timeZone).year
@@ -87,10 +101,25 @@ export function aiEventReference(text, timeZone, now = new Date(), { newWork = f
   const end = hasTime ? new Date(+start + 60000) :
     new Date(localDateTimeToIso({ year, month, day: day + 1, hour: 0, minute: 0 }, timeZone))
   return {
-    start, end, ...(newWork && { hasTime }),
+    start, end, hasTime, year,
     label: start.toLocaleString('ru-RU', {
       timeZone, dateStyle: 'short', ...(hasTime ? { timeStyle: 'short' } : {}),
     }),
     date: match[0].trim(),
+    originalDate: originalMatch?.[0].trim(),
+    referenceReplies,
   }
+}
+
+export function aiPaymentDateTime(value, timeZone, workYear) {
+  const match = new RegExp(`^(?:${paymentDateTimeSource})$`, 'u').test(value) && workDate.exec(`мероприятие ${value}`)
+  if (!match?.[6] || match[0] !== `мероприятие ${value}`) return null
+  const year = Number(match[5]) || workYear
+  const day = Number(match[1] || match[3])
+  const month = match[2] ? months.indexOf(match[2]) + 1 : Number(match[4])
+  const hour = Number(match[6]), minute = Number(match[7])
+  const iso = localDateTimeToIso({ year, month, day, hour, minute }, timeZone)
+  const local = getZonedParts(new Date(iso), timeZone)
+  return local.year === year && local.month === month && local.day === day &&
+    local.hour === hour && local.minute === minute ? iso : null
 }

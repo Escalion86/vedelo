@@ -444,7 +444,7 @@ export default function AiEditAssistant({
   const review = result?.planId ? {
     dialogActions, plan: result, started: applyStarted, busy, error, revision, previousSteps,
     title: result.actionPlan ? result.title : selected ? candidateLabel(selected)
-      : [result.clientName, result.eventTitle, result.localDateLabel || (result.eventDate && new Date(result.eventDate).toLocaleString('ru-RU'))].filter(Boolean).join(' · '),
+      : [result.clientName, result.eventTitle, result.localDateLabel || (result.eventDate && new Date(result.eventDate).toLocaleString('ru-RU', { timeZone: result.timeZone }))].filter(Boolean).join(' · '),
     onApply: apply, onRevise: revise, onReset: standaloneVoice ? null : resetPlan,
     onSelectAnother: selection.onChange,
     onRevision: (value) => { setError(''); setRevision(value) },

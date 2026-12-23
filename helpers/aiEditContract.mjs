@@ -1,4 +1,5 @@
 import { aiTransactionQuestion, parseAiTransactionRequest, paymentNotReceived } from './aiTransactionRequest.mjs'
+import { changedAiEventFields } from './aiEventEditor.mjs'
 
 // This contract is shared by the preview and server. Unknown fields fail closed.
 export const AI_EDIT_FIELDS = {
@@ -170,7 +171,7 @@ export function aiPaymentConfirmation(rows, source) {
   return { status: 'active', ...(received && { waitDeposit: false, depositExpectedAmount: null, depositDueAt: null }) }
 }
 
-export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toISOString(), text = '') {
+export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toISOString(), text = '', paymentRequest) {
   exactKeys(proposal, ['actions', 'question'])
   if (proposal.question) return { question: string(proposal.question, 1000), steps: [] }
   if (!Array.isArray(proposal.actions) || proposal.actions.length > 12)
@@ -197,7 +198,8 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
       const taskPatch = {}
       for (const [key, value] of Object.entries(patch)) taskPatch[key] =
         key === 'date' ? date(value) : key === 'done' ? bool(value) : string(value, 1000)
-      if (Object.hasOwn(taskPatch, 'done')) taskPatch.doneAt = taskPatch.done ? now : null
+      if (Object.hasOwn(taskPatch, 'done') && taskPatch.done !== Boolean(tasks[index]?.done))
+        taskPatch.doneAt = taskPatch.done ? now : null
       if (operation === 'create') {
         if (!taskPatch.title || !taskPatch.date) throw editError('Уточните название и дату задачи')
         tasks.push({ _id: newId(), done: false, doneAt: null, ...taskPatch })
@@ -239,7 +241,7 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
   }
   const spoken = text.split(/\nУточнение:\s*/iu).map(part => part.split(/\nВопрос помощника:/iu)[0]).join('\n')
   if (event.status === 'draft' && newPayments.length) {
-    const request = parseAiTransactionRequest(text)
+    const request = paymentRequest || parseAiTransactionRequest(text)
     if (!request.requested) throw editError('Для подтверждения заявки явно укажите операцию')
     const confirmation = aiPaymentConfirmation(newPayments, spoken)
     if (!confirmation || !event.eventDate || request.items.length !== newPayments.length || request.items.some(item => !item.amount))
@@ -250,6 +252,7 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
   if (tasks) eventPatch.additionalEvents = tasks
   const timeQuestion = adjustEventTime(eventPatch, event, spoken)
   if (timeQuestion) return { question: timeQuestion, steps: [] }
+  eventPatch = changedAiEventFields(eventPatch, event)
   if (Object.keys(eventPatch).length) {
     const next = { ...event, ...eventPatch }
     if (next.status === 'active' && !next.eventDate) throw editError('Для подтверждённой записи нужна дата')
@@ -260,7 +263,7 @@ export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toI
     }
     steps.push({ entity: 'event', operation: 'update', id: event._id, before: event, patch: eventPatch })
   }
-  const question = aiTransactionQuestion(text, steps)
+  const question = aiTransactionQuestion(text, steps, paymentRequest)
   if (question) return { question, steps: [] }
   if (!steps.length) return { question: 'Что именно нужно изменить?', steps: [] }
   return { question: '', steps }

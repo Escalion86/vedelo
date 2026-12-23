@@ -172,6 +172,8 @@ async function reviseAmount(previous, correction, text, access, actionPlan) {
   const payments = previous.steps.filter(step => step.entity === 'transaction')
   const target = payments[correction.index]
   if (!target) return { question: 'Такой транзакции в плане нет. Уточните номер операции.' }
+  if (target.contractRemainder !== undefined)
+    return { question: 'Сумма полной оплаты рассчитана по остатку договора. Для другой суммы подготовьте отдельный платёж.' }
   const { amount } = validateAiEditPatch('transaction', { amount: correction.amount })
   validateAiTransactionFields({ ...target.patch, amount }, target.before)
   const steps = previous.steps.map(step => step === target
@@ -186,12 +188,12 @@ async function reviseAmount(previous, correction, text, access, actionPlan) {
     await plan.save()
     return dto(plan)
   }
-  const { tenantId, eventId, eventSnapshot, serviceNames, clientName } = previous
+  const { tenantId, eventId, eventSnapshot, serviceNames, clientName, timeZone } = previous
   if (!await Events.exists({ tenantId, _id: eventId, ...versionFilter(eventSnapshot) })) throw conflict()
   const created = steps.filter(step => step.entity === 'transaction' && step.operation === 'create')
   if (new Set(created.map(step => paymentFingerprint(eventId, step.patch))).size !== created.length)
     return { question: 'Получились одинаковые транзакции. Проверьте сумму и номер операции.' }
-  return eventPlanDto(await AiEditPlans.create({ ...base, eventId, eventSnapshot, serviceNames, clientName }))
+  return eventPlanDto(await AiEditPlans.create({ ...base, eventId, eventSnapshot, serviceNames, clientName, timeZone }))
 }
 
 export async function reviseAiPlan(args, id, actionPlan) {

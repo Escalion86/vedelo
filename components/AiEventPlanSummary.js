@@ -4,11 +4,11 @@ import Notice from '@components/Notice'
 import AiFieldHighlight from '@components/AiFieldHighlight'
 import { AI_EDIT_LABELS } from '@helpers/aiEditContract.mjs'
 
-const label = (value, field) => {
+const label = (value, field, timeZone) => {
   if (value === null || value === undefined || value === '') return 'Не указано'
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет'
   if (field === 'amount') return `${Number(value).toLocaleString('ru-RU')} ₽`
-  if (field === 'date') return new Date(value).toLocaleString('ru-RU')
+  if (field === 'date') return new Date(value).toLocaleString('ru-RU', { timeZone })
   if (typeof value === 'object') return JSON.stringify(value)
   return AI_EDIT_LABELS[value] || String(value)
 }
@@ -47,7 +47,7 @@ export default function AiEventPlanSummary({ plan, error, started, completed = p
           {step.description ? <p>{step.description}</p> : null}
           {step.changes.map((change) => (
             <p key={change.field} className="break-words">
-              {change.label}: {step.operation === 'update' ? `${label(change.before, change.field)} → ` : ''}{label(change.after, change.field)}
+              {change.label}: {step.operation === 'update' ? `${label(change.before, change.field, plan.timeZone)} → ` : ''}{label(change.after, change.field, plan.timeZone)}
             </p>
           ))}
         </AiFieldHighlight>

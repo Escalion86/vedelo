@@ -30,7 +30,7 @@ exports.exerciseRadist = async ({ api, messenger, clientId, threadId }) => {
       '@helpers/useClientsQuery': `const client={_id:'${clientId}',firstName:'Клиент'};export const useClientQuery=()=>({data:client});export const useClientsQuery=()=>({data:[client]})`,
       '@helpers/useSnackbar':
         'const s={success(){},error:msg=>window.error=msg};export default ()=>s',
-      '@components/ContactsIconsButtons': 'export default ()=>null',
+      '@components/ContactsIconsButtons': 'export const ContactCallButton=()=>null; export default ()=>null',
       '@components/AudioPlayer': 'export default ()=>null',
     }
   )

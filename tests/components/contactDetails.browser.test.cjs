@@ -46,7 +46,7 @@ const mocks = {
   '@components/CardButtons': empty,
   '@components/ImageGallery': empty,
   '@components/AudioPlayer': empty,
-  '@components/ContactsIconsButtons': empty,
+  '@components/ContactsIconsButtons': 'export const ContactCallButton=()=>null; export default ()=>null',
   '@components/NovofonCallButton': empty,
 }
 

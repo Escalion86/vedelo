@@ -7,8 +7,8 @@ const http = require('node:http')
 let browser, server
 
 test.before(async () => {
-  const esbuild = require('../../mobile/node_modules/esbuild')
-  const { chromium } = require('playwright')
+  const esbuild = require(process.env.ESBUILD_MODULE || '../../mobile/node_modules/esbuild')
+  const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
   const mocks = {
     '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0;export const useAgendaEvents=()=>({data:{data:[]}});export const usePersonalItems=()=>({data:[]});export const usePersonalMutation=()=>({mutateAsync:async arg=>{window.personalSaved=arg.fields;return {_id:"task"}}});export const personalError=()=>"";',
     '@state/atoms': 'import {atom} from "jotai"; export const modalsFuncAtom=atom({});export {default as modalsAtom} from "./state/atoms/modalsAtom";',
@@ -22,7 +22,7 @@ test.before(async () => {
     '@helpers/useSnackbar': 'const s={warning:(message)=>{window.aiNotice=message},error:(message)=>{window.aiNotice=message},success(){},info(){}};export default ()=>s;',
     '@helpers/useEventsQuery': 'const empty={data:[]};export const useEventQuery=(id)=>({data:id?window.fixtureEvent:null,isPending:false});export const useEventsQuery=()=>({data:empty});',
     '@helpers/useClientsQuery': 'const clients=[{_id:"client",firstName:"Анна",phone:79992222222}];export const useClientsQuery=()=>({data:clients});export const useClientQuery=(id)=>({data:clients.find(c=>c._id===id)});',
-    '@helpers/useTransactionsQuery': 'const items=[];export const useTransactionsQuery=()=>({data:items});export const useEventTransactionsQuery=useTransactionsQuery;export const useDeleteTransactionMutation=()=>({mutateAsync:async()=>{}});',
+    '@helpers/useTransactionsQuery': 'const items=[];export const useTransactionsQuery=()=>({data:window.fixtureTransactions||items});export const useEventTransactionsQuery=useTransactionsQuery;export const useDeleteTransactionMutation=()=>({mutateAsync:async()=>{}});',
     'next/navigation': 'const router={refresh(){},prefetch(){},push(){}};export const useRouter=()=>router;export const usePathname=()=>"/cabinet/eventsUpcoming";',
     '@components/Tooltip': 'export default function Tooltip({children,title}){return <span title={title}>{children}</span>}',
   }
@@ -32,6 +32,7 @@ test.before(async () => {
         import React from 'react'; import {createRoot} from 'react-dom/client';
         import {Provider,createStore} from 'jotai';
         import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+        import {bindQueryStore} from './state/queryCollectionBridge';
         import MobileBottomNav from './components/MobileBottomNav';
         import AiEditAssistant from './components/AiEditAssistant';
         import CreateEventFab from './components/CreateEventFab';
@@ -45,6 +46,8 @@ test.before(async () => {
         import siteSettingsAtom from './state/atoms/siteSettingsAtom';
         import {modalsFuncAtom} from '@state/atoms';
         const store=createStore();
+        const client=new QueryClient();
+        bindQueryStore(store,client);
         window.fixtureEvent={_id:'event',clientId:'client',status:'active',eventDate:'2026-12-20T10:00:00Z',dateEnd:'2026-12-20T11:00:00Z',contractSum:30000,eventType:'Свадьба',description:'Исходное описание',servicesIds:[],additionalEvents:[],address:{}};
         const openEditor=(id,options)=>{store.set(siteSettingsAtom,current=>({...current,custom:{...current.custom,eventFormVariant:window.formVariant||'compact'}}));store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props:eventFunc(id,false,null,options)}]);};
         window.openEditor=openEditor;
@@ -60,7 +63,6 @@ test.before(async () => {
           client:{add(_onSuccess,options){window.clientForm=options.initialClientDraft}},
           transaction:{add(id,options){window.transactionForm={id,...options.initialValues}}},
           event:{create(status,options){window.createdDraft={status,...options};if(window.renderCreatedDraft)openEditor(null,options)},edit(id,options){window.editedDraft={id,options};openEditor(id,options)},aiEdit:window.openAi},add(props){store.set(modalsAtom,current=>[...current,{id:crypto.randomUUID(),props}])},confirm:({onConfirm})=>onConfirm()});
-        const client=new QueryClient();
         window.invalidated=[]
         const invalidate=client.invalidateQueries.bind(client)
         client.invalidateQueries=(options)=>{window.invalidated.push(options.queryKey[0]);return invalidate(options)}
@@ -92,7 +94,8 @@ test.before(async () => {
     res.end(`<!doctype html><html><head><meta charset="utf-8"><title>AI editor QA</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css} #root{height:100dvh;display:grid;grid-template-rows:1fr auto;grid-template-areas:"main" "bottomnav"}main{grid-area:main}</style></head><body><div id="root"></div><script>${bundled.outputFiles.find(file=>file.path.endsWith('.js')).text.replaceAll('</script','<\\/script')}</script></body></html>`)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  browser = await chromium.launch({ headless: true, channel: 'msedge' })
+  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : { channel: 'msedge' }) })
 })
 
 test.after(async () => {
@@ -431,25 +434,185 @@ const paymentCandidates = [
   { id: 'other-event', title: 'Свадьба', client: 'Анна', date: '2026-12-20T12:00:00Z', localDateLabel: '20.12.2026, 19:00' },
 ]
 const paymentPlan = {
-  planId: 'payment-plan', eventId: 'event', clientName: 'Анна', eventTitle: 'Свадьба', completed: [],
+  planId: 'payment-plan', eventId: 'event', clientName: 'Анна', eventTitle: 'Свадьба', completed: [], timeZone: 'Asia/Krasnoyarsk',
   transactionSummary: { count: 2, income: 10000, expense: 2000, net: 8000 },
   steps: [
     { entity: 'transaction', operation: 'create', changes: [
       { field: 'type', label: 'Доход / расход', after: 'income' },
       { field: 'amount', label: 'Сумма', after: 10000 },
       { field: 'paymentMethod', label: 'Способ оплаты', after: 'transfer' },
+      { field: 'date', label: 'Дата', after: '2026-12-20T13:00:00Z' },
     ] },
     { entity: 'transaction', operation: 'create', changes: [
       { field: 'type', label: 'Доход / расход', after: 'expense' },
       { field: 'amount', label: 'Сумма', after: 2000 },
       { field: 'paymentMethod', label: 'Способ оплаты', after: 'cash' },
+      { field: 'date', label: 'Дата', after: '2026-12-20T13:00:00Z' },
     ] },
   ],
 }
 
+test('Голосом: полная оплата и расход в 20:00 для мероприятия в 19:00', { timeout: 60000 }, async () => {
+  const prompt = 'за мероприятие 18 декабря в 19:00 Полная оплата; вторая транзакция на 4000 рублей — расход. Обе транзакции указаны на 18 декабря в 20:00.'
+  const question = 'Каким способом прошли обе транзакции?'
+  const answer = 'обе наличными'
+  const eventDate = '2026-12-18T12:00:00Z'
+  const transactionDate = '2026-12-18T13:00:00Z'
+  const candidates = [
+    { id: 'other-event', title: 'Свадьба', client: 'Анна', date: transactionDate, localDateLabel: '18.12.2026, 20:00' },
+    { id: 'event', title: 'Свадьба', client: 'Анна', date: eventDate, localDateLabel: '18.12.2026, 19:00' },
+  ]
+  const plan = {
+    planId: 'voice-payments', eventId: 'event', eventTitle: 'Свадьба', clientName: 'Анна', eventDate,
+    eventPatch: {}, clientPatch: null, canRevise: true, completed: [],
+    // Договор на 30 000 ₽, задаток 10 000 ₽: сервер возвращает только остаток.
+    transactionSummary: { count: 2, income: 20000, expense: 4000, net: 16000 },
+    steps: [['income', 'final_payment', 20000], ['expense', 'expense', 4000]].map(([type, category, amount]) => ({
+      entity: 'transaction', operation: 'create', changes: [
+        { field: 'type', label: 'Доход / расход', after: type },
+        { field: 'category', label: 'Категория', after: category },
+        { field: 'amount', label: 'Сумма', after: amount },
+        { field: 'date', label: 'Дата', after: transactionDate },
+        { field: 'paymentMethod', label: 'Способ оплаты', after: 'cash' },
+      ],
+    })),
+  }
+
+  for (const [width, terms, work, dark] of [[1365, 'orders', 'заказ', false], [390, 'events', 'мероприятие', true]]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, locale: 'ru-RU', timezoneId: 'Asia/Krasnoyarsk' })
+    page.setDefaultTimeout(5000)
+    const errors = [], requests = [], writes = [], eventReads = [], recordings = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    try {
+      await page.clock.setFixedTime(new Date('2026-12-23T06:00:00Z'))
+      await page.addInitScript(() => {
+        window.AudioContext = window.webkitAudioContext = undefined
+        Object.defineProperty(window, 'speechSynthesis', { value: undefined })
+        Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } })
+        window.MediaRecorder = class {
+          static isTypeSupported() { return true }
+          start() { this.state = 'recording' }
+          stop() {
+            this.state = 'inactive'
+            this.ondataavailable?.({ data: new Blob(['voice'], { type: 'audio/webm' }) })
+            this.onstop?.()
+          }
+        }
+      })
+      await page.route('**/api/**', route => {
+        const request = route.request()
+        if (request.method() === 'GET') return route.fallback()
+        writes.push([request.method(), new URL(request.url()).pathname])
+        return route.abort()
+      })
+      await page.route('**/api/events/event', async route => {
+        if (route.request().method() !== 'GET') return route.fallback()
+        eventReads.push('event')
+        await route.fulfill({ json: { success: true, data: await page.evaluate(() => window.fixtureEvent) } })
+      })
+      await page.route('**/api/events/voice-transcript', route => {
+        recordings.push(route.request().method())
+        const transcript = [prompt, answer][recordings.length - 1]
+        return route.fulfill({ json: { transcript } })
+      })
+      await page.route('**/api/events/ai-voice/tts', route => route.fulfill({ status: 204 }))
+      await page.route('**/api/events/ai-edit', route => {
+        const body = route.request().postDataJSON()
+        requests.push(body)
+        if (body.mode === 'apply') {
+          writes.push(body)
+          return route.fulfill({ json: { ...plan, canRevise: false, done: true, completed: [0, 1] } })
+        }
+        return route.fulfill({ json: !body.eventId ? { candidates }
+          : body.text === prompt ? { intent: 'clarify', question } : plan })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming?terms=${terms}`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(({ dark, eventDate }) => {
+        document.body.classList.toggle('theme-dark', dark)
+        Object.assign(window.fixtureEvent, { eventDate, dateEnd: '2026-12-18T15:00:00Z' })
+        window.fixtureTransactions = [{
+          _id: 'deposit', eventId: 'event', date: '2026-12-01T10:00:00Z',
+          type: 'income', category: 'deposit', amount: 10000, paymentMethod: 'cash',
+        }]
+      }, { dark, eventDate })
+      const button = name => page.getByRole('button', { name, exact: true })
+      const finishRecording = async () => {
+        await page.getByText('Говорите', { exact: true }).waitFor()
+        await button('Завершить запись').click()
+      }
+      await page.getByRole('button', { name: /^(Создать запись|Добавить заявку)/ }).click()
+      await button('Создать/Ред. голосом ИИ').click()
+      await finishRecording()
+      const selectedLabel = 'Анна · Свадьба · 18.12.2026, 19:00'
+      const candidate = button(`${selectedLabel} ИИ`)
+      await candidate.waitFor()
+      assert.equal(await page.getByRole('dialog', { name: `Выберите ${work}`, exact: true }).isVisible(), true,
+        `Выбор в настроенной терминологии: ${await page.getByRole('dialog').filter({ has: candidate }).ariaSnapshot()}`)
+      assert.deepEqual(writes, [])
+      await candidate.click()
+
+      const clarification = page.getByRole('dialog', { name: 'Уточните запрос голосом' })
+      await clarification.getByText(question, { exact: true }).waitFor()
+      assert.equal(await clarification.getByText(prompt, { exact: true }).isVisible(), true)
+      assert.equal(await clarification.getByRole('textbox').count(), 0)
+      assert.deepEqual(writes, [])
+      await button('Ответить голосом').click()
+      await finishRecording()
+
+      const preview = page.getByLabel('Предлагаемые изменения', { exact: true })
+      await preview.getByText(selectedLabel, { exact: true }).waitFor()
+      assert.deepEqual(recordings, ['POST', 'POST'])
+      const selected = { text: prompt, eventId: 'event', supportsActionPlan: true, inputSource: 'voice' }
+      const prepared = [
+        { ...selected, eventId: null, mode: 'auto', deferClientCreation: true },
+        selected,
+        { ...selected, text: `${prompt}\nВопрос помощника: ${question}\nУточнение: ${answer}` },
+      ]
+      assert.deepEqual(requests, prepared)
+      const steps = preview.locator('section')
+      assert.equal(await steps.count(), 2)
+      for (const [index, type, amount] of [[0, 'Доход', /20\s000/], [1, 'Расход', /4\s000/]]) {
+        const step = steps.nth(index)
+        for (const text of ['Новая транзакция', `Доход / расход · ${type}`, 'Способ оплаты · Наличные', 'Дата · 18.12.2026, 20:00:00']) {
+          assert.equal(await step.getByText(text, { exact: true }).isVisible(), true, text)
+        }
+        assert.equal(await step.getByText(new RegExp(`^Сумма · ${amount.source} ₽$`)).isVisible(), true)
+      }
+      assert.equal(await steps.nth(0).getByText('Категория · Остаток оплаты', { exact: true }).isVisible(), true)
+      assert.equal(await preview.getByText(/Итого без обязательств 16\s000 ₽/).isVisible(), true)
+      assert.deepEqual(writes, [])
+
+      await button('Открыть в редакторе').click()
+      const editorPreview = page.getByLabel('Изменения ИИ перед сохранением', { exact: true })
+      await editorPreview.getByText(/До сохранения изменения не применяются/).waitFor()
+      const dates = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Дата и время' }) })
+      const finance = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Финансы' }) })
+      const financeSummary = finance.locator('summary')
+      assert.match(await dates.locator('summary').innerText(), /18 дек\. ПТ 19:00 - 22:00/)
+      assert.match(await financeSummary.innerText(), /Оплачено: 10\s000 ₽.*Договорная сумма: 30\s000 ₽/)
+      assert.equal(await dates.locator('.ai-badge, [data-ai-filled="true"]').count(), 0)
+      assert.equal(await finance.locator('.ai-badge, [data-ai-filled="true"]').count(), 0)
+      assert.equal(await dates.getAttribute('data-ai-filled'), null)
+      assert.equal(await finance.getAttribute('data-ai-filled'), null)
+      assert.deepEqual(eventReads, ['event'])
+      assert.deepEqual(writes, [])
+      assert.deepEqual(requests, prepared)
+      const confirmation = { mode: 'apply', planId: plan.planId }
+      await button('Сохранить').click()
+      await editorPreview.waitFor({ state: 'detached' })
+      assert.deepEqual(requests, [...prepared, confirmation])
+      assert.deepEqual(writes, [confirmation])
+      assert.deepEqual(eventReads, ['event', 'event'])
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
 test('Две транзакции из текста сохраняют запрос и выбранное время, при конфликте виден первый результат', { timeout: 90000 }, async () => {
   for (const width of [390, 1365]) for (const dark of [false, true]) {
-    const page = await browser.newPage({ viewport: { width, height: 850 } })
+    const page = await browser.newPage({ viewport: { width, height: 850 }, timezoneId: 'UTC' })
     const errors = [], requests = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
@@ -487,6 +650,7 @@ test('Две транзакции из текста сохраняют запр�
       await submit.click()
       await page.getByText(/Итого без обязательств 8\s000 ₽/).waitFor()
       assert.equal(await page.getByText('Новая транзакция', { exact: true }).count(), 2)
+      assert.equal(await page.getByText(/Дата\s*·.*20:00/).count(), 2)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || !!window.createdDraft), false)
       assert.deepEqual(requests.map(req => req.eventId), [null, null, 'other-event', 'event', 'event'])
       assert.equal(requests.at(-1).text, `${paymentRequest}\nВопрос помощника: ${dateQuestion}\nУточнение: 20 декабря\nВопрос помощника: ${methodQuestion}\nУточнение: ${methodAnswer}`)
@@ -1001,6 +1165,72 @@ test('AI editor: menu, preview, clarification, retry, mobile and dark theme', { 
   } finally {
     await Promise.all(browser.contexts().map((context) => context.close()))
   }
+})
+
+test('Полная оплата и расход голосом: способ оплаты уточняется, карточка без лишних меток', async () => {
+  const original = 'за мероприятие 18 декабря в 19:00 Полная оплата; вторая транзакция на 4000 рублей — расход. Обе транзакции указаны на 18 декабря в 20:00.'
+  const reply = 'обе наличными', question = 'Полная оплата 18 700 ₽, расход 4 000 ₽. Уточните способ оплаты.'
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'UTC' })
+  const requests = [], errors = [], transcripts = [original, reply]
+  page.on('pageerror', error => errors.push(error.message))
+  page.setDefaultTimeout(5000)
+  try {
+    await page.addInitScript(() => {
+      window.AudioContext = window.webkitAudioContext = undefined
+      Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } })
+      window.MediaRecorder = class {
+        static isTypeSupported() { return true }
+        start() { this.state = 'recording' }
+        stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['voice'], { type: 'audio/webm' }) }); this.onstop?.() }
+      }
+    })
+    const date = '2026-12-18T13:00:00Z'
+    const plan = { ...paymentPlan, canRevise: true, eventPatch: {},
+      transactionSummary: { count: 2, income: 18700, expense: 4000, net: 14700 },
+      steps: [18700, 4000].map((amount, index) => ({ entity: 'transaction', operation: 'create', changes: [
+        { field: 'type', label: 'Доход / расход', after: index ? 'expense' : 'income' },
+        { field: 'amount', label: 'Сумма', after: amount }, { field: 'date', label: 'Дата', after: date },
+        { field: 'paymentMethod', label: 'Способ оплаты', after: 'cash' },
+      ] })) }
+    await page.route('**/api/events/voice-transcript', route => route.fulfill({ json: { transcript: transcripts.shift() } }))
+    await page.route('**/api/events/ai-voice/tts', route => route.fulfill({ status: 503, json: {} }))
+    await page.route('**/api/events/ai-edit', route => {
+      const body = route.request().postDataJSON()
+      requests.push(body)
+      return route.fulfill({ json: !body.eventId ? {
+        intent: 'edit', candidates: [{ ...paymentCandidates[0], localDateLabel: '18.12.2026, 19:00' }],
+      } : body.text.includes(reply) ? plan : { question } })
+    })
+    await page.route('**/api/events/event', route => route.fulfill({ json: { data: {
+      _id: 'event', clientId: 'client', status: 'active', eventDate: '2026-12-18T12:00:00Z', contractSum: 25000,
+      description: 'Исходное описание', additionalEvents: [],
+    } } }))
+    await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming`)
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+    await page.evaluate(() => window.openAi(null, 'voice', { unified: true }))
+    const click = name => page.getByRole('button', { name, exact: true }).click()
+    await click('Завершить запись')
+    await page.getByRole('button', { name: /18.12.2026, 19:00/ }).click()
+    await page.getByText(question, { exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Заполнить вручную' }).count(), 0)
+    await click('Ответить голосом')
+    await click('Завершить запись')
+    await page.getByText(/Итого без обязательств 14\s700 ₽/).waitFor()
+    assert.deepEqual(requests.at(-1), { eventId: 'event', inputSource: 'voice', supportsActionPlan: true,
+      text: `${original}\nВопрос помощника: ${question}\nУточнение: ${reply}` })
+    assert.equal(await page.getByText(/Дата\s*·.*20:00/).count(), 2)
+    await click('Открыть в редакторе')
+    await page.getByText('ИИ подготовил изменения.', { exact: false }).waitFor()
+    assert.equal(await page.getByText(/Дата:.*20:00/).count(), 2)
+    const { initialEvent, aiFilledFields } = await page.evaluate(() => window.editedDraft.options)
+    assert.deepEqual(aiFilledFields, [])
+    assert.equal(initialEvent.contractSum, 25000)
+    assert.equal(initialEvent.description, 'Исходное описание')
+    assert.equal(initialEvent.eventDate, '2026-12-18T12:00:00Z')
+    assert.equal(requests.some(req => req.mode === 'apply'), false)
+    assert.equal(await page.evaluate(() => window.createdDraft), undefined)
+    assert.deepEqual(errors, [])
+  } finally { await page.close() }
 })
 
 test('Диалог ИИ: полная копия и переход к незавершённой заявке без повтора запроса', { timeout: 90000 }, async () => {

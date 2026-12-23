@@ -1,5 +1,6 @@
 import cn from 'classnames'
 import { useAtomValue } from 'jotai'
+import { Children, cloneElement, isValidElement } from 'react'
 
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faEnvelope } from '@fortawesome/free-regular-svg-icons/faEnvelope'
@@ -52,6 +53,34 @@ const cabinetContactIcons = new Map([
   [faEnvelope, { name: 'mail', color: 'var(--cabinet-accent)' }],
 ])
 
+const contactMenuLabels = new Map([
+  [faSms, 'СМС'],
+  [faWhatsapp, 'WhatsApp'],
+  [faViber, 'Viber'],
+  [faTelegramPlane, 'Telegram'],
+  [faInstagram, 'Instagram'],
+  [faVk, 'ВКонтакте'],
+  [faEnvelope, 'Почта'],
+])
+
+const quickButtonClassName = 'contact-quick-button inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)]/40'
+
+const ContactMenuItem = ({ menu, label, title = label, preferred, autoFocus, tabIndex, longPressProps, onClick, children }) => (
+  <menu.Item
+    className={menu.itemClassName}
+    autoFocus={autoFocus}
+    tabIndex={tabIndex}
+    aria-label={preferred ? `${label} — приоритетный канал связи` : label}
+    title={title}
+    data-preferred-contact={preferred ? 'true' : undefined}
+    {...longPressProps}
+    onClick={onClick}
+  >
+    {children}
+    <span>{label}</span>
+  </menu.Item>
+)
+
 const ContactIconBtn = ({
   cabinetIcons,
   url,
@@ -64,6 +93,9 @@ const ContactIconBtn = ({
   preferred = false,
   unconfirmed = false,
   copy = null,
+  menu,
+  autoFocus,
+  tabIndex,
 }) => {
   const { longPressProps, guardClick } = useLongPressCopy(copy)
   const cabinetIcon = cabinetIcons ? cabinetContactIcons.get(icon) : null
@@ -71,12 +103,38 @@ const ContactIconBtn = ({
     event.stopPropagation()
     window.open(url)
     onAfterOpen?.()
+    menu?.onSelect()
   })
   const actionTitle = preferred
     ? `${title || 'Открыть контакт'} — приоритетный канал связи`
     : title || 'Открыть контакт'
 
-  if (buttonClassName) {
+  if (buttonClassName || menu) {
+    const glyph = cabinetIcon ? (
+      <CabinetIcon
+        name={cabinetIcon.name}
+        size={17}
+        fill={cabinetIcon.fill || 'none'}
+        style={{ color: unconfirmed ? 'var(--cabinet-danger)' : cabinetIcon.color }}
+      />
+    ) : (
+      <FontAwesomeIcon className={cn('h-5 w-5', className)} icon={icon} />
+    )
+    if (menu) {
+      return (
+        <ContactMenuItem
+          menu={menu}
+          label={`${contactMenuLabels.get(icon)} · ${title}`}
+          preferred={preferred}
+          autoFocus={autoFocus}
+          tabIndex={tabIndex}
+          longPressProps={longPressProps}
+          onClick={handleClick}
+        >
+          {glyph}
+        </ContactMenuItem>
+      )
+    }
     return (
       <button
         type="button"
@@ -87,18 +145,7 @@ const ContactIconBtn = ({
         title={actionTitle}
         data-preferred-contact={preferred ? 'true' : undefined}
       >
-        {cabinetIcon ? (
-          <CabinetIcon
-            name={cabinetIcon.name}
-            size={17}
-            fill={cabinetIcon.fill || 'none'}
-            style={{
-              color: unconfirmed ? 'var(--cabinet-danger)' : cabinetIcon.color,
-            }}
-          />
-        ) : (
-          <FontAwesomeIcon className={cn('h-5 w-5', className)} icon={icon} />
-        )}
+        {glyph}
       </button>
     )
   }
@@ -172,6 +219,9 @@ const MaxContactButton = ({
   unconfirmed,
   preferred,
   onOpen,
+  menu,
+  autoFocus,
+  tabIndex,
 }) => {
   const copy =
     action.type === 'link'
@@ -202,6 +252,26 @@ const MaxContactButton = ({
       </span>
     )
   const actionTitle = preferred ? `${title} — приоритетный канал связи` : title
+
+  if (menu) {
+    return (
+      <ContactMenuItem
+        menu={menu}
+        label={action.type === 'link' ? 'Открыть контакт в MAX' : `MAX · ${action.phone}`}
+        title={title}
+        preferred={preferred}
+        autoFocus={autoFocus}
+        tabIndex={tabIndex}
+        longPressProps={longPressProps}
+        onClick={guardClick((event) => {
+          void onOpen(event)
+          menu.onSelect()
+        })}
+      >
+        {badge}
+      </ContactMenuItem>
+    )
+  }
 
   if (withTitle) {
     return (
@@ -241,6 +311,21 @@ const MaxContactButton = ({
   )
 }
 
+export const ContactCallButton = ({ user, withTitle, cabinetIcons, allowNovofon, compactButtons }) => (
+  user?.phone || (allowNovofon && user?.whatsapp) ? (
+    <NovofonCallButton
+      client={user}
+      phoneIcon={cabinetIcons && !withTitle ? (
+        <CabinetIcon name="phone" size={17} style={{ color: 'var(--cabinet-ink)' }} />
+      ) : undefined}
+      withTitle={withTitle}
+      allowNovofon={allowNovofon}
+      preferred={user?.preferredContactChannel === 'phone'}
+      className={compactButtons ? quickButtonClassName : ''}
+    />
+  ) : null
+)
+
 const ContactsIconsButtons = ({
   user,
   withTitle,
@@ -257,11 +342,12 @@ const ContactsIconsButtons = ({
   compactButtons = false,
   cabinetIcons = false,
   onPhoneMessengerAttempt,
+  menu,
 }) => {
   const modalsFunc = useAtomValue(modalsFuncAtom)
   const itemsFunc = useAtomValue(itemsFuncAtom)
   const snackbar = useSnackbar()
-  const Btn = withTitle ? ContactIconBtnWithTitle : ContactIconBtn
+  const Btn = withTitle && !menu ? ContactIconBtnWithTitle : ContactIconBtn
   const preferredChannel = user?.preferredContactChannel
   const avitoUrl = normalizeAvitoContactUrl(user?.avitoUrl)
   const maxUnconfirmed = Boolean(
@@ -270,9 +356,7 @@ const ContactsIconsButtons = ({
   const maxAction = getMaxContactAction(
     user?.max || (maxUnconfirmed ? user.phone : '')
   )
-  const compactButtonClassName = compactButtons
-    ? 'contact-quick-button inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)]/40'
-    : ''
+  const compactButtonClassName = compactButtons ? quickButtonClassName : ''
   const compactAuxiliaryClassName = compactButtons
     ? 'contact-quick-button h-8 w-8 rounded-lg border'
     : ''
@@ -382,17 +466,13 @@ const ContactsIconsButtons = ({
     if (maxUnconfirmed) handlePhoneMessengerAttempt('max', user)
   }
 
-  return (
-    <div
-      className={cn(
-        'my-1 items-center gap-y-2',
-        grid
-          ? 'laptop:grid-cols-3 tablet:grid-cols-2 grid grid-cols-1'
-          : 'flex',
-        withTitle ? 'gap-x-3' : 'gap-x-2',
-        className
-      )}
-    >
+  const openAvito = avitoCopy.guardClick((event) => {
+    event.stopPropagation()
+    window.open(avitoUrl, '_blank', 'noopener,noreferrer')
+    menu?.onSelect()
+  })
+  const actions = (
+    <>
       {message || smsViaPhone ? (
         user?.phone ? (
           <Btn
@@ -409,24 +489,15 @@ const ContactsIconsButtons = ({
             buttonClassName={compactButtonClassName}
           />
         ) : null
-      ) : user?.phone || (allowNovofon && user?.whatsapp) ? (
-        <NovofonCallButton
-          client={user}
-          phoneIcon={
-            cabinetIcons && !withTitle ? (
-              <CabinetIcon
-                name="phone"
-                size={17}
-                style={{ color: 'var(--cabinet-ink)' }}
-              />
-            ) : undefined
-          }
+      ) : !menu && (
+        <ContactCallButton
+          user={user}
           withTitle={withTitle}
+          cabinetIcons={cabinetIcons}
           allowNovofon={allowNovofon}
-          preferred={preferredChannel === 'phone'}
-          className={compactButtonClassName}
+          compactButtons={compactButtons}
         />
-      ) : null}
+      )}
       {user?.whatsapp ? (
         <Btn
           cabinetIcons={cabinetIcons}
@@ -537,7 +608,16 @@ const ContactsIconsButtons = ({
           buttonClassName={compactButtonClassName}
         />
       )}
-      {avitoUrl && (
+      {avitoUrl ? (menu ? (
+        <ContactMenuItem
+          label="Открыть профиль в Avito (beta)"
+          preferred={preferredChannel === 'avito'}
+          longPressProps={avitoCopy.longPressProps}
+          onClick={openAvito}
+        >
+          <span className="text-xs font-bold text-(--cabinet-accent)" aria-hidden="true">Av</span>
+        </ContactMenuItem>
+      ) : (
         <button
           type="button"
           className={cn(
@@ -553,10 +633,7 @@ const ContactsIconsButtons = ({
             preferredChannel === 'avito' ? 'true' : undefined
           }
           {...avitoCopy.longPressProps}
-          onClick={avitoCopy.guardClick((event) => {
-            event.stopPropagation()
-            window.open(avitoUrl, '_blank', 'noopener,noreferrer')
-          })}
+          onClick={openAvito}
         >
           <span
             className="text-xs font-bold text-[var(--ui-primary)]"
@@ -566,7 +643,7 @@ const ContactsIconsButtons = ({
           </span>
           {withTitle ? <span>Avito (beta)</span> : null}
         </button>
-      )}
+      )) : null}
       {!message && user?.vk && (
         <Btn
           cabinetIcons={cabinetIcons}
@@ -590,7 +667,7 @@ const ContactsIconsButtons = ({
           buttonClassName={compactButtonClassName}
         />
       )}
-      {!message && showChat && (
+      {!menu && !message && showChat && (
         <ClientChatButton
           clientId={user?._id}
           preferredChannel={preferredChannel}
@@ -599,6 +676,21 @@ const ContactsIconsButtons = ({
           className={compactAuxiliaryClassName}
         />
       )}
+    </>
+  )
+  // Сам список MUI управляет фокусом и получает плоский массив пунктов.
+  if (menu) {
+    const items = Children.toArray(actions.props.children).filter(isValidElement)
+    return menu.render(items.map((action) => cloneElement(action, { menu })))
+  }
+  return (
+    <div className={cn(
+      'my-1 items-center gap-y-2',
+      grid ? 'laptop:grid-cols-3 tablet:grid-cols-2 grid grid-cols-1' : 'flex',
+      withTitle ? 'gap-x-3' : 'gap-x-2',
+      className
+    )}>
+      {actions}
     </div>
   )
 }

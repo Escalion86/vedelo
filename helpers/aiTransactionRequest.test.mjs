@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseAiTransactionRequest as parse, paymentAmountCorrection } from './aiTransactionRequest.mjs'
+import { explicitAiEventRequestKind } from './aiEventRequestKind.mjs'
+import { aiEventReference } from './aiEventReference.mjs'
+import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource } from './aiTransactionRequest.mjs'
+
+test('минуты не склеиваются с количеством транзакций', () => {
+  for (const time of ['19:20', '19.20', '19:00']) {
+    for (const count of ['две', '2']) {
+      const text = `Добавь к мероприятию 18 декабря в ${time} ${count} транзакции: доход 40000 и расход 4000`
+      assert.deepEqual(parse(text), {
+        requested: true, count: 2,
+        items: [{ type: 'income', amount: 40000 }, { type: 'expense', amount: 4000 }],
+      }, text)
+      assert.equal(paymentInstructionSource(text), `к мероприятию 18 декабря в ${time} 2 транзакции: доход 40000 и расход 4000`)
+    }
+  }
+  assert.equal(parse('Добавь к мероприятию 18 декабря в 19:20 двадцать две транзакции').count, 22)
+})
 
 test('only an unambiguous numbered amount can bypass a new model call', () => {
   for (const text of ['Вторая — 4 500', 'вторая 4500', 'вторая транзакция на 4,5 тысячи рублей'])
@@ -76,4 +92,111 @@ test('applies numbered corrections to the original rows and ignores quoted AI qu
     pair.items.map((row) => ({ ...row, paymentMethod: 'cash' })))
   assert.deepEqual(parse(request + '\nУточнение: обе 18 декабря 2026, доход переводом, расход наличными').items,
     [{ ...pair.items[0], paymentMethod: 'transfer' }, { ...pair.items[1], paymentMethod: 'cash' }])
+})
+
+test('полная оплата: поправка начала не подменяет время операций, минуты не становятся суммами', () => {
+  const text = 'За мероприятие 18 декабря в 19:01 полная оплата; расход 4,5 тысячи. Обе на 18 декабря в 20:25.' +
+    '\nВопрос помощника: Совпадений нет.\nУточнение: в 19:00.' +
+    '\nВопрос помощника: Наличными или переводом?\nУточнение: первая картой, вторая наличными.'
+  const timeZone = 'Asia/Krasnoyarsk', year = 2026
+  const reference = aiEventReference(text, timeZone, new Date('2026-12-19T00:00:00Z'))
+  assert.equal(reference.start.toISOString(), '2026-12-18T12:00:00.000Z')
+  assert.deepEqual(fullPaymentDetails(text, { reference, timeZone, year }).items, [
+    { type: 'income', category: 'final_payment', amount: undefined, date: '2026-12-18T13:25:00.000Z', paymentMethod: 'transfer' },
+    { type: 'expense', category: 'expense', amount: 4500, date: '2026-12-18T13:25:00.000Z', paymentMethod: 'cash' },
+  ])
+  for (const phrase of ['Полная оплата; расход 4000. Обе на 31 февраля в 20:00.',
+    'Полная оплата; расход 4000. Обе на 18 декабря в 20:00. Обе на 18 декабря в 19:00.',
+    'Полная оплата; расход 4000. Обе наличными и переводом.',
+    'Полная оплата; расход 4000; измени договор.']) {
+    assert.ok(fullPaymentDetails(phrase, { timeZone, year }).question, phrase)
+  }
+  assert.equal(explicitAiEventRequestKind('Создай заявку на свадьбу, ожидается полная оплата.'), 'create')
+  assert.equal(explicitAiEventRequestKind('Измени комментарий на «полная оплата».'), 'edit')
+})
+
+const fullRequest = 'За мероприятие 18 декабря в 19:00 Полная оплата; вторая транзакция на 4000 рублей — расход. Обе транзакции указаны на 18 декабря в 20:00.'
+const fullDetails = text => {
+  const timeZone = 'Asia/Krasnoyarsk', year = 2026
+  const reference = aiEventReference(text, timeZone, new Date('2026-12-19T00:00:00Z'))
+  assert.equal(reference.start.toISOString(), '2026-12-18T12:00:00.000Z')
+  return fullPaymentDetails(text, { reference, timeZone, year })
+}
+const clarification = reply => '\nВопрос помощника: Уточните данные операций.\nУточнение: ' + reply
+const fullRows = (firstMethod, secondMethod) => [
+  { type: 'income', category: 'final_payment', amount: undefined, date: '2026-12-18T13:00:00.000Z', paymentMethod: firstMethod },
+  { type: 'expense', category: 'expense', amount: 4000, date: '2026-12-18T13:00:00.000Z', paymentMethod: secondMethod },
+]
+
+test('полная оплата: явная сумма с точкой или запятой не заменяется остатком', () => {
+  for (const [value, expected] of [['10.00', 10], ['10,05', 10.05], ['10.01 ₽', 10.01], ['18 000,50 ₽', 18000.5], ['двадцать пять тысяч', 25000]]) {
+    const text = fullRequest.replace('Полная оплата', 'Полная оплата ' + value) + clarification('обе наличными')
+    const rows = fullRows('cash', 'cash')
+    rows[0].amount = expected
+    assert.deepEqual(fullDetails(text), { items: rows }, value)
+  }
+})
+
+test('полная оплата: целиком проверяет сумму, не принимает фрагмент, знак или ноль', () => {
+  for (const value of ['4000 000', '20 5 тысяч', '4.000', '4 наличными 000', '4 наличными тысячи', '-4000', '−4000', '0', '10000000001', '4000 или 4500', 'не знаю сколько']) {
+    for (const text of [fullRequest.replace('4000', value), fullRequest.replace('Полная оплата', 'Полная оплата ' + value)]) {
+      const { items, question } = fullDetails(text + clarification('обе наличными'))
+      assert.ok(question, text)
+      assert.equal(items, undefined, text)
+    }
+    assert.equal(paymentAmountCorrection('вторая ' + value), null, value)
+  }
+  assert.ok(fullDetails(fullRequest.replace('Полная оплата', 'Полная оплата 18.12') + clarification('обе наличными')).question)
+  assert.equal(paymentAmountCorrection('вторая 18.12'), null)
+  assert.deepEqual(paymentAmountCorrection('вторая 10.00'), { index: 1, amount: 10 })
+})
+
+test('полная оплата: поправка суммы относится только к названной операции', () => {
+  const text = fullRequest.replace('Полная оплата', 'Полная оплата 10.00').replace('4000', '4000 000')
+  const methods = clarification('обе наличными')
+  assert.ok(fullDetails(text + methods + clarification('первую 18000')).question)
+  const rows = fullRows('cash', 'cash')
+  rows[0].amount = 18000
+  assert.deepEqual(fullDetails(text + methods + clarification('вторая 4000') + clarification('первую 18000')), { items: rows })
+  const missingExpense = fullRequest.replace('вторая транзакция на 4000 рублей — расход', 'расход') + methods
+  assert.ok(fullDetails(missingExpense).question)
+  assert.deepEqual(fullDetails(missingExpense + clarification('вторая 4000')), { items: fullRows('cash', 'cash') })
+})
+
+test('полная оплата: речь без пунктуации сохраняет две операции и оба времени', () => {
+  const text = fullRequest.replace(/[;.]/gu, '').replace(' — ', ' ')
+  assert.equal(explicitAiEventRequestKind(text, { allowQuestion: false }), 'edit')
+  assert.deepEqual(fullDetails(text + clarification('первую переводом, вторую наличными')), { items: fullRows('transfer', 'cash') })
+  assert.deepEqual(fullDetails(text + clarification('первую переводом вторую наличными')), { items: fullRows('transfer', 'cash') })
+  assert.deepEqual(fullDetails(text + clarification('обе наличными')), { items: fullRows('cash', 'cash') })
+})
+
+test('полная оплата: после ответа без номера принимает адресованные способы', () => {
+  const unclear = fullRequest + clarification('наличными')
+  assert.ok(fullDetails(unclear).question)
+  assert.ok(fullDetails(unclear + clarification('вторую наличными')).question)
+  assert.deepEqual(fullDetails(unclear + clarification('обе наличными')), { items: fullRows('cash', 'cash') })
+  assert.deepEqual(fullDetails(unclear + clarification('первую переводом') + clarification('вторую наличными')), { items: fullRows('transfer', 'cash') })
+})
+
+test('полная оплата: не теряет отрицания, противоречия и лишние операции', () => {
+  const unclear = fullRequest + clarification('первую не наличными, вторую наличными')
+  assert.ok(fullDetails(unclear).question)
+  assert.ok(fullDetails(unclear + clarification('вторую наличными')).question)
+  assert.deepEqual(fullDetails(unclear + clarification('первую переводом')), { items: fullRows('transfer', 'cash') })
+  const conflict = fullRequest + clarification('обе наличными и переводом')
+  assert.ok(fullDetails(conflict).question)
+  assert.deepEqual(fullDetails(conflict + clarification('первую переводом, вторую наличными')), { items: fullRows('transfer', 'cash') })
+  const conflictingDate = fullRequest + ' Обе на 18 декабря в 19:00.' + clarification('обе наличными')
+  assert.ok(fullDetails(conflictingDate).question)
+  assert.deepEqual(fullDetails(conflictingDate + clarification('обе на 18 декабря в 20:00')), { items: fullRows('cash', 'cash') })
+  assert.equal(explicitAiEventRequestKind(fullRequest.replace('Полная оплата', 'Не получена полная оплата')), 'clarify')
+  for (const extra of ['; расход 4000', '; третья транзакция на 500', '; расход', '; не расход 500', '; обнови комментарий']) {
+    assert.ok(fullDetails(fullRequest + extra + clarification('обе наличными')).question, extra)
+  }
+})
+
+test('полная оплата: не отбрасывает хвост после даты из ответа о выборе записи', () => {
+  const text = fullRequest + '\nВопрос помощника: Совпадений нет.\nУточнение: мероприятие 18 декабря в 19:00 и добавь расход 6000'
+  assert.ok(fullDetails(text + clarification('обе наличными')).question)
 })

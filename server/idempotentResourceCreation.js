@@ -59,7 +59,10 @@ export const prepareResourceCreation = async ({ model, kind, context, scope = {}
         return result(visible(await model.create({ ...draft, _id: id, tenantId, creationRequest: { requestId, userId, fingerprint } })), true)
       } catch (error) {
         if (error.code !== 11000) throw error
-        return result(verify(await read()), false)
+        const previous = await read()
+        // A different unique key can collide before our request ID is inserted.
+        if (!previous && error.keyPattern && !error.keyPattern._id) throw error
+        return result(verify(previous), false)
       }
     },
   }

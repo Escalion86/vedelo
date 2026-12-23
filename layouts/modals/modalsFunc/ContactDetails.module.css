@@ -122,26 +122,48 @@
   font-variant-numeric: tabular-nums;
 }
 .search,
-.heading,
-.tools {
+.heading {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.heading,
-.tools {
+.heading {
   flex-wrap: wrap;
   justify-content: space-between;
 }
 .clientCardButton {
+  flex: none;
+  align-self: flex-start;
+  max-width: 100%;
   min-height: 40px;
 }
-.tools {
-  justify-content: flex-start;
+.clientCardButton > svg {
+  flex: none;
+}
+.dialogHeader {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 0 var(--form-inset) 8px;
+}
+:global(.cabinet-dialog) .dialogHeader > :global(.cabinet-dialog-title) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+:global(.cabinet-dialog) .dialogHeader > :global(.cabinet-dialog-close) {
+  position: static;
+  flex: none;
+}
+.dialogTools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .search > button,
-.tools > button,
-.tools :global(.contact-quick-button) {
+.dialogTools > button,
+.dialogTools :global(.contact-quick-button) {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -160,17 +182,31 @@
   background: var(--cabinet-selected);
   border: none;
 }
-.tools > .attachMenuTrigger {
+.dialogTools > button,
+.dialogTools :global(.contact-quick-button) {
   width: 40px;
   height: 40px;
   flex: none;
 }
-.attachMenuTrigger:is(:hover, [aria-expanded='true']) {
+.dialogTools :is(button:enabled:hover, [aria-expanded='true']) {
   background: var(--cabinet-selected);
 }
-.attachMenuTrigger:focus-visible {
+.dialogTools button:focus-visible {
   outline: 2px solid var(--cabinet-primary);
   outline-offset: -2px;
+}
+.dialogTools > button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.dialogMenuOption > :is(svg, [aria-hidden='true']) {
+  flex: none;
+  width: 20px;
+  text-align: center;
+}
+.dialogMenuOption > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .picker {
   overflow: auto;

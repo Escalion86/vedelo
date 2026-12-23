@@ -26,14 +26,12 @@ test('assistant action plans on isolated standalone MongoDB', {
       calls.push(input.messages)
       return { content: JSON.stringify(answer) }
     } },
-    '@server/aiRecordDraft': {}, '@server/eventAiDraft': {},
     '@server/activityHistory': { recordActivityHistory: async input => history.push(input.entityType) },
     '@server/googleCalendarSyncRequest': { queueSavedEventCalendarSync: async () => {} },
     '@server/googleCalendarSyncQueue': { getGoogleCalendarSyncCreateFields: () => ({}) },
     '@server/acquisitionFunnel': { recordCrmItemCreated: async () => {} },
     '@server/personalCalendarSync': { personalCalendarJob: async () => null, schedulePersonalCalendarSync() {} },
     '@server/taskPushNotifications': { notifyTaskCreated: async input => notifications.push(input.task.title) },
-    '@models/Services': { find: () => ({ select() { return this }, limit() { return this }, lean: async () => [] }) },
     '@models/SiteSettings': { findOne: () => ({ select: () => ({ lean: async () => ({ timeZone: 'Asia/Krasnoyarsk' }) }) }) },
   })
   const route = load('app/api/events/ai-edit/route.js')
@@ -354,5 +352,84 @@ test('assistant action plans on isolated standalone MongoDB', {
     assert.equal(updated.endAt - updated.startAt, 3600000)
     assert.equal(updated.startAt - updated.remindAt, 900000)
     assert.equal(updated.syncVersion, 2)
+  })
+
+  await t.test('голос из общего плюса: полная оплата и расход по существующему мероприятию', async t => {
+    const workspace = id(), foreignWorkspace = id()
+    const previousContext = context
+    context = { tenantId: workspace, user: { _id: owner } }
+    t.after(() => { context = previousContext })
+
+    const year = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', timeZone: 'Asia/Krasnoyarsk' }).format(new Date())
+    const start = `${year}-12-18T19:00:00+07:00`
+    const paidAt = `${year}-12-18T20:00:00+07:00`
+    const paidAtIso = new Date(paidAt).toISOString()
+    const client = await Clients.create({ tenantId: workspace, firstName: 'Ирина' })
+    const fields = { eventType: 'Концерт', status: 'active', eventDate: start, contractSum: 40000 }
+    const work = await Events.create({ ...fields, tenantId: workspace, clientId: client._id })
+    await Events.create({ ...fields, tenantId: workspace, eventDate: paidAt, contractSum: 60000 })
+    await Events.create({ ...fields, tenantId: foreignWorkspace, contractSum: 70000 })
+    const eventId = String(work._id)
+    const advance = await Transactions.create({ tenantId: workspace, eventId, clientId: client._id,
+      type: 'income', amount: 10000, category: 'deposit', paymentMethod: 'transfer', date: `${year}-12-17T15:00:00+07:00` })
+    const scope = { tenantId: { $in: [workspace, foreignWorkspace] } }
+    const readEvents = () => Events.find(scope).sort('_id').lean()
+    const readPayments = () => Transactions.find(scope).sort('_id').lean()
+    const originalEvents = await readEvents()
+    const originalPayments = await readPayments()
+    const assertNoWrites = async () => {
+      assert.deepEqual(await readEvents(), originalEvents)
+      assert.deepEqual(await readPayments(), originalPayments)
+      assert.equal(await Clients.countDocuments(scope), 1)
+    }
+
+    const text = 'за мероприятие 18 декабря в 19:00 Полная оплата; вторая транзакция на 4000 рублей — расход. Обе транзакции указаны на 18 декабря в 20:00.'
+    const voice = { text, inputSource: 'voice' }
+    answer = { intent: 'create', needsClipboardPhone: false, editInstruction: '', eventType: 'Концерт', eventDate: start }
+    const selection = await post({ ...voice, eventId: null, deferClientCreation: true })
+    assert.notEqual(selection.intent, 'create', `Помощник предложил новую заявку вместо выбора существующей: ${JSON.stringify(selection)}`)
+    assert.deepEqual(selection.candidates?.map(candidate => candidate.id), [eventId], JSON.stringify(selection))
+    assert.equal(selection.candidates[0].date, work.eventDate.toISOString())
+    assert.ok(selection.question && !selection.planId, JSON.stringify(selection))
+    await assertNoWrites()
+
+    const selected = { ...voice, eventId: selection.candidates[0].id, mode: undefined }
+    const clarification = await post(selected)
+    assert.match(clarification.question, /способ(?:ом)? оплаты|каким способом/iu)
+    assert.ok(!clarification.planId)
+    await assertNoWrites()
+
+    // Провайдер не знает остаток: он предложил всю сумму договора, а не сумму к доплате.
+    answer = { actions: [
+      { entity: 'transaction', operation: 'create', patch: { type: 'income', category: 'final_payment', amount: 40000, paymentMethod: 'cash', date: paidAt } },
+      { entity: 'transaction', operation: 'create', patch: { type: 'expense', category: 'expense', amount: 4000, paymentMethod: 'cash', date: paidAt } },
+    ] }
+    const plan = await post({ ...selected, text: `${text}\nВопрос помощника: ${clarification.question}\nУточнение: обе наличными` })
+    assert.ok(plan.planId, JSON.stringify(plan))
+    assert.equal(plan.eventId, eventId)
+    assert.deepEqual(plan.steps.map(step => [step.entity, step.operation]), [['transaction', 'create'], ['transaction', 'create']])
+    assert.deepEqual(plan.transactionSummary, { count: 2, income: 30000, expense: 4000, net: 26000 })
+    const paymentFields = ({ type, amount, paymentMethod, date }) => [type, amount, paymentMethod, new Date(date).toISOString()]
+    const expected = [['income', 30000, 'cash', paidAtIso], ['expense', 4000, 'cash', paidAtIso]]
+    assert.deepEqual(plan.steps.map(step => paymentFields(Object.fromEntries(step.changes.map(({ field, after }) => [field, after])))), expected)
+    assert.deepEqual(plan.eventPatch, {})
+    await assertNoWrites()
+
+    const confirm = () => post({ mode: 'apply', planId: plan.planId, ...(plan.actionPlan ? { actionPlan: true } : {}) })
+    assert.equal((await confirm()).done, true)
+    const saved = await readPayments()
+    assert.deepEqual(saved.filter(row => row._id.equals(advance._id)), originalPayments)
+    const added = saved.filter(row => !row._id.equals(advance._id))
+    assert.deepEqual(added.map(paymentFields).sort(), [...expected].sort())
+    assert.equal(added.find(row => row.type === 'income').category, 'final_payment')
+    for (const row of added) {
+      assert.equal(String(row.tenantId), workspace)
+      assert.equal(String(row.eventId), eventId)
+      assert.equal(String(row.clientId), String(client._id))
+    }
+    assert.equal((await confirm()).done, true)
+    assert.deepEqual(await readPayments(), saved)
+    assert.deepEqual(await readEvents(), originalEvents)
+    assert.equal(await Clients.countDocuments(scope), 1)
   })
 })

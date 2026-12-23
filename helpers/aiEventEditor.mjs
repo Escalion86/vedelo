@@ -1,4 +1,5 @@
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
+const canonicalDate = (date) => Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : date ?? null
 
 // Только сравнение для меток формы: defaults редактора не считаем правкой.
 export const additionalEventReviewKey = (item) => {
@@ -11,16 +12,32 @@ export const additionalEventReviewKey = (item) => {
     : null
   return JSON.stringify([
     isEvent ? 'event' : 'task', item.title || '', item.description || '',
-    item.date || null, end, done, done ? item.doneAt ?? null : null,
+    canonicalDate(item.date), canonicalDate(end), done, done ? canonicalDate(item.doneAt) : null,
     item.googleSyncMode || 'event', duration,
   ])
+}
+
+export function changedAiEventFields(patch = {}, event = {}) {
+  return Object.fromEntries(Object.entries(patch).filter(([field, value]) => {
+    const before = event[field]
+    if (['eventDate', 'dateEnd', 'depositDueAt'].includes(field)) return canonicalDate(value) !== canonicalDate(before)
+    if (field === 'additionalEvents') {
+      const key = row => [String(row._id ?? ''), additionalEventReviewKey(row)]
+      return !same(value.map(key), (before || []).map(key))
+    }
+    if (field === 'address' && value) return Object.keys(value).some(key => !same(value[key] ?? '', before?.[key] ?? ''))
+    if (field === 'servicesIds') return !same(value, before || [])
+    if (field === 'waitDeposit' || field === 'isByContract') return Boolean(value) !== Boolean(before)
+    return !same(value ?? '', before ?? '')
+  }))
 }
 
 export function aiEventEditorOptions(plan, event) {
   if (!plan?.planId || String(plan.eventId) !== String(event?._id))
     throw new Error('Не удалось открыть запись для проверки изменений')
+  const patch = changedAiEventFields(plan.eventPatch, event)
   const originals = [...(event.additionalEvents || [])]
-  const aiAdditionalEventIndexes = (plan.eventPatch?.additionalEvents || []).flatMap((item, index) => {
+  const aiAdditionalEventIndexes = (patch.additionalEvents || []).flatMap((item, index) => {
     const match = originals.findIndex(old => item._id
       ? String(old._id) === String(item._id)
       : !old._id && additionalEventReviewKey(old) === additionalEventReviewKey(item))
@@ -28,14 +45,11 @@ export function aiEventEditorOptions(plan, event) {
     return original && additionalEventReviewKey(original) === additionalEventReviewKey(item) ? [] : [index]
   })
   return {
-    initialEvent: { ...event, ...(plan.eventPatch || {}) },
+    initialEvent: { ...event, ...patch },
     originalEventDates: { eventDate: event.eventDate, dateEnd: event.dateEnd },
     // Полный список плана не означает, что ИИ менял каждую строку.
     aiAdditionalEventIndexes,
-    aiFilledFields: [
-      ...Object.keys(plan.eventPatch || {}),
-      ...(plan.clientPatch ? ['clientId'] : []),
-    ],
+    aiFilledFields: Object.keys(patch),
     aiPlan: plan,
   }
 }

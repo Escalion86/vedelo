@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   clientName: { type: String, default: '' },
   requestText: String,
   inputSource: String,
+  timeZone: String,
   provider: String,
   model: String,
   steps: { type: [mongoose.Schema.Types.Mixed], required: true },

@@ -16,6 +16,7 @@ import AttentionWorkspace from './layouts/content/AttentionWorkspace'
 import clientSelect from './layouts/modals/modalsFunc/clientSelectFunc'
 import {useState} from 'react'
 import chat from './layouts/modals/modalsFunc/clientMessengerFunc'
+import Modal from './layouts/modals/Modal'
 import ModalsPortal from './layouts/modals/ModalsPortal'
 import confirm from './layouts/modals/confirmFunc'
 import modalsAtom from '@state/atoms/modalsAtom'
@@ -33,7 +34,7 @@ window.limitRadist=()=>store.set(tariffsAtom,[{_id:'plan',allowAvitoIntegration:
 window.restoreRadist=()=>store.set(tariffsAtom,initialTariffs)
 window.confirmModal=(props)=>store.set(modalsAtom,items=>[...items,{id:1,props:confirm(props)}])
 store.set(siteSettingsAtom,{timeZone:'Asia/Krasnoyarsk',custom:{novofonEnabled:location.search==='?channel-feed',telegramBusinessEnabled:false,avitoEnabled:false,vkGroupEnabled:false}})
-const Chat=chat('client').Children
+const chatModal=chat('client')
 const now=new Date()
 function View(){
  const mode=location.search.slice(1)
@@ -42,7 +43,7 @@ function View(){
  window.selectClient=(callback,title,options)=>setPicker(clientSelect(callback,title,options))
  window.showEventChat=mode.startsWith('channel-')?(...args)=>store.set(modalsAtom,[{id:0,props:chat(...args)}]):mode==='event-chat'?(...args)=>setEventChat(chat(...args)):undefined
  return <main className="cabinet-canvas" style={{padding:12,maxWidth:650,margin:'auto',height:'88dvh',display:'flex',flexDirection:'column'}}>
- {location.pathname==='/cabinet/attention'?<Attention/>:mode.startsWith('menu')?<SectionsContent/>:mode.startsWith('channel-')?<ChannelEntry event={mode==='channel-event'}/>:mode==='event-chat'?(eventChat?<eventChat.Children/>:<ClientChatButton clientId="client" avitoEventId="event-1" withTitle/>):mode==='chat'?<Chat/>:mode.startsWith('discover')?<DiscoverDialog/>:mode==='button'?<ClientChatButton clientId="client"/>:mode.startsWith('inbox')?<RadistInbox enabled count={3} focusThreadId={mode==='inbox-event'?'thread-2':undefined}>Рабочие диалоги</RadistInbox>:<SettingsView/>}
+ {location.pathname==='/cabinet/attention'?<Attention/>:mode.startsWith('menu')?<SectionsContent/>:mode.startsWith('channel-')?<ChannelEntry event={mode==='channel-event'}/>:mode==='event-chat'?(eventChat?<Modal {...eventChat} id={0}/>:<ClientChatButton clientId="client" avitoEventId="event-1" withTitle/>):mode==='chat'?<Modal {...chatModal} id={0}/>:mode.startsWith('discover')?<DiscoverDialog/>:mode==='button'?<ClientChatButton clientId="client"/>:mode.startsWith('inbox')?<RadistInbox enabled count={3} focusThreadId={mode==='inbox-event'?'thread-2':undefined}>Рабочие диалоги</RadistInbox>:<SettingsView/>}
  {picker&&<section aria-label="Выбор клиента"><picker.Children closeModal={()=>setPicker(null)}/></section>}
  </main>
 }
@@ -64,7 +65,7 @@ function Attention(){
 function SettingsView(){return <Settings status={useRadistStatus(user)}/>}
 createRoot(document.querySelector('#root')).render(<Provider store={store}><QueryClientProvider client={cache}><View/></QueryClientProvider></Provider>)`
 const seams = {
-  '@state/atoms': `import {atom} from 'jotai'; export const modalsFuncAtom=atom({confirm:(props)=>window.confirmModal(props),client:{messenger:(...args)=>{window.opened=args;window.showEventChat?.(...args)},select:(...args)=>window.selectClient(...args)}})`,
+  '@state/atoms': `import {atom} from 'jotai'; export const modalsFuncAtom=atom({confirm:(props)=>window.confirmModal(props),client:{messenger:(...args)=>{window.opened=args;window.showEventChat?.(...args)},select:(...args)=>window.selectClient(...args),view:id=>{window.viewedClient=id}}})`,
   '@helpers/useSnackbar': 'const api={success(){},error(){},info(){}}; export default ()=>api',
   'next/link': 'export default ({prefetch,...props}) => <a {...props}/>',
   'next/navigation': 'export const useRouter=()=>({push:url=>location.assign(url)}),usePathname=()=>location.pathname,useSearchParams=()=>new URLSearchParams(location.search)',
@@ -953,8 +954,10 @@ test('Диалог: ограничения истории и тарифа, ош�
       assert.equal(await button('Отправить').isEnabled(), true)
       assert.equal(await page.getByRole('alert').count(), 0)
       assert.equal(await page.getByText('Загружаем переписку…').count(), 0)
-      assert.equal(await button(attachMenuLabel).count(),
+      await button(attachMenuLabel).click()
+      assert.equal(await attachItem(page).count(),
         Number(mode !== 'discover-limited' && sources.some(item => item.kind === source.kind)))
+      await page.keyboard.press('Escape')
       assert.equal(reads, 1)
       assert.equal(summaries, 1)
       const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
@@ -1386,17 +1389,67 @@ test('Неразобранные: загрузка по запросу, суще
   } finally { await h.close() }
 })
 
-test('Привязка: меню в шапке, клавиатура и закрытие без потери черновика', runs, async (t) => {
+const dialogTitle = 'Диалог с клиентом'
+const dialogHeader = page => page.getByText(dialogTitle, {exact:true}).locator('..')
+
+const headerLayout = page => dialogHeader(page).evaluate(header => {
+  const [title, ...buttons] = [header.querySelector('.cabinet-dialog-title'), ...header.querySelectorAll('button')]
+  const measure = el => {
+    const {x, y, width, height} = el.getBoundingClientRect()
+    const {color, backgroundColor} = getComputedStyle(el)
+    return {x, y, width, height, color, backgroundColor}
+  }
+  return {title:measure(title), buttons:buttons.map(measure)}
+})
+
+async function captureDialogHeader(page, name, menuOpen) {
+  const dir = process.env.QA_SCREENSHOT_DIR
+  if (!dir) return
+  await fs.mkdir(dir, {recursive:true})
+  const html = await page.evaluate(() => {
+    const snapshot = document.documentElement.cloneNode(true)
+    snapshot.querySelectorAll('script, link, style, iframe').forEach(el => el.remove())
+    snapshot.querySelectorAll('textarea').forEach((el, index) => {
+      el.textContent = document.querySelectorAll('textarea')[index].value
+    })
+    const css = [...document.styleSheets].flatMap(sheet => {
+      try { return [...sheet.cssRules].filter(rule => rule.type !== CSSRule.IMPORT_RULE).map(rule => rule.cssText) }
+      catch { return [] }
+    }).join('\n').replace(/url\(([^)]*)\)/gi, (token, url) => /^['"]?(?:data:|#)/i.test(url.trim()) ? token : 'url("data:,")')
+    const style = document.createElement('style')
+    style.textContent = css
+    snapshot.querySelector('head').append(style)
+    return '<!doctype html>' + snapshot.outerHTML
+  })
+  await fs.writeFile(path.join(dir, `${name}.html`), html)
+  await page.screenshot({path:path.join(dir, `${name}.png`), animations:'disabled'})
+  const saved = await page.context().browser().newPage({viewport:page.viewportSize()})
+  try {
+    const external = []
+    await saved.route('**/*', route => { external.push(route.request().url()); return route.abort() })
+    await saved.setContent(html)
+    assert.equal(await saved.locator('script').count(), 0)
+    assert.equal(await saved.getByRole('menu', {name:attachMenuLabel}).count(), Number(menuOpen))
+    assert.deepEqual(await headerLayout(saved), await headerLayout(page))
+    assert.deepEqual(external, [])
+  } finally { await saved.close() }
+}
+
+test('Шапка диалога: контакты, привязка, клавиатура и закрытие без потери черновика', runs, async (t) => {
   const h = await startHarness(entry, seams)
   try {
     for (const [width, dark] of matrix) await t.test(`${width}/${dark ? 'тёмная' : 'светлая'}`, async () => {
+      const contact = {...client, firstName:'Синтетическое длинное имя клиента для проверки узкой шапки',
+        whatsapp:79000004567, viber:79000007654, telegramPhone:79000008901, max:'https://max.ru/u/test-user',
+        instagram:'test-ig', avitoUrl:'https://www.avito.ru/user/test/profile', vk:'test-vk', email:'test@example.invalid'}
+      let refreshes = 0
       const {page, errors, button} = await prepare(h, 'discover-attach', width, dark, (url, body, method) => {
-        const contact = {...client, firstName:'Синтетическое длинное имя клиента для проверки узкой шапки'}
         if (url.pathname === '/api/clients/messenger-summary') return summary(2)
         if (url.pathname === '/api/clients/client') return contact
         if (url.pathname === '/api/clients') return [contact]
-        if (url.pathname === '/api/clients/client/messenger' && method === 'GET') return {
-          conversations:[start, oldChat], messages:[localMessage('local', 'Локальная переписка', 10)], radistSources:[source],
+        if (url.pathname === '/api/clients/client/messenger' && method === 'GET') {
+          refreshes++
+          return {conversations:[start, oldChat], messages:[localMessage('local', 'Локальная переписка', 10)], radistSources:[source]}
         }
       })
       try {
@@ -1414,16 +1467,44 @@ test('Привязка: меню в шапке, клавиатура и закр
         const item = attachItem(page)
         const search = dialog.getByLabel('Имя собеседника')
         const close = dialog.getByRole('button', {name:'Закрыть привязку', exact:true})
+        const header = dialogHeader(page)
+        const callLabel = `Позвонить на +${contact.phone}`
+        assert.deepEqual(await header.getByRole('button').evaluateAll(nodes => nodes.map(el => el.getAttribute('aria-label'))),
+          [callLabel, 'Обновить сообщения', attachMenuLabel, 'Закрыть окно'], 'В шапке ровно звонок, обновление, меню и крестик')
+        const {title, buttons:positions} = await headerLayout(page)
+        assert.ok(title.width > 0 && title.height > 0)
+        let edge = title.x + title.width
+        for (const target of positions) {
+          assert.ok(target.width >= 40 && target.height >= 40 && target.x >= edge &&
+            target.y < title.y + title.height && target.y + target.height > title.y && target.x + target.width <= width)
+          edge = target.x + target.width
+        }
+        const clientCard = dialog.getByRole('button', {name:`Открыть карточку клиента ${contact.firstName}`, exact:true})
+        assert.ok((await clientCard.boundingBox()).y >= Math.max(...positions.map(el => el.y + el.height)))
+        await clientCard.click()
+        assert.equal(await page.evaluate(() => window.viewedClient), 'client')
+        for (const pattern of [/\+79000004567/, /\+79000007654/, /\+79000008901/, /открыть контакт в MAX/i,
+          /test-ig/, /профиль в Avito/i, /test-vk/, /test@example\.invalid/]) {
+          assert.equal(await dialog.getByRole('button', {name:pattern}).count(), 0)
+        }
+        for (const action of [header.getByRole('button', {name:callLabel, exact:true}), refresh, trigger]) {
+          assert.equal(await action.evaluate(el => {
+            const r = el.getBoundingClientRect()
+            return getComputedStyle(el).cursor === 'pointer' && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          }), true)
+        }
         assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
-        const box = await trigger.boundingBox()
         const refreshBox = await refresh.boundingBox()
-        assert.ok(box.width >= 40 && box.height >= 40 && box.x >= refreshBox.x + refreshBox.width &&
-          box.y < refreshBox.y + refreshBox.height && box.x + box.width <= width)
-        assert.equal(await trigger.evaluate(el => getComputedStyle(el).cursor), 'pointer')
+        const artifact = `dialog-header-${width}-${dark ? 'dark' : 'light'}`
+        await captureDialogHeader(page, `${artifact}-closed`, false)
 
         await trigger.click()
         await menu.waitFor()
-        assert.equal(await menu.getByRole('menuitem').count(), 1)
+        assert.equal(await menu.getByRole('menuitem').count(), 10)
+        for (const name of [/WhatsApp.*79000004567/, /Viber.*79000007654/, /Telegram.*79000008901/,
+          /MAX/, /Instagram.*test-ig/, /Avito/, /ВКонтакте.*test-vk/, /test@example\.invalid/, 'Добавить контакт', attachItemLabel]) {
+          assert.equal(await menu.getByRole('menuitem', {name, exact:typeof name === 'string'}).count(), 1)
+        }
         assert.equal(await menu.evaluate(el => {
           const trigger = document.getElementById(el.getAttribute('aria-labelledby'))
           return trigger?.getAttribute('aria-expanded') === 'true' && trigger.getAttribute('aria-controls') === el.id
@@ -1432,11 +1513,17 @@ test('Привязка: меню в шапке, клавиатура и закр
         await menu.waitFor({state:'hidden'})
         assert.equal(await search.count(), 0)
         await dialog.waitFor()
+        assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
+        assert.equal(refreshes, 1, 'Нажатие вне меню не запускает действие под ним')
 
         await trigger.focus()
         await page.keyboard.press('ArrowDown')
-        await item.waitFor()
-        await page.waitForFunction(label => document.activeElement?.textContent.trim() === label, attachItemLabel)
+        const whatsapp = menu.getByRole('menuitem', {name:/WhatsApp/})
+        await whatsapp.waitFor()
+        assert.equal(await whatsapp.evaluate(el => el === document.activeElement), true)
+        const panel = await menu.boundingBox()
+        assert.ok(panel.y >= positions[2].y + positions[2].height && panel.x >= 0 && panel.x + panel.width <= width)
+        await captureDialogHeader(page, `${artifact}-open`, true)
         await page.keyboard.press('End')
         assert.equal(await item.evaluate(el => el === document.activeElement), true)
         const layout = await item.evaluate(el => {
@@ -1455,8 +1542,6 @@ test('Привязка: меню в шапке, клавиатура и закр
         })
         assert.deepEqual(layout, {inside:true, targetFits:true, cursor:'pointer', outline:'solid', pageFits:true,
           panelBackground:dark ? 'rgb(43, 41, 38)' : 'rgb(244, 241, 235)'})
-        await captureFeed(page, `dialog-attach-menu-${width}-${dark ? 'dark' : 'light'}`)
-
         await page.keyboard.press('Escape')
         await menu.waitFor({state:'hidden'})
         assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
@@ -1468,6 +1553,7 @@ test('Привязка: меню в шапке, клавиатура и закр
         await menu.waitFor({state:'hidden'})
         assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
         await page.keyboard.press('ArrowUp')
+        await page.keyboard.press('End')
         await page.waitForFunction(label => document.activeElement?.textContent.trim() === label, attachItemLabel)
         await page.keyboard.press('Enter')
         await menu.waitFor({state:'hidden'})
@@ -1478,9 +1564,78 @@ test('Привязка: меню в шапке, клавиатура и закр
         assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
         assert.equal(await draft.inputValue(), 'Черновик для ВКонтакте')
         assert.equal(await channelValue(page), 'vk:old')
+
+        await page.evaluate(() => {
+          window.openedContacts = []
+          window.copiedContacts = []
+          window.open = url => { window.openedContacts.push(url) }
+          Object.defineProperty(navigator, 'clipboard', {value:{writeText:async text => { window.copiedContacts.push(text) }}})
+        })
+        const call = header.getByRole('button', {name:callLabel, exact:true})
+        await call.click({delay:600})
+        await trigger.click()
+        await whatsapp.click({delay:600})
+        assert.equal(await menu.isVisible(), true, 'Копирование не открывает контакт и не закрывает меню')
+        assert.deepEqual(await page.evaluate(() => window.copiedContacts), [`+${contact.phone}`, `+${contact.whatsapp}`])
+        assert.deepEqual(await page.evaluate(() => window.openedContacts), [])
+        await whatsapp.press('Enter')
+        await menu.waitFor({state:'hidden'})
+        await call.click()
+        assert.deepEqual(await page.evaluate(() => window.openedContacts), [`https://wa.me/${contact.whatsapp}`, `tel:+${contact.phone}`])
+        assert.equal(await draft.inputValue(), 'Черновик для ВКонтакте')
+        assert.equal(await channelValue(page), 'vk:old')
+        const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
+        await refresh.click()
+        assert.equal((await refreshed).ok(), true)
+        assert.equal(refreshes, 2)
+        assert.equal(await draft.inputValue(), 'Черновик для ВКонтакте')
+        assert.equal(await channelValue(page), 'vk:old')
+
+        await draft.fill('')
+        await header.getByRole('button', {name:'Закрыть окно', exact:true}).click()
+        await dialog.waitFor({state:'detached'})
+        assert.equal(await button('Открыть диалог').evaluate(el => el === document.activeElement), true)
         assert.deepEqual(errors, [])
       } finally { await page.close() }
     })
+  } finally { await h.close() }
+})
+
+test('Шапка диалога без телефона и права привязки', runs, async () => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const email of ['', 'test@example.invalid']) {
+      const contact = {_id:'client', firstName:'Без телефона', email}
+      const row = localMessage('local', 'Локальная переписка', 10)
+      const {page, errors, button} = await prepare(h, 'discover-limited', 320, true, (url, body, method) => {
+        if (url.pathname === '/api/clients/messenger-summary') return summary(1)
+        if (url.pathname === '/api/clients/client') return contact
+        if (url.pathname === '/api/clients') return [contact]
+        if (url.pathname === '/api/clients/client/messenger' && method === 'GET') return {
+          conversations:[oldChat], messages:[row], radistSources:[source],
+        }
+      })
+      try {
+        await button('Открыть диалог').click()
+        await page.getByRole('log').getByText(row.text).waitFor()
+        const header = dialogHeader(page)
+        assert.deepEqual(await header.getByRole('button').evaluateAll(nodes => nodes.map(el => el.getAttribute('aria-label'))),
+          ['Обновить сообщения', attachMenuLabel, 'Закрыть окно'])
+        const trigger = header.getByRole('button', {name:attachMenuLabel, exact:true})
+        assert.equal(await trigger.isEnabled(), Boolean(email))
+        if (email) {
+          await page.evaluate(() => { window.open = url => { window.contactUrl = url } })
+          await trigger.click()
+          const menu = page.getByRole('menu', {name:attachMenuLabel})
+          assert.equal(await menu.getByRole('menuitem').count(), 1)
+          assert.equal(await attachItem(page).count(), 0)
+          await menu.getByRole('menuitem', {name:/test@example\.invalid/}).click()
+          await menu.waitFor({state:'hidden'})
+          assert.equal(await page.evaluate(() => window.contactUrl), `mailto:${email}`)
+        }
+        assert.deepEqual(errors, [])
+      } finally { await page.close() }
+    }
   } finally { await h.close() }
 })
 
@@ -1564,8 +1719,8 @@ test('Привязка: поиск из карточки, продолжение
       if (body.action === 'private') conversations = []
       return { configured:true, sources:[{id:8, active:true, rules}], threads:conversations.length ? [configThread()] : [] }
     })
-    await button('Добавить контакт').waitFor()
     await button(attachMenuLabel).click()
+    await page.getByRole('menuitem', {name:'Добавить контакт', exact:true}).waitFor()
     await attachItem(page).click()
     assert.deepEqual(calls, [])
     await page.getByLabel('Имя собеседника').fill('Собеседник')
@@ -1642,7 +1797,9 @@ test('Заявка Авито: после переключения доступ�
       assert.deepEqual(await page.evaluate(() => window.opened), ['client',{avitoEventId:eventId}])
       const stream = page.getByRole('log', {name:'Переписка'})
       await stream.getByText(current.text, {exact:true}).waitFor()
-      assert.equal(await button(attachMenuLabel).count(), 0)
+      await button(attachMenuLabel).click()
+      assert.equal(await attachItem(page).count(), 0)
+      await page.keyboard.press('Escape')
       assert.equal(await channelValue(page), 'radist:new')
       await stream.getByText('Входящее до переключения', {exact:true}).waitFor()
       if (!marks.length) await page.waitForRequest(req => req.method()==='PATCH' && req.postDataJSON()?.conversationId==='new')

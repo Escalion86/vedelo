@@ -17,13 +17,14 @@ module.exports = async ({ api, panel, av, direct, fixtures, receipts }) => {
     import ClientsContent from './layouts/content/ClientsContent'
     import AvitoPanel from './components/AvitoConversationsPanel'
     import chat from './layouts/modals/modalsFunc/clientMessengerFunc'
+    import Modal from './layouts/modals/Modal'
     const params=new URLSearchParams(location.search)
     document.body.classList.toggle('theme-dark', window.testDark)
     function Test(){
       const [modal,open]=useState(null)
       window.showChat=(id,options)=>open(chat(id,options))
       return <main className="cabinet-canvas" style={{padding:12,maxWidth:650,margin:'auto'}}>
-        {location.pathname==='/cabinet/clients' ? modal ? <section style={{height:'78dvh',display:'flex',flexDirection:'column'}}><modal.Children/></section> : <ClientsContent/> :
+        {location.pathname==='/cabinet/clients' ? modal ? <Modal {...modal} id={0}/> : <ClientsContent/> :
           <AvitoPanel clientId={params.get('client')} eventId={params.get('event')}/>}
       </main>
     }
@@ -39,12 +40,12 @@ module.exports = async ({ api, panel, av, direct, fixtures, receipts }) => {
       export const useClientQuery=id=>({data:rows.find(client=>client._id===id)})`,
     '@helpers/useEventsQuery': 'export const useEventsQuery=()=>({})',
     '@helpers/useSnackbar': 'const api={success(){},error:message=>window.lastError=message}; export default ()=>api',
-    '@components/ContactsIconsButtons': empty,
+    '@components/ContactsIconsButtons': 'export const ContactCallButton=()=>null; export default ()=>null',
     '@components/NovofonCallButton': empty,
     '@components/AudioPlayer': empty,
     '@layouts/cards/ClientCard': empty,
     '@layouts/modals/modalsFunc/clientViewFunc': empty,
-    'next/navigation': 'const params=new URLSearchParams(location.search); export const useSearchParams=()=>params',
+    'next/navigation': 'const params=new URLSearchParams(location.search); export const useSearchParams=()=>params; export const useRouter=()=>({refresh(){}})',
   })
   try {
     for (const { width, dark, chat, sibling, retry, clientId, pushUrl } of fixtures) {

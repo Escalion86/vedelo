@@ -8,15 +8,15 @@ import Textarea from '@components/Textarea'
 import { AI_EDIT_LABELS } from '@helpers/aiEditContract.mjs'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 
-const valueLabel = (value, field) => {
+const valueLabel = (value, field, timeZone) => {
   if (value === null || value === undefined || value === '') return 'Не указано'
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет'
   if (['amount', 'contractSum', 'depositExpectedAmount'].includes(field))
     return `${Number(value).toLocaleString('ru-RU')} ₽`
   if (['eventDate', 'dateEnd', 'depositDueAt', 'date', 'startAt', 'endAt', 'remindAt'].includes(field))
-    return new Date(value).toLocaleString('ru-RU')
+    return new Date(value).toLocaleString('ru-RU', { timeZone })
   if (field === 'additionalEvents' && Array.isArray(value)) return value.map((task) =>
-    `${task.done ? '✓ ' : ''}${task.title || task.description} — ${task.date ? new Date(task.date).toLocaleString('ru-RU') : 'без даты'}`
+    `${task.done ? '✓ ' : ''}${task.title || task.description} — ${task.date ? new Date(task.date).toLocaleString('ru-RU', { timeZone }) : 'без даты'}`
   ).join('\n') || 'Нет'
   if (field === 'address' && typeof value === 'object')
     return Object.entries(value).filter(([key, v]) => typeof v === 'string' && v && !key.startsWith('link')).map(([, v]) => v).join(', ') || 'Не указано'
@@ -87,12 +87,12 @@ export default function AiPlanReview({
                 {step.operation === 'create' ? (
                   <p>
                     <span className="font-medium">{change.label}</span> · {change.field === 'amount' && previousAmount != null && previousAmount !== change.after
-                      ? `${valueLabel(previousAmount, 'amount')} → ` : ''}{valueLabel(change.after, change.field)}
+                      ? `${valueLabel(previousAmount, 'amount')} → ` : ''}{valueLabel(change.after, change.field, plan.timeZone)}
                   </p>
                 ) : <>
                   <p className="font-medium">{change.label}</p>
-                  <p className="opacity-70">Было: {valueLabel(change.before, change.field)}</p>
-                  <p>{saved ? 'Стало' : 'Станет'}: {valueLabel(change.after, change.field)}</p>
+                  <p className="opacity-70">Было: {valueLabel(change.before, change.field, plan.timeZone)}</p>
+                  <p>{saved ? 'Стало' : 'Станет'}: {valueLabel(change.after, change.field, plan.timeZone)}</p>
                 </>}
               </div>
             ))}

@@ -12,6 +12,11 @@ import { transactionParticipant } from '@server/transactionParticipant.mjs'
 import { transactionEventFilter } from '@helpers/transactionAllocations.mjs'
 import { prepareAllocationChange } from '@server/transactionAllocations'
 import {
+  hasConcurrentAiFullPayment,
+  isContractPaymentSlotConflict,
+  nextContractPaymentSlots,
+} from '@server/contractPaymentSlots'
+import {
   prepareResourceCreation,
   withCreationErrors,
 } from '@server/idempotentResourceCreation'
@@ -147,9 +152,35 @@ export const POST = withCreationErrors(async (req) => {
     paymentMethod,
     ...split?.fields,
   }
-  const { item: transaction, created } = creation
-    ? await creation.create(draft)
-    : { item: await Transactions.create(draft), created: true }
+  const contractEventIds = split?.fields.allocations?.map(part => part.eventId) ?? (
+    eventId && paymentMethod !== OBLIGATION_PAYMENT_METHOD && (
+      (draft.type === 'income' && ['deposit', 'final_payment'].includes(category)) ||
+      (draft.type === 'expense' && category === 'refund')
+    ) ? [eventId] : []
+  )
+  const insert = async (data) => creation
+    ? creation.create(data)
+    : { item: await Transactions.create(data), created: true }
+  let inserted
+  if (!contractEventIds.length) inserted = await insert(draft)
+  else {
+    let firstSlots
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const slots = await nextContractPaymentSlots(tenantId, contractEventIds)
+      if (firstSlots && await hasConcurrentAiFullPayment(tenantId, firstSlots)) break
+      firstSlots ??= slots
+      try {
+        inserted = await insert({ ...draft, aiEditRemainder: slots })
+        break
+      } catch (error) {
+        if (!isContractPaymentSlotConflict(error)) throw error
+      }
+    }
+  }
+  if (!inserted) return NextResponse.json({
+    success: false, error: 'Оплаты по договору изменились. Проверьте транзакции и повторите действие.',
+  }, { status: 409 })
+  const { item: transaction, created } = inserted
   if (!created) return NextResponse.json({ success: true, data: transaction })
 
   await recordActivityHistory({

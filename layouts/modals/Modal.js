@@ -73,6 +73,7 @@ const Modal = ({
   onlyCloseButtonShow,
   TopLeftComponent,
   headerActionsPlacement = 'left',
+  headerActionsClassName,
   bottomLeftButtonProps,
   bottomLeftComponent,
   declineButtonBgClassName,
@@ -297,6 +298,7 @@ const Modal = ({
     ? onDeclineClick || onCloseButtonClick
     : onCloseButtonClick
   const inlineHeader = headerActionsPlacement === 'inline'
+  const [headerActionsTarget, setHeaderActionsTarget] = useState(null)
   const dialogRef = useRef(null)
   const lastFocus = useRef(null)
   // Запоминаем точку входа до монтирования дочерних полей с autoFocus.
@@ -379,6 +381,43 @@ const Modal = ({
     return close ? null : (
       <Children {...childrenProps} closeModal={closeModal} />
     )
+
+  const crossButton = crossShow && (
+    <Tooltip title="Закрыть">
+      <button
+        type="button"
+        aria-label="Закрыть окно"
+        className="cabinet-dialog-close"
+        onClick={dismiss}
+        disabled={!canDismiss}
+      >
+        <svg
+          aria-hidden="true"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        >
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </Tooltip>
+  )
+  const dialogTitle = titleState && (
+    <div
+      id={'cabinet-modal-' + id}
+      className={cn(
+        'cabinet-dialog-title whitespace-pre-line',
+        TopLeftComponentState &&
+          (headerActionsPlacement === 'right' ? 'with-actions-right' : 'with-actions-left')
+      )}
+    >
+      {titleState}
+    </div>
+  )
 
   return (
     <motion.div
@@ -479,44 +518,13 @@ const Modal = ({
             {TopLeftComponentState}
           </div>
         )}
-        {!inlineHeader && crossShow && (
-          <Tooltip title="Закрыть">
-            <button
-              type="button"
-              aria-label="Закрыть окно"
-              className="cabinet-dialog-close"
-              onClick={dismiss}
-              disabled={!canDismiss}
-            >
-              <svg
-                aria-hidden="true"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              >
-                <path d="M6 6l12 12M18 6 6 18" />
-              </svg>
-            </button>
-          </Tooltip>
-        )}
-        {!inlineHeader && titleState && (
-          <div
-            id={'cabinet-modal-' + id}
-            className={cn(
-              'cabinet-dialog-title whitespace-pre-line',
-              TopLeftComponentState &&
-                (headerActionsPlacement === 'right'
-                  ? 'with-actions-right'
-                  : 'with-actions-left')
-            )}
-          >
-            {titleState}
+        {!inlineHeader && (headerActionsClassName && titleState ? (
+          <div className={headerActionsClassName}>
+            {dialogTitle}
+            <div ref={setHeaderActionsTarget} />
+            {crossButton}
           </div>
-        )}
+        ) : <>{crossButton}{dialogTitle}</>)}
         {text && <div
           id={'cabinet-message-' + id}
           className="mb-3 px-[var(--form-inset)] text-[15px] leading-5 whitespace-pre-line [overflow-wrap:anywhere]"
@@ -559,6 +567,7 @@ const Modal = ({
           {Children && (
             <Children
               {...childrenProps}
+              {...(headerActionsClassName && { headerActionsTarget })}
               closeModal={closeModal}
               setOnConfirmFunc={setOnConfirmFuncSafe}
               setOnConfirm2Func={setOnConfirm2FuncSafe}

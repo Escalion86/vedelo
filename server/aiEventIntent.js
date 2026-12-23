@@ -2,7 +2,7 @@ import { getTenantAiSettings } from '@server/aiSettings'
 import { requestAiChatCompletion } from '@server/aiChatCompletion'
 import { editError } from '@helpers/aiEditContract.mjs'
 import { explicitAiEventRequestKind, newWorkTaskIndex } from '@helpers/aiEventRequestKind.mjs'
-import { parseAiTransactionRequest } from '@helpers/aiTransactionRequest.mjs'
+import { fullPaymentIntent, parseAiTransactionRequest } from '@helpers/aiTransactionRequest.mjs'
 
 const normalizeSpeech = (text) => text.trim().toLowerCase().replace(/\s+/gu, ' ')
 const voiceEditVerb = /(?:^|[^\p{L}])(?:поменя(?:й|йте|ть|ем)|замен(?:и|ите|ить|им)|смен(?:и|ите|ить|им)|(?:сдвин|передвин)(?:ь|ьте|уть|ем)|перен(?:еси|есите|ести|осим)|исправ(?:ь|ьте|ить|им)|измен(?:и|ите|ить|яем|им)|(?:от)?редактир(?:уй|уйте|овать|уем)|обнов(?:и|ите|ить|им)|удали|удалите)(?=$|[^\p{L}])/u
@@ -31,6 +31,8 @@ clarify: только если в запросе явно есть правка,
 export async function resolveAiEventIntent({ tenantId, userId, text, inputSource }) {
   const voice = inputSource === 'voice'
   const explicit = explicitAiEventRequestKind(text, { allowQuestion: !voice })
+  if (explicit && explicit !== 'create' && fullPaymentIntent(text))
+    return { intent: explicit, needsClipboardPhone: false }
   if (explicit === 'create' && newWorkTaskIndex(text) >= 0)
     return { intent: 'create', needsClipboardPhone: false }
   // Creating a payment is an edit of its parent. Do not let a missing verbatim

@@ -121,16 +121,16 @@ test('moving only the start later carries the end across local midnight with mil
   assert.deepEqual(step.patch, { eventDate: '2026-12-28T16:30:12.345Z', dateEnd: '2026-12-28T18:00:15.789Z' })
 })
 
-test('representing the same start in another time zone does not change the end', () => {
-  const step = editEvent({ eventDate: '2026-12-28T09:00:12.345+01:00' })
-  assert.deepEqual(step.patch, { eventDate: '2026-12-28T08:00:12.345Z' })
+test('representing the same start in another time zone does not produce an edit', () => {
+  assert.equal(editEvent({ eventDate: '2026-12-28T09:00:12.345+01:00' }), undefined)
 })
 
 test('an explicit end wins, including keeping the original end, editing only the end or clearing it', () => {
   const start = '2026-12-28T16:00:00+07:00'
   for (const dateEnd of [timedEvent.dateEnd, '2026-12-28T20:00:00+07:00', null]) {
     assert.deepEqual(editEvent({ eventDate: start, dateEnd }).patch, {
-      eventDate: '2026-12-28T09:00:00.000Z', dateEnd: dateEnd === null ? null : new Date(dateEnd).toISOString(),
+      eventDate: '2026-12-28T09:00:00.000Z',
+      ...(dateEnd === timedEvent.dateEnd ? {} : { dateEnd: dateEnd === null ? null : new Date(dateEnd).toISOString() }),
     })
   }
   assert.deepEqual(editEvent({ dateEnd: '2026-12-28T20:00:00+07:00' }).patch, { dateEnd: '2026-12-28T13:00:00.000Z' })
@@ -198,7 +198,7 @@ test('a start-only request ignores echoed, changed and cleared ends', () => {
   }), { eventDate: '2026-12-29T12:00:00.000Z', dateEnd: '2026-12-29T13:30:03.444Z' })
 })
 
-test('a time range, an explicit end and missing user text keep both proposed bounds', () => {
+test('a time range or explicit end preserves the original end without marking it as changed', () => {
   const eventDate = '2026-12-28T07:00:00.000Z'
   const dateEnd = '2026-12-28T09:30:15.789Z'
   for (const text of ['Перенеси на время с 14:00 до 16:30', 'Перенеси на время с 14:00 по 16:30',
@@ -206,7 +206,7 @@ test('a time range, an explicit end and missing user text keep both proposed bou
     'Перенеси начало на 14:00 с длительностью 2 часа 30 минут', 'Перенеси начало на 14:00 на 150 минут',
     'Перенеси начало на 14:00\nВопрос помощника: Какое окончание?\nУточнение: Окончание оставь как есть',
     '', '\nВопрос помощника: Перенеси начало на 14:00']) {
-    assert.deepEqual(timedPatch(text, { eventDate, dateEnd }), { eventDate, dateEnd }, text)
+    assert.deepEqual(timedPatch(text, { eventDate, dateEnd }), { eventDate }, text)
   }
   const changedEnd = '2026-12-28T09:00:00.000Z'
   for (const text of ['Перенеси начало, с 14 до 16', 'Перенеси начало, с семи вечера до девяти',

@@ -411,6 +411,49 @@ test(
         assert.equal(tombstones.at(-1).version, 2)
       }
     )
+    await t.test('distinct simultaneous distributed payments both save with per-work slots', async () => {
+      const tenant = objectId(), client = objectId(), left = objectId(), right = objectId()
+      await Clients.collection.insertOne({ _id: client, tenantId: tenant })
+      await Events.collection.insertMany([left, right].map(_id => ({ _id, tenantId: tenant, status: 'active', clientId: client })))
+      const send = body => request('POST', { tenant, body })
+      assert.equal((await send({ eventId: String(left), amount: 1, type: 'income', category: 'deposit' })).status, 201)
+      const body = { ...payment, clientId: String(client), allocations: [
+        { ...deposit, eventId: String(left) }, { ...balance, eventId: String(right) },
+      ] }
+      const bodies = [0, 1].map(() => ({ ...body, requestId: randomUUID() }))
+      const create = Transactions.create
+      let waiting = 0, release, fail
+      const barrier = new Promise((resolve, reject) => { release = resolve; fail = reject })
+      const timeout = setTimeout(() => fail(new Error('Both payments must reach the insert')), 5000)
+      Transactions.create = async function (doc, ...args) {
+        if (String(doc.tenantId) === String(tenant) && doc.allocations && waiting < 2) {
+          if (++waiting === 2) release()
+          await barrier
+        }
+        return create.call(this, doc, ...args)
+      }
+      let results
+      try {
+        results = await Promise.all(bodies.map(send))
+      } finally {
+        clearTimeout(timeout)
+        Transactions.create = create
+      }
+      assert.equal(waiting, 2)
+      assert.deepEqual(results.map(result => result.status), [201, 201])
+      assert.ok(results.every(result => !Object.hasOwn(result.data, 'aiEditRemainder')))
+      const rows = await Transactions.collection.find({ tenantId: tenant, 'allocations.0': { $exists: true } }).toArray()
+      assert.deepEqual(rows.map(row => row.aiEditRemainder.map(slot => [String(slot.eventId), slot.sequence]))
+        .sort((a, b) => a[0][1] - b[0][1]), [
+        [[String(left), 2], [String(right), 1]], [[String(left), 3], [String(right), 2]],
+      ])
+      const repeats = await Promise.all(bodies.map(send))
+      assert.deepEqual(repeats.map(result => result.status), [200, 200])
+      assert.deepEqual(repeats.map(result => result.data), results.map(result => result.data))
+      const historyRows = history.filter(entry => String(entry.context.tenantId) === String(tenant))
+      assert.equal(historyRows.length, 3)
+      assert.ok(historyRows.every(entry => !Object.hasOwn(entry.after, 'aiEditRemainder')))
+    })
     await t.test('deleting after conversion still blocks a delayed retry', async () => {
       const body = { ...payment, requestId: randomUUID() }
       const created = await request('POST', { body })

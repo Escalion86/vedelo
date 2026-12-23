@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
 import Menu from '@mui/material/Menu'
@@ -20,7 +21,7 @@ import {
 import getPersonFullName from '@helpers/getPersonFullName'
 import useSnackbar from '@helpers/useSnackbar'
 import { useClientQuery, useClientsQuery } from '@helpers/useClientsQuery'
-import ContactsIconsButtons from '@components/ContactsIconsButtons'
+import ContactsIconsButtons, { ContactCallButton } from '@components/ContactsIconsButtons'
 import AudioPlayer from '@components/AudioPlayer'
 import Notice from '@components/Notice'
 import { isMessenger } from '@helpers/messengerChannels'
@@ -221,54 +222,69 @@ const historySnapshot = (data, threads, saved) => {
   }
 }
 
-function AttachMenu({ triggerRef, onSelect }) {
+function DialogActionsMenu({ client, triggerRef, onAttach, onAddContact }) {
   const [anchor, setAnchor] = useState(null)
   const menuId = useId()
   const triggerId = `${menuId}-trigger`
   const closeMenu = () => setAnchor(null)
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        id={triggerId}
-        type="button"
-        className={details.attachMenuTrigger}
-        aria-label="Действия диалога"
-        title="Действия диалога"
-        aria-haspopup="menu"
-        aria-expanded={Boolean(anchor)}
-        aria-controls={anchor ? menuId : undefined}
-        onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true })
-          setAnchor(event.currentTarget)
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          setAnchor(event.currentTarget)
-        }}
-      >
-        <CabinetIcon name="dots" size={20} />
-      </button>
-      <Menu
-        anchorEl={anchor}
-        open={Boolean(anchor)}
-        onClose={closeMenu}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        disableScrollLock
-        transitionDuration={0}
-        slotProps={{
-          paper: { className: menuStyles.menu },
-          list: { id: menuId, 'aria-labelledby': triggerId, className: menuStyles.list },
-        }}
-      >
-        <MenuItem className={menuStyles.option} onClick={() => { closeMenu(); onSelect() }}>
-          Добавить существующую переписку
-        </MenuItem>
-      </Menu>
-    </>
-  )
+  const optionClassName = `${menuStyles.option} ${details.dialogMenuOption}`
+  const select = (action) => () => { closeMenu(); action() }
+
+  return <ContactsIconsButtons user={client} cabinetIcons menu={{
+    Item: MenuItem,
+    itemClassName: optionClassName,
+    onSelect: closeMenu,
+    render: (contacts) => (
+      <>
+        <button
+          ref={triggerRef}
+          id={triggerId}
+          type="button"
+          aria-label="Действия диалога"
+          title="Действия диалога"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          aria-controls={anchor ? menuId : undefined}
+          disabled={!anchor && !contacts.length && !onAttach && !onAddContact}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true })
+            setAnchor(event.currentTarget)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            setAnchor(event.currentTarget)
+          }}
+        >
+          <CabinetIcon name="dots" size={20} />
+        </button>
+        <Menu
+          anchorEl={anchor}
+          open={Boolean(anchor)}
+          onClose={closeMenu}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          disableScrollLock
+          transitionDuration={0}
+          slotProps={{
+            paper: { className: menuStyles.menu },
+            list: { id: menuId, 'aria-labelledby': triggerId, className: menuStyles.list },
+          }}
+        >
+          {contacts}
+          {onAddContact && <MenuItem className={optionClassName} onClick={select(onAddContact)}>
+            <CabinetIcon name="add" size={17} />
+            <span>Добавить контакт</span>
+          </MenuItem>}
+          {onAttach && <MenuItem className={optionClassName} onClick={select(onAttach)}>
+            <CabinetIcon name="link" size={17} />
+            <span>Добавить существующую переписку</span>
+          </MenuItem>}
+          {!contacts.length && !onAttach && !onAddContact && anchor && <MenuItem disabled>Нет доступных действий</MenuItem>}
+        </Menu>
+      </>
+    ),
+  }} />
 }
 
 const clientMessengerFunc = (
@@ -289,7 +305,7 @@ const clientMessengerFunc = (
     return result.data
   }
   let cancelOnClose
-  const ClientMessengerModal = ({ setOnShowOnCloseConfirmDialog } = {}) => {
+  const ClientMessengerModal = ({ setOnShowOnCloseConfirmDialog, headerActionsTarget } = {}) => {
     const snackbar = useSnackbar()
     const modalsFunc = useAtomValue(modalsFuncAtom)
     const owner = useRadistAccess(useAtomValue(loggedUserAtom))
@@ -697,14 +713,27 @@ const clientMessengerFunc = (
       attachMenuTrigger.current?.focus()
     }
     const showAddContact = !avitoEventId && (canAttach || !options.length) && !starters.length
-
-    if (loading && defaultKey === null) {
-      return (
-        <p role="status" className={styles.muted}>
-          Загружаем переписку…
-        </p>
-      )
-    }
+    const headerActions = headerActionsTarget && createPortal(
+      <div className={details.dialogTools}>
+        <ContactCallButton user={client} compactButtons cabinetIcons allowNovofon />
+        <button
+          type="button"
+          aria-label="Обновить сообщения"
+          onClick={() => syncHistory({ showSuccess: true })}
+          disabled={busy}
+          title="Обновить сообщения"
+        >
+          <CabinetIcon name="sync" size={17} className={loading ? 'animate-spin' : ''} />
+        </button>
+        <DialogActionsMenu
+          client={client}
+          triggerRef={attachMenuTrigger}
+          onAttach={canAttach ? openAttach : undefined}
+          onAddContact={showAddContact ? () => modalsFunc.client.edit(clientId, () => refresh()) : undefined}
+        />
+      </div>,
+      headerActionsTarget
+    )
 
     const problem = failure && (
       <div
@@ -717,58 +746,31 @@ const clientMessengerFunc = (
         </AppButton>
       </div>
     )
-    return (
-      <div
-        className={`${styles.view} tablet:h-[70dvh] tablet:flex-none min-h-0 flex-1 overflow-y-auto`}
-      >
-        <div className={details.heading}>
-          <button
-            type="button"
-            className={`${styles.identityLine} ${details.clientCardButton}`}
-            onClick={() => modalsFunc.client.view(clientId)}
-            title="Открыть карточку клиента"
-            aria-label={`Открыть карточку клиента ${clientName}`}
-          >
-            <span>
-              <strong>{clientName}</strong>
-            </span>
-            <CabinetIcon name="next" size={16} />
-          </button>
-          <div className={details.tools}>
-            <ContactsIconsButtons
-              user={client}
-              compactButtons
-              cabinetIcons
-              allowNovofon
-              className={styles.contactButtons}
-            />
-            <button
-              type="button"
-              aria-label="Обновить сообщения"
-              onClick={() => syncHistory({ showSuccess: true })}
-              disabled={busy}
-              title="Обновить сообщения"
-            >
-              <CabinetIcon
-                name="sync"
-                size={17}
-                className={loading ? 'animate-spin' : ''}
-              />
-            </button>
-            {canAttach && <AttachMenu triggerRef={attachMenuTrigger} onSelect={openAttach} />}
-          </div>
-        </div>
-
+    const body = loading && defaultKey === null ? (
+      <p role="status" className={styles.muted}>Загружаем переписку…</p>
+    ) : (
+      <div className={`${styles.view} tablet:h-[70dvh] tablet:flex-none min-h-0 flex-1 overflow-y-auto`}>
+        <button
+          type="button"
+          className={`${styles.identityLine} ${details.clientCardButton}`}
+          onClick={() => modalsFunc.client.view(clientId)}
+          title="Открыть карточку клиента"
+          aria-label={`Открыть карточку клиента ${clientName}`}
+        >
+          <span>
+            <strong>{clientName}</strong>
+          </span>
+          <CabinetIcon name="next" size={16} />
+        </button>
         {problem}
         {!failure && feedKey === 'event' && !visibleConversations.length && (
           <Notice tone="info" className="text-xs">
             Чат Авито для этой заявки недоступен. Выберите другую переписку или проверьте привязку клиента.
           </Notice>
         )}
-        {(attachOpen || showAddContact) && (
-          <div className="flex shrink-0 flex-wrap gap-2">
-            {attachOpen && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={closeAttach}>Закрыть привязку</AppButton>}
-            {showAddContact && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={() => modalsFunc.client.edit(clientId, () => refresh())}>Добавить контакт</AppButton>}
+        {attachOpen && (
+          <div className="flex shrink-0">
+            <AppButton variant="ghost" size="sm" className="min-h-11" onClick={closeAttach}>Закрыть привязку</AppButton>
           </div>
         )}
         {attachOpen && (
@@ -881,8 +883,7 @@ const clientMessengerFunc = (
               <Notice tone="warning">Проверка первой отправки недоступна. Проверьте аккаунт и исходного получателя.</Notice>
             )}
             {selectedConversation?.archived ? (
-              <Notice tone="info" className="text-xs">Это архив прямого подключения. Ответьте через действующий аккаунт или откройте мессенджер кнопкой рядом с именем клиента.
-              </Notice>
+              <Notice tone="info" className="text-xs">Это архив прямого подключения. Ответьте через действующий аккаунт или откройте мессенджер через меню в шапке.</Notice>
             ) : selectedConversation?.provider === 'radist' && !canReply ? (
               <Notice tone="warning" className="rounded text-xs">
                 Только чтение. Проверьте состояние чата и разрешение отвечать у аккаунта.
@@ -905,16 +906,18 @@ const clientMessengerFunc = (
         ) : (!failure && <div className={styles.muted}>
           {radistSources.some((source) => source.kind === 'avito')
             ? 'В Авито нельзя написать первым. Дождитесь сообщения покупателя по объявлению.'
-            : 'Нет доступного получателя. Проверьте контакты клиента, привяжите существующий чат или откройте мессенджер кнопкой рядом с именем.'}
+            : 'Нет доступного получателя. Проверьте контакты клиента, привяжите существующий чат или откройте мессенджер через меню в шапке.'}
         </div>)}
       </div>
     )
+    return <>{headerActions}{body}</>
   }
 
   return {
     title: 'Диалог с клиентом',
     onClose: () => cancelOnClose?.(),
     declineButtonName: 'Закрыть',
+    headerActionsClassName: details.dialogHeader,
     contentClassName: 'flex min-h-0 flex-col overflow-hidden',
     Children: ClientMessengerModal,
   }
