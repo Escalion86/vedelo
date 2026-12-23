@@ -44,7 +44,7 @@ export function useMessengerStream({
       (row) => row.getBoundingClientRect().bottom > top
     )
     if (first)
-      position.current = { first, offset: first.getBoundingClientRect().top }
+      position.current = { first, offset: first.getBoundingClientRect().top - top }
   }, [])
   useLayoutEffect(() => {
     const node = stream.current
@@ -52,7 +52,7 @@ export function useMessengerStream({
     const anchor = position.current
     position.current = null
     if (anchor && node.contains(anchor.first))
-      node.scrollTop += anchor.first.getBoundingClientRect().top - anchor.offset
+      node.scrollTop += anchor.first.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset
     else node.scrollTop = node.scrollHeight
   }, [messages])
 

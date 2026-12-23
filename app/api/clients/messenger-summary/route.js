@@ -18,6 +18,8 @@ import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { hasIntegrationAccess } from '@server/integrationAccess'
+import { RADIST_MAX_PUSH_IDS_HEADER } from '@helpers/radistMaxPush'
+import { readRadistMaxPushIds } from '@server/radistMaxPushRead'
 
 const directIsUnreadEligible = (provider, sources) => {
   if (!['avito', 'telegram'].includes(provider)) return true
@@ -241,6 +243,7 @@ export const GET = async (req) => {
   const active = radistAllowed ? (cfg?.sources || []).filter((s) => s.active) : []
   const radistEnabled = active.length > 0
   const tenantObjectId = mongoose.Types.ObjectId.createFromHexString(tenantId)
+  const pushIdsHeader = req?.headers?.get?.(RADIST_MAX_PUSH_IDS_HEADER)
   const [groups, calls, directEnabled, radistUnassignedCount] = await Promise.all([
     Promise.all(
       channelsFor(
@@ -295,9 +298,13 @@ export const GET = async (req) => {
     }
   }
 
+  const readPushIds = radistEnabled && pushIdsHeader
+    ? await readRadistMaxPushIds(context, pushIdsHeader).catch(() => [])
+    : []
   return NextResponse.json(
     {
       success: true,
+      ...(readPushIds.length ? { readRadistMaxPushIds: readPushIds } : {}),
       data: {
         byClientId,
         unreadItems,

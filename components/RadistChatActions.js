@@ -47,7 +47,7 @@ export function PrivateChatConfirmation({ busy, onCancel, onConfirm }) {
   )
 }
 
-export function RadistAttach({ sources, clientId, onAttached }) {
+export function RadistAttach({ sources, clientId, initialFocusRef, onAttached }) {
   const cache = useQueryClient()
   const { busy, error, run } = useRadistAction()
   const [sourceId, setSourceId] = useState(() => sources.length === 1 ? String(sources[0].id) : '')
@@ -76,13 +76,13 @@ export function RadistAttach({ sources, clientId, onAttached }) {
   return (
     <fieldset disabled={busy} aria-busy={busy} className={styles.box + ' ' + styles.stack + ' min-w-0 shrink-0 max-h-[34dvh] overflow-y-auto [--tile:var(--cabinet-paper)]'}>
       <label className="flex min-w-0 flex-col gap-1">Аккаунт для привязки
-        <select className={styles.integrationSearch + ' cursor-pointer'} value={source ? sourceId : ''} onChange={(e) => { setSourceId(e.target.value); setPage(null); setChosen(null) }}>
+        <select ref={!source ? initialFocusRef : null} className={styles.integrationSearch + ' cursor-pointer'} value={source ? sourceId : ''} onChange={(e) => { setSourceId(e.target.value); setPage(null); setChosen(null) }}>
           <option value="">Выберите аккаунт</option>
           {sources.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)}</option>)}
         </select>
       </label>
       {source && <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); search() }}>
-        <input type="search" className={styles.integrationSearch + ' min-w-0 flex-1 basis-36'} maxLength={128} value={query} aria-label="Имя собеседника" placeholder="Имя собеседника" onChange={(e) => setQuery(e.target.value)} />
+        <input ref={initialFocusRef} type="search" className={styles.integrationSearch + ' min-w-0 flex-1 basis-36'} maxLength={128} value={query} aria-label="Имя собеседника" placeholder="Имя собеседника" onChange={(e) => setQuery(e.target.value)} />
         <ChatAction type="submit">Найти чаты</ChatAction>
       </form>}
       {busy && <span role="status">Загружаем…</span>}

@@ -8,6 +8,7 @@ import Users from '@models/Users'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import dbConnect from '@server/dbConnect'
 import { acquireIncludedReservation, releaseIncludedReservation } from './aiIncludedArbitration.mjs'
+import { isAitunnelRequestId, isNumericAitunnelCost, readAitunnelVoiceCost } from './aitunnelVoiceJournal.mjs'
 import {
   debitWallet,
   releaseWalletHold,
@@ -302,12 +303,75 @@ export const getPlatformAiAccessQuote = async ({
 }
 
 const includedCollection = () => mongoose.connection.db.collection('aiIncludedReservations')
+const VOICE_LOOKUP_INTERVAL_MS = 30_000
+// Считаем от получения заголовков, с запасом к таймауту POST (до 45 секунд).
+const VOICE_DISPATCH_RECOVERY_DELAY_MS = 5 * 60_000
+const includedVoice = { feature: 'voice_transcription', provider: 'aitunnel', source: 'platform', coveredByTariff: true }
 
-export const acquireTenantAiIncluded = async ({ tenantId, operationId, now = new Date() }) => {
+const tryReconcileBusyVoice = async ({ tenantId, month, monthStart }) => {
+  const tenant = String(tenantId)
+  const collection = includedCollection()
+  const owner = await collection.findOne({ _id: JSON.stringify([tenant, month]), tenantId: tenant, month })
+  if (!owner || owner.operationId.startsWith('file:')) return false
+  const scope = {
+    ...includedVoice, tenantId, operationId: owner.operationId, includedMonth: monthStart,
+    'includedLock._id': owner._id, 'includedLock.tenantId': tenant, 'includedLock.month': month,
+    'includedLock.operationId': owner.operationId, 'includedLock.token': owner.token,
+  }
+  const staleBefore = new Date(Date.now() - VOICE_DISPATCH_RECOVERY_DELAY_MS)
+  const usage = await AiUsage.findOne({ ...scope, $or: [
+    { status: 'reconciliation' }, { status: 'succeeded' },
+    { status: 'dispatching', 'voiceJournal.receivedAt': { $lte: staleBefore } },
+  ] }).select('+voiceJournal').lean()
+  // Восстановление после сбоя между записью стоимости и снятием захвата.
+  // Цена могла прийти сразу в ответе, без последующей сверки по журналу.
+  if (usage?.status === 'succeeded') {
+    const cost = usage.providerCostMicrorubles
+    if (usage.errorCode !== '' || !Number.isSafeInteger(cost) || cost < 0) return false
+    return releaseIncludedReservation(collection, owner)
+  }
+  const journal = usage?.voiceJournal
+  const key = process.env.AITUNNEL_KEY
+  if (!key || !journal || !usage.model) return false
+  const { requestId, sessionId, sentAt, receivedAt } = journal
+  if (!isAitunnelRequestId(requestId) || typeof sessionId !== 'string' || !sessionId.trim() ||
+      !(sentAt instanceof Date) || !(receivedAt instanceof Date) ||
+      !Number.isFinite(+sentAt) || !Number.isFinite(+receivedAt) || receivedAt < sentAt) return false
+
+  // Один межпроцессный запрос на проверку за интервал. Истечение окна
+  // разрешает новый GET, но не закрывает операцию и не снимает резерв.
+  const now = new Date()
+  const nextCheckAt = new Date(+now + VOICE_LOOKUP_INTERVAL_MS)
+  const claim = {
+    ...scope, _id: usage._id, status: usage.status, model: usage.model,
+    'voiceJournal.requestId': requestId, 'voiceJournal.sessionId': sessionId,
+    'voiceJournal.sentAt': sentAt, 'voiceJournal.receivedAt': receivedAt,
+  }
+  const claimed = await AiUsage.updateOne({ ...claim, $or: [
+    { 'voiceJournal.nextCheckAt': { $exists: false } }, { 'voiceJournal.nextCheckAt': { $lte: now } },
+  ] }, { $set: { 'voiceJournal.nextCheckAt': nextCheckAt } })
+  const lockIdentity = { _id: owner._id, tenantId: tenant, month, operationId: owner.operationId, token: owner.token }
+  if (!claimed.matchedCount || !await collection.findOne(lockIdentity) || +nextCheckAt <= Date.now()) return false
+
+  const providerUsage = await readAitunnelVoiceCost({ requestId, sessionId, sentAt, receivedAt, model: usage.model, key })
+  if (!providerUsage || !await collection.findOne(lockIdentity)) return false
+  const settled = await reconcileIncludedAiUsage({
+    tenantId, operationId: owner.operationId, token: owner.token, providerUsage, evidence: 'Журнал AITunnel',
+  }, { ...claim, 'voiceJournal.nextCheckAt': { $eq: nextCheckAt, $gt: new Date() } })
+  return settled?.status === 'succeeded'
+}
+
+export const acquireTenantAiIncluded = async ({ tenantId, operationId, now = new Date(), recoverVoice = false }) => {
   await dbConnect()
   const monthStart = getAiLimitMonthStart(now)
   const month = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`
-  const lock = await acquireIncludedReservation(includedCollection(), { tenantId, month, operationId })
+  const acquire = () => acquireIncludedReservation(includedCollection(), { tenantId, month, operationId })
+  let lock = await acquire()
+  if (!lock && recoverVoice) {
+    // Сбой сверки не влияет на состояние нового запроса: резерв всё ещё занят.
+    const reconciled = await tryReconcileBusyVoice({ tenantId, month, monthStart }).catch(() => false)
+    if (reconciled) lock = await acquire()
+  }
   if (!lock) throw Object.assign(new Error('Лимит ИИ занят незавершённой операцией. Повторите после её завершения.'), { code: 'AI_INCLUDED_BUSY', status: 409 })
   // Повторное чтение только после атомарного межпроцессного захвата.
   // При сбое чтения захват сохраняется для явной сверки, не истекает.
@@ -353,13 +417,31 @@ const usageIdentity = (reservation) => ({
   $or: [{ coveredByTariff: false }, { 'includedLock.token': reservation.includedLock?.token || '' }],
 })
 
-export const markPlatformAiDispatched = async (reservation) => {
+export const markPlatformAiDispatched = async (reservation, { trackVoiceJournal = false } = {}) => {
   if (!reservation?.usageId) return
+  const voiceJournal = trackVoiceJournal && reservation.coveredByTariff && reservation.feature === 'voice_transcription'
+    ? { sessionId: randomUUID(), sentAt: new Date() } : null
   const claimed = await AiUsage.updateOne(
-    { ...usageIdentity(reservation), status: 'reserved' },
-    { $set: { status: 'dispatching' } }
+    { ...usageIdentity(reservation), ...(voiceJournal ? includedVoice : {}), status: 'reserved' },
+    { $set: { status: 'dispatching', ...(voiceJournal ? { voiceJournal } : {}) } }
   )
   if (!claimed.matchedCount) throw Object.assign(new Error('Операция уже отправлена или закрыта'), { code: 'AI_OPERATION_INTERRUPTED' })
+  return voiceJournal?.sessionId
+}
+
+export const rememberPlatformVoiceRequest = async (reservation, sessionId, requestId) => {
+  if (!reservation?.usageId || !sessionId || !isAitunnelRequestId(requestId)) return
+  try {
+    await AiUsage.updateOne({
+      ...usageIdentity(reservation), ...includedVoice, status: 'dispatching',
+      'voiceJournal.sessionId': sessionId, 'voiceJournal.requestId': { $exists: false },
+    }, { $set: { 'voiceJournal.requestId': requestId, 'voiceJournal.receivedAt': new Date() } })
+  } catch (error) {
+    // Уникальный индекс действует и после завершения первой операции.
+    if (error?.code === 11000) return
+    // Исключение MongoDB может содержать приватный идентификатор.
+    throw new Error('AI_VOICE_JOURNAL_WRITE_FAILED')
+  }
 }
 
 export const reservePlatformAiUsage = async ({
@@ -381,7 +463,7 @@ export const reservePlatformAiUsage = async ({
   let includedState = await getTenantAiIncludedState({ tenantId, now })
   let includedLock = null
   if (includedState.enabled) {
-    const acquired = await acquireTenantAiIncluded({ tenantId, operationId, now })
+    const acquired = await acquireTenantAiIncluded({ tenantId, operationId, now, recoverVoice: true })
     includedLock = acquired.lock
     includedState = acquired.state
     if (!includedState.coveredByTariff) {
@@ -502,6 +584,20 @@ const getUsageNumbers = (providerUsage = {}) => ({
   audioSeconds: toNonNegativeNumber(providerUsage.seconds),
 })
 
+const completeIncludedAiUsage = async (scope, providerUsage, cost, voiceClaim) => {
+  const updated = await AiUsage.findOneAndUpdate(
+    { status: { $in: ['reserved', 'dispatching', 'reconciliation'] }, ...voiceClaim, ...scope },
+    { $set: { status: 'succeeded', providerCostMicrorubles: Math.round(cost * 1_000_000),
+      chargedKopecks: 0, uncoveredKopecks: 0, errorCode: '', ...getUsageNumbers(providerUsage),
+      ...(voiceClaim ? { 'voiceJournal.reconciled': true } : {}) } },
+    { returnDocument: 'after' }
+  ).lean()
+  const saved = updated || (!voiceClaim ? await AiUsage.findOne(scope).lean() : null)
+  // Журнал предшествует освобождению; удаляется только прежний владелец.
+  if (saved?.status === 'succeeded') await releaseTenantAiIncluded(saved.includedLock)
+  return saved
+}
+
 export const settlePlatformAiUsage = async (reservation, providerUsage = {}) => {
   if (!reservation?.usageId) return null
   const scope = usageIdentity(reservation)
@@ -519,16 +615,7 @@ export const settlePlatformAiUsage = async (reservation, providerUsage = {}) => 
         { $set: { status: 'reconciliation', errorCode: 'AI_COST_UNAVAILABLE' } })
       throw Object.assign(new Error('Требуется сверка стоимости операции'), { code: 'AI_RECONCILIATION_REQUIRED' })
     }
-    await AiUsage.updateOne(
-      { ...scope, status: { $in: ['reserved', 'dispatching', 'reconciliation'] } },
-      { $set: { status: 'succeeded', providerCostMicrorubles: Math.round(cost * 1_000_000),
-        chargedKopecks: 0, uncoveredKopecks: 0, errorCode: '', ...getUsageNumbers(providerUsage) } }
-    )
-    const saved = await AiUsage.findOne(scope).lean()
-    // Повтор после сбоя между журналом и освобождением безопасен: журнал уже
-    // содержит единственную стоимость; удаляется только прежний владелец.
-    if (saved?.status === 'succeeded') await releaseTenantAiIncluded(saved.includedLock)
-    return saved
+    return completeIncludedAiUsage(scope, providerUsage, cost)
   }
   const rawCostRub = Number(providerUsage?.cost_rub)
   const costKnown = providerUsage?.cost_rub != null && providerUsage.cost_rub !== '' && Number.isFinite(rawCostRub) && rawCostRub >= 0
@@ -624,12 +711,17 @@ const refundUsageWallet = (reservation, allowMissing = false) => updateUsageWall
   }, allowMissing
 )
 
-// Только внутренний сервис сверки, не HTTP-маршрут. Оператор подтверждает
-// точную операцию и свидетельство провайдера; новых запросов здесь нет.
-export const reconcileIncludedAiUsage = async ({ tenantId, operationId, token, providerUsage, confirmedNoCharge = false, evidence }) => {
+// Внутренний сервис сверки. Автоматический вход применяет только подтверждённую
+// цену и только к тому состоянию, по которому был начат GET.
+export const reconcileIncludedAiUsage = async ({ tenantId, operationId, token, providerUsage, confirmedNoCharge = false, evidence }, voiceClaim) => {
   if (!String(evidence || '').trim() || !token) throw new Error('Требуется основание сверки и владелец резерва')
   await dbConnect()
-  const usage = await AiUsage.findOne({ tenantId, operationId, coveredByTariff: true, 'includedLock.token': token }).lean()
+  const scope = { tenantId, operationId, coveredByTariff: true, 'includedLock.token': token }
+  if (voiceClaim) {
+    if (confirmedNoCharge || !isNumericAitunnelCost(providerUsage?.cost_rub)) return null
+    return completeIncludedAiUsage(scope, providerUsage, providerUsage.cost_rub, voiceClaim)
+  }
+  const usage = await AiUsage.findOne(scope).lean()
   if (!usage) throw new Error('Операция сверки не найдена')
   return reconcileIncludedSnapshot(usage, { tenantId, operationId, token, providerUsage, confirmedNoCharge })
 }

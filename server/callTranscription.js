@@ -1,14 +1,16 @@
 import {
   failPlatformAiUsage,
   markPlatformAiDispatched,
+  rememberPlatformVoiceRequest,
   reservePlatformAiUsage,
   settlePlatformAiUsage,
 } from '@server/aiBilling'
+import { AITUNNEL_TRANSCRIPTION_URL, isAitunnelRequestId, isNumericAitunnelCost } from './aitunnelVoiceJournal.mjs'
 import { getLocalAiProvider, isLocalAiEnabled, tryLocalAiProvider } from './localAiProvider.mjs'
 
 const TRANSCRIPTION_PROVIDERS = Object.freeze({
   artistcrm: {
-    apiUrl: 'https://api.aitunnel.ru/v1/audio/transcriptions',
+    apiUrl: AITUNNEL_TRANSCRIPTION_URL,
     apiKeyEnv: 'AITUNNEL_KEY',
     modelEnv: 'AITUNNEL_TRANSCRIPTION_MODEL',
     defaultModel: 'whisper-1',
@@ -20,7 +22,7 @@ const TRANSCRIPTION_PROVIDERS = Object.freeze({
     defaultModel: 'whisper-1',
   },
   aitunnel: {
-    apiUrl: 'https://api.aitunnel.ru/v1/audio/transcriptions',
+    apiUrl: AITUNNEL_TRANSCRIPTION_URL,
     apiKeyEnv: 'AITUNNEL_KEY',
     modelEnv: 'AITUNNEL_TRANSCRIPTION_MODEL',
     defaultModel: 'whisper-1',
@@ -65,9 +67,13 @@ const getTranscriptionProviderConfig = (settings = {}, { feature = 'call_transcr
     if (feature === 'call_transcription')
       model = process.env.AITUNNEL_CALL_TRANSCRIPTION_MODEL?.trim() || 'gpt-transcribe'
   }
+  const apiUrl = process.env.AI_TRANSCRIPTION_API_URL || provider.apiUrl
+  // Не отправляем диктовку и общий ключ на подменённый адрес.
+  if (providerName === 'artistcrm' && feature === 'voice_transcription' && !live && apiUrl !== AITUNNEL_TRANSCRIPTION_URL)
+    return { name: providerName, error: 'TRANSCRIPTION_PROVIDER_UNSUPPORTED' }
   return {
     name: providerName,
-    apiUrl: process.env.AI_TRANSCRIPTION_API_URL || provider.apiUrl,
+    apiUrl,
     apiKey:
       providerName === 'aitunnel'
         ? settings.aitunnelKey || ''
@@ -152,15 +158,26 @@ const transcribeBlobWithOpenAiCompatible = async ({
 
   let response
   let payload
+  const dictation = feature === 'voice_transcription' && !live && !allowEmpty
+  const platformVoice = provider.name === 'artistcrm' && dictation && provider.apiUrl === AITUNNEL_TRANSCRIPTION_URL
+  const coveredVoice = platformVoice && reservation?.coveredByTariff
   try {
-    if (reservation) await markPlatformAiDispatched(reservation)
+    const voiceSession = reservation && await markPlatformAiDispatched(reservation, { trackVoiceJournal: coveredVoice })
     response = await fetch(provider.apiUrl, {
       method: 'POST',
-      headers: provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {},
+      headers: {
+        ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
+        ...(typeof voiceSession === 'string' ? { 'x-session-id': voiceSession } : {}),
+      },
       signal: AbortSignal.timeout(Math.min(provider.timeoutMs || CLOUD_TIMEOUT_MS, timeoutMs ?? Infinity)),
-      ...(provider.name === 'local' ? { redirect: 'error' } : {}),
+      ...(provider.name === 'local' || (provider.name === 'artistcrm' && provider.apiUrl === AITUNNEL_TRANSCRIPTION_URL)
+        ? { redirect: 'error' } : {}),
       body: formData,
     })
+    if (coveredVoice && typeof voiceSession === 'string') {
+      const requestId = response.headers.get('x-request-id')
+      if (isAitunnelRequestId(requestId)) await rememberPlatformVoiceRequest(reservation, voiceSession, requestId)
+    }
     payload = await response.json().catch(() => null)
   } catch (error) {
     await failPlatformAiUsage(reservation, 'AI_PROVIDER_NETWORK_FAILED')
@@ -173,21 +190,19 @@ const transcribeBlobWithOpenAiCompatible = async ({
   }
 
   const transcript = typeof payload?.text === 'string' ? payload.text.trim() : ''
+  const raw = payload?.usage?.cost_rub
+  const knownVoiceCost = (typeof raw === 'number' || (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw))) &&
+    isNumericAitunnelCost(Number(raw)) && !response.headers.has('x-aitunnel-cost-pending')
   if (!transcript) {
     if (reservation) {
       // Пустой текст не означает нулевой расход. Для включённой диктовки
       // учитываем только подтверждённую стоимость; с кошелька за пустую
       // запись ничего автоматически не списываем и не возвращаем.
-      const raw = payload?.usage?.cost_rub
-      const knownCost = (typeof raw === 'number' ||
-        (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw))) &&
-        Number.isFinite(Number(raw)) && Number(raw) >= 0
-      if (feature === 'voice_transcription' && !live && !allowEmpty &&
-          reservation.coveredByTariff && typeof payload?.text === 'string' && knownCost) {
+      if (coveredVoice && typeof payload?.text === 'string' && knownVoiceCost) {
         await settlePlatformAiUsage(reservation, payload.usage)
       } else {
         await failPlatformAiUsage(reservation, 'TRANSCRIPTION_EMPTY')
-        if (feature === 'voice_transcription' && !live && !allowEmpty) {
+        if (dictation) {
           throw Object.assign(new Error('TRANSCRIPTION_EMPTY'), { code: 'VOICE_COST_UNCONFIRMED' })
         }
       }
@@ -195,7 +210,7 @@ const transcribeBlobWithOpenAiCompatible = async ({
     // Пауза между репликами не должна переводить локальный узел в режим отказа.
     if (!allowEmpty || typeof payload?.text !== 'string') throw new Error('TRANSCRIPTION_EMPTY')
   } else if (reservation) {
-    await settlePlatformAiUsage(reservation, payload?.usage)
+    await settlePlatformAiUsage(reservation, coveredVoice && !knownVoiceCost ? {} : payload?.usage)
   }
   return { transcript, provider: provider.name, model: provider.model }
 }

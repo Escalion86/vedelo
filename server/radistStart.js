@@ -25,13 +25,33 @@ export async function startRadist(cfg, source, input) {
   const store = mongoose.connection.db.collection('radistStartOperations')
   const op = { _id: JSON.stringify([tenantId, requestId]), tenantId }
   const fingerprint = createHash('sha256').update(JSON.stringify([cfg.companyId, source.id, source.kind, source.accountId, clientId, target, text])).digest('hex')
+  const finish = async (thread, replay = false) => {
+    const message = await deliverRadist(cfg, source, thread, text, { operationId: `start:${requestId}`, replay }).catch((error) => {
+      if (error.publicError) throw error
+      throw uncertain()
+    })
+    if (!message?._id) throw uncertain()
+    await store.updateOne(op, { $set: { threadId: thread._id }, $unset: { preparedThreadId: '' } })
+    return { threadId: String(thread._id) }
+  }
   const replay = async () => {
     const existing = await store.findOne(op)
     if (!existing) return null
     if (existing.fingerprint !== fingerprint) throw problem('Этот номер уже использован для другой отправки.', 409)
-    if (!existing.threadId) throw uncertain()
-    if (!(await Conversations.exists({ tenantId, _id: existing.threadId, clientId, status: 'open' }))) throw unchanged()
-    return { threadId: String(existing.threadId) }
+    if (existing.threadId) {
+      if (!(await Conversations.exists({ tenantId, _id: existing.threadId, clientId, status: 'open' }))) throw unchanged()
+      return { threadId: String(existing.threadId) }
+    }
+    if (!existing.preparedThreadId || source.kind !== 'max_personal') throw uncertain()
+    const scope = { tenantId, _id: existing.preparedThreadId, companyId: cfg.companyId, connectionId: source.id,
+      kind: source.kind, clientId, status: 'open' }
+    const thread = await Conversations.findOne(scope).lean()
+    if (!thread) throw unchanged()
+    return withThread(tenantId, 'radist', thread.threadKey, async () => {
+      const current = await Conversations.findOne(scope).lean()
+      if (!current) throw unchanged()
+      return finish(current, true)
+    })
   }
   const previous = await replay()
   if (previous) return previous
@@ -70,12 +90,7 @@ export async function startRadist(cfg, source, input) {
       sourceChatId: String(chat.source_chat_id), clientId, status: 'open', allowReply: true,
       clientName: String(chat.name || '').slice(0, 100), selectedAt: new Date(), historySince: source.historySince || source.switchedAt,
     })).toObject()
-    const message = await deliverRadist(cfg, source, thread, text).catch((error) => {
-      if (error.publicError) throw error
-      throw uncertain()
-    })
-    if (!message?._id) throw uncertain()
-    await store.updateOne(op, { $set: { threadId: thread._id } })
-    return { threadId: String(thread._id) }
+    if (source.kind === 'max_personal') await store.updateOne(op, { $set: { preparedThreadId: thread._id } })
+    return finish(thread)
   })
 }

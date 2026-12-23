@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import Conversations from '@models/RadistConversations'
 import Messages from '@models/RadistMessages'
+import MaxReplyMarks from '@models/RadistMaxReplyMarks'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
 import { radistLabel, hasRadistAccess } from '@helpers/radistAccess'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { createPublicLeadDraftEvent } from '@server/publicLeadService'
-import { refreshUnread, withThread } from '@server/messengerState'
+import { refreshUnread, unreadIncoming, withThread } from '@server/messengerState'
 import { sendPushToTenant } from '@server/pushNotifications'
 import { phoneForRadist, resolveRadistPeer, verifyRadistPhonePeer } from './radistContacts'
 import { enrichRadistPhoto, radistPhotoFields, radistPhotoPlaceholder } from './radistPhotos'
@@ -71,6 +72,50 @@ const statusOf = (m) =>
       : m.error_at || m.error_type
         ? 'failed'
         : 'sent'
+const chatMessageTypes = ['text', 'image', 'voice', 'audio', 'file', 'video']
+const hasSentTime = (m) => typeof m.created_at === 'string' &&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(m.created_at)
+const isMaxReply = (source, m) => source.kind === 'max_personal' && m.direction === 'outbound' &&
+  !m.error_at && !m.error_type && hasSentTime(m) && chatMessageTypes.includes(m.message_type)
+const latestTime = (...dates) => Math.max(0, ...dates.filter(Boolean).map(Number))
+const sourceReceiveSince = (source) => latestTime(source.receivingSince, source.historySince, source.switchedAt, source.rulesSince)
+const keepsUnknownHistory = (rules) => rules?.history === true && (rules.keepUnknown || rules.autoClient || rules.autoLead)
+const hash = (fields) => createHash('sha256').update(JSON.stringify(fields)).digest('hex')
+const markExpiry = () => new Date(Date.now() + 24 * 60 * 60 * 1000)
+const maxScope = (cfg, source, chat, thread) => hash([
+  String(cfg._id), cfg.companyId, cfg.credentials, source.kind, source.id, source.accountId, source.digest, source.hookId,
+  source.receivingSince, source.historySince, source.switchedAt, source.rulesSince, chat.chat_id, String(chat.source_chat_id),
+  thread && [String(thread._id), String(thread.clientId || ''), thread.selectedAt, thread.historySince],
+])
+const liveMark = (tenantId) => ({ tenantId, expiresAt: { $gt: new Date() } })
+
+async function rememberUnknownMaxReply(cfg, source, chat, sentAt) {
+  const filter = { tenantId: cfg._id, _id: maxScope(cfg, source, chat) }
+  const current = await MaxReplyMarks.findOne(filter).select('sentAt').lean()
+  if (!current || sentAt > current.sentAt)
+    await MaxReplyMarks.updateOne(filter, { $set: { sentAt, expiresAt: markExpiry() } }, { upsert: true })
+}
+
+// Время последнего подтверждённого ответа, не время вебхука/запроса и не квитанция клиента.
+// Вызывается под блокировкой ветки после сохранения и проверки исходящего.
+async function acknowledgeMaxReply(thread, scope, saved) {
+  if (saved?.direction !== 'outgoing' || saved.status === 'failed') return false
+  const { tenantId, _id } = thread
+  const sentAt = thread.maxAnsweredScope === scope && thread.maxAnsweredAt > saved.sentAt ? thread.maxAnsweredAt : saved.sentAt
+  const current = await Conversations.updateOne(
+    { tenantId, _id, kind: 'max_personal', status: 'open' },
+    { $set: { maxAnsweredAt: sentAt, maxAnsweredScope: scope } },
+    { timestamps: false }
+  )
+  if (!current.matchedCount) return false
+  await Messages.updateMany(
+    { ...unreadIncoming(thread), sentAt: { $lt: sentAt } },
+    { $set: { unread: false } },
+    { timestamps: false }
+  )
+  return true
+}
+
 const textOf = (m) => {
   if (m.message_type === 'image') return radistPhotoPlaceholder
   const type = {
@@ -132,7 +177,7 @@ async function ensureDraft(thread) {
 }
 
 // Только внутри блокировки диалога. Внешний ключ — message_id, не source_message_id.
-async function save(thread, m, { live = false, beforeArrival, photos = false } = {}) {
+async function save(thread, m, { live = false, beforeArrival, photos = false, answeredAt } = {}) {
   if (!validId(m?.message_id) || !['inbound', 'outbound'].includes(m.direction))
     return null
   const sentAt = new Date(m.created_at)
@@ -170,13 +215,14 @@ async function save(thread, m, { live = false, beforeArrival, photos = false } =
   if (incoming && live && row.liveReceived === false) {
     // Черновик повторяем до отметки приёма: сбой сохранения ссылки не теряет автозаявку.
     await beforeArrival?.()
+    const unread = !answeredAt || sentAt.getTime() >= answeredAt
     const claimed = await Messages.updateOne(
       { ...scope, direction: 'incoming', sentAt, liveReceived: false },
-      { $set: { liveReceived: true, unread: true } },
+      { $set: { liveReceived: true, unread } },
       { timestamps: false }
     )
     arrived = claimed.modifiedCount > 0
-    if (arrived) Object.assign(row, { liveReceived: true, unread: true })
+    if (arrived) Object.assign(row, { liveReceived: true, unread })
   }
   const advanced = !incoming && await advance(thread, m.message_id, status)
   if (advanced) row.status = status
@@ -303,15 +349,18 @@ export async function receiveRadist(secret, body) {
       return
     const time = Date.parse(m.created_at)
     // Сравниваем с началом разрешённого приёма, а не с первым доставленным сообщением.
-    const receiveSince = Math.max(0, ...[
+    const receiveSince = latestTime(
       source.receivingSince, source.historySince, source.switchedAt, thread?.historySince,
       thread ? thread.selectedAt : source.rulesSince,
-    ].filter(Boolean).map(Number))
+    )
     if (!Number.isFinite(time) || time < receiveSince) return
     const firstOutbound = !thread && m.direction === 'outbound'
     if (firstOutbound && (source.rules?.history !== true || typeof m.created_at !== 'string' ||
         m.author?.actor?.type === 'integration')) return
-    let needsManualClient = false
+    const matchingConnection = event.chat?.connection_id == null || event.chat.connection_id === source.id
+    const maxReply = matchingConnection && isMaxReply(source, m)
+    const nativeMaxReply = maxReply && m.author == null
+    let needsManualClient = false, answeredAt, replyScope, confirmation
     if (source.rules || source.accountId || source.kind === 'max_personal') {
       if (!source.switchedAt && directConflict(await directSettings(tenantId), source)) return
       const chat = await verifyChat(fresh, source, chatId, thread).catch((error) => {
@@ -333,11 +382,32 @@ export async function receiveRadist(secret, body) {
           source.rules.preset !== 'work' || source.rules.keepUnknown !== true))) return
         // Исходящее открывает только ветку уже известного клиента, без правил автосоздания.
         if (firstOutbound && (needsManualClient || !peer.clientId ||
-            !(await Clients.exists({ tenantId, _id: peer.clientId, archive: { $ne: true } })))) return
+            !(await Clients.exists({ tenantId, _id: peer.clientId, archive: { $ne: true } })))) {
+          if (nativeMaxReply && !peer.clientId && keepsUnknownHistory(source.rules))
+            await rememberUnknownMaxReply(fresh, source, chat, new Date(time))
+          return
+        }
         if (!thread)
           thread = await openIncoming(fresh, source, chat, key, receiveSince ? new Date(receiveSince) : undefined, peer)
         else if (needsManualClient && !thread.needsManualClient)
           await Conversations.updateOne({ tenantId, _id: thread._id, clientId: null, status: 'open' }, { $set: { needsManualClient: true } })
+      }
+      if (thread && source.kind === 'max_personal') {
+        replyScope = maxScope(fresh, source, chat, thread)
+        if (m.direction === 'inbound') {
+          let earlyAnswerAt
+          if (keepsUnknownHistory(source.rules) && Number(thread.selectedAt || 0) === sourceReceiveSince(source)) {
+            const mark = await MaxReplyMarks.findOne({ ...liveMark(tenantId), _id: maxScope(fresh, source, chat) }).select('sentAt').lean()
+            earlyAnswerAt = mark?.sentAt
+          }
+          answeredAt = latestTime(earlyAnswerAt, thread.maxAnsweredScope === replyScope && thread.maxAnsweredAt)
+        }
+        // Эхо может повторить локальное применение только уже записанного подтверждения API.
+        if (maxReply && m.author?.actor?.type === 'integration' && replyAllowed(source, thread)) {
+          confirmation = await MaxReplyMarks.findOne({ ...liveMark(tenantId), _id: hash([replyScope, m.message_id]) }).lean()
+          if (confirmation && (confirmation.sentAt.getTime() !== time || m.message_type !== 'text')) return
+          if (confirmation && !(await Clients.exists({ tenantId, _id: thread.clientId, archive: { $ne: true } }))) confirmation = null
+        }
       }
     }
     if (!thread) return
@@ -351,21 +421,26 @@ export async function receiveRadist(secret, body) {
     const row = await save(thread, m, {
       live: true,
       photos: currentAccess.user.role === 'dev',
+      answeredAt,
       beforeArrival: async () => {
         if ((accountLead || chatLead) && !needsManualClient && !thread.eventId)
           await ensureDraft(thread)
       },
     })
+    if (nativeMaxReply || confirmation) await acknowledgeMaxReply(thread, replyScope, row)
     await refreshUnread(Conversations, Messages, thread)
     const audience = source.rules?.notify
-    if (row?.arrived &&
+    if (row?.arrived && row.unread &&
         (audience === 'all' || (audience === 'clients' && thread.clientId) || (audience === 'unknown' && !thread.clientId)) &&
         !(thread.clientId && await Clients.exists({ tenantId, _id: thread.clientId, messengerPushMuted: true })) &&
         (await currentRadistAccess(tenantId)) &&
         (await configs().findOne({ _id: tenantId, companyId: cfg.companyId, sources: { $elemMatch: { digest, active: true } } }, { projection: { _id: 1 } }))) {
       await sendPushToTenant({ tenantId, userId: tenantId, source: 'messenger_radist', payload: {
         title: 'Новое сообщение', body: 'Откройте переписку в Ведело',
-        data: { url: thread.clientId ? `/cabinet/clients?openMessenger=${thread.clientId}` : '/cabinet/clients' },
+        data: {
+          url: thread.clientId ? `/cabinet/clients?openMessenger=${thread.clientId}` : '/cabinet/clients',
+          ...(source.kind === 'max_personal' ? { type: 'vedelo_radist_max_message', radistMessageId: String(row._id) } : {}),
+        },
       } }).catch(() => {})
     }
   }))
@@ -414,9 +489,9 @@ export async function syncRecent(cfg, source, thread, { older = false, commitVer
   return commitVerified ? commitVerified(write) : write(source, thread)
 }
 
-export async function sendRadist(thread, text) {
+export async function sendRadist(thread, text, options) {
   const tenantId = String(thread.tenantId)
-  return withThread(tenantId, 'radist', thread.threadKey, async () => {
+  const send = () => withThread(tenantId, 'radist', thread.threadKey, async () => {
     const cfg = await configs().findOne({ _id: tenantId })
     const source = sourceFor(cfg, thread.connectionId)
     const current =
@@ -430,20 +505,42 @@ export async function sendRadist(thread, text) {
         'Ответы отключены. Проверьте разрешения чата в Радисте.',
         403
       )
-    return deliverRadist(cfg, source, current, text)
+    return deliverRadist(cfg, source, current, text, options)
   })
+  return thread.kind === 'max_personal' ? withThread(tenantId, 'radist-admin', 'config', send) : send()
 }
 
-export async function deliverRadist(cfg, source, current, text) {
-    await verifyChat(cfg, source, current.chatId, current)
+async function saveConfirmedMaxReply(thread, scope, m) {
+  const saved = await save(thread, m)
+  if (await acknowledgeMaxReply(thread, scope, saved)) await refreshUnread(Conversations, Messages, thread)
+  return saved
+}
+
+export async function deliverRadist(cfg, source, current, text, { operationId, replay = false } = {}) {
+    const chat = await verifyChat(cfg, source, current.chatId, current)
     const tenantId = String(current.tenantId)
     if (!(await currentRadistAccess(tenantId)) ||
         (!source.switchedAt && directConflict(await directSettings(tenantId), source))) throw problem('Ответы отключены.', 403)
     const fresh = await configs().findOne({ _id: tenantId, companyId: cfg.companyId })
     const enabled = sourceFor(fresh, source.id)
     const thread = await activeThread(tenantId, current.threadKey, source)
-    if (!replyAllowed(enabled, thread) || enabled.digest !== source.digest || !thread ||
-        String(thread.clientId) !== String(current.clientId)) throw problem('Ответы отключены.', 403)
+    if (!replyAllowed(enabled, thread) || enabled.digest !== source.digest || fresh.credentials !== cfg.credentials ||
+        String(thread._id) !== String(current._id) || String(thread.clientId) !== String(current.clientId))
+      throw problem('Ответы отключены.', 403)
+    const scope = enabled.kind === 'max_personal' && !chat.blacklist_item_id && maxScope(fresh, enabled, chat, thread)
+    const operation = operationId && hash([operationId])
+    if (replay) {
+      const mark = scope && operation && await MaxReplyMarks.findOne({ ...liveMark(tenantId), scope, operationId: operation }).lean()
+      if (!mark) throw new Error('send_unconfirmed')
+      const created_at = mark.sentAt.toISOString()
+      const saved = await saveConfirmedMaxReply(thread, scope, {
+        message_id: mark.messageId, created_at, direction: 'outbound', message_type: 'text', text: { text },
+        read_at: mark.status === 'read' ? created_at : undefined,
+        delivered_at: mark.status === 'delivered' ? created_at : undefined,
+      })
+      if (saved?.status === 'failed') throw problem('Радист сообщил об ошибке отправки. Проверьте чат.', 409)
+      return saved
+    }
     let response
     try {
       response = await api(cfg, 'messaging/messages/', {
@@ -463,7 +560,17 @@ export async function deliverRadist(cfg, source, current, text) {
       !validId(m?.message_id)
     )
       throw new Error('send_unconfirmed')
-    const saved = await save(current, m)
+    // Успех провайдера сохраняем до записи исходящего и проекции непрочитанного.
+    const sentAt = new Date(m.created_at)
+    const confirmed = scope && (response.chat.connection_id == null || response.chat.connection_id === enabled.id) &&
+      m.message_type === 'text' && isMaxReply(enabled, m) && Number.isFinite(sentAt.getTime()) &&
+      (!thread.historySince || sentAt >= thread.historySince)
+    if (confirmed) {
+      await MaxReplyMarks.updateOne({ tenantId, _id: hash([scope, m.message_id]), ...(operation && { operationId: operation }) }, {
+        $setOnInsert: { scope, messageId: m.message_id, sentAt, status: statusOf(m), expiresAt: markExpiry() },
+      }, { upsert: true })
+    }
+    const saved = confirmed ? await saveConfirmedMaxReply(thread, scope, { ...m, text: { text } }) : await save(thread, m)
     if (saved?.status === 'failed')
       throw problem('Радист сообщил об ошибке отправки. Проверьте чат.', 409)
     return saved

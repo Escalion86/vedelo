@@ -1,9 +1,12 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
+import Menu from '@mui/material/Menu'
+import MenuItem from '@mui/material/MenuItem'
 import CabinetIcon from '@components/CabinetIcon'
 import AppButton from '@components/AppButton'
 import ClientMessengerChannelSelect, { ChannelIcon } from './ClientMessengerChannelSelect'
+import menuStyles from './ClientMessengerChannelSelect.module.css'
 import styles from './RecordDetails.module.css'
 import details from './ContactDetails.module.css'
 import {
@@ -218,6 +221,56 @@ const historySnapshot = (data, threads, saved) => {
   }
 }
 
+function AttachMenu({ triggerRef, onSelect }) {
+  const [anchor, setAnchor] = useState(null)
+  const menuId = useId()
+  const triggerId = `${menuId}-trigger`
+  const closeMenu = () => setAnchor(null)
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        id={triggerId}
+        type="button"
+        className={details.attachMenuTrigger}
+        aria-label="Действия диалога"
+        title="Действия диалога"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchor)}
+        aria-controls={anchor ? menuId : undefined}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true })
+          setAnchor(event.currentTarget)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          setAnchor(event.currentTarget)
+        }}
+      >
+        <CabinetIcon name="dots" size={20} />
+      </button>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={closeMenu}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        disableScrollLock
+        transitionDuration={0}
+        slotProps={{
+          paper: { className: menuStyles.menu },
+          list: { id: menuId, 'aria-labelledby': triggerId, className: menuStyles.list },
+        }}
+      >
+        <MenuItem className={menuStyles.option} onClick={() => { closeMenu(); onSelect() }}>
+          Добавить существующую переписку
+        </MenuItem>
+      </Menu>
+    </>
+  )
+}
+
 const clientMessengerFunc = (
   clientId,
   { avitoEventId, radistThreadId, provider, conversationId, openLatest = false } = {}
@@ -262,6 +315,8 @@ const clientMessengerFunc = (
     const defaultKey = defaultReply?.key ?? null
     const [mediaRevision, setMediaRevision] = useState(0)
     const [attach, setAttach] = useState(false)
+    const attachMenuTrigger = useRef(null)
+    const attachField = useRef(null)
     const [starting, setStarting] = useState(false)
     const [startError, setStartError] = useState('')
     const startLock = useRef(false)
@@ -282,6 +337,8 @@ const clientMessengerFunc = (
     const { sending, send } = useMessageSend()
     const busy = loading || paging || sending || starting
     const radistSources = owner ? sources : []
+    const canAttach = !avitoEventId && radistSources.length > 0
+    const attachOpen = canAttach && attach
     const conversations = useMemo(() => {
       const byKey = new Map(history.all.conversations.map((c) => [conversationKey(c), c]))
       for (const c of history.event.conversations) byKey.set(conversationKey(c), c)
@@ -478,7 +535,7 @@ const clientMessengerFunc = (
     }, [load])
 
     useEffect(() => {
-      if (busy || failure || attach) return
+      if (busy || failure || attachOpen) return
       if (historyPending) {
         const signal = reading.current?.signal
         // Ввод и действия пользователя имеют приоритет над фоновым перечитыванием.
@@ -491,7 +548,7 @@ const clientMessengerFunc = (
         if (document.visibilityState === 'visible') void refresh({ background: 'poll' })
       }, 30_000)
       return () => clearInterval(interval)
-    }, [attach, busy, failure, historyPending, refresh])
+    }, [attachOpen, busy, failure, historyPending, refresh])
 
     const fetchOlderPage = async (provider, before, signal) => {
       const params = new URLSearchParams({ provider, before, ...(scope === 'event' ? { eventId: avitoEventId } : {}) })
@@ -629,6 +686,17 @@ const clientMessengerFunc = (
     const syncHistory = async (options) => {
       if (await refresh(options)) setMediaRevision((revision) => revision + 1)
     }
+    const openAttach = () => {
+      if (request.current?.background) request.current.controller.abort()
+      setAttach(true)
+      // Переводим фокус в форму после того, как меню завершит возврат фокуса.
+      requestAnimationFrame(() => attachField.current?.focus())
+    }
+    const closeAttach = () => {
+      setAttach(false)
+      attachMenuTrigger.current?.focus()
+    }
+    const showAddContact = !avitoEventId && (canAttach || !options.length) && !starters.length
 
     if (loading && defaultKey === null) {
       return (
@@ -687,6 +755,7 @@ const clientMessengerFunc = (
                 className={loading ? 'animate-spin' : ''}
               />
             </button>
+            {canAttach && <AttachMenu triggerRef={attachMenuTrigger} onSelect={openAttach} />}
           </div>
         </div>
 
@@ -696,21 +765,16 @@ const clientMessengerFunc = (
             Чат Авито для этой заявки недоступен. Выберите другую переписку или проверьте привязку клиента.
           </Notice>
         )}
-        {!avitoEventId && ((owner && radistSources.length > 0) || !options.length) && (
+        {(attachOpen || showAddContact) && (
           <div className="flex shrink-0 flex-wrap gap-2">
-            {owner && radistSources.length > 0 && <AppButton variant="ghost" size="sm" className="min-h-11" aria-expanded={attach} onClick={() => {
-              if (!attach && request.current?.background) request.current.controller.abort()
-              setAttach(!attach)
-            }}>
-              {attach ? 'Закрыть привязку' : 'Привязать чат'}
-            </AppButton>}
-            {!starters.length && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={() => modalsFunc.client.edit(clientId, () => refresh())}>Добавить контакт</AppButton>}
+            {attachOpen && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={closeAttach}>Закрыть привязку</AppButton>}
+            {showAddContact && <AppButton variant="ghost" size="sm" className="min-h-11" onClick={() => modalsFunc.client.edit(clientId, () => refresh())}>Добавить контакт</AppButton>}
           </div>
         )}
-        {attach && owner && radistSources.length > 0 && (
-          <RadistAttach sources={radistSources} clientId={clientId} onAttached={(id) => {
+        {attachOpen && (
+          <RadistAttach sources={radistSources} clientId={clientId} initialFocusRef={attachField} onAttached={(id) => {
             if (id && !text.trim()) selectChannel(`radist:${id}`)
-            setAttach(false)
+            closeAttach()
             void refresh()
           }} />
         )}

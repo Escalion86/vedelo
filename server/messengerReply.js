@@ -42,20 +42,21 @@ async function once(
     'messengerSendOperations'
   )
   const _id = JSON.stringify([String(tenantId), key])
+  const operationScope = { _id, tenantId: String(tenantId) }
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([provider, String(thread._id), text]))
     .digest('hex')
+  let replay = false
   try {
     await operations.insertOne({
-      _id,
-      tenantId: String(tenantId),
+      ...operationScope,
       fingerprint,
       state: 'pending',
       createdAt: new Date(),
     })
   } catch (error) {
     if (error.code !== 11000) throw error
-    const operation = await operations.findOne({ _id })
+    const operation = await operations.findOne(operationScope)
     if (operation?.fingerprint !== fingerprint)
       throw fail(409, 'key_conflict', 'Другая отправка с тем же номером')
     if (operation.state === 'sent') {
@@ -67,13 +68,15 @@ async function once(
       }).lean()
       if (message) return message
     }
-    throw uncertain()
+    // У МАКСа незавершённый запрос может только применить записанное подтверждение, не отправлять снова.
+    if (provider !== 'radist' || thread.kind !== 'max_personal' || operation.state !== 'pending') throw uncertain()
+    replay = true
   }
   try {
-    const message = await deliver()
+    const message = await deliver({ operationId: `reply:${key}`, replay })
     if (!message?._id) throw uncertain()
     await operations.updateOne(
-      { _id },
+      operationScope,
       { $set: { state: 'sent', messageId: message._id } }
     )
     return message
@@ -196,8 +199,8 @@ export async function replyToThread({
   if (!thread) throw fail(404, 'not_found', 'Переписка не найдена')
   return once(
     { tenantId, provider, thread, text, requestId, Messages },
-    async () => {
-      if (provider === 'radist') return sendRadist(thread, text)
+    async (options) => {
+      if (provider === 'radist') return sendRadist(thread, text, options)
       if (provider === 'telegram') {
         if (await telegramDirectSwitched(tenantId, thread.businessConnectionId)) throw changed()
         return sendTelegramConversationReply({

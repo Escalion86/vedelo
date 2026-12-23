@@ -66,6 +66,8 @@ const aiUsageSchema = {
   // Отсутствие/0 — историческая запись, без автоматического восстановления.
   walletProtocol: { type: Number, default: 0 },
   includedLock: { type: Schema.Types.Mixed, default: null },
+  // Внутренние данные сверки. Не выбирать их для отчётов и ответов API.
+  voiceJournal: { type: Schema.Types.Mixed, select: false },
   settlement: { type: Schema.Types.Mixed, default: null },
   providerCostMicrorubles: {
     type: Number,

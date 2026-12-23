@@ -30,6 +30,8 @@ const schema = new mongoose.Schema(
     lastMessageText: String,
     lastMessageAt: Date,
     lastIncomingAt: Date,
+    maxAnsweredAt: Date,
+    maxAnsweredScope: String,
     readStateReady: { type: Boolean, default: true },
     unreadCount: { type: Number, default: 0 },
   },

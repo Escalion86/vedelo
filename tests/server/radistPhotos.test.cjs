@@ -138,9 +138,11 @@ test('Радист: фото клиента, восстановление и г�
   const seedOld = async (m) => (await Messages.create({ tenantId, conversationId: threadId, kind, messageId: m.message_id,
     sentAt: m.created_at, text: '[Фото]', direction: m.direction === 'outbound' ? 'outgoing' : 'incoming', unread: false, status: 'read' })).toObject()
 
-  const incoming = message(), outgoing = message('outbound', sourceUrl, '')
-  await t.test('Вебхук: входящее и исходящее, подпись, идемпотентность, локальный адрес', async () => {
+  const incoming = message()
+  const outgoing = { ...message('outbound', sourceUrl, ''), created_at: new Date(Date.parse(incoming.created_at) + 1).toISOString() }
+  await t.test('Вебхук: фото в обе стороны, прочтение после ответа, идемпотентность и локальный адрес', async () => {
     await hook(incoming)
+    assert.equal((await Threads.findOne({ tenantId, _id: threadId }).lean()).unreadCount, 1)
     await hook(outgoing)
     await hook(incoming)
     requests = []
@@ -148,6 +150,7 @@ test('Радист: фото клиента, восстановление и г�
     assert.equal(dto.length, 2)
     const got = dto.find((m) => m.direction === 'incoming'), sent = dto.find((m) => m.direction === 'outgoing')
     assert.equal(got.text, 'Подпись')
+    assert.equal(got.unread, false)
     assert.deepEqual(got.attachments, [{ photoUrl: expectedPhoto(got) }])
     assert.deepEqual(sent.attachments, [{ photoUrl: expectedPhoto(sent) }])
     assert.deepEqual(requests, [])
@@ -155,7 +158,7 @@ test('Радист: фото клиента, восстановление и г�
     await verifyPng(await photo(got._id))
     await verifyPng(await photo(sent._id))
     assert.equal(requests.filter(({ path }) => path === 'messaging/messages/').length, 0)
-    assert.equal((await Threads.findOne({ tenantId, _id: threadId }).lean()).unreadCount, 1)
+    assert.equal((await Threads.findOne({ tenantId, _id: threadId }).lean()).unreadCount, 0)
   })
 
   await t.test('После текстового ответа POST сохраняет фотографии и подписи из GET только для разработчика', async () => {

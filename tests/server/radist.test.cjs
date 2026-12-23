@@ -27,7 +27,7 @@ const mocks = {
   },
   '@server/dbConnect': async () => {},
   '@server/activityHistory': { recordActivityHistory: async () => {} },
-  '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {} },
+  '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {}, DEFAULT_GOOGLE_CALENDAR_REMINDERS: { overrides: [] } },
   '@helpers/maxContact': { isValidMaxContact: () => true },
   '@server/telegramBusiness': {},
   '@server/avito': {},
@@ -538,7 +538,7 @@ test(
         )
       }
     )
-    await t.test('Правила, личное исключение и сводка без вызовов поставщика', async () => {
+    await t.test('Правила, личное исключение и сводка без вызовов поставщика', async (t) => {
       await data(call('connect', { apiKey: key }))
       const state = await data(call('enable', { source: max, rules: { preset: 'work' } }))
       assert.deepEqual(state.sources.find((s) => s.id === max).rules, {
@@ -548,10 +548,17 @@ test(
       const privateId = state.threads.find((s) => s.source === max).id
       await data(call('update', { id: privateId, allowReply: true }))
       const before = routes.length
+      const reconciliation = t.mock.method(load('models/Users.js').default, 'aggregate')
       const overview = await data(summary.GET(request({})))
       assert.equal(overview.radistEnabled, true)
       assert.equal(overview.hasChatIntegration, true)
       assert.equal(overview.radistUnassignedCount, 0)
+      for (const req of [new Request('https://cabinet.test/api/clients/messenger-summary'), { headers: {} }, {}]) {
+        const response = await summary.GET(req)
+        assert.deepEqual(await data(response.clone()), overview)
+        assert.equal(Object.hasOwn(await response.json(), 'readRadistMaxPushIds'), false)
+      }
+      assert.equal(reconciliation.mock.callCount(), 0)
       assert.equal(routes.length, before)
       const count = await messages.countDocuments()
       await data(call('private', { id: privateId }))

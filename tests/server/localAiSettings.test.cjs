@@ -61,6 +61,7 @@ async function fixture({ context = requester, owner = ownerUser, initial = saved
       DEFAULT_AI_MARKUP_COEFFICIENT: 1.5,
       failPlatformAiUsage: async () => {},
       isAiBalanceError: () => false,
+      markPlatformAiDispatched: async (reservation) => assert.equal(reservation.id, 'test-reservation'),
       normalizeAiMarkupCoefficient: (value) => Number(value ?? 1.5),
       reservePlatformAiUsage: async input => {
         reservations.push(input)

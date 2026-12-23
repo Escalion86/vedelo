@@ -35,6 +35,7 @@ async function setup(t) {
       return input
     },
     settlePlatformAiUsage: async (reservation, usage) => { state.settled.push([reservation.model, usage.cost_rub]) },
+    markPlatformAiDispatched: async (reservation) => assert.ok(state.bills.includes(reservation)),
     failPlatformAiUsage: async (reservation, code) => { state.failed.push([reservation.model, code]) },
     isAiBalanceError: () => false,
   }

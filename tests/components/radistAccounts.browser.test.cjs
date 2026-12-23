@@ -91,7 +91,7 @@ async function checkPage(page, errors, name) {
 }
 
 async function prepare(h, mode, width, dark, handler, clock = false) {
-  const height = mode === 'channel-feed' && width <= 390 ? (width === 320 ? 640 : 844) : 900
+  const height = ['channel-feed', 'discover-attach'].includes(mode) && width <= 390 ? (width === 320 ? 640 : 844) : 900
   const page = await h.browser.newPage({ viewport: { width, height }, timezoneId:'UTC' })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -216,6 +216,9 @@ const localMessage = (_id, text, n, thread = oldChat) => ({
 const discovered = localMessage('first', 'Первое сообщение из МАКСа', 45, start)
 const searchBody = { action:'discover', clientId:'client' }
 const summary = count => ({ byClientId:{ client:{ conversationCount:count } } })
+const attachMenuLabel = 'Действия диалога'
+const attachItemLabel = 'Добавить существующую переписку'
+const attachItem = page => page.getByRole('menuitem', {name:attachItemLabel, exact:true})
 
 const controlAvito = { _id:'listing', provider:'avito', eventId:'event-1', itemTitle:'Объявление №101', canReply:true }
 const controlMax = { ...start, itemTitle:'Тестовый контакт', eventId:'event-1' }
@@ -837,7 +840,7 @@ test('Диалог: тихий поиск один раз, с сохранени
       assert.equal(await channelField(page).innerText(), 'Выбранный канал недоступен')
       assert.equal(await text.inputValue(), 'Незаконченный ответ')
       assert.equal(await button('Отправить').isDisabled(), true)
-      assert.equal(await button('Привязать чат').isVisible(), true)
+      assert.equal(await button(attachMenuLabel).isVisible(), true)
       assert.deepEqual(reads, [null, 'local-page', null])
 
       // Прокручиваем виртуальные часы, но опрос, запрос и отрисовка настоящие.
@@ -920,6 +923,8 @@ test('Диалог: ограничения истории и тарифа, ош�
   const h = await startHarness(entry, seams)
   try {
     const outcomes = [
+      {sources:[]},
+      {sources:[{...source,kind:'waba',history:true}]},
       {sources:[{...source,history:false}]},
       {sources:[source, {...source,id:9,history:'true'}, {...source,id:10,kind:'waba',history:true}]},
       {sources:[{...source,history:true}],mode:'discover-limited'},
@@ -948,7 +953,8 @@ test('Диалог: ограничения истории и тарифа, ош�
       assert.equal(await button('Отправить').isEnabled(), true)
       assert.equal(await page.getByRole('alert').count(), 0)
       assert.equal(await page.getByText('Загружаем переписку…').count(), 0)
-      assert.equal(await button('Привязать чат').count(), mode === 'discover-limited' ? 0 : 1)
+      assert.equal(await button(attachMenuLabel).count(),
+        Number(mode !== 'discover-limited' && sources.some(item => item.kind === source.kind)))
       assert.equal(reads, 1)
       assert.equal(summaries, 1)
       const refreshed = page.waitForResponse(res => res.url().endsWith('/api/clients/client/messenger'))
@@ -1380,6 +1386,163 @@ test('Неразобранные: загрузка по запросу, суще
   } finally { await h.close() }
 })
 
+test('Привязка: меню в шапке, клавиатура и закрытие без потери черновика', runs, async (t) => {
+  const h = await startHarness(entry, seams)
+  try {
+    for (const [width, dark] of matrix) await t.test(`${width}/${dark ? 'тёмная' : 'светлая'}`, async () => {
+      const {page, errors, button} = await prepare(h, 'discover-attach', width, dark, (url, body, method) => {
+        const contact = {...client, firstName:'Синтетическое длинное имя клиента для проверки узкой шапки'}
+        if (url.pathname === '/api/clients/messenger-summary') return summary(2)
+        if (url.pathname === '/api/clients/client') return contact
+        if (url.pathname === '/api/clients') return [contact]
+        if (url.pathname === '/api/clients/client/messenger' && method === 'GET') return {
+          conversations:[start, oldChat], messages:[localMessage('local', 'Локальная переписка', 10)], radistSources:[source],
+        }
+      })
+      try {
+        await button('Открыть диалог').click()
+        const dialog = page.getByRole('dialog', {name:'Диалог с клиентом', exact:true})
+        await dialog.getByRole('log').getByText('Локальная переписка').waitFor()
+        await dialog.getByText('Настройки рабочего чата', {exact:true}).waitFor()
+        await chooseChannel(page, 'vk:old')
+        const draft = dialog.getByLabel('Написать клиенту')
+        await draft.fill('Черновик для ВКонтакте')
+        assert.equal(await button('Привязать чат').count(), 0, 'Привязка не должна оставаться отдельной кнопкой')
+        const trigger = dialog.getByRole('button', {name:attachMenuLabel, exact:true})
+        const refresh = dialog.getByRole('button', {name:'Обновить сообщения', exact:true})
+        const menu = page.getByRole('menu', {name:attachMenuLabel, exact:true})
+        const item = attachItem(page)
+        const search = dialog.getByLabel('Имя собеседника')
+        const close = dialog.getByRole('button', {name:'Закрыть привязку', exact:true})
+        assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
+        const box = await trigger.boundingBox()
+        const refreshBox = await refresh.boundingBox()
+        assert.ok(box.width >= 40 && box.height >= 40 && box.x >= refreshBox.x + refreshBox.width &&
+          box.y < refreshBox.y + refreshBox.height && box.x + box.width <= width)
+        assert.equal(await trigger.evaluate(el => getComputedStyle(el).cursor), 'pointer')
+
+        await trigger.click()
+        await menu.waitFor()
+        assert.equal(await menu.getByRole('menuitem').count(), 1)
+        assert.equal(await menu.evaluate(el => {
+          const trigger = document.getElementById(el.getAttribute('aria-labelledby'))
+          return trigger?.getAttribute('aria-expanded') === 'true' && trigger.getAttribute('aria-controls') === el.id
+        }), true)
+        await page.mouse.click(refreshBox.x + refreshBox.width / 2, refreshBox.y + refreshBox.height / 2)
+        await menu.waitFor({state:'hidden'})
+        assert.equal(await search.count(), 0)
+        await dialog.waitFor()
+
+        await trigger.focus()
+        await page.keyboard.press('ArrowDown')
+        await item.waitFor()
+        await page.waitForFunction(label => document.activeElement?.textContent.trim() === label, attachItemLabel)
+        await page.keyboard.press('End')
+        assert.equal(await item.evaluate(el => el === document.activeElement), true)
+        const layout = await item.evaluate(el => {
+          const box = el.getBoundingClientRect()
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          const content = range.getBoundingClientRect()
+          const style = getComputedStyle(el)
+          return {
+            inside:box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+              content.left >= box.left && content.right <= box.right && content.top >= box.top && content.bottom <= box.bottom,
+            targetFits:box.height >= 40, cursor:style.cursor, outline:style.outlineStyle,
+            pageFits:document.documentElement.scrollWidth <= innerWidth,
+            panelBackground:getComputedStyle(el.closest('.MuiPaper-root')).backgroundColor,
+          }
+        })
+        assert.deepEqual(layout, {inside:true, targetFits:true, cursor:'pointer', outline:'solid', pageFits:true,
+          panelBackground:dark ? 'rgb(43, 41, 38)' : 'rgb(244, 241, 235)'})
+        await captureFeed(page, `dialog-attach-menu-${width}-${dark ? 'dark' : 'light'}`)
+
+        await page.keyboard.press('Escape')
+        await menu.waitFor({state:'hidden'})
+        assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
+        assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
+        assert.equal(await search.count(), 0)
+        await page.keyboard.press('Space')
+        await item.waitFor()
+        await page.keyboard.press('Tab')
+        await menu.waitFor({state:'hidden'})
+        assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
+        await page.keyboard.press('ArrowUp')
+        await page.waitForFunction(label => document.activeElement?.textContent.trim() === label, attachItemLabel)
+        await page.keyboard.press('Enter')
+        await menu.waitFor({state:'hidden'})
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Имя собеседника')
+        await search.fill('Другой собеседник')
+        await close.click()
+        await search.waitFor({state:'detached'})
+        assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
+        assert.equal(await draft.inputValue(), 'Черновик для ВКонтакте')
+        assert.equal(await channelValue(page), 'vk:old')
+        assert.deepEqual(errors, [])
+      } finally { await page.close() }
+    })
+  } finally { await h.close() }
+})
+
+test('Привязка: форма откладывает фоновое чтение и подтверждение сохраняет черновик', runs, async () => {
+  const h = await startHarness(entry, seams)
+  const {promise:discovery, resolve:finishDiscovery} = Promise.withResolvers()
+  const {promise:stale, resolve:finishStaleRead} = Promise.withResolvers()
+  try {
+    const row = localMessage('only', 'Местная переписка', 10)
+    const initial = {conversations:[oldChat],messages:[row],radistSources:[{...source,history:true}]}
+    const calls = []
+    let reads = 0, attached = false
+    const {page, errors, button} = await prepare(h, 'discover', 390, false, (url, body, method) => {
+      if (url.pathname === '/api/clients/messenger-summary') return summary(attached ? 2 : 1)
+      if (url.pathname === '/api/clients/client') return client
+      if (url.pathname === '/api/clients') return [client]
+      if (url.pathname === '/api/integrations/radist') {
+        calls.push(body)
+        if (body?.action === 'discover') return discovery
+        if (body?.action === 'chats') return {chats:[{id:52,name:'Собеседник'}]}
+        if (body?.action === 'attach') {
+          attached = true
+          return {threads:[{id:start._id,source:8,chatId:52,clientId:'client'}]}
+        }
+      }
+      if (url.pathname !== '/api/clients/client/messenger' || method !== 'GET') return
+      if (++reads === 2) return stale
+      return attached ? {...initial,conversations:[start, oldChat],messages:[row, discovered]} : initial
+    }, true)
+    const stream = page.getByRole('log')
+    const draft = page.getByLabel('Написать клиенту')
+    await button('Открыть диалог').click()
+    await stream.getByText(row.text).waitFor()
+    await draft.fill('Черновик в прежнем канале')
+    const backgroundRead = page.waitForRequest(req => req.method()==='GET' && req.url().endsWith('/api/clients/client/messenger'))
+    finishDiscovery({changed:true})
+    const pending = await backgroundRead
+    const aborted = page.waitForEvent('requestfailed', {predicate:req => req === pending})
+    await button(attachMenuLabel).click()
+    await attachItem(page).click()
+    await aborted
+    finishStaleRead(initial)
+    await page.clock.fastForward(30_001)
+    assert.equal(reads, 2, 'Пока форма открыта, перечитывание и опрос не возобновляются')
+
+    await page.getByLabel('Имя собеседника').fill('Собеседник')
+    await button('Найти чаты').click()
+    await button('Собеседник').click()
+    assert.deepEqual(calls, [searchBody, {action:'chats',source:8,query:'Собеседник'}])
+    await button('Подтвердить привязку').click()
+    await stream.getByText(discovered.text).waitFor()
+    assert.equal(await button('Закрыть привязку').count(), 0)
+    assert.equal(await draft.inputValue(), 'Черновик в прежнем канале')
+    assert.equal(await channelValue(page), 'vk:old')
+    assert.deepEqual(errors, [])
+  } finally {
+    finishDiscovery({changed:false})
+    finishStaleRead({conversations:[],messages:[]})
+    await h.close()
+  }
+})
+
 test('Привязка: поиск из карточки, продолжение списка и действия ветки', runs, async () => {
   const h = await startHarness(entry, seams)
   try {
@@ -1401,7 +1564,9 @@ test('Привязка: поиск из карточки, продолжение
       if (body.action === 'private') conversations = []
       return { configured:true, sources:[{id:8, active:true, rules}], threads:conversations.length ? [configThread()] : [] }
     })
-    await button('Привязать чат').click()
+    await button('Добавить контакт').waitFor()
+    await button(attachMenuLabel).click()
+    await attachItem(page).click()
     assert.deepEqual(calls, [])
     await page.getByLabel('Имя собеседника').fill('Собеседник')
     await button('Найти чаты').click()
@@ -1409,6 +1574,7 @@ test('Привязка: поиск из карточки, продолжение
     await button('Собеседник').click()
     assert.equal(calls.length, 2)
     await button('Подтвердить привязку').click()
+    await button('Закрыть привязку').waitFor({state:'detached'})
     await page.getByText('Настройки рабочего чата', {exact:true}).click()
     await button('Пауза').click()
     await button('Снять с паузы').click()
@@ -1476,6 +1642,7 @@ test('Заявка Авито: после переключения доступ�
       assert.deepEqual(await page.evaluate(() => window.opened), ['client',{avitoEventId:eventId}])
       const stream = page.getByRole('log', {name:'Переписка'})
       await stream.getByText(current.text, {exact:true}).waitFor()
+      assert.equal(await button(attachMenuLabel).count(), 0)
       assert.equal(await channelValue(page), 'radist:new')
       await stream.getByText('Входящее до переключения', {exact:true}).waitFor()
       if (!marks.length) await page.waitForRequest(req => req.method()==='PATCH' && req.postDataJSON()?.conversationId==='new')

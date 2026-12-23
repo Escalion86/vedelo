@@ -70,7 +70,7 @@ const mocks = {
       audits.push(item)
     },
   },
-  '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {} },
+  '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {}, DEFAULT_GOOGLE_CALENDAR_REMINDERS: { overrides: [] } },
   '@helpers/maxContact': { isValidMaxContact: () => true },
 }
 const cache = {}
