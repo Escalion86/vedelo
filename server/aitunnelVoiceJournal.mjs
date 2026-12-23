@@ -18,6 +18,46 @@ const parseUtcDate = (value) => {
 export const isNumericAitunnelCost = (cost) =>
   typeof cost === 'number' && cost >= 0 && Number.isSafeInteger(Math.round(cost * 1_000_000))
 
+const refusalStatuses = Object.freeze({
+  invalid_request: 400,
+  model_not_found: 400,
+  sensitive_data_blocked: 400,
+  authentication_failed: 401,
+  insufficient_balance: 402,
+  budget_exceeded: 402,
+  permission_denied: 403,
+})
+// provider_error не доказывает стадию отказа; upstream_invalid_response
+// тем более может означать уже выполненную генерацию. Только диагностика.
+const diagnosticTypes = new Set([...Object.keys(refusalStatuses), 'provider_error', 'upstream_invalid_response'])
+export const safeVoiceProviderCategory = (type) => diagnosticTypes.has(type) ? type : undefined
+export const isVoiceRefusalPair = (type, status) => typeof type === 'string' &&
+  Object.hasOwn(refusalStatuses, type) && refusalStatuses[type] === status
+
+export const hasCompleteVoiceJournal = (journal) => Boolean(journal &&
+  isAitunnelRequestId(journal.requestId) &&
+  typeof journal.sessionId === 'string' && journal.sessionId.trim() &&
+  journal.sentAt instanceof Date && journal.receivedAt instanceof Date &&
+  Number.isFinite(+journal.sentAt) && Number.isFinite(+journal.receivedAt) && journal.receivedAt >= journal.sentAt)
+
+export const readAitunnelVoiceRefusal = (response, payload) => {
+  const error = payload?.error
+  if (!response || response.ok || response.redirected ||
+      (response.url && response.url !== AITUNNEL_TRANSCRIPTION_URL) ||
+      response.headers.has('x-aitunnel-cost-pending') ||
+      response.headers.has('x-aitunnel-cost-rub') ||
+      response.headers.has('cost-rub') ||
+      !payload || Array.isArray(payload) || Object.keys(payload).length !== 1 ||
+      !error || Array.isArray(error) ||
+      // Не интерпретируем произвольную metadata: там могут быть признаки
+      // начисления. Любое расширение формы остаётся на обычной сверке.
+      Object.keys(error).some((key) => !['code', 'type', 'message', 'request_id'].includes(key)) ||
+      typeof error.message !== 'string' || !isVoiceRefusalPair(error.type, response.status) ||
+      error.code !== response.status || !isAitunnelRequestId(error.request_id) ||
+      error.request_id !== response.headers.get('x-request-id')) return null
+  return { category: error.type, status: response.status, requestId: error.request_id }
+}
+
 export const readAitunnelVoiceCost = async ({ requestId, sessionId, sentAt, receivedAt, model, key }) => {
   if (!key || !isAitunnelRequestId(requestId) || !sessionId || !model ||
       !Number.isFinite(+sentAt) || !Number.isFinite(+receivedAt) || +receivedAt < +sentAt) return null

@@ -12,7 +12,7 @@ const hooks = registerHooks({
           'data:text/javascript,' +
           encodeURIComponent(`
           const unexpected = () => { throw new Error('Unexpected billing call') }
-          export { unexpected as failPlatformAiUsage, unexpected as reservePlatformAiUsage, unexpected as settlePlatformAiUsage, unexpected as markPlatformAiDispatched, unexpected as rememberPlatformVoiceRequest }
+          export { unexpected as failPlatformAiUsage, unexpected as reservePlatformAiUsage, unexpected as settlePlatformAiUsage, unexpected as markPlatformAiDispatched, unexpected as rememberPlatformVoiceRequest, unexpected as rejectPlatformVoiceUsage }
         `),
         shortCircuit: true,
       }

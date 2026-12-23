@@ -8,7 +8,7 @@ import Users from '@models/Users'
 import { getUserTariffAccess } from '@helpers/tariffAccess'
 import dbConnect from '@server/dbConnect'
 import { acquireIncludedReservation, releaseIncludedReservation } from './aiIncludedArbitration.mjs'
-import { isAitunnelRequestId, isNumericAitunnelCost, readAitunnelVoiceCost } from './aitunnelVoiceJournal.mjs'
+import { AITUNNEL_TRANSCRIPTION_URL, hasCompleteVoiceJournal, isAitunnelRequestId, isNumericAitunnelCost, isVoiceRefusalPair, readAitunnelVoiceCost, readAitunnelVoiceRefusal } from './aitunnelVoiceJournal.mjs'
 import {
   debitWallet,
   releaseWalletHold,
@@ -308,6 +308,47 @@ const VOICE_LOOKUP_INTERVAL_MS = 30_000
 const VOICE_DISPATCH_RECOVERY_DELAY_MS = 5 * 60_000
 const includedVoice = { feature: 'voice_transcription', provider: 'aitunnel', source: 'platform', coveredByTariff: true }
 
+const noVoiceAccrual = {
+  providerCostMicrorubles: 0, reservedKopecks: 0, chargedKopecks: 0, uncoveredKopecks: 0,
+  promptTokens: 0, completionTokens: 0, totalTokens: 0, audioSeconds: 0, settlement: null,
+}
+const voiceRefusalCode = (category, status) => `AI_VOICE_REJECTED_${status}_${category.toUpperCase()}`
+const refusalJournal = (journal) => journal?.refusalProtocol === 1 &&
+  journal.method === 'POST' && journal.url === AITUNNEL_TRANSCRIPTION_URL && hasCompleteVoiceJournal(journal)
+const recordedVoiceRefusal = (usage) => usage?.status === 'failed' &&
+  refusalJournal(usage.voiceJournal) &&
+  isVoiceRefusalPair(usage.voiceJournal.refusal?.category, usage.voiceJournal.refusal?.status) &&
+  usage.errorCode === voiceRefusalCode(usage.voiceJournal.refusal.category, usage.voiceJournal.refusal.status) &&
+  Object.entries(noVoiceAccrual).every(([key, value]) => usage[key] === value)
+
+// Только текущий POST может записать доказанный отказ. Старые reconciliation
+// не переосмысливаются по HTTP/404. Сначала журнал, затем снятие того же токена.
+export const rejectPlatformVoiceUsage = async (reservation, sessionId, response, payload) => {
+  const refusal = readAitunnelVoiceRefusal(response, payload)
+  if (!refusal || !reservation?.coveredByTariff || !sessionId) return false
+  const lock = reservation.includedLock
+  const lockIdentity = lock && {
+    _id: lock._id, tenantId: String(reservation.tenantId), month: lock.month,
+    operationId: reservation.operationId, token: lock.token,
+  }
+  if (!lockIdentity || !await includedCollection().findOne(lockIdentity)) return false
+  const scope = { ...usageIdentity(reservation), ...includedVoice, status: 'dispatching',
+    includedLock: lock, userId: reservation.userId, model: reservation.model, ...noVoiceAccrual }
+  const usage = await AiUsage.findOne(scope).select('+voiceJournal').lean()
+  const journal = usage?.voiceJournal
+  if (!usage?.model || !refusalJournal(journal) ||
+      journal.sessionId !== sessionId || journal.requestId !== refusal.requestId) return false
+  if (!await includedCollection().findOne(lockIdentity)) return false
+  const updated = await AiUsage.findOneAndUpdate({ ...scope, voiceJournal: journal }, { $set: {
+    status: 'failed', errorCode: voiceRefusalCode(refusal.category, refusal.status),
+    'voiceJournal.refusal': { category: refusal.category, status: refusal.status },
+  } }, { returnDocument: 'after' }).lean()
+  if (!updated) return false
+  try { await releaseTenantAiIncluded(lock) }
+  catch { throw Object.assign(new Error('AI_VOICE_RELEASE_PENDING'), { code: 'AI_RECONCILIATION_REQUIRED' }) }
+  return true
+}
+
 const tryReconcileBusyVoice = async ({ tenantId, month, monthStart }) => {
   const tenant = String(tenantId)
   const collection = includedCollection()
@@ -320,9 +361,13 @@ const tryReconcileBusyVoice = async ({ tenantId, month, monthStart }) => {
   }
   const staleBefore = new Date(Date.now() - VOICE_DISPATCH_RECOVERY_DELAY_MS)
   const usage = await AiUsage.findOne({ ...scope, $or: [
-    { status: 'reconciliation' }, { status: 'succeeded' },
+    { status: 'reconciliation' }, { status: 'succeeded' }, { status: 'failed', 'voiceJournal.refusalProtocol': 1 },
     { status: 'dispatching', 'voiceJournal.receivedAt': { $lte: staleBefore } },
   ] }).select('+voiceJournal').lean()
+  if (usage?.status === 'failed') {
+    if (!recordedVoiceRefusal(usage)) return false
+    return releaseIncludedReservation(collection, owner)
+  }
   // Восстановление после сбоя между записью стоимости и снятием захвата.
   // Цена могла прийти сразу в ответе, без последующей сверки по журналу.
   if (usage?.status === 'succeeded') {
@@ -420,7 +465,8 @@ const usageIdentity = (reservation) => ({
 export const markPlatformAiDispatched = async (reservation, { trackVoiceJournal = false } = {}) => {
   if (!reservation?.usageId) return
   const voiceJournal = trackVoiceJournal && reservation.coveredByTariff && reservation.feature === 'voice_transcription'
-    ? { sessionId: randomUUID(), sentAt: new Date() } : null
+    ? { sessionId: randomUUID(), sentAt: new Date(), refusalProtocol: 1,
+      method: 'POST', url: AITUNNEL_TRANSCRIPTION_URL } : null
   const claimed = await AiUsage.updateOne(
     { ...usageIdentity(reservation), ...(voiceJournal ? includedVoice : {}), status: 'reserved' },
     { $set: { status: 'dispatching', ...(voiceJournal ? { voiceJournal } : {}) } }

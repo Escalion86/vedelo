@@ -89,14 +89,14 @@ test('автосверка диктовки через настоящий рез
     form.set('audio', audio, 'test.webm')
     return route(new Request('http://vedelo.test/voice', { method: 'POST', headers: { 'x-test-tenant': tenantId }, body: form }))
   }
-  const mockProvider = (subtest, { post, get }) => {
+  const mockProvider = (subtest, { post, get, redirect = () => 'error' }) => {
     const calls = []
     subtest.mock.method(globalThis, 'fetch', async (url, opts) => {
       assert.equal(opts.headers.Authorization, `Bearer ${key}`)
       assert.ok(opts.signal instanceof AbortSignal)
       if (opts.method === 'POST') {
         assert.equal(url, transcriptionUrl)
-        assert.equal(opts.redirect, 'error')
+        assert.equal(opts.redirect, redirect())
         const call = { method: 'POST', session: new Headers(opts.headers).get(sessionHeader), model: opts.body.get('model'), at: new Date().toISOString() }
         calls.push(call)
         return post(call, opts)
@@ -131,6 +131,327 @@ test('автосверка диктовки через настоящий рез
     })
     return () => connectionMock.mock.restore()
   }
+
+  await t.test('строгий отказ до генерации закрывается failed без расхода, новая диктовка проходит без GET', async (s) => {
+    const tenantId = await owner(), requestId = id(101)
+    const logs = []
+    s.mock.method(console, 'error', (...args) => logs.push(args))
+    let posts = 0
+    const calls = mockProvider(s, {
+      post() {
+        posts++
+        if (posts > 1) return voiceResponse(id(102), { text: 'Новая команда', usage: { cost_rub: 0.1 } })
+        return Response.json({ error: { code: 400, type: 'invalid_request', message: 'private audio secret', request_id: requestId } },
+          { status: 400, headers: { 'X-Request-Id': requestId } })
+      },
+      get() { assert.fail('отказы до генерации отсутствуют в журнале') },
+    })
+    const response = await submit(web, tenantId)
+    const body = await response.json()
+    assert.equal(response.status, 422)
+    assert.equal(body.code, 'VOICE_PROVIDER_REJECTED')
+    assert.equal(body.category, 'invalid_request')
+    assert.equal(body.providerStatus, 400)
+    const saved = await usage(tenantId)
+    assert.equal(saved.status, 'failed')
+    assert.equal(saved.providerCostMicrorubles, 0)
+    assert.equal(saved.chargedKopecks, 0)
+    assert.equal(await hold(tenantId), null)
+    assert.equal((await billing.getTenantAiIncludedState({ tenantId })).usedRub, 0)
+    assert.doesNotMatch(JSON.stringify([body, logs, saved.errorCode]), /private audio secret|audio-000|synthetic-platform-key/)
+    assert.equal((await submit(mobile, tenantId)).status, 200)
+    assert.deepEqual(calls.map(({ method }) => method), ['POST', 'POST'])
+    await checkNoCharge(tenantId)
+  })
+
+  await t.test('все разрешённые пары отказывают до генерации, тело и metadata не утекают', async (s) => {
+    const logs = []
+    s.mock.method(console, 'error', (...args) => logs.push(args))
+    let response, requestNumber = 110
+    const calls = mockProvider(s, { post() { return response }, get() { assert.fail('GET не нужен') } })
+    for (const [type, status, message] of [
+      ['invalid_request', 400, 'Сервис распознавания отклонил запрос.'],
+      ['model_not_found', 400, 'Модель распознавания недоступна.'],
+      ['sensitive_data_blocked', 400, 'Запрос отклонён из-за ограничения сервиса распознавания.'],
+      ['authentication_failed', 401, 'Сервис распознавания отказал в доступе.'],
+      ['insufficient_balance', 402, 'Достигнут лимит сервиса распознавания.'],
+      ['budget_exceeded', 402, 'Достигнут лимит сервиса распознавания.'],
+      ['permission_denied', 403, 'Сервис распознавания отказал в доступе.'],
+    ]) {
+      const tenantId = await owner(), requestId = id(requestNumber++)
+      response = Response.json({ error: { code: status, type, message: 'private audio secret', request_id: requestId } },
+        { status, headers: { 'X-Request-Id': requestId } })
+      const result = await submit(web, tenantId), body = await result.json()
+      assert.equal(result.status, 422, type)
+      assert.equal(body.category, type)
+      assert.equal(body.providerStatus, status)
+      assert.equal(body.error, `${message} Расходов нет. Если отказ повторяется, обратитесь в поддержку.`, type)
+      const saved = await usage(tenantId)
+      assert.equal(saved.status, 'failed')
+      assert.deepEqual(saved.voiceJournal.refusal, { category: type, status })
+      assert.equal(await hold(tenantId), null)
+      assert.doesNotMatch(JSON.stringify(saved), /private audio secret/)
+      assert.doesNotMatch(JSON.stringify([body, logs]), new RegExp(`${requestId}|${saved.voiceJournal.sessionId}|private audio secret|${key}`))
+      await checkNoCharge(tenantId)
+    }
+    assert.equal(calls.length, 7)
+  })
+
+  await t.test('неоднозначные формы, расходы, ID, редиректы и неизвестные категории не снимают резерв даже после 404', async (s) => {
+    const logs = []
+    s.mock.method(console, 'error', (...args) => logs.push(args))
+    let response, sequence = 150
+    const calls = mockProvider(s, { post() { return response }, get() { return new Response(null, { status: 404 }) } })
+    const variants = [
+      { error: { code: '400' } }, { error: { code: 401 } }, { error: { type: 'authentication_failed' } },
+      { error: { type: 'provider_error' } }, { error: { type: 'upstream_invalid_response' } },
+      { error: { type: 'private audio secret' } }, { error: { type: 'constructor' } },
+      { error: { type: { toString: 'private audio secret' } } }, { error: { type: null } },
+      { status: 500 }, { status: 401 }, { error: { request_id: id(999) } },
+      { headerId: null }, { headerId: '../private' }, { error: { request_id: '../private' } },
+      { error: { message: null } }, { error: { metadata: { cost_rub: 0, private: 'private audio secret' } } },
+      { error: { usage: { cost_rub: 0 } } }, { extra: { usage: { cost_rub: 0 } } },
+      { extra: { cost_rub: 0 } }, { extra: { text: 'Успешная расшифровка' } },
+      { extra: { text: '' } }, { extra: { cost_pending: true } },
+      { headers: { 'X-AITunnel-Cost-Pending': 'true' } },
+      { headers: { 'X-AITunnel-Cost-Rub': '0' } },
+      { headers: { 'cost-rub': '0' } },
+      { redirected: true }, { url: 'https://elsewhere.test/' }, { invalidJson: true },
+    ]
+    for (const variant of variants) {
+      const tenantId = await owner(), requestId = id(sequence++)
+      const status = variant.status || 400
+      const payload = { error: { code: status, type: 'invalid_request', message: 'private audio secret', request_id: requestId, ...variant.error }, ...variant.extra }
+      const headerId = variant.headerId === undefined ? requestId : variant.headerId
+      const headers = { ...(headerId === null ? {} : { 'X-Request-Id': headerId }), ...variant.headers }
+      response = variant.invalidJson ? new Response('private audio secret', { status, headers }) : Response.json(payload, { status, headers })
+      if (variant.redirected) Object.defineProperty(response, 'redirected', { value: true })
+      if (variant.url) Object.defineProperty(response, 'url', { value: variant.url })
+      const result = await submit(web, tenantId), body = await result.json()
+      assert.equal(result.status, 409, JSON.stringify(variant))
+      assert.equal(body.code, 'VOICE_PROVIDER_UNCONFIRMED')
+      assert.match(body.error, /Не отправляйте запись повторно/)
+      const saved = await usage(tenantId)
+      assert.equal(saved.status, 'reconciliation')
+      const lock = await hold(tenantId)
+      assert.equal(lock.token, saved.includedLock.token)
+      await assert.rejects(reserve(tenantId, 'after-uncertain'), { code: 'AI_INCLUDED_BUSY' })
+      assert.equal((await hold(tenantId)).token, lock.token)
+      assert.equal((await usage(tenantId)).status, 'reconciliation')
+      assert.doesNotMatch(JSON.stringify([body, logs, saved.errorCode]), /private audio secret|synthetic-platform-key|audio-000/)
+      await checkNoCharge(tenantId)
+    }
+    assert.equal(calls.filter(({ method }) => method === 'POST').length, variants.length)
+  })
+
+  await t.test('сбой снятия отказа восстанавливается без GET; испорченная привязка и новый владелец не освобождаются', async (s) => {
+    const tenantId = await owner(), requestId = id(200)
+    const calls = mockProvider(s, {
+      post() { return Response.json({ error: { code: 400, type: 'invalid_request', message: 'private', request_id: requestId } },
+        { status: 400, headers: { 'X-Request-Id': requestId } }) },
+      get() { assert.fail('записанный отказ восстанавливается без GET') },
+    })
+    const restoreRelease = failLockRelease(s)
+    try { await assert.rejects(transcribe(tenantId, 'release-refusal'), { code: 'AI_RECONCILIATION_REQUIRED' }) }
+    finally { restoreRelease() }
+    const saved = await usage(tenantId), lock = await hold(tenantId)
+    assert.equal(saved.status, 'failed')
+    assert.equal(saved.providerCostMicrorubles, 0)
+    for (const change of [
+      { 'includedLock.token': 'other-owner' }, { 'voiceJournal.refusalProtocol': 0 },
+      { 'voiceJournal.requestId': null }, { 'voiceJournal.receivedAt': null },
+      { 'voiceJournal.refusal.category': 'provider_error' },
+      { providerCostMicrorubles: 1 }, { settlement: { targetChargeKopecks: 1 } },
+    ]) {
+      await editUsage(tenantId, saved.operationId, { $set: change })
+      await assert.rejects(reserve(tenantId, 'invalid-refusal'), { code: 'AI_INCLUDED_BUSY' })
+      assert.equal((await hold(tenantId)).token, lock.token)
+      await editUsage(tenantId, saved.operationId, { $set: { includedLock: saved.includedLock, voiceJournal: saved.voiceJournal,
+        providerCostMicrorubles: 0, settlement: null } })
+    }
+    const recovering = await Promise.allSettled([
+      reserve(tenantId, 'after-refusal-release'), reserve(tenantId, 'competing-refusal-release'),
+    ])
+    assert.equal(recovering.filter(({ status }) => status === 'fulfilled').length, 1)
+    assert.equal(recovering.find(({ status }) => status === 'rejected').reason.code, 'AI_INCLUDED_BUSY')
+    const next = recovering.find(({ status }) => status === 'fulfilled').value
+    assert.equal((await hold(tenantId)).token, next.includedLock.token)
+    await billing.failPlatformAiUsage({ tenantId, usageId: saved._id, operationId: saved.operationId, includedLock: saved.includedLock })
+    assert.equal((await hold(tenantId)).token, next.includedLock.token)
+    await billing.failPlatformAiUsage(next)
+    assert.deepEqual(calls.map(({ method }) => method), ['POST'])
+    await checkNoCharge(tenantId)
+  })
+
+  await t.test('отказ не отменяет начатый расчёт, смену статуса, владельца или журнала между чтением и CAS', async (s) => {
+    let current, sequence = 210
+    mockProvider(s, {
+      post() { return Response.json({ error: { code: 400, type: 'invalid_request', message: 'private', request_id: current.requestId } },
+        { status: 400, headers: { 'X-Request-Id': current.requestId } }) },
+      get() { assert.fail('никаких повторных запросов') },
+    })
+    for (const change of [
+      { status: 'settling', settlement: { targetChargeKopecks: 7 } },
+      { status: 'succeeded', providerCostMicrorubles: 70000 },
+      { status: 'reconciliation' }, { providerCostMicrorubles: 70000 },
+      { 'voiceJournal.sessionId': 'other-session' }, { 'includedLock.token': 'other-token' },
+      { model: 'other-model' }, { userId: new mongoose.Types.ObjectId() },
+    ]) {
+      const tenantId = await owner()
+      current = { requestId: id(sequence++) }
+      const operationId = `cas-refusal-${tenantId}`
+      const originalUpdate = AiUsage.findOneAndUpdate
+      let intercepted = false
+      const hook = s.mock.method(AiUsage, 'findOneAndUpdate', function (filter, update, ...args) {
+        if (update?.$set?.['voiceJournal.refusal'] && !intercepted) {
+          intercepted = true
+          return { lean: async () => {
+            await editUsage(tenantId, operationId, { $set: change })
+            return originalUpdate.call(this, filter, update, ...args).lean()
+          } }
+        }
+        return originalUpdate.call(this, filter, update, ...args)
+      })
+      try { await assert.rejects(transcribe(tenantId, operationId), { code: 'VOICE_PROVIDER_UNCONFIRMED' }) }
+      finally { hook.mock.restore() }
+      assert.equal(intercepted, true)
+      const saved = await usage(tenantId)
+      assert.notEqual(saved.status, 'failed')
+      assert.equal(saved.voiceJournal.refusal, undefined)
+      assert.ok(await hold(tenantId))
+      if (change.providerCostMicrorubles) assert.equal(saved.providerCostMicrorubles, change.providerCostMicrorubles)
+      if (change.settlement) assert.deepEqual(saved.settlement, change.settlement)
+      await checkNoCharge(tenantId)
+    }
+  })
+
+  await t.test('личный ключ, кошелёк, звонки и live не используют доказательство отказа диктовки', async (s) => {
+    let requestId = id(230)
+    let personal = false
+    const calls = mockProvider(s, {
+      redirect: () => personal ? undefined : 'error',
+      post(call) {
+        assert.equal(call.session, null)
+        return Response.json({ error: { code: 400, type: 'invalid_request', message: 'private', request_id: requestId } },
+          { status: 400, headers: { 'X-Request-Id': requestId } })
+      },
+      get() { assert.fail('вне тарифной диктовки нет автосверки') },
+    })
+    for (const [included, opts, config] of [
+      [false, {}, {}], [true, { live: true }, {}], [true, { allowEmpty: true }, {}],
+      [true, { feature: 'call_transcription' }, {}],
+      [true, {}, { aiTranscriptionProvider: 'aitunnel', aitunnelKey: key }],
+    ]) {
+      const tenantId = await owner(included)
+      personal = Boolean(config.aitunnelKey)
+      await assert.rejects(transcribe(tenantId, `not-covered-voice-${tenantId}`, opts, config), /TRANSCRIPTION_HTTP_400/)
+      const saved = await usage(tenantId)
+      if (config.aitunnelKey) { assert.equal(saved, null); assert.equal(await hold(tenantId), null) }
+      else { assert.equal(saved.status, 'reconciliation'); assert.equal(saved.voiceJournal, undefined) }
+      requestId = id(Number(requestId.slice(-3)) + 1)
+    }
+    assert.equal(calls.length, 5)
+  })
+
+  await t.test('без полного журнала или при повторном ID отказ не становится бесплатным', async (s) => {
+    let tenantId, requestId, edit
+    const calls = mockProvider(s, {
+      post() {
+        const response = Response.json({ error: { code: 400, type: 'invalid_request', message: 'private', request_id: requestId } },
+          { status: 400, headers: { 'X-Request-Id': requestId } })
+        const read = response.json.bind(response)
+        response.json = async () => { if (edit) await editUsage(tenantId, `incomplete-refusal-${tenantId}`, edit); return read() }
+        return response
+      },
+      get() { assert.fail('резерв без полного журнала не сверяется') },
+    })
+    let sequence = 240
+    for (const change of [
+      { $unset: { 'voiceJournal.sentAt': '' } }, { $unset: { 'voiceJournal.receivedAt': '' } },
+      { $unset: { 'voiceJournal.sessionId': '' } }, { $unset: { 'voiceJournal.requestId': '' } },
+      { $unset: { 'voiceJournal.refusalProtocol': '' } },
+      { $set: { 'voiceJournal.method': 'GET' } },
+      { $set: { 'voiceJournal.url': 'https://elsewhere.test/' } },
+      { $set: { 'voiceJournal.sentAt': new Date('2099-01-01') } },
+    ]) {
+      tenantId = await owner(); requestId = id(sequence++); edit = change
+      await assert.rejects(transcribe(tenantId, `incomplete-refusal-${tenantId}`), { code: 'VOICE_PROVIDER_UNCONFIRMED' })
+      assert.equal((await usage(tenantId)).status, 'reconciliation')
+      assert.ok(await hold(tenantId))
+    }
+    edit = null; requestId = id(250); tenantId = await owner()
+    await assert.rejects(transcribe(tenantId, 'unique-refusal'), { code: 'VOICE_PROVIDER_REJECTED' })
+    tenantId = await owner()
+    await assert.rejects(transcribe(tenantId, 'duplicate-refusal'), { code: 'VOICE_PROVIDER_UNCONFIRMED' })
+    assert.equal((await usage(tenantId)).voiceJournal.requestId, undefined)
+    assert.ok(await hold(tenantId))
+    assert.equal(calls.length, 10)
+  })
+
+  await t.test('сеть и сбой записи отказа не раскрывают исходное исключение и сохраняют резерв', async (s) => {
+    const first = await owner(), second = await owner(), requestId = id(260)
+    let network = true
+    const calls = mockProvider(s, {
+      post() {
+        if (network) throw new Error('private audio secret network')
+        return Response.json({ error: { code: 400, type: 'invalid_request', message: 'private audio secret', request_id: requestId } },
+          { status: 400, headers: { 'X-Request-Id': requestId } })
+      },
+      get() { assert.fail('нет повторного запроса') },
+    })
+    await assert.rejects(transcribe(first, 'network'), (error) => {
+      assert.equal(error.code, 'AI_RECONCILIATION_REQUIRED')
+      assert.doesNotMatch(JSON.stringify([error.message, error]), /private audio secret/)
+      return true
+    })
+    assert.equal((await usage(first)).status, 'reconciliation')
+    assert.ok(await hold(first))
+    network = false
+    const originalUpdate = AiUsage.findOneAndUpdate
+    const hook = s.mock.method(AiUsage, 'findOneAndUpdate', function (filter, update, ...args) {
+      if (update?.$set?.['voiceJournal.refusal']) return { lean: async () => { throw new Error('private audio secret database') } }
+      return originalUpdate.call(this, filter, update, ...args)
+    })
+    try {
+      await assert.rejects(transcribe(second, 'failed-refusal-write'), (error) => {
+        assert.equal(error.code, 'AI_RECONCILIATION_REQUIRED')
+        assert.doesNotMatch(JSON.stringify([error.message, error]), /private audio secret/)
+        return true
+      })
+    } finally { hook.mock.restore() }
+    assert.notEqual((await usage(second)).status, 'failed')
+    assert.ok(await hold(second))
+    assert.equal(calls.length, 2)
+  })
+
+  await t.test('смена владельца настоящего захвата во время POST не снимает новый или чужой резерв', async (s) => {
+    const tenantId = await owner(), stranger = await owner(), requestId = id(270)
+    let replaced
+    const calls = mockProvider(s, {
+      post() {
+        const response = Response.json({ error: { code: 400, type: 'invalid_request', message: 'private', request_id: requestId } },
+          { status: 400, headers: { 'X-Request-Id': requestId } })
+        const read = response.json.bind(response)
+        response.json = async () => {
+          const original = await hold(tenantId)
+          replaced = { ...original, token: 'new-owner-token', operationId: 'new-owner-operation' }
+          await locks.replaceOne({ _id: original._id, tenantId, token: original.token }, replaced)
+          return read()
+        }
+        return response
+      },
+      get() { assert.fail('владелец захвата не соответствует операции') },
+    })
+    const foreign = await reserve(stranger, 'foreign-reservation')
+    await assert.rejects(transcribe(tenantId, 'replaced-owner'), { code: 'VOICE_PROVIDER_UNCONFIRMED' })
+    assert.equal((await usage(tenantId)).status, 'reconciliation')
+    assert.deepEqual(await hold(tenantId), replaced)
+    await assert.rejects(reserve(tenantId, 'must-remain-busy'), { code: 'AI_INCLUDED_BUSY' })
+    assert.deepEqual(await hold(tenantId), replaced)
+    assert.equal((await hold(stranger)).token, foreign.includedLock.token)
+    assert.equal(calls.length, 1)
+    await billing.failPlatformAiUsage(foreign)
+  })
 
   await t.test('заголовок сохранён до JSON; следующая диктовка Android сверяет Web без повторной отправки старой', async (s) => {
     const tenantId = await owner(), requestId = id(1)

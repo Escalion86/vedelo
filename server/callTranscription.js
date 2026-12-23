@@ -2,10 +2,11 @@ import {
   failPlatformAiUsage,
   markPlatformAiDispatched,
   rememberPlatformVoiceRequest,
+  rejectPlatformVoiceUsage,
   reservePlatformAiUsage,
   settlePlatformAiUsage,
 } from '@server/aiBilling'
-import { AITUNNEL_TRANSCRIPTION_URL, isAitunnelRequestId, isNumericAitunnelCost } from './aitunnelVoiceJournal.mjs'
+import { AITUNNEL_TRANSCRIPTION_URL, isAitunnelRequestId, isNumericAitunnelCost, safeVoiceProviderCategory } from './aitunnelVoiceJournal.mjs'
 import { getLocalAiProvider, isLocalAiEnabled, tryLocalAiProvider } from './localAiProvider.mjs'
 
 const TRANSCRIPTION_PROVIDERS = Object.freeze({
@@ -161,8 +162,9 @@ const transcribeBlobWithOpenAiCompatible = async ({
   const dictation = feature === 'voice_transcription' && !live && !allowEmpty
   const platformVoice = provider.name === 'artistcrm' && dictation && provider.apiUrl === AITUNNEL_TRANSCRIPTION_URL
   const coveredVoice = platformVoice && reservation?.coveredByTariff
+  let voiceSession
   try {
-    const voiceSession = reservation && await markPlatformAiDispatched(reservation, { trackVoiceJournal: coveredVoice })
+    voiceSession = reservation && await markPlatformAiDispatched(reservation, { trackVoiceJournal: coveredVoice })
     response = await fetch(provider.apiUrl, {
       method: 'POST',
       headers: {
@@ -180,11 +182,32 @@ const transcribeBlobWithOpenAiCompatible = async ({
     }
     payload = await response.json().catch(() => null)
   } catch (error) {
+    if (coveredVoice) {
+      try { await failPlatformAiUsage(reservation, 'AI_PROVIDER_NETWORK_FAILED') }
+      catch { /* Сбой БД не подтверждает отсутствие расхода и не раскрывается. */ }
+      throw Object.assign(new Error('AI_PROVIDER_NETWORK_FAILED'), { code: 'AI_RECONCILIATION_REQUIRED' })
+    }
     await failPlatformAiUsage(reservation, 'AI_PROVIDER_NETWORK_FAILED')
     throw error
   }
 
   if (!response.ok) {
+    if (coveredVoice) {
+      let rejected
+      const category = safeVoiceProviderCategory(payload?.error?.type)
+      try {
+        rejected = await rejectPlatformVoiceUsage(reservation, voiceSession, response, payload)
+        if (!rejected) await failPlatformAiUsage(reservation,
+          `AI_PROVIDER_HTTP_${response.status}${category ? `_${category.toUpperCase()}` : ''}`)
+      } catch {
+        // Ошибки БД могут содержать запрос и приватные данные журнала.
+        throw Object.assign(new Error('AI_VOICE_OUTCOME_UNCONFIRMED'), { code: 'AI_RECONCILIATION_REQUIRED' })
+      }
+      throw Object.assign(new Error(rejected ? 'VOICE_PROVIDER_REJECTED' : 'VOICE_PROVIDER_UNCONFIRMED'), {
+        code: rejected ? 'VOICE_PROVIDER_REJECTED' : 'VOICE_PROVIDER_UNCONFIRMED',
+        category, providerStatus: response.status,
+      })
+    }
     await failPlatformAiUsage(reservation, `AI_PROVIDER_HTTP_${response.status}`)
     throw new Error(`TRANSCRIPTION_HTTP_${response.status}`)
   }

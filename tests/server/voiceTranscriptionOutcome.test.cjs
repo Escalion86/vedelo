@@ -17,6 +17,7 @@ async function probe(t, payload, {busy=false, covered=true, status=200}={}) {
       isAiBalanceError:()=>false,
       reservePlatformAiUsage:async()=>{calls.push('reserve');if(busy)throw Object.assign(new Error('private data'),{code:'AI_INCLUDED_BUSY'});return reservation},
       markPlatformAiDispatched:async()=>calls.push('dispatch'),
+      rejectPlatformVoiceUsage:async()=>false,
       failPlatformAiUsage:async(r,code)=>{assert.equal(r,reservation); calls.push(code)},
       settlePlatformAiUsage:async(r,u)=>{assert.equal(r,reservation); calls.push(['cost',u.cost_rub])},
     }
@@ -45,7 +46,7 @@ test('не взимать новую плату с баланса за пуст�
   const r=await probe(t,{text:'',usage:{cost_rub:0.02}}, {covered:false});assert.deepEqual(r.calls,['reserve','dispatch','fetch','TRANSCRIPTION_EMPTY']);assert.equal(r.status,409)
 })
 test('временный отказ после отправки не маскируется как сбой микрофона',async t=>{
-  const r=await probe(t,{error:'private data'}, {status:503});assert.equal(r.status,502);assert.deepEqual(r.calls,['reserve','dispatch','fetch','AI_PROVIDER_HTTP_503']);assert.match(r.body.error,/распознаван/i)
+  const r=await probe(t,{error:'private data'}, {status:503});assert.equal(r.status,409);assert.equal(r.body.code,'VOICE_PROVIDER_UNCONFIRMED');assert.deepEqual(r.calls,['reserve','dispatch','fetch','AI_PROVIDER_HTTP_503']);assert.match(r.body.error,/распознаван/i);assert.match(r.body.error,/Не отправляйте запись повторно/)
 })
 test('обычный ответ: одна отправка и прежний расчёт',async t=>{
   const r=await probe(t,{text:'Готово',usage:{cost_rub:0.05}});assert.equal(r.status,200);assert.equal(r.body.transcript,'Готово');assert.deepEqual(r.calls,['reserve','dispatch','fetch',['cost',0.05]])

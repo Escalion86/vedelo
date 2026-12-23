@@ -4,6 +4,7 @@ import getRequestContext from '@server/getRequestContext'
 import { getTenantAiSettings } from '@server/aiSettings'
 import { transcribeAudioBlob } from '@server/callTranscription'
 import { getAiAssistantAccess, limitAiAssistant } from '@server/aiAssistantAccess'
+import { safeVoiceProviderCategory } from '../../../../server/aitunnelVoiceJournal.mjs'
 import {
   getAiBalanceErrorMessage,
   isAiBalanceError,
@@ -77,14 +78,34 @@ export async function POST(request) {
       return NextResponse.json({ success: false, code: 'AI_BALANCE', error: getAiBalanceErrorMessage(error) }, { status: 402 })
     }
     const [status, code, message] = voiceError(error)
+    const diagnostic = ['VOICE_PROVIDER_REJECTED', 'VOICE_PROVIDER_UNCONFIRMED'].includes(code) ? {
+      category: safeVoiceProviderCategory(error.category),
+      providerStatus: Number.isInteger(error.providerStatus) && error.providerStatus >= 400 && error.providerStatus <= 599
+        ? error.providerStatus : undefined,
+    } : {}
     // В журнал попадает только нормализованный код, не содержимое записи,
     // ответ провайдера или текст произвольного исключения.
-    console.error('[events/voice-transcript] failed', { code, status })
-    return NextResponse.json({ success: false, error: message, code }, { status })
+    console.error('[events/voice-transcript] failed', { code, status, ...diagnostic })
+    return NextResponse.json({ success: false, error: message, code, ...diagnostic }, { status })
   }
 }
 
 function voiceError(error) {
+  if (error?.code === 'VOICE_PROVIDER_REJECTED') {
+    const messages = {
+      invalid_request: 'Сервис распознавания отклонил запрос.',
+      model_not_found: 'Модель распознавания недоступна.',
+      authentication_failed: 'Сервис распознавания отказал в доступе.',
+      permission_denied: 'Сервис распознавания отказал в доступе.',
+      insufficient_balance: 'Достигнут лимит сервиса распознавания.',
+      budget_exceeded: 'Достигнут лимит сервиса распознавания.',
+      sensitive_data_blocked: 'Запрос отклонён из-за ограничения сервиса распознавания.',
+    }
+    const message = Object.hasOwn(messages, error.category) ? messages[error.category] : messages.invalid_request
+    return [422, error.code, `${message} Расходов нет. Если отказ повторяется, обратитесь в поддержку.`]
+  }
+  if (error?.code === 'VOICE_PROVIDER_UNCONFIRMED')
+    return [409, error.code, 'Сервис распознавания вернул ошибку. Исход и стоимость требуют сверки. Не отправляйте запись повторно, обратитесь в поддержку.']
   if (error?.code === 'AI_INCLUDED_BUSY')
     return [409, error.code, 'Предыдущий запрос ИИ ещё выполняется или ожидает сверки. Если ошибка повторяется, обратитесь в поддержку. Повторять запись сейчас не нужно.']
   if (error?.code === 'VOICE_COST_UNCONFIRMED')
@@ -96,8 +117,8 @@ function voiceError(error) {
   if (error?.message === 'TRANSCRIPTION_EMPTY')
     return [422, 'TRANSCRIPTION_EMPTY', 'Не удалось распознать речь. Проверьте микрофон и произнесите фразу отчётливее.']
   if (error?.name === 'TimeoutError' || error?.name === 'AbortError')
-    return [504, 'TRANSCRIPTION_TIMEOUT', 'Сервис распознавания не ответил вовремя. Перед повтором проверьте историю запросов ИИ.']
+    return [504, 'TRANSCRIPTION_TIMEOUT', 'Сервис распознавания не ответил вовремя. Исход запроса не подтверждён. Не отправляйте запись повторно, обратитесь в поддержку.']
   if (/^TRANSCRIPTION_HTTP_[45]\d{2}$/.test(error?.message))
-    return [502, error.message, 'Сервис распознавания отклонил запрос. Перед повтором проверьте историю запросов ИИ.']
+    return [502, error.message, 'Сервис распознавания вернул ошибку. Исход запроса не подтверждён. Не отправляйте запись повторно, обратитесь в поддержку.']
   return [500, 'TRANSCRIPTION_FAILED', 'Запись не удалось обработать на сервере. Обратитесь в поддержку и укажите время ошибки.']
 }
