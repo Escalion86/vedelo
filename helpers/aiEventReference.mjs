@@ -1,8 +1,49 @@
 import { getAiDraftToday, getZonedParts, localDateTimeToIso } from './aiEventDraftHints.mjs'
 
 const months = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ')
-export const paymentDateTimeSource = String.raw`(?:\d{1,2}\s+(?:${months.join('|')})|\d{1,2}[./]\d{1,2})(?:[./\s]+20\d{2}(?:\s+года)?)?\s+(?:в\s+)?\d{1,2}:\d{2}(?![\d:])`
-const workDate = /(?:^|[^\p{L}])(?:мероприяти[еяюи]|мероприятием|заказ(?:а|у|е|ом)?|заявк[аеиу]|свадьб[аеуы]|юбиле[йяюе]|корпоратив[ауе]?)\s*,?\s*(?:(?:котор(?:ое|ый|ая)\s+)?(?:прош[её]л|прошл[оа]|состоял(?:ся|ось|ась)|был[оа]?|будет|пройд[её]т)\s+)?(?:от\s+|на\s+)?(?:(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)|(\d{1,2})[./](\d{1,2}))(?:[./\s]+(20\d{2})(?:\s+года)?)?(?![\p{L}\d])(?:\s*,?\s*(?:в\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d))?/iu
+const calendarDateSource = String.raw`(?:\d{1,2}\s+(?:${months.join('|')})|\d{1,2}[./]\d{1,2})(?:[./\s]+20\d{2}(?:\s+года)?)?`
+const smallNumbers = 'ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать'.split(' ')
+const tens = ['двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто']
+const units = ['одна', 'две', ...smallNumbers.slice(1, 10)]
+const numberSource = String.raw`\d+|(?:${tens.join('|')})(?:\s+(?:${units.join('|')}))?|${smallNumbers.join('|')}|одна|две`
+const hours = String.raw`\s+час(?:а|ов)?(?!\p{L})`
+const minutes = String.raw`\s+минут(?:а|ы|у)?(?!\p{L})`
+const clockWithUnits = (prefix = '?:') => String.raw`(${prefix}${numberSource})${hours}(?:\s+(?:и\s+)?(${prefix}${numberSource})${minutes})?`
+const unitsClock = new RegExp(`^${clockWithUnits('')}$`, 'u')
+const clockEnd = String.raw`(?![\p{L}\d]|[:.]\d)`
+const amountTail = String.raw`(?!\s*(?:₽|(?:тыс(?:яч[аи]?)?|руб(?:л(?:ей|я|ь))?|р)(?![\p{L}\d])))`
+const workClockSource = String.raw`(?:\d+(?:[:.]\d+)+${amountTail}|${clockWithUnits()})${clockEnd}`
+const workClockReply = new RegExp(String.raw`^(?:в\s+)?(?<clock>${workClockSource})$`, 'iu')
+const paymentClockSource = String.raw`(?:\d{1,2}:\d{2}${amountTail}|${clockWithUnits()})${clockEnd}`
+export const paymentDateTimeSource = String.raw`${calendarDateSource}\s+(?:в\s+)?${paymentClockSource}`
+const paymentDateTime = new RegExp(String.raw`^(?<date>${calendarDateSource})\s+(?:в\s+)?(?<clock>${paymentClockSource})$`, 'iu')
+const predicate = String.raw`(?:(?:котор(?:ое|ый|ая)\s+)?(?:прош[её]л|прошл[оа]|состоял(?:ся|ось|ась)|был[оа]?|будет|пройд[её]т)\s+)`
+const workName = '(?:мероприяти[еяюи]|мероприятием|заказ(?:а|у|е|ом)?|заявк[аеиу]|свадьб[аеуы]|юбиле[йяюе]|корпоратив[ауе]?)'
+const workDate = new RegExp(String.raw`(?<!\p{L})${workName}\s*,?\s*${predicate}?(?:от\s+|на\s+)?(?<date>${calendarDateSource})(?![\p{L}\d])(?<time>(?:\s*,\s*|\s+)(?:${predicate}в\s+|(?:в\s+)?)(?<clock>${workClockSource}))?`, 'iu')
+
+function readDate(value) {
+  const [day, month, year] = value.toLowerCase().split(/[./\s]+/u)
+  return { day: Number(day), month: Number(month) || months.indexOf(month) + 1, year: Number(year) }
+}
+
+function readNumber(value) {
+  const [first, second] = value.toLowerCase().split(/\s+/u)
+  if (/^\d{1,2}$/u.test(value)) return Number(value)
+  if (first === 'одна') return 1
+  if (first === 'две') return 2
+  const ten = tens.indexOf(first)
+  if (ten >= 0) return (ten + 2) * 10 + (second ? readNumber(second) : 0)
+  const small = smallNumbers.indexOf(first)
+  return !second && small >= 0 ? small : NaN
+}
+
+function readClock(value) {
+  const compact = /^(\d{1,2})[:.](\d{2})$/u.exec(value)
+  const match = compact || unitsClock.exec(value.toLowerCase())
+  if (!match) return null
+  const hour = readNumber(match[1]), minute = readNumber(match[2] ?? '0')
+  return hour < 24 && minute < 60 ? { hour, minute } : null
+}
 
 const offsets = { позавчера: -2, вчера: -1, сегодня: 0, сейчас: 0, завтра: 1, послезавтра: 2 }
 
@@ -52,72 +93,80 @@ export function aiDebtMonth(text, timeZone, now = new Date()) {
 // Use a date to narrow the database query only when it qualifies the parent
 // work item. Dates on a payment, a task or the destination of a move are distinct.
 export function aiEventReference(text, timeZone, now = new Date(), { newWork = false } = {}) {
-  const [initial, ...answers] = text.toLowerCase().split('\nвопрос помощника:')
-  let request = initial
+  const [initial, ...answers] = text.split(/\nвопрос помощника:/iu)
+  const originalMatch = workDate.exec(initial)
+  let match = originalMatch
+  let timeReply
   const referenceReplies = []
   for (const turn of answers) {
-    const [question, answer] = turn.split('\nуточнение:')
+    const [question, answer] = turn.toLowerCase().split('\nуточнение:')
     if (!answer || !/(совпадений нет|уточните время начала|какую запись|дату и время начала|к какой записи|дата или время выбранной записи)/u.test(question)) continue
     const reply = answer.trim().replace(/[.!]$/u, '')
     const candidate = workDate.test(reply) ? reply : 'мероприятия ' + reply
     const found = workDate.exec(candidate)
     if (found) {
-      request = candidate
+      match = found
+      timeReply = undefined
       // Selecting a record does not consume any other instructions in the reply.
       const before = candidate.slice(0, found.index).trim()
       const after = candidate.slice(found.index + found[0].length).trim()
       if ((!before || /^(?:за|для|по|к|в)$/u.test(before)) && !after) referenceReplies.push(answer.trim())
-    } else if (/^(?:в )?\d\d?[:.]\d\d$/u.test(reply) && workDate.test(request)) {
-      request = request.replace(workDate, part => part.replace(/\s*,?\s*(?:в\s+)?\d{1,2}[:.]\d\d$/u, '') + ' ' + reply)
-      referenceReplies.push(answer.trim())
+    } else if (match) {
+      const clock = workClockReply.exec(reply)
+      if (clock) {
+        timeReply = clock
+        referenceReplies.push(answer.trim())
+      }
     }
   }
-  const originalMatch = workDate.exec(initial)
-  const match = workDate.exec(request)
   if (!match) return null
-  const day = Number(match[1] || match[3])
-  const month = match[2] ? months.indexOf(match[2]) + 1 : Number(match[4])
-  const hasTime = Boolean(match[6])
-  if (!hasTime && /^\s*,?\s*(?:в\s+)?\d{1,2}[:.]\d/u.test(request.slice(match.index + match[0].length)))
-    return { question: 'Проверьте дату и время начала. Такое время не найдено в календаре.' }
-  const hour = Number(match[6] || 0)
-  const minute = Number(match[7] || 0)
-  let year = Number(match[5]) || getZonedParts(now, timeZone).year
+  const { day, month, year: explicitYear } = readDate(match.groups.date)
+  const clock = timeReply?.groups.clock ?? match.groups.clock
+  const hasTime = Boolean(clock)
+  const time = hasTime ? readClock(clock) : { hour: 0, minute: 0 }
+  const invalidDate = { question: 'Проверьте дату и время начала. Такое время не найдено в календаре.' }
+  if (!time) return invalidDate
+  const { hour, minute } = time
+  let year = explicitYear || getZonedParts(now, timeZone).year
   const instant = () => new Date(localDateTimeToIso({ year, month, day, hour, minute }, timeZone))
   let start = instant()
-  const past = /(?:прош|состоял|был)/u.test(match[0])
+  const past = /(?:прош|состоял|был)/iu.test(match[0])
   // Search stays in the current year, but a new booking in January can follow December.
-  if (!match[5] && newWork && !past && getAiDraftToday(start, timeZone) < getAiDraftToday(now, timeZone)) {
+  if (!explicitYear && newWork && !past && getAiDraftToday(start, timeZone) < getAiDraftToday(now, timeZone)) {
     year++
     start = instant()
   }
-  if (!match[5] && start > now && past) {
+  if (!explicitYear && start > now && past) {
     year--
     start = instant()
   }
   const zoned = getZonedParts(start, timeZone)
   if (zoned.day !== day || zoned.month !== month || zoned.hour !== hour || zoned.minute !== minute)
-    return { question: 'Проверьте дату и время начала. Такое время не найдено в календаре.' }
+    return invalidDate
   const end = hasTime ? new Date(+start + 60000) :
     new Date(localDateTimeToIso({ year, month, day: day + 1, hour: 0, minute: 0 }, timeZone))
+  const date = timeReply
+    ? match[0].slice(0, match[0].length - (match.groups.time?.length ?? 0)) + ' ' + timeReply[0]
+    : match[0]
   return {
     start, end, hasTime, year,
     label: start.toLocaleString('ru-RU', {
       timeZone, dateStyle: 'short', ...(hasTime ? { timeStyle: 'short' } : {}),
     }),
-    date: match[0].trim(),
-    originalDate: originalMatch?.[0].trim(),
+    date: date.toLowerCase(),
+    originalDate: originalMatch?.[0],
     referenceReplies,
   }
 }
 
 export function aiPaymentDateTime(value, timeZone, workYear) {
-  const match = new RegExp(`^(?:${paymentDateTimeSource})$`, 'u').test(value) && workDate.exec(`мероприятие ${value}`)
-  if (!match?.[6] || match[0] !== `мероприятие ${value}`) return null
-  const year = Number(match[5]) || workYear
-  const day = Number(match[1] || match[3])
-  const month = match[2] ? months.indexOf(match[2]) + 1 : Number(match[4])
-  const hour = Number(match[6]), minute = Number(match[7])
+  const match = paymentDateTime.exec(value)
+  if (!match || match[0] !== value) return null
+  const time = readClock(match.groups.clock)
+  const { day, month, year: explicitYear } = readDate(match.groups.date)
+  const year = explicitYear || workYear
+  if (!time || !Number.isInteger(year)) return null
+  const { hour, minute } = time
   const iso = localDateTimeToIso({ year, month, day, hour, minute }, timeZone)
   const local = getZonedParts(new Date(iso), timeZone)
   return local.year === year && local.month === month && local.day === day &&

@@ -10,6 +10,8 @@ import { aiActionTarget, applyAiActions, pendingAiActions, prepareAiActions, rev
 import { processEventAiDraft } from '@server/eventAiDraft'
 import { parseClipboardPhone, requestsClipboardPhone } from '@helpers/aiAssistantClipboard.mjs'
 import { aiAssistantTarget, aiIntentQuestion, aiReadOnlyQuestion, explicitAiEventRequestKind, newWorkTaskIndex } from '@helpers/aiEventRequestKind.mjs'
+import { aiEventReference, aiTimeZone } from '@helpers/aiEventReference.mjs'
+import { paymentInstructionSource } from '@helpers/aiTransactionRequest.mjs'
 
 export async function GET(req) {
   try {
@@ -71,6 +73,13 @@ export async function POST(req) {
     const target = auto ? aiAssistantTarget(text) : null
     const action = auto && !target?.summary ? aiActionTarget(text) : null
     const explicit = explicitAiEventRequestKind(text, { allowQuestion: !(auto && voice) })
+    // A chain for a new job must not pick up a payment addressed to an
+    // existing job. Inspect the payment clause, not the new job's date.
+    if (explicit === 'clarify' && action?.chain) {
+      const clause = paymentInstructionSource(text.split('\nВопрос помощника:')[0]).split(/[;!?]|\.\s/u)[0]
+      if (aiEventReference(clause, aiTimeZone()))
+        return NextResponse.json({ intent: 'clarify', question: 'Транзакции относятся к существующей записи. Новую заявку оформите отдельно.' })
+    }
     if (!body.eventId && explicit === 'question' && !target?.summary)
       return NextResponse.json({ intent: 'question', question: aiReadOnlyQuestion })
     if (body.recordTarget !== undefined && (!action?.entity || !body.recordTarget))

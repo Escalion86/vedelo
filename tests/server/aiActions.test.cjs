@@ -24,7 +24,7 @@ test('assistant action plans on isolated standalone MongoDB', {
     '@server/aiChatCompletion': { requestAiChatCompletion: async input => {
       assert.equal(input.purpose, 'command')
       calls.push(input.messages)
-      return { content: JSON.stringify(answer) }
+      return { content: typeof answer === 'string' ? answer : JSON.stringify(answer) }
     } },
     '@server/activityHistory': { recordActivityHistory: async input => history.push(input.entityType) },
     '@server/googleCalendarSyncRequest': { queueSavedEventCalendarSync: async () => {} },
@@ -431,5 +431,240 @@ test('assistant action plans on isolated standalone MongoDB', {
     assert.deepEqual(await readPayments(), saved)
     assert.deepEqual(await readEvents(), originalEvents)
     assert.equal(await Clients.countDocuments(scope), 1)
+  })
+
+  await t.test('общее меню: оговорка, время операций и подтверждение через POST', async t => {
+    const workspace = id()
+    const { load: loadWeb } = await createLoader({
+      '@server/dbConnect': async () => mongoose.connection, './dbConnect': async () => mongoose.connection,
+      'next-auth': { getServerSession: async () => ({ user: { _id: workspace } }) },
+      '../app/api/auth/[...nextauth]/_options': {},
+    })
+    const web = loadWeb('app/api/events/ai-edit/route.js')
+    const Tariffs = loadWeb('models/Tariffs.js').default
+    const Users = loadWeb('models/Users.js').default
+    const SiteSettings = loadWeb('models/SiteSettings.js').default
+    const tariff = await Tariffs.create({ title: 'Проверка операций', allowAi: true })
+    await Users.collection.insertOne({ _id: new mongoose.Types.ObjectId(workspace), tariffId: tariff._id })
+    await SiteSettings.create({ tenantId: workspace, timeZone: 'Asia/Krasnoyarsk', custom: {
+      aiAnalysisProvider: 'aitunnel', aitunnelKey: 'fixture-only', aiAnalysisModel: 'test-model',
+    } })
+    const webPost = (input, expected) => post(input, expected, web)
+    const providerCalls = []
+    const now = new Date()
+    let year = Number(new Intl.DateTimeFormat('ru-RU', { year: 'numeric', timeZone: 'Asia/Krasnoyarsk' }).format(now))
+    if (new Date(`${year}-12-18T19:20:00+07:00`) > now) year--
+    const workAt = `${year}-12-18T19:20:00+07:00`
+    const paidAt = `${year}-12-18T20:00:00+07:00`
+    const text = 'Создай в мероприятии 18 декабря, которое было в 19 часов 20 минут, две транзакции. Первая транзакция — полная оплата 20 тысяч, ой, прошу прощения, 40 тысяч рублей. А вторая транзакция — расход 4 тысячи рублей за рекомендацию. Обе транзакции переводом.'
+    const modelRows = [
+      { kind: 'full', quote: 'Первая транзакция — полная оплата 20 тысяч, ой, прошу прощения, 40 тысяч рублей.' },
+      { kind: 'referral_out', quote: 'А вторая транзакция — расход 4 тысячи рублей за рекомендацию.' },
+    ]
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      assert.equal(url, 'https://api.aitunnel.ru/v1/chat/completions')
+      const body = JSON.parse(init.body)
+      assert.equal(body.model, 'test-model')
+      assert.deepEqual(body.response_format, { type: 'json_object' })
+      assert.deepEqual(Object.keys(JSON.parse(body.messages[1].content)), ['request'])
+      assert.doesNotMatch(body.messages[1].content, /19:20|Вопрос помощника|20:00/iu)
+      providerCalls.push(body)
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ operations: modelRows }) } }] })
+    })
+    const work = await Events.create({ tenantId: workspace, eventType: 'Концерт', status: 'active', eventDate: workAt, contractSum: 40000 })
+    await Events.create({ tenantId: workspace, status: 'active', eventDate: paidAt, contractSum: 90000 })
+    const scope = { tenantId: workspace, eventId: work._id }
+    await Tariffs.updateOne({ _id: tariff._id }, { $set: { allowAi: false } })
+    await webPost({ text, inputSource: 'voice' }, 403)
+    assert.equal(providerCalls.length, 0)
+    await Tariffs.updateOne({ _id: tariff._id }, { $set: { allowAi: true } })
+    const mixed = await webPost({ text: `${text} Создай новую заявку на встречу 20 декабря.`, inputSource: 'voice' })
+    assert.equal(mixed.intent, 'clarify')
+    assert.equal(mixed.planId, undefined)
+    assert.equal(mixed.fields, undefined)
+    assert.equal(providerCalls.length, 0)
+    for (const inputSource of ['voice', 'text']) {
+      const request = { text, inputSource }
+      const callsBefore = providerCalls.length
+      const selection = await webPost(request)
+      assert.deepEqual(selection.candidates?.map(item => item.id), [String(work._id)])
+      assert.equal(providerCalls.length, callsBefore)
+      const selected = { ...request, eventId: selection.candidates[0].id, mode: undefined }
+      const ask = await webPost(selected)
+      assert.match(ask.question, /когда|дату и время/iu)
+      assert.doesNotMatch(ask.question, /способ|назначение|сумму|начните|20\s*000/iu)
+      assert.equal(ask.eventId, selected.eventId)
+      assert.equal(ask.planId, undefined)
+      assert.equal(providerCalls.length, callsBefore + 1)
+      assert.equal(await Transactions.countDocuments(scope), 0)
+      const preview = await webPost({ ...selected, text: `${text}\nВопрос помощника: ${ask.question}\nУточнение: 18 декабря в 20:00` })
+      assert.equal(preview.eventId, selected.eventId)
+      assert.ok(preview.planId, JSON.stringify(preview))
+      assert.deepEqual(preview.transactionSummary, { count: 2, income: 40000, expense: 4000, net: 36000 })
+      assert.deepEqual(preview.eventPatch, {})
+      assert.equal(await Transactions.countDocuments(scope), 0)
+      assert.equal((await webPost({ mode: 'apply', planId: preview.planId })).done, true)
+      assert.equal((await webPost({ mode: 'apply', planId: preview.planId })).done, true)
+      const state = await (await web.GET(new Request(`http://test/api/events/ai-edit?planId=${preview.planId}`))).json()
+      assert.equal(state.done, true)
+      const rows = await Transactions.find(scope).sort({ type: -1 }).lean()
+      assert.deepEqual(rows.map(row => [row.type, row.amount, row.category, row.paymentMethod, row.date.toISOString()]), [
+        ['income', 40000, 'final_payment', 'transfer', new Date(paidAt).toISOString()],
+        ['expense', 4000, 'referral_out', 'transfer', new Date(paidAt).toISOString()],
+      ])
+      // Exercise the same phrase in both modes without a prior payment changing the balance.
+      if (inputSource === 'voice') assert.equal((await Transactions.deleteMany(scope)).deletedCount, 2)
+    }
+    assert.equal(await Events.countDocuments({ tenantId: workspace }), 2)
+    assert.equal((await Events.findOne({ tenantId: workspace, _id: work._id })).eventDate.toISOString(), new Date(workAt).toISOString())
+  })
+
+  await t.test('короткие уточнения сумм не переносятся между строками, ошибки модели не дают плана', async t => {
+    const workspace = id(), previousContext = context
+    context = { tenantId: workspace, user: { _id: owner } }
+    t.after(() => { context = previousContext })
+    const year = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', timeZone: 'Asia/Krasnoyarsk' }).format(new Date())
+    const workAt = `${year}-12-18T19:20:00+07:00`
+    const work = await Events.create({ tenantId: workspace, status: 'active', eventDate: workAt, contractSum: 40000 })
+    const eventId = String(work._id)
+    const main = 'Первая транзакция — полная оплата 20 или 40 тысяч рублей.'
+    const fee = 'Вторая транзакция — расход за рекомендацию, не знаю сколько.'
+    const text = `Создай в мероприятии 18 декабря в 19:20 две транзакции. ${main} ${fee} Обе транзакции переводом 19 декабря.`
+    const scope = { tenantId: workspace, eventId }
+    const request = { inputSource: 'voice', text }
+    assert.deepEqual((await post(request)).candidates.map(row => row.id), [eventId])
+    const choose = { ...request, eventId, mode: undefined }
+    const rows = [{ kind: 'full', quote: main }, { kind: 'referral_out', quote: fee }]
+    for (const bad of [
+      'сломанный ответ',
+      { operations: [rows[0]] },
+      { operations: [...rows].reverse() },
+      { operations: [rows[0], { ...rows[1], quote: fee.replace('не знаю сколько', '4000') }] },
+      { operations: [rows[0], { ...rows[1], kind: 'expense' }] },
+      { operations: [rows[0], { ...rows[1], date: workAt }] },
+      { operations: rows, actions: [{ entity: 'event', patch: { contractSum: 1 } }] },
+    ]) {
+      answer = bad
+      const failed = await post(choose)
+      assert.equal(failed.eventId, eventId)
+      assert.match(failed.question, /Сколько заплатил клиент/iu)
+      assert.equal(failed.planId, undefined)
+      assert.equal(await Transactions.countDocuments(scope), 0)
+    }
+    answer = { operations: rows }
+    const review = await post(choose)
+    assert.match(review.question, /Сколько заплатил клиент.*20\s000 или 40\s000/iu)
+    const reply = (previous, question, text) => `${previous}\nВопрос помощника: ${question}\nУточнение: ${text}`
+    const fixedIncome = reply(text, review.question, '40 тысяч')
+    const askFee = await post({ ...choose, text: fixedIncome })
+    assert.match(askFee.question, /Сколько вы .*за рекомендацию.*№ 2/iu)
+    assert.doesNotMatch(askFee.question, /начните|клиент/iu)
+    const ambiguous = reply(fixedIncome, askFee.question, '4 или 5 тысяч')
+    const retry = await post({ ...choose, text: ambiguous })
+    assert.match(retry.question, /за рекомендацию/iu)
+    let pending = ambiguous, question = retry.question
+    for (const amount of ['4 тысячи с чем-то', '4 процента', 'около четырех тысяч', 'приблизительно 4000', '4%']) {
+      pending = reply(pending, question, amount)
+      const next = await post({ ...choose, text: pending })
+      assert.equal(next.planId, undefined)
+      assert.match(next.question, /за рекомендацию.*№ 2/iu)
+      question = next.question
+    }
+    const fixedFee = reply(pending, `${question} 999999 ₽ наличными 25 декабря в 22:30?`, '4 тысячи')
+    const askTime = await post({ ...choose, text: fixedFee })
+    assert.match(askTime.question, /Укажите время/iu)
+    assert.doesNotMatch(askTime.question, /дату|способ|сумму/iu)
+    assert.equal(await Transactions.countDocuments(scope), 0)
+    const timed = reply(fixedFee, askTime.question, 'в 20:00')
+    const plan = await post({ ...choose, text: timed })
+    assert.ok(plan.planId, JSON.stringify(plan))
+    assert.deepEqual(plan.transactionSummary, { count: 2, income: 40000, expense: 4000, net: 36000 })
+    assert.ok(plan.steps[1].changes.some(({ field, after }) => field === 'category' && after === 'referral_out'))
+    assert.equal(await Transactions.countDocuments(scope), 0)
+    const advance = await Transactions.create({ ...scope, type: 'income', amount: 10000, category: 'deposit', date: workAt, paymentMethod: 'cash' })
+    assert.equal((await apply(plan)).conflict, true)
+    const conflict = await post({ ...choose, text: timed })
+    assert.match(conflict.question, /40\s000.*30\s000/iu)
+    assert.equal(conflict.planId, undefined)
+    assert.equal(await Transactions.countDocuments(scope), 1)
+    await Transactions.deleteOne({ ...scope, _id: advance._id })
+    assert.equal((await apply(plan)).done, true)
+    const saved = await Transactions.find(scope).sort({ amount: -1 }).lean()
+    assert.deepEqual(saved.map(row => [row.amount, row.paymentMethod, row.date.toISOString()]), [
+      [40000, 'transfer', `${year}-12-19T13:00:00.000Z`], [4000, 'transfer', `${year}-12-19T13:00:00.000Z`],
+    ])
+  })
+
+  await t.test('расход: приблизительная сумма и проценты требуют точного ответа на той же карточке', async t => {
+    const workspace = id(), previousContext = context
+    context = { tenantId: workspace, user: { _id: owner } }
+    t.after(() => { context = previousContext })
+    const work = await Events.create({ tenantId: workspace, status: 'active', eventDate: '2026-12-18T19:20:00+07:00' })
+    const eventId = String(work._id)
+    const reply = (previous, question, text) => `${previous}\nВопрос помощника: ${question}\nУточнение: ${text}`
+    for (const amount of ['4 тысячи с чем-то', '4 процента', 'около четырех тысяч', 'приблизительно 4000', '4%']) for (const time of [' в 21:00', '']) {
+      const text = `Внеси расход ${amount} наличными 19 декабря${time}`
+      answer = { actions: [{ entity: 'transaction', operation: 'create', patch: {
+        type: 'expense', category: 'expense', amount: 4000, paymentMethod: 'cash', date: '2026-12-19T14:00:00.000Z',
+      } }] }
+      const prepare = text => post({ text, eventId, mode: 'edit' })
+      const first = await prepare(text)
+      assert.equal(first.planId, undefined, text)
+      assert.equal(first.eventId, eventId, text)
+      assert.match(first.question || '', /сумма|сколько/iu, text)
+      const ambiguous = reply(text, first.question, amount)
+      const retry = await prepare(ambiguous)
+      assert.equal(retry.planId, undefined, ambiguous)
+      assert.match(retry.question || '', /сумма|сколько/iu, ambiguous)
+      const fixed = reply(ambiguous, retry.question, '4 тысячи')
+      const next = await prepare(fixed)
+      if (!time) {
+        assert.equal(next.planId, undefined, fixed)
+        assert.match(next.question || '', /укажите время/iu, fixed)
+      }
+      const preview = time ? next : await prepare(reply(fixed, next.question, 'в 21:00'))
+      assert.equal(preview.eventId, eventId, fixed)
+      assert.deepEqual(preview.transactionSummary, { count: 1, income: 0, expense: 4000, net: -4000 }, fixed)
+      const fields = Object.fromEntries(preview.steps[0].changes.map(({ field, after }) => [field, after]))
+      assert.equal(fields.date, '2026-12-19T14:00:00.000Z')
+      assert.equal(fields.paymentMethod, 'cash')
+    }
+    const initial = 'Внеси расход 5000 наличными 19 декабря в 21:00'
+    const approximate = reply(initial, 'Что исправить в операции?', '4%')
+    const retry = await post({ text: approximate, eventId, mode: 'edit' })
+    assert.equal(retry.planId, undefined)
+    assert.match(retry.question || '', /точная сумма/iu)
+    const corrected = await post({ text: reply(approximate, retry.question, '4 тысячи'), eventId, mode: 'edit' })
+    assert.deepEqual(corrected.transactionSummary, { count: 1, income: 0, expense: 4000, net: -4000 })
+    assert.equal(await Transactions.countDocuments({ tenantId: workspace }), 0)
+  })
+
+  await t.test('обычный доход и расход: спрашивает каждую неясную сумму отдельно, простой расход без модели', async t => {
+    const workspace = id(), previousContext = context
+    context = { tenantId: workspace, user: { _id: owner } }
+    t.after(() => { context = previousContext })
+    const year = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', timeZone: 'Asia/Krasnoyarsk' }).format(new Date())
+    const work = await Events.create({ tenantId: workspace, status: 'active', eventDate: `${year}-12-18T19:20:00+07:00` })
+    const eventId = String(work._id)
+    const callsBefore = calls.length
+    const simple = await post({ text: 'Внеси расход 500 рублей наличными 19 декабря в 21:00', eventId })
+    assert.deepEqual(simple.transactionSummary, { count: 1, income: 0, expense: 500, net: -500 })
+    assert.equal(calls.length, callsBefore)
+    const income = 'Доход 8 или 9 тысяч рублей переводом.'
+    const fee = 'Расход 3 или 4 тысячи рублей наличными.'
+    const text = `Создай две транзакции в мероприятии 18 декабря в 19:20. ${income} ${fee} Обе на 19 декабря в 20:00.`
+    answer = { operations: [{ kind: 'income', quote: income }, { kind: 'expense', quote: fee }] }
+    const found = await post({ text })
+    assert.deepEqual(found.candidates?.map(item => item.id), [eventId])
+    const request = { eventId, text, mode: 'edit' }
+    const first = await post(request)
+    assert.match(first.question, /доход.*8\s000 или 9\s000/iu)
+    const withIncome = `${text}\nВопрос помощника: ${first.question}\nУточнение: 9 тысяч`
+    const second = await post({ ...request, text: withIncome })
+    assert.match(second.question, /расход.*3\s000 или 4\s000/iu)
+    const preview = await post({ ...request, text: `${withIncome}\nВопрос помощника: ${second.question}\nУточнение: 4 тысячи` })
+    assert.ok(preview.planId, JSON.stringify(preview))
+    assert.deepEqual(preview.transactionSummary, { count: 2, income: 9000, expense: 4000, net: 5000 })
+    assert.equal(await Transactions.countDocuments({ tenantId: workspace }), 0)
   })
 })

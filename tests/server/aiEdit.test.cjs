@@ -91,6 +91,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.equal((await service.prepareAiEdit(editRequest)).intent, 'question')
     await assert.rejects(() => service.prepareAiEdit({ ...editRequest, tenantId: other, inputSource: 'voice' }), /не найдена/)
     const plan = await service.prepareAiEdit({ ...editRequest, inputSource: 'voice' })
+    assert.ok(plan.planId, plan.question)
     const read = (planId, ctx = context) => service.getAiEditPlan({ planId, tenantId: ctx.tenantId, userId: ctx.user._id })
     const storedBeforeRead = await Plans.findById(plan.planId).lean()
     assert.equal((await read(plan.planId)).done, false)
@@ -145,11 +146,127 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.equal((await prepare()).steps.length, 0)
     assert.equal(await Transactions.countDocuments({ tenantId }), 1)
     proposal = { actions: [{ ...payment, patch: { ...payment.patch, amount: 11000 } }] }
-    const concurrentPlans = await Promise.all([prepare(), prepare()])
+    const duplicate = () => service.prepareAiEdit({ ...editRequest, text: 'Внеси задаток 11000 наличными 20 октября 2026 года' })
+    const concurrentPlans = await Promise.all([duplicate(), duplicate()])
     const paymentResults = await Promise.all(concurrentPlans.map((p) => apply(p.planId)))
     assert.equal(paymentResults.filter((r) => r.done).length, 1)
     assert.equal(paymentResults.filter((r) => r.conflict).length, 1)
     assert.equal(await Transactions.countDocuments({ tenantId, amount: 11000 }), 1)
+    await t.test('совместная правка разрешает ровно запрошенные стоимость и задаток', async () => {
+      const request = { ...editRequest, text: 'Измени стоимость на 31000 и добавь задаток 12000 наличными 20 октября 2026 года' }
+      const cost = { entity: 'event', operation: 'update', id: request.eventId, patch: { contractSum: 31000 } }
+      const deposit = { ...payment, patch: { ...payment.patch, amount: 12000 } }
+      const before = await Plans.countDocuments({ tenantId, eventId: event._id })
+      const eventBefore = await Events.findOne({ tenantId, _id: event._id }).lean()
+      for (const actions of [
+        [cost, { ...deposit, patch: { ...deposit.patch, amount: 13000 } }],
+        [cost, { ...deposit, patch: { ...deposit.patch, type: 'expense', category: 'expense' } }],
+        [cost, { ...deposit, patch: { ...deposit.patch, date: '2026-10-21T10:00:00Z' } }],
+        [cost, { ...deposit, patch: { ...deposit.patch, paymentMethod: 'transfer' } }],
+        [{ ...cost, patch: { contractSum: 32000 } }, deposit],
+        [{ ...cost, patch: { ...cost.patch, description: 'Лишняя правка' } }, deposit],
+        [cost, deposit, { entity: 'client', operation: 'update', id: String(client._id), patch: { firstName: 'Мария' } }],
+      ]) {
+        proposal = { actions }
+        const rejected = await service.prepareAiEdit(request)
+        assert.ok(rejected.question && !rejected.planId, JSON.stringify(actions))
+      }
+      proposal = { actions: [cost, deposit] }
+      for (const text of ['Добавь задаток 12000 наличными 20 октября 2026 года', `${request.text} и добавь задачу`,
+        request.text.replace('12000 наличными', '12 наличными 000')]) {
+        const rejected = await service.prepareAiEdit({ ...request, text })
+        assert.ok(rejected.question && !rejected.planId, text)
+      }
+      assert.equal(await Plans.countDocuments({ tenantId, eventId: event._id }), before)
+      const allowed = await service.prepareAiEdit(request)
+      assert.deepEqual(allowed.eventPatch, { contractSum: 31000 })
+      assert.deepEqual(allowed.transactionSummary, { count: 1, income: 12000, expense: 0, net: 12000 })
+      assert.deepEqual(await Events.findOne({ tenantId, _id: event._id }).lean(), eventBefore)
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, amount: 12000 }), 0)
+    })
+    await t.test('ревью: обычная оплата с точным временем', async () => {
+      const request = { ...editRequest, text: 'Добавь оплату 5000 переводом 19 декабря в 20:00' }
+      const patch = { type: 'income', category: 'final_payment', amount: 5000, paymentMethod: 'transfer', date: '2026-12-19T13:00:00.000Z' }
+      proposal = { actions: [{ ...payment, patch }] }
+      const result = await service.prepareAiEdit(request)
+      assert.ok(result.planId, result.question)
+      assert.deepEqual(result.eventPatch, {})
+      assert.deepEqual(Object.fromEntries(result.steps[0].changes.map(({ field, after }) => [field, after])), patch)
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, amount: 5000 }), 0)
+    })
+    await t.test('точное время не переводит общий финансовый запрос в узкий разбор', async () => {
+      const request = { ...editRequest, text: 'Добавь транзакцию на 6000 переводом 19 декабря в 20:00' }
+      const row = { ...payment, patch: { type: 'income', category: 'other', amount: 6000, paymentMethod: 'transfer', date: '2026-12-19T13:00:00.000Z' } }
+      for (const actions of [
+        [row, { entity: 'event', operation: 'update', id: request.eventId, patch: { contractSum: 6000 } }],
+        [row, { ...row, patch: { ...row.patch, amount: 7000 } }],
+        [{ ...row, patch: { ...row.patch, amount: 7000 } }],
+        [{ ...row, patch: { ...row.patch, date: '2026-12-19T14:00:00.000Z' } }],
+      ]) {
+        proposal = { actions }
+        const rejected = await service.prepareAiEdit(request)
+        assert.ok(rejected.question && !rejected.planId, JSON.stringify(actions))
+      }
+      proposal = { actions: [row] }
+      const cancelled = await service.prepareAiEdit({ ...request, text: `${request.text}\nУточнение: Отмени команду.\nУточнение: переводом` })
+      assert.ok(cancelled.question && !cancelled.planId)
+      const ambiguousTime = await service.prepareAiEdit({ ...request, text: `${request.text}, в 21:00` })
+      assert.match(ambiguousTime.question, /время/)
+      assert.equal(ambiguousTime.planId, undefined)
+      const result = await service.prepareAiEdit(request)
+      assert.ok(result.planId, result.question)
+      assert.equal(JSON.parse(lastProviderRequest.messages[1].content).request, request.text)
+      assert.deepEqual(result.eventPatch, {})
+      assert.deepEqual(result.transactionSummary, { count: 1, income: 6000, expense: 0, net: 6000 })
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, amount: 6000 }), 0)
+    })
+    await t.test('ревью: уточнение способа заменяет прежнее отрицание только в своей операции', async () => {
+      const request = { ...editRequest, text: 'Полная оплата; вторая транзакция на 4000 рублей — расход. Обе транзакции указаны на 18 декабря в 20:00.' }
+      const initial = await service.prepareAiEdit(request)
+      assert.match(initial.question, /способ оплаты/)
+      const unclear = `${request.text}\nВопрос помощника: ${initial.question}\nУточнение: первую не наличными, вторую наличными`
+      const next = await service.prepareAiEdit({ ...request, text: unclear })
+      assert.equal(next.planId, undefined)
+      const result = await service.prepareAiEdit({ ...request, text: `${unclear}\nВопрос помощника: ${next.question}\nУточнение: первую переводом` })
+      assert.ok(result.planId, result.question)
+      assert.match(next.question, /способ оплаты/)
+      assert.deepEqual(result.steps.map(step => step.changes.find(({ field }) => field === 'paymentMethod').after), ['transfer', 'cash'])
+      const cancelled = await service.prepareAiEdit({ ...request,
+        text: `${unclear}\nУточнение: Отмени первую, вторую наличными.\nУточнение: первую переводом` })
+      assert.ok(cancelled.question && !cancelled.planId)
+    })
+    await t.test('ревью: обычная совместная правка стоимости и задаток', async () => {
+      const request = { ...editRequest, text: 'Поменяй стоимость на 31000 и добавь задаток 12000 наличными 20 октября 2026 года' }
+      const deposit = { ...payment, patch: { ...payment.patch, amount: 12000 } }
+      proposal = { actions: [deposit, { entity: 'event', operation: 'update', id: request.eventId, patch: { contractSum: 31000 } }] }
+      const result = await service.prepareAiEdit(request)
+      assert.ok(result.planId, result.question)
+      assert.deepEqual(result.eventPatch, { contractSum: 31000 })
+      assert.deepEqual(result.transactionSummary, { count: 1, income: 12000, expense: 0, net: 12000 })
+      const reverse = await service.prepareAiEdit({ ...request,
+        text: 'Запиши аванс 12000 наличными 20 октября 2026 года в 17 часов и 0 минут, обнови цену работы на 31000' })
+      assert.ok(reverse.planId, reverse.question)
+      assert.deepEqual(reverse.eventPatch, result.eventPatch)
+      assert.deepEqual(reverse.transactionSummary, result.transactionSummary)
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, amount: 12000 }), 0)
+    })
+    await t.test('ревью: назначение расхода на налоги не теряется', async () => {
+      const request = { ...editRequest, text: 'Внеси расход 4000 рублей на налоги наличными 19 декабря в 21:00' }
+      const patch = { type: 'expense', category: 'taxes', amount: 4000, paymentMethod: 'cash', date: '2026-12-19T14:00:00.000Z' }
+      proposal = { actions: [{ ...payment, patch }] }
+      const result = await service.prepareAiEdit(request)
+      assert.ok(result.planId, result.question)
+      assert.deepEqual(Object.fromEntries(result.steps[0].changes.map(({ field, after }) => [field, after])), patch)
+      proposal = { actions: [{ ...payment, patch: { ...patch, category: 'expense' } }] }
+      const unknown = await service.prepareAiEdit({ ...request, text: request.text.replace('на налоги', 'за аренду аппаратуры') })
+      assert.match(unknown.question, /назначение/)
+      assert.equal(unknown.planId, undefined)
+      proposal = { actions: [{ ...payment, patch: { ...patch, amount: 4, category: 'expense' } }] }
+      const fragments = await service.prepareAiEdit({ ...request, text: 'Внеси расход 4 наличными тысячи 19 декабря в 21:00' })
+      assert.match(fragments.question, /сумму/)
+      assert.equal(fragments.planId, undefined)
+      assert.equal(await Transactions.countDocuments({ tenantId, eventId: event._id, amount: 4000 }), 0)
+    })
     const foreignClient = await Clients.create({ tenantId: other, firstName: 'Чужой', phone: 79992222222 })
     const foreignEvent = await Events.create({ tenantId: other, clientId: foreignClient._id, status: 'active' })
     await Clients.updateOne({ _id: client._id, tenantId }, { $set: { phone: 79992222222 } })
@@ -237,6 +354,8 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       '@server/aiEventIntent': {}, '@server/eventAiDraft': {}, '@server/aiRecordDraft': {},
       '@helpers/aiAssistantClipboard.mjs': await import('../../helpers/aiAssistantClipboard.mjs'),
       '@helpers/aiEventRequestKind.mjs': await import('../../helpers/aiEventRequestKind.mjs'),
+      '@helpers/aiEventReference.mjs': await import('../../helpers/aiEventReference.mjs'),
+      '@helpers/aiTransactionRequest.mjs': await import('../../helpers/aiTransactionRequest.mjs'),
     })
     assert.equal((await route.POST(new Request('http://test', { method: 'POST', body: '{}' }))).status, 401)
     assert.equal((await route.GET(new Request(`http://test?planId=${plan.planId}`))).status, 401)

@@ -610,6 +610,139 @@ test('Голосом: полная оплата и расход в 20:00 для 
   }
 })
 
+test('Голосом: сумма и время операций уточняются без потери выбранного мероприятия', { timeout: 60000 }, async () => {
+  const original = 'Создай в мероприятии 18 декабря, которое было в 19 часов 20 минут, две транзакции. Первая транзакция — полная оплата 20 тысяч, ой, прошу прощения, 40 тысяч рублей. А вторая транзакция — расход 4 тысячи рублей за рекомендацию. Обе транзакции переводом.'
+  const amountTurn = ['Сколько вы перевели за рекомендацию?', '4 тысячи']
+  const dateTurn = ['Когда прошли обе операции? Укажите дату и время.', '18 декабря в 20:00']
+  const eventDate = '2026-12-18T12:20:00Z'
+  const transactionDate = '2026-12-18T13:00:00Z'
+  const selectedLabel = 'Анна · Свадьба · 18.12.2026, 19:20'
+  const pickerName = 'Выберите мероприятие'
+  const candidates = [
+    { id: 'other-event', title: 'Свадьба', client: 'Анна', date: transactionDate, localDateLabel: '18.12.2026, 20:00' },
+    { id: 'event', title: 'Свадьба', client: 'Анна', date: eventDate, localDateLabel: '18.12.2026, 19:20' },
+  ]
+  const plan = {
+    planId: 'referral-plan', eventId: 'event', eventTitle: 'Свадьба', clientName: 'Анна', eventDate,
+    canRevise: true, completed: [], timeZone: 'Asia/Krasnoyarsk',
+    transactionSummary: { count: 2, income: 40000, expense: 4000, net: 36000 },
+    steps: [['income', 'final_payment', 40000], ['expense', 'referral_out', 4000]].map(([type, category, amount]) => ({
+      entity: 'transaction', operation: 'create', changes: [
+        { field: 'type', label: 'Доход / расход', after: type },
+        { field: 'category', label: 'Категория', after: category },
+        { field: 'amount', label: 'Сумма', after: amount },
+        { field: 'date', label: 'Дата', after: transactionDate },
+        { field: 'paymentMethod', label: 'Способ оплаты', after: 'transfer' },
+      ],
+    })),
+  }
+
+  for (const [width, prompt, turns] of [
+    [1365, original, [dateTurn]],
+    // Вариант расшифровки с неясной суммой расхода: доход уточнять не нужно.
+    [390, original.replace('расход 4 тысячи рублей', 'расход 4 или 5 тысяч рублей'), [amountTurn, dateTurn]],
+  ]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, locale: 'ru-RU', timezoneId: plan.timeZone,
+      permissions: ['clipboard-read', 'clipboard-write'] })
+    page.setDefaultTimeout(5000)
+    const requests = [], unexpected = [], recordings = [], errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    try {
+      await page.addInitScript(() => {
+        window.AudioContext = window.webkitAudioContext = undefined
+        Object.defineProperty(window, 'speechSynthesis', { value: undefined })
+        Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } })
+        window.MediaRecorder = class {
+          static isTypeSupported() { return true }
+          start() { this.state = 'recording' }
+          stop() {
+            this.state = 'inactive'
+            this.ondataavailable?.({ data: new Blob(['voice'], { type: 'audio/webm' }) })
+            this.onstop?.()
+          }
+        }
+      })
+      const transcripts = [prompt, ...turns.map(([, answer]) => answer)]
+      await page.route('**/api/**', route => {
+        unexpected.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
+        return route.abort()
+      })
+      await page.route('**/api/events/voice-transcript', route => {
+        recordings.push(route.request().method())
+        return route.fulfill({ json: { transcript: transcripts[recordings.length - 1] } })
+      })
+      await page.route('**/api/events/ai-voice/tts', route => route.fulfill({ status: 204 }))
+      await page.route('**/api/events/ai-edit', route => {
+        const body = route.request().postDataJSON()
+        requests.push(body)
+        if (body.mode === 'apply') return route.fallback()
+        const turn = turns[requests.length - 2]
+        return route.fulfill({ json: !body.eventId ? { intent: 'edit', candidates }
+          : turn ? { intent: 'edit', question: turn[0] } : { intent: 'edit', ...plan } })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/cabinet/eventsUpcoming?terms=events`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      if (width === 390) await page.evaluate(() => document.body.classList.add('theme-dark'))
+      const button = name => page.getByRole('button', { name, exact: true })
+      const finishRecording = async () => {
+        await page.getByText('Говорите', { exact: true }).waitFor()
+        assert.equal(await button('Завершить запись').isEnabled(), true)
+        await button('Завершить запись').click()
+      }
+      await page.getByRole('button', { name: /^(Создать запись|Добавить заявку)/ }).click()
+      await button('Создать/Ред. голосом ИИ').click()
+      await finishRecording()
+      const picker = page.getByRole('dialog', { name: pickerName, exact: true })
+      await picker.getByRole('button', { name: `${selectedLabel} ИИ`, exact: true }).click()
+
+      let context = prompt
+      const expected = { text: prompt, eventId: 'event', supportsActionPlan: true, inputSource: 'voice' }
+      const prepared = [{ ...expected, eventId: null, mode: 'auto', deferClientCreation: true }, expected]
+      const clarification = page.getByRole('dialog', { name: 'Уточните запрос голосом' })
+      for (const [question, answer] of turns) {
+        await clarification.getByText(question, { exact: true }).waitFor()
+        assert.deepEqual(requests, prepared)
+        assert.equal(await clarification.getByText(context, { exact: true }).isVisible(), true)
+        assert.equal(await picker.count(), 0)
+        assert.equal(await clarification.getByRole('textbox').count(), 0)
+        assert.equal(await button('Заполнить вручную').count(), 0)
+        await clarification.getByRole('button', { name: 'Ответить голосом', exact: true }).click()
+        await finishRecording()
+        context += `\nВопрос помощника: ${question}\nУточнение: ${answer}`
+        prepared.push({ ...expected, text: context })
+      }
+
+      const preview = page.getByLabel('Предлагаемые изменения', { exact: true })
+      await preview.getByText(selectedLabel, { exact: true }).waitFor()
+      const steps = preview.locator('section')
+      assert.equal(await steps.count(), 2)
+      for (const [index, type, category, amount] of [
+        [0, 'Доход', 'Остаток оплаты', /40\s000/], [1, 'Расход', 'Комиссия выплаченная', /4\s000/],
+      ]) {
+        const step = steps.nth(index)
+        for (const text of ['Новая транзакция', `Доход / расход · ${type}`, `Категория · ${category}`,
+          'Дата · 18.12.2026, 20:00:00', 'Способ оплаты · Перевод']) {
+          assert.equal(await step.getByText(text, { exact: true }).isVisible(), true, text)
+        }
+        assert.equal(await step.getByText(new RegExp(`^Сумма · ${amount.source} ₽$`)).isVisible(), true)
+      }
+      assert.equal(await preview.getByText(/Итого без обязательств 36\s000 ₽/).isVisible(), true)
+      await button('Скопировать диалог').click()
+      await page.getByText('Диалог скопирован', { exact: true }).waitFor()
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), [
+        `Вы: ${prompt}`, `Вы: ${selectedLabel}`, ...turns.flatMap(([question, answer]) => [`ИИ: ${question}`, `Вы: ${answer}`]),
+      ].join('\n\n'))
+      assert.equal(await button('Применить изменения').isEnabled(), true)
+      assert.equal(await page.evaluate(() => window.createdDraft), undefined)
+      assert.deepEqual(recordings, transcripts.map(() => 'POST'))
+      assert.deepEqual(requests, prepared)
+      assert.deepEqual(unexpected, [])
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
 test('Две транзакции из текста сохраняют запрос и выбранное время, при конфликте виден первый результат', { timeout: 90000 }, async () => {
   for (const width of [390, 1365]) for (const dark of [false, true]) {
     const page = await browser.newPage({ viewport: { width, height: 850 }, timezoneId: 'UTC' })

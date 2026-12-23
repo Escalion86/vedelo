@@ -1,4 +1,4 @@
-import { fullPaymentIntent, parseAiTransactionRequest } from './aiTransactionRequest.mjs'
+import { fullPaymentIntent, parseAiTransactionRequest, refusesPaymentCommand } from './aiTransactionRequest.mjs'
 
 export const aiIntentQuestion = 'Уточните, что нужно сделать: создать новую запись, изменить существующую или получить справку? Для изменения укажите клиента, дату или название.'
 export const aiReadOnlyQuestion = 'Записи не изменены. Можно спросить об оплатах по конкретной работе или об остатке за месяц.'
@@ -50,6 +50,7 @@ export function explicitAiEventRequestKind(text, { allowQuestion = true } = {}) 
   const full = fullPaymentIntent(request)
   if (full === 'question') return full
   if (allowQuestion && /^(?:пожалуйста[, ]+)?(?:сколько|когда|где|как|како[йея]|какие|что|почему|кто|есть ли|можно ли|подскажи|покажи|расскажи)(?:\s|[?!,.])/u.test(request)) return 'question'
+  if (refusesPaymentCommand(request)) return 'clarify'
   const create = /(?:^|[\s,.;])(?:создай|оформи|заведи|добавь|запиши|создать)\s+(?:(?:новую|новый|новое)\s+)?(?:заявк[ау]|заказ|мероприятие)(?=$|[\s,.!?])/u.test(request)
   const edit = parseAiTransactionRequest(request).requested ||
     /(?:^|[\s,.;])(?:перенеси|измени|исправь|обнови|отредактируй|отмени|закрой|перенести|изменить)(?=$|[\s,.!?])|^(?:добавь|запиши|внеси|создай)\s+(?:оплату|задаток|расход|задачу|контакт|заметку)(?=$|[\s,.!?])/u.test(request)

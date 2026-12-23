@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { explicitAiEventRequestKind } from './aiEventRequestKind.mjs'
 import { aiEventReference } from './aiEventReference.mjs'
-import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource } from './aiTransactionRequest.mjs'
+import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource, paymentSpeech, resolvePaymentSpeech, simplePaymentSpeech } from './aiTransactionRequest.mjs'
 
 test('минуты не склеиваются с количеством транзакций', () => {
   for (const time of ['19:20', '19.20', '19:00']) {
@@ -199,4 +199,70 @@ test('полная оплата: не теряет отрицания, прот�
 test('полная оплата: не отбрасывает хвост после даты из ответа о выборе записи', () => {
   const text = fullRequest + '\nВопрос помощника: Совпадений нет.\nУточнение: мероприятие 18 декабря в 19:00 и добавь расход 6000'
   assert.ok(fullDetails(text + clarification('обе наличными')).question)
+})
+
+test('узкий разбор: отдельные цитаты, оговорка и только пользовательские данные', () => {
+  const originalDate = 'мероприятии 18 декабря, которое было в 19 часов 20 минут'
+  const full = 'Первая транзакция — полная оплата 20 тысяч, ой, прошу прощения, 40 тысяч рублей.'
+  const fee = 'А вторая транзакция — расход 4 тысячи рублей за рекомендацию.'
+  const text = `Создай в ${originalDate}, две транзакции. ${full} ${fee} Обе транзакции переводом.`
+  const model = { operations: [{ kind: 'full', quote: full }, { kind: 'referral_out', quote: fee }] }
+  const context = { full: true, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  const question = '\nВопрос помощника: 99 ₽ наличными 12 декабря в 22:22?\nУточнение: '
+  const solve = (request, value = model) => resolvePaymentSpeech(paymentSpeech(request, { originalDate }), value, context)
+  assert.match(solve(text).question, /дату и время/iu)
+  assert.deepEqual(solve(text + question + '18 декабря в 20:00.').items, [
+    { type: 'income', amount: 40000, category: 'final_payment', paymentMethod: 'transfer', date: '2026-12-18T13:00:00.000Z' },
+    { type: 'expense', amount: 4000, category: 'referral_out', paymentMethod: 'transfer', date: '2026-12-18T13:00:00.000Z' },
+  ])
+  for (const bad of [
+    { operations: [{ kind: 'full', quote: full.split(',')[0] }, model.operations[1]] },
+    { operations: [{ kind: 'full', quote: `${full} ${fee}` }] },
+    { operations: [model.operations[0], { kind: 'expense', quote: 'расход 4 тысячи рублей' }] },
+  ]) assert.equal(solve(text + question + '18 декабря в 20:00', bad).items, undefined)
+  for (const extra of ['Перенеси начало на 20:00.', 'И добавь задачу.', 'Пока не перевели.', 'Добавь третий расход 4000 ₽.'])
+    assert.equal(solve(`${text} ${extra}` + question + '18 декабря в 20:00').items, undefined, extra)
+})
+
+test('опасная команда не проходит, исправление суммы не считается отрицанием команды', () => {
+  assert.equal(explicitAiEventRequestKind('Не добавляй расход 4000 по мероприятию 18 декабря в 19:20'), 'clarify')
+  assert.equal(explicitAiEventRequestKind('Полная оплата не двадцать, а сорок тысяч'), 'edit')
+  const quote = 'Внеси полную оплату не 20 тысяч, а 40 тысяч переводом 19 декабря в 20:00'
+  const context = { full: true, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  const result = resolvePaymentSpeech(paymentSpeech(quote), { operations: [{ kind: 'full', quote }] }, context)
+  assert.deepEqual(result.items?.map(row => row.amount), [40000])
+})
+
+test('узкий разбор не превращает приблизительные суммы и проценты в рубли', () => {
+  const context = { full: false, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  for (const amount of ['4 тысячи с чем-то', '4 процента', 'около четырех тысяч', 'приблизительно 4000', '4%']) {
+    const quote = `Внеси расход ${amount} наличными 19 декабря в 21:00`
+    const speech = paymentSpeech(quote)
+    assert.equal(simplePaymentSpeech(speech, context)?.items, undefined, amount)
+    const solve = replies => resolvePaymentSpeech({ ...speech, replies }, { operations: [{ kind: 'expense', quote }] }, context)
+    for (const replies of [[], [amount]]) {
+      const state = solve(replies)
+      assert.equal(state.items, undefined, amount)
+      assert.match(state.question, /сумма|сколько/iu, amount)
+      assert.doesNotMatch(state.question, /или/iu, amount)
+    }
+    assert.deepEqual(solve([amount, '4 тысячи']).items, [
+      { type: 'expense', amount: 4000, category: 'expense', paymentMethod: 'cash', date: '2026-12-19T14:00:00.000Z' },
+    ], amount)
+  }
+})
+
+test('узкий разбор: назначение не теряется и обрывки суммы не склеиваются', () => {
+  const context = { full: false, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  for (const [purpose, category] of [['на налоги', 'taxes'], ['за проезд', 'travel'], ['организатору', 'organizer'], ['возврат клиенту', 'refund']]) {
+    const text = `Внеси расход 4000 рублей ${purpose} наличными 19 декабря в 21:00`
+    const speech = paymentSpeech(text)
+    assert.equal(simplePaymentSpeech(speech, context)?.items[0].category, category, text)
+    assert.equal(resolvePaymentSpeech(speech, { operations: [{ kind: 'expense', quote: text }] }, context).items, undefined, text)
+  }
+  for (const text of ['Внеси расход 4 наличными тысячи 19 декабря в 21:00', 'Внеси расход 4000 наличными 19 декабря в 21:00 за аренду аппаратуры']) {
+    const speech = paymentSpeech(text)
+    assert.equal(simplePaymentSpeech(speech, context), null, text)
+    assert.equal(resolvePaymentSpeech(speech, { operations: [{ kind: 'expense', quote: text }] }, context).items, undefined, text)
+  }
 })
