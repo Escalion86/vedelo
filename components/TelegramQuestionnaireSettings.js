@@ -5,7 +5,7 @@ import { faTrashAlt } from '@fortawesome/free-solid-svg-icons/faTrashAlt'
 import AppButton from '@components/AppButton'
 import CabinetIcon from './CabinetIcon'
 import IconActionButton from '@components/IconActionButton'
-import Input from '@components/Input'
+import IntegrationInput from '@components/IntegrationInput'
 import Notice from '@components/Notice'
 import Select from '@components/Select'
 import Textarea from '@components/Textarea'
@@ -179,8 +179,9 @@ const MediaPicker = ({ items, onUpload, onAddLink, onRemove, busy, uploading }) 
       {linkOpen && !atLimit ? (
         <div className="flex min-w-0 flex-col gap-2 rounded border border-gray-200 p-3">
           <Select label="Тип файла" aria-label="Тип файла" value={linkType} options={mediaTypes} onChange={setLinkType} disabled={busy} noMargin />
-          <Input
+          <IntegrationInput
             label="Прямая HTTPS-ссылка на файл"
+            pasteScope={linkType}
             ariaLabel="Прямая HTTPS-ссылка на файл"
             type="url"
             value={linkUrl}

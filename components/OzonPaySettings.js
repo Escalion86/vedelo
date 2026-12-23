@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import AppButton from '@components/AppButton'
 import ComboBox from '@components/ComboBox'
-import Input from '@components/Input'
+import IntegrationInput from '@components/IntegrationInput'
 import Notice from '@components/Notice'
 import { apiJson } from '@helpers/apiClient'
 import CopyField from '@components/CopyField'
@@ -116,8 +116,9 @@ const OzonPaySettings = ({ tenantId, settingsQuery }) => {
         ))}
       </div>
       <div className="grid min-w-0 gap-3 tablet:grid-cols-2">
-        <Input
+        <IntegrationInput
           label="Идентификатор токена (Access Key)"
+          pasteScope={tenantId}
           ariaLabel="Идентификатор токена (Access Key)"
           value={accessKey}
           onChange={(value) => edit('accessKey', value)}
@@ -139,8 +140,9 @@ const OzonPaySettings = ({ tenantId, settingsQuery }) => {
           fullWidth
           noMargin
         />
-        <Input
+        <IntegrationInput
           label="Секретный ключ (Secret Key)"
+          pasteScope={tenantId}
           ariaLabel="Секретный ключ (Secret Key)"
           type="password"
           value={draft.secretKey ?? ''}
@@ -153,8 +155,9 @@ const OzonPaySettings = ({ tenantId, settingsQuery }) => {
           fullWidth
           noMargin
         />
-        <Input
+        <IntegrationInput
           label="Секрет уведомлений (Notification Secret Key)"
+          pasteScope={tenantId}
           ariaLabel="Секрет уведомлений (Notification Secret Key)"
           type="password"
           value={draft.notificationSecretKey ?? ''}

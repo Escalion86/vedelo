@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import AppButton from '@components/AppButton'
 import Input from '@components/Input'
+import IntegrationInput from '@components/IntegrationInput'
 import Notice from '@components/Notice'
 import { apiJson } from '@helpers/apiClient'
 
@@ -131,8 +132,9 @@ export default function LocalAiSettings({ provider, settings, saving, disabled, 
       <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
         {isFu02 ? null : (
           <>
-            <Input
+            <IntegrationInput
               label="Базовый URL чата"
+              pasteScope={provider}
               ariaLabel="Базовый URL чата"
               placeholder="http://127.0.0.1:18010/v1"
               value={values.localAiBaseUrl}
@@ -141,8 +143,9 @@ export default function LocalAiSettings({ provider, settings, saving, disabled, 
               noMargin
               fullWidth
             />
-            <Input
+            <IntegrationInput
               label="Локальная модель"
+              pasteScope={provider}
               ariaLabel="Локальная модель"
               value={values.localAiModel}
               onChange={(value) => setValue('localAiModel', value)}
@@ -152,8 +155,9 @@ export default function LocalAiSettings({ provider, settings, saving, disabled, 
             />
           </>
         )}
-        <Input
+        <IntegrationInput
           label="URL распознавания аудио"
+          pasteScope={provider}
           ariaLabel="URL распознавания аудио"
           placeholder="http://127.0.0.1:18011/v1/audio/transcriptions"
           value={values.localAiTranscriptionUrl}

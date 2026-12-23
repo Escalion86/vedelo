@@ -18,6 +18,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import Input from '@components/Input'
+import IntegrationInput from '@components/IntegrationInput'
 import CopyField from '@components/CopyField'
 import Select from '@components/Select'
 import AppButton from '@components/AppButton'
@@ -1554,14 +1555,14 @@ const IntegrationsContent = () => {
               </Notice>
 
               <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
-                <Input
+                <IntegrationInput
                   label="Avito User ID"
                   value={avitoUserId}
                   onChange={(value) => saveCustom({ avitoUserId: value })}
                   noMargin
                   fullWidth
                 />
-                <Input
+                <IntegrationInput
                   label="Avito Client ID"
                   help={fieldHelp['integrations.avitoCredentials']}
                   value={avitoClientId}
@@ -1571,7 +1572,7 @@ const IntegrationsContent = () => {
                 />
               </div>
 
-              <Input
+              <IntegrationInput
                 label="Avito Client Secret"
                 value={avitoClientSecret}
                 onChange={(value) => saveCustom({ avitoClientSecret: value })}
@@ -1658,14 +1659,14 @@ const IntegrationsContent = () => {
               </Notice>
 
               <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
-                <Input
+                <IntegrationInput
                   label="VK Group ID"
                   value={vkGroupId}
                   onChange={(value) => saveCustom({ vkGroupId: value })}
                   noMargin
                   fullWidth
                 />
-                <Input
+                <IntegrationInput
                   label="Строка подтверждения Callback API"
                   help={fieldHelp['integrations.vkCallback']}
                   value={vkConfirmationCode}
@@ -1677,7 +1678,7 @@ const IntegrationsContent = () => {
                 />
               </div>
 
-              <Input
+              <IntegrationInput
                 label="Токен сообщества VK"
                 help={fieldHelp['integrations.vkToken']}
                 value={vkAccessToken}
@@ -1797,7 +1798,7 @@ const IntegrationsContent = () => {
                 ) : null}
               </Notice>
 
-              <Input
+              <IntegrationInput
                 label={
                   telegramStatusData?.hasBotToken
                     ? 'Новый токен бота для переподключения'
@@ -1917,7 +1918,7 @@ const IntegrationsContent = () => {
                 noMargin
               />
 
-              <Input
+              <IntegrationInput
                 label="Ключ Novofon"
                 value={novofonApiKey}
                 onChange={(value) => saveCustom({ novofonApiKey: value })}
@@ -2163,7 +2164,7 @@ const IntegrationsContent = () => {
               ) : (
                 <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
                   {aiAnalysisProvider === 'deepseek' ? (
-                    <Input
+                    <IntegrationInput
                       label="API-ключ DeepSeek"
                       type="password"
                       value={deepseekKey}
@@ -2172,7 +2173,7 @@ const IntegrationsContent = () => {
                       fullWidth
                     />
                   ) : (
-                    <Input
+                    <IntegrationInput
                       label="Ключ AITunnel"
                       type="password"
                       value={aitunnelKey}
@@ -2187,8 +2188,9 @@ const IntegrationsContent = () => {
                       fullWidth
                     />
                   )}
-                  <Input
+                  <IntegrationInput
                     label="Модель AI-анализа"
+                    pasteScope={aiAnalysisProvider}
                     help={fieldHelp['integrations.aiModels']}
                     value={aiAnalysisModel}
                     onChange={(value) =>
@@ -2203,7 +2205,7 @@ const IntegrationsContent = () => {
                 </div>
               )}
               {!developerAiProvider && aiAnalysisProvider === 'aitunnel' ? (
-                <Input
+                <IntegrationInput
                   label="Модель распознавания записей звонков"
                   value={aiTranscriptionModel}
                   onChange={(value) =>
@@ -2223,7 +2225,7 @@ const IntegrationsContent = () => {
                     ключ AITunnel.
                   </div>
                   <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
-                    <Input
+                    <IntegrationInput
                       label="Ключ AITunnel для распознавания (необязательно)"
                       type="password"
                       value={aitunnelKey}
@@ -2237,7 +2239,7 @@ const IntegrationsContent = () => {
                       noMargin
                       fullWidth
                     />
-                    <Input
+                    <IntegrationInput
                       label="Модель распознавания"
                       value={aiTranscriptionModel}
                       onChange={(value) =>

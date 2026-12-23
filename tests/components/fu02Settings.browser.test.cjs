@@ -6,15 +6,18 @@ const { startHarness } = require('./periodPickerHarness.cjs')
 const entry = `
   import { createRoot } from 'react-dom/client';
   import { createStore, Provider } from 'jotai';
+  import { bindQueryStore } from './state/queryCollectionBridge';
   import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
   import IntegrationsContent from './layouts/content/IntegrationsContent';
   import loggedUserAtom from '@state/atoms/loggedUserAtom';
   import siteSettingsAtom from '@state/atoms/siteSettingsAtom';
   const store = createStore();
+  const client = new QueryClient();
+  bindQueryStore(store, client);
   store.set(loggedUserAtom, window.qaUser);
   store.set(siteSettingsAtom, { custom: { aiAnalysisProvider: 'artistcrm', aiTranscriptionProvider: 'artistcrm' } });
   createRoot(document.getElementById('root')).render(
-    <Provider store={store}><QueryClientProvider client={new QueryClient()}>
+    <Provider store={store}><QueryClientProvider client={client}>
       <IntegrationsContent />
     </QueryClientProvider></Provider>
   );

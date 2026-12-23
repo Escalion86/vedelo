@@ -427,3 +427,277 @@ test('Радист: подпись уведомлений, сохранение 
     }))
   } finally { await h.close() }
 })
+
+const pasteMocks = {
+  ...mocks,
+  '@helpers/useSnackbar': `export default () => ({success(){},info(){},error(message){(window.notices ||= []).push(message)}})`,
+}
+const pasteEntry = radistEntry
+  .replace("role:'user'", "role:'dev'")
+  .replace('allowTelephony:true', 'allowAi:true, allowTelephony:true')
+  .replace("avitoEnabled:true", "aiAnalysisProvider:location.search==='?deepseek'?'deepseek':'aitunnel', aitunnelKey:'synthetic-key', avitoEnabled:true")
+
+async function clipboard(page, value, mode = 'value') {
+  await page.evaluate(({value,mode}) => {
+    navigator.clipboard.readText = () => {
+      window.reads = (window.reads || 0) + 1
+      if (mode === 'deny') return Promise.reject(new DOMException('Отказ','NotAllowedError'))
+      if (mode === 'delay') return new Promise(resolve => { window.finishPaste = () => resolve(value) })
+      return Promise.resolve(value)
+    }
+  }, {value,mode})
+}
+
+async function pasteField(page, label, value) {
+  const field = page.getByLabel(label, {exact:true})
+  const button = page.getByRole('button', {name:'Вставить '+label, exact:true})
+  assert.equal(await button.count(), 1, 'Нет кнопки вставки: '+label)
+  assert.equal(await field.locator('..').getByRole('button',{name:/^Скопировать/}).count(),0)
+  await clipboard(page, '  '+value+'  ')
+  const reads = await page.evaluate(() => window.reads || 0)
+  await button.click()
+  await page.waitForFunction(({label,value}) => [...document.querySelectorAll('input')].some(el => el.getAttribute('aria-label')===label && el.value===value), {label,value})
+  assert.equal(await page.evaluate(() => window.reads), reads+1)
+  const geometry=await button.evaluate(el => {
+    const input=el.closest('div:has(input)').querySelector('input')
+    const a=el.getBoundingClientRect(), b=input.getBoundingClientRect()
+    const frame=input.parentElement.parentElement.getBoundingClientRect()
+    return {button:a.toJSON(),input:b.toJSON(),viewport:innerWidth,
+      valid:a.width>=39.9 && a.height>=39.9 && a.left>=b.right && a.right<=innerWidth && a.right<=frame.right && a.top>=frame.top && a.bottom<=frame.bottom && Math.abs(a.y+a.height/2-b.y-b.height/2)<2}
+  })
+  assert.ok(geometry.valid, label+' — кнопка справа в рамке: '+JSON.stringify(geometry))
+  return field
+}
+
+test('Вставка: Avito, VK, Novofon, модели и ключи ИИ — реальные поля, обе темы и ширины', async () => {
+  const h=await startHarness(pasteEntry,pasteMocks)
+  try {
+    for (const width of [390,1365]) for (const dark of [false,true]) {
+      const page=await h.browser.newPage({viewport:{width,height:900}})
+      page.setDefaultTimeout(3000)
+      const errors=[]
+      page.on('pageerror', e=>errors.push(e.message))
+      for (const [section,fields] of [
+        ['Avito', [['Avito User ID','avitoUserId'],['Avito Client ID','avitoClientId'],['Avito Client Secret','avitoClientSecret']]],
+        ['VK', [['VK Group ID','vkGroupId'],['Строка подтверждения Callback API','vkGroupConfirmationCode'],['Токен сообщества VK','vkGroupAccessToken']]],
+        ['Novofon', [['Ключ Novofon','novofonApiKey']]],
+        ['ИИ', [['Ключ AITunnel','aitunnelKey'],['Модель AI-анализа','aiAnalysisModel'],['Модель распознавания записей звонков','aiTranscriptionModel']]],
+      ]) {
+        await page.goto(h.origin)
+        await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)
+        await page.getByRole('button',{name:new RegExp('^'+section)}).first().click()
+        await page.getByText('Как подключить',{exact:true}).waitFor()
+        for (const [label,key] of fields) {
+          const before=await page.evaluate(()=>window.writes.length)
+          const field=await pasteField(page,label,'synthetic-'+key)
+          assert.equal(await page.evaluate(()=>window.writes.length),before+1)
+          assert.equal(await page.evaluate(key=>window.writes.at(-1)[key],key),'synthetic-'+key)
+          if (/Secret|Токен|AITunnel/.test(label)) assert.equal(await field.getAttribute('type'),'password')
+        }
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+        assert.deepEqual(await page.evaluate(()=>window.copies),[])
+        if (section==='Avito') await capture(page,`avito-paste-${width}-${dark?'dark':'light'}`)
+      }
+      await page.goto(h.origin+'?deepseek')
+      await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)
+      await page.getByRole('button',{name:/^ИИ/}).first().click()
+      for (const label of ['API-ключ DeepSeek','Ключ AITunnel для распознавания (необязательно)','Модель распознавания']) {
+        await pasteField(page,label,'synthetic-model')
+      }
+      assert.deepEqual(errors,[])
+      await page.close()
+    }
+  } finally {await h.close()}
+})
+
+test('Вставка: отказ, пустота, длинный и многострочный буфер, ручная правка и уход из раздела', async () => {
+  const h=await startHarness(pasteEntry,pasteMocks)
+  try {
+    const page=await h.browser.newPage({viewport:{width:390,height:900}})
+    page.setDefaultTimeout(2500)
+    await page.goto(h.origin)
+    await page.getByRole('button',{name:/^Avito/}).click()
+    const field=page.getByPlaceholder('Avito Client ID',{exact:true})
+    const button=page.getByRole('button',{name:'Вставить Avito Client ID',exact:true})
+    assert.equal(await button.count(),1,'Нет кнопки вставки Avito')
+    await field.fill('вручную')
+    const before=await page.evaluate(()=>window.writes.length)
+    assert.equal(await page.evaluate(()=>window.reads||0),0)
+    for (const [value,mode] of [['','deny'],['   ','value'],['a\nb','value'],['a'.repeat(10000),'value']]) {
+      await clipboard(page,value,mode)
+      const notices=await page.evaluate(()=>window.notices?.length||0)
+      await button.click()
+      await page.waitForFunction(n=>(window.notices?.length||0)>n,notices)
+      assert.equal(await field.inputValue(),'вручную')
+      assert.equal(await page.evaluate(()=>window.writes.length),before)
+    }
+    await page.evaluate(()=>{navigator.clipboard.readText=undefined})
+    await button.click()
+    assert.equal(await field.inputValue(),'вручную')
+    await clipboard(page,'поздно','delay')
+    await button.click()
+    await field.fill('новая ручная правка')
+    const edits=await page.evaluate(()=>window.writes.length)
+    await page.evaluate(()=>window.finishPaste())
+    await page.waitForTimeout(50)
+    assert.equal(await field.inputValue(),'новая ручная правка')
+    assert.equal(await page.evaluate(()=>window.writes.length),edits)
+    await clipboard(page,'поздно','delay')
+    await button.click()
+    await page.getByPlaceholder('Avito User ID',{exact:true}).focus()
+    await page.evaluate(()=>window.finishPaste())
+    await page.waitForTimeout(50)
+    assert.equal(await field.inputValue(),'новая ручная правка')
+    assert.equal(await page.evaluate(()=>window.writes.length),edits)
+    await field.focus()
+    await page.keyboard.press('Tab')
+    assert.ok(await button.evaluate(el=>document.activeElement===el))
+    assert.equal(await button.evaluate(el=>getComputedStyle(el).cursor),'pointer')
+    await clipboard(page,'поздно','delay')
+    await button.click()
+    await page.getByRole('button',{name:'К интеграциям',exact:true}).click()
+    await page.evaluate(()=>window.finishPaste())
+    await page.waitForTimeout(50)
+    assert.equal(await page.evaluate(()=>window.writes.length),edits)
+    assert.ok((await page.evaluate(()=>window.notices)).every(text=>!text.includes('aaaa')&&!text.includes('новая ручная правка')))
+  } finally {await h.close()}
+})
+
+test('Вставка Telegram: оба состояния токена меняют только черновик', async () => {
+  const h=await startHarness(pasteEntry,pasteMocks)
+  try {
+    for (const width of [390,1365]) for (const dark of [false,true]) {
+    const page=await h.browser.newPage({viewport:{width,height:900}})
+    for (const hasBotToken of [false,true]) {
+      await page.route('**/api/integrations/telegram/status',route=>route.fulfill({json:{success:true,data:{hasBotToken}}}))
+      await page.goto(h.origin)
+      await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)
+      await page.getByRole('button',{name:/^Telegram/}).click()
+      const label=hasBotToken?'Новый токен бота для переподключения':'Токен бота из BotFather'
+      await page.getByPlaceholder(label,{exact:true}).waitFor()
+      const field=await pasteField(page,label,'synthetic-bot-token')
+      assert.equal(await field.getAttribute('type'),'password')
+      assert.deepEqual(await page.evaluate(()=>window.writes),[])
+      assert.deepEqual(await page.evaluate(()=>window.copies),[])
+      await page.unroute('**/api/integrations/telegram/status')
+    }
+    await page.close()
+    }
+  } finally {await h.close()}
+})
+
+const draftEntry = `
+  import {createRoot} from 'react-dom/client'
+  import {useState} from 'react'
+  import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+  import OzonPaySettings from './components/OzonPaySettings'
+  import LocalAiSettings from './components/LocalAiSettings'
+  window.writes=[]; window.copies=[]
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copies.push(value)}})
+  function Demo(){
+    const [disabled,setDisabled]=useState(false)
+    const [shown,setShown]=useState(true)
+    const [provider,setProvider]=useState('local')
+    return <><button onClick={()=>setDisabled(v=>!v)}>Блокировка</button>
+      <button onClick={()=>setShown(v=>!v)}>Видимость</button>
+      <button onClick={()=>setProvider(v=>v==='local'?'fu02':'local')}>Провайдер</button>
+      <OzonPaySettings tenantId="owner" settingsQuery={{data:{configured:false,accessKey:'',vat:'VAT_NONE'}}}/>
+      {shown && <LocalAiSettings provider={provider} disabled={disabled} settings={{}} onSave={async data=>window.writes.push(data)}/>}</>
+  }
+  createRoot(document.querySelector('#root')).render(<QueryClientProvider client={new QueryClient()}><Demo/></QueryClientProvider>)
+`
+
+test('Вставка: ключи Ozon и локальный ИИ сохраняют черновики только штатной кнопкой', async () => {
+  const h=await startHarness(draftEntry,{
+    ...pasteMocks,
+    '@helpers/apiClient':`export const apiJson=async (url,options)=>{window.writes.push(JSON.parse(options.body));return {configured:true,accessKey:'synthetic-access',vat:'VAT_NONE'}}`,
+  })
+  try {
+    for (const width of [390,1365]) for (const dark of [false,true]) {
+    const page=await h.browser.newPage({viewport:{width,height:900}})
+    await page.goto(h.origin)
+    await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)
+    const ozon=['Идентификатор токена (Access Key)','Секретный ключ (Secret Key)','Секрет уведомлений (Notification Secret Key)']
+    for (const label of ozon) await pasteField(page,label,'synthetic-access')
+    for (const label of ozon.slice(1)) assert.equal(await page.getByLabel(label,{exact:true}).getAttribute('type'),'password')
+    const writesBefore=await page.evaluate(()=>window.writes.length)
+    await clipboard(page,'x'.repeat(257))
+    await page.getByRole('button',{name:'Вставить '+ozon[0],exact:true}).click()
+    assert.equal(await page.getByLabel(ozon[0],{exact:true}).inputValue(),'synthetic-access')
+    assert.equal(await page.evaluate(()=>window.writes.length),writesBefore)
+    for (const label of ['Базовый URL чата','Локальная модель','URL распознавания аудио']) {
+      await pasteField(page,label,'https://example.test/model')
+    }
+    assert.equal(await page.getByRole('button',{name:'Вставить Таймаут, мс'}).count(),0)
+    assert.deepEqual(await page.evaluate(()=>window.writes),[])
+    await page.getByRole('button',{name:'Сохранить настройки',exact:true}).first().click()
+    await page.waitForFunction(()=>window.writes.length===1)
+    assert.deepEqual(await page.evaluate(()=>window.writes[0]),{enabled:true,accessKey:'synthetic-access',secretKey:'synthetic-access',notificationSecretKey:'synthetic-access'})
+    await page.getByRole('button',{name:'Сохранить настройки',exact:true}).last().click()
+    assert.equal(await page.evaluate(()=>window.writes[1].localAiModel),'https://example.test/model')
+    const field=page.getByLabel('Базовый URL чата',{exact:true})
+    for (const action of ['Блокировка','Видимость','Провайдер']) {
+      await clipboard(page,'поздно','delay')
+      await page.getByRole('button',{name:'Вставить Базовый URL чата',exact:true}).click()
+      await page.getByRole('button',{name:action,exact:true}).click()
+      await page.evaluate(()=>window.finishPaste())
+      await page.waitForTimeout(50)
+      if(action==='Блокировка') assert.equal(await field.inputValue(),'https://example.test/model')
+      await page.getByRole('button',{name:action,exact:true}).click()
+    }
+    assert.equal(await page.evaluate(()=>window.writes.length),2)
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    assert.deepEqual(await page.evaluate(()=>window.copies),[])
+    await page.close()
+    }
+  } finally {await h.close()}
+})
+
+test('Вставка: прямая ссылка файла Telegram остаётся черновиком, смена типа отменяет чтение', async () => {
+  const h=await startHarness(`
+    import {createRoot} from 'react-dom/client'
+    import TelegramQuestionnaireSettings from './components/TelegramQuestionnaireSettings'
+    window.copies=[];window.writes=[]
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copies.push(value)}})
+    createRoot(document.querySelector('#root')).render(<TelegramQuestionnaireSettings connected/>)
+  `,pasteMocks)
+  try {
+    for (const width of [390,1365]) for (const dark of [false,true]) {
+      const page=await h.browser.newPage({viewport:{width,height:900}})
+      const errors=[], patches=[]
+      page.on('pageerror', e=>errors.push(e.message))
+      let questionnaire={schemaVersion:2,revision:0,mode:'off',useTelegramGreeting:true,welcomeText:'',blocks:[],media:[],testChatIds:[]}
+      await page.route('**/api/integrations/telegram/questionnaire',route=>{
+        if(route.request().method()==='PATCH') {
+          questionnaire=route.request().postDataJSON()
+          patches.push(questionnaire)
+        }
+        return route.fulfill({json:{questionnaire}})
+      })
+      await page.goto(h.origin)
+      await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)
+      await page.getByRole('button',{name:'Добавить по ссылке',exact:true}).click()
+      const label='Прямая HTTPS-ссылка на файл'
+      const field=await pasteField(page,label,'https://example.test/synthetic.png')
+      assert.equal(await field.getAttribute('type'),'url')
+      assert.deepEqual(patches,[])
+      await clipboard(page,'https://example.test/late.png','delay')
+      await page.getByRole('button',{name:'Вставить '+label,exact:true}).click()
+      // Программная смена без ухода фокуса проверяет саму границу поля.
+      await page.getByRole('combobox',{name:'Тип файла',exact:true}).selectOption('video')
+      await page.evaluate(()=>window.finishPaste())
+      await page.waitForTimeout(50)
+      assert.equal(await field.inputValue(),'https://example.test/synthetic.png')
+      await page.getByRole('button',{name:'Добавить ссылку',exact:true}).click()
+      assert.deepEqual(patches,[])
+      await page.getByRole('button',{name:'Сохранить сценарий',exact:true}).click()
+      await page.waitForFunction(()=>!document.querySelector('form[aria-busy="true"]'))
+      assert.equal(patches.length,1)
+      assert.deepEqual(patches[0].media,[{type:'video',url:'https://example.test/synthetic.png'}])
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      assert.deepEqual(await page.evaluate(()=>window.copies),[])
+      assert.deepEqual(errors,[])
+      await page.close()
+    }
+  } finally {await h.close()}
+})
