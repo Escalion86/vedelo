@@ -121,15 +121,24 @@ test('Google import: real Mongo, mobile context, separate OAuth and durable repl
     const helpers = await import('../../helpers/googleCalendarImport.mjs'), contacts = await import('../../helpers/aiEventDraftContacts.mjs'), hints = await import('../../helpers/aiEventDraftHints.mjs')
     let items = [], analyses = 0, analyze = async () => ({ content: JSON.stringify({ eventType: 'Тест' }) })
     const emptyFind = { find: () => ({ select: () => ({ lean: async () => [] }), lean: async () => [] }) }
-    const route = load('app/api/events/google-import/route.js', {
-      ...common, '@models/Events': Events, '@models/Clients': Clients, '@models/Services': emptyFind, '@models/AiUsage': emptyFind,
+    const serviceId = String(new mongoose.Types.ObjectId())
+    const service = { _id: serviceId, title: 'Выездное шоу', description: 'Внутренняя заметка услуги', price: 987654 }
+    const serviceModel = { find: filter => {
+      assert.deepEqual(filter, { tenantId: String(a) })
+      return { select: () => ({ lean: async () => [service] }) }
+    } }
+    const routeMocks = {
+      ...common, '@models/Events': Events, '@models/Clients': Clients, '@models/Services': serviceModel, '@models/AiUsage': emptyFind,
       '@models/SiteSettings': { findOne: () => ({ select: () => ({ lean: async () => ({ timeZone: 'UTC' }) }) }) },
       '@helpers/googleCalendarParsers': load('helpers/googleCalendarParsers.js', {}), '@helpers/googleCalendarImport.mjs': helpers,
       '@helpers/aiEventDraftContacts.mjs': contacts, '@helpers/aiEventDraftHints.mjs': hints,
       '@server/activityHistory': { recordActivityHistory: async () => {} }, '@server/aiSettings': { getTenantAiSettings: async () => ({}) },
       '@server/aiBilling': { getPlatformAiAccessQuote: async () => ({}), isAiBalanceError: e => e.code === 'BALANCE', getAiBalanceErrorMessage: () => 'Balance' },
-      '@server/aiChatCompletion': { getAiAnalysisProviderConfig: () => ({ name: 'user_key' }), requestAiChatCompletion: async () => { analyses++; return analyze() } },
+      '@server/aiChatCompletion': { getAiAnalysisProviderConfig: () => ({ name: 'user_key' }), requestAiChatCompletion: async args => { analyses++; return analyze(args) } },
       '@server/googleCalendarClient': { listCalendarEvents: async () => ({ items }) }, '@server/googleImportOperation': operation,
+    }
+    const route = load('app/api/events/google-import/route.js', {
+      ...routeMocks, '@server/eventAiDraft': load('server/eventAiDraft.js', routeMocks),
     })
     const item = id => ({ id, summary: 'Работа', description: 'Клиент +7 900 000-00-01', start: { dateTime: '2026-01-15T10:00:00Z' }, end: { dateTime: '2026-01-15T11:00:00Z' } })
     const request = ids => req({ timeMin: '2026-01-01', timeMax: '2026-02-01', eventIds: ids, groupId: 'same-group', calendarId: 'source' })
@@ -157,6 +166,28 @@ test('Google import: real Mongo, mobile context, separate OAuth and durable repl
       try { assert.equal((await (await route.POST(request(['write-failed']))).json()).data.results[0].status, 'error') } finally { Events.findOneAndUpdate = original }
       const count = analyses; assert.equal((await (await route.POST(request(['write-failed']))).json()).data.created, 1); assert.equal(analyses, count)
       assert.equal((await Events.findOne({ tenantId: a, googleCalendarId: 'write-failed' }).lean()).contractSum, 5000)
+    })
+    await t.test('cached extraction from before the change cannot restore model client IDs or free-form warnings', async () => {
+      const saved = await Clients.findOne({ tenantId: a }).lean()
+      const row = { ...item('legacy-analysis'), description: 'Юбилей. Стоимость 5000 рублей.' }
+      items = [row]
+      const count = analyses
+      await operation.withGoogleImportOperation({ tenantId: String(a), calendarId: 'source', sourceId: row.id }, op => op.save({
+        analysisStarted: true,
+        analysis: {
+          sourceText: helpers.getGoogleImportSourceText(row),
+          fields: { contractSum: 5000, clientId: String(saved._id) },
+          parsed: { clientId: String(saved._id), clientPhone: saved.phone },
+          warnings: ['Свободный ответ модели', 'ИИ-провайдер недоступен: импортированы только данные Google Calendar.'],
+        },
+      }))
+      const result = await (await route.POST(request([row.id]))).json()
+      assert.equal(result.data.created, 1)
+      assert.equal(analyses, count)
+      const event = await Events.findOne({ tenantId: a, googleCalendarId: row.id }).lean()
+      assert.equal(event.contractSum, 5000)
+      assert.equal(event.clientId, null)
+      assert.deepEqual(event.calendarImportWarnings, ['ИИ-провайдер недоступен: импортированы только данные Google Calendar.'])
     })
     await t.test('source mismatch, tariff and expired session cannot import foreign data', async () => {
       assert.equal((await route.POST(req({ timeMin: '2026-01-01', timeMax: '2026-02-01', calendarId: 'foreign' }))).status, 409)
@@ -191,6 +222,56 @@ test('Google import: real Mongo, mobile context, separate OAuth and durable repl
       await operation.withGoogleImportOperation(scope, async op => { assert.equal(op.id, old.id); await op.save({ completed: true }) })
       await operation.withGoogleImportOperation({ ...scope, tenantId: String(b) }, async op => { assert.notEqual(op.id, old.id); assert.equal(op.row.completed, false) })
       release(); await first
+    })
+    await t.test('provider request preserves calendar text, excludes CRM clients and uses title-only service references', async () => {
+      const saved = await Clients.create({ tenantId: a, firstName: 'Валентина', secondName: 'Михайлова', phone: '79000000042', email: 'private@example.test', description: 'Заметка клиента' })
+      const before = await Clients.countDocuments({ tenantId: a })
+      const row = { ...item('private-catalog'), summary: 'Юбилей', description: 'Нужен фокусник. Стоимость 5000 рублей.' }
+      items = [row]
+      let messages
+      analyze = async args => {
+        messages = args.messages
+        return { content: JSON.stringify({ clientId: String(saved._id), clientName: 'Валентина', clientPhone: saved.phone,
+          clientEmail: saved.email, servicesIds: ['service-1', 'unknown'], contractSum: 5000,
+          warnings: ['Свободный ответ модели', 'money_ambiguous'] }) }
+      }
+      const result = await (await route.POST(request([row.id]))).json()
+      assert.equal(result.data.created, 1)
+      assert.deepEqual(messages.map(message => message.role), ['system', 'user', 'user'])
+      assert.equal(messages.at(-1).content, helpers.getGoogleImportSourceText(row))
+      assert.deepEqual(JSON.parse(messages[1].content), { services: [{ ref: 'service-1', title: service.title }] })
+      for (const hidden of [saved._id, saved.firstName, saved.secondName, saved.phone, saved.email, saved.description, service._id, service.description, service.price]) assert.ok(!JSON.stringify(messages).includes(String(hidden)), String(hidden))
+      const event = await Events.findOne({ tenantId: a, googleCalendarId: row.id }).lean()
+      assert.equal(event.clientId, null)
+      assert.ok(!event.calendarImportAiFields.includes('clientId'))
+      assert.deepEqual(event.servicesIds.map(String), [serviceId])
+      assert.equal(event.contractSum, 5000)
+      assert.deepEqual(result.data.results[0].warnings, ['Перепроверьте сумму в исходном описании.'])
+      assert.deepEqual(event.calendarImportWarnings, result.data.results[0].warnings)
+      assert.equal(await Clients.countDocuments({ tenantId: a }), before)
+    })
+    await t.test('calendar import links only locally confirmed clients; shared phone cannot create or link', async () => {
+      const own = await Clients.create({ tenantId: a, firstName: 'Ирина', secondName: 'Громова', phone: '79000000043' })
+      await Clients.create({ tenantId: a, firstName: 'Полина', phone: '79000000044' })
+      await Clients.create({ tenantId: a, firstName: 'Вера', whatsapp: 79000000044 })
+      const before = await Clients.countDocuments({ tenantId: a })
+      items = [
+        { ...item('confirmed-name'), description: 'День рождения Ирины Громовой, бюджет 5000 рублей.' },
+        { ...item('confirmed-phone'), description: 'Телефон клиента +7 900 000-00-43.' },
+        { ...item('shared-phone'), description: 'Клиент Полина, телефон +7 900 000-00-44.' },
+      ]
+      analyze = async () => ({ content: JSON.stringify({ clientId: String(own._id), clientPhone: '79990000000', servicesIds: [serviceId] }) })
+      const result = await (await route.POST(request(items.map(row => row.id)))).json()
+      assert.equal(result.data.created, 3)
+      for (const id of ['confirmed-name', 'confirmed-phone']) {
+        const event = await Events.findOne({ tenantId: a, googleCalendarId: id }).lean()
+        assert.equal(String(event.clientId), String(own._id))
+        assert.deepEqual(event.servicesIds, [])
+      }
+      const event = await Events.findOne({ tenantId: a, googleCalendarId: 'shared-phone' }).lean()
+      assert.equal(event.clientId, null)
+      assert.match(event.calendarImportWarnings.join(), /нескольких клиентов/)
+      assert.equal(await Clients.countDocuments({ tenantId: a }), before)
     })
     await t.test('disconnect with expired tariff clears import only and legacy owner can read self', async () => {
       access.allowAi = false; await disconnect(req()); const user = await Users.findById(a).lean(); assert.equal(user.googleCalendar.refreshToken, 'sync-private'); assert.equal(user.googleCalendarImport.refreshToken, '')

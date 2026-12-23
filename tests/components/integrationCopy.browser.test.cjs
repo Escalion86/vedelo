@@ -78,7 +78,11 @@ test('Интеграции: копирование внутри поля, Ави
         if(name==='Avito') {
           assert.equal(await page.getByText('Адрес webhook Avito').count(),0)
           assert.equal(await page.locator('input[value="https://example.test/hidden"]').count(),0)
+          const fieldOrder = ['Avito User ID','Avito Client ID','Avito Client Secret']
+          assert.deepEqual(await page.locator('input[placeholder^="Avito "]').evaluateAll(fields=>fields.map(el=>el.placeholder)),fieldOrder)
+          assert.equal(await page.getByPlaceholder('Avito Client Secret',{exact:true}).getAttribute('type'),'password')
           await page.getByText('Как подключить',{exact:true}).click()
+          assert.deepEqual(await page.locator('ol li b').allTextContents(),fieldOrder)
           await page.getByText(/Привязать клиента и открыть чат Авито/).waitFor()
           await page.getByText(/основным каналом связи/i).waitFor()
         }

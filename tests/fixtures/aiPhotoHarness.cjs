@@ -18,6 +18,7 @@ async function harness(options = {}) {
   const mocks = {
     'next/server': { NextResponse: { json: (value, init) => Response.json(value, init) } }, sharp,
     '@server/dbConnect': async () => {},
+    '@server/rateLimit': { checkRateLimit: async () => ({ ok: true }) },
     '@server/getTenantContext': async () => options.unauthorized ? {} : { tenantId: 'tenant-a', user: { role: options.role === undefined ? 'user' : options.role, _id: 'user-a' } },
     '@server/mobile/auth': { getMobileUser: async req => req.headers.get('authorization') === 'Bearer valid-test-token' ? { user: { role: options.role === undefined ? 'user' : options.role, _id: 'user-a', tenantId: 'tenant-a' } } : { error: 'Invalid token' } },
     '@server/getRequestContext': async () => options.unauthorized ? {} : { tenantId: 'tenant-a', user: { role: options.role === undefined ? 'user' : options.role, _id: 'user-a' } },

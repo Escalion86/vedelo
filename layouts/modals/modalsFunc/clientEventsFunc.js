@@ -13,12 +13,51 @@ import Notice from '@components/Notice'
 import EventCard from '@layouts/cards/EventCard'
 import useEventCreateMenu from '@helpers/useEventCreateMenu'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import { useServicesQuery } from '@helpers/useEntityQueries'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
   useClientQuery,
   useClientRelationsQuery,
   useClientsQuery,
 } from '@helpers/useClientsQuery'
+
+const ClientEventYears = ({ events, clientId, transactions, servicesState }) => {
+  const groups = useMemo(() => {
+    const years = new Map()
+    for (const event of events) {
+      // Тот же выбор даты и локальный год, что и у EventCard.
+      const value = event.eventDate || event.dateEnd
+      const date = value ? new Date(value) : null
+      const year = date && Number.isFinite(date.getTime()) ? date.getFullYear() : null
+      if (!years.has(year)) years.set(year, [])
+      years.get(year).push(event)
+    }
+    return [...years].sort(([a], [b]) =>
+      a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a
+    )
+  }, [events])
+
+  return (
+    <div className="mt-3 grid gap-3">
+      {groups.map(([year, rows]) => (
+        <div key={year ?? 'undated'} className="grid min-w-0 gap-2">
+          <h4 className={styles.clientYear}>{year ?? 'Без даты'}</h4>
+          {rows.map((event) => (
+            <EventCard
+              key={event._id}
+              eventId={event._id}
+              event={event}
+              transactions={transactions}
+              servicesState={servicesState}
+              showClient={event.clientId !== clientId}
+              noHorizontalPadding
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 const clientEventsFunc = (clientId, workItemTerms) => {
   const ClientEventsModal = () => {
@@ -41,6 +80,12 @@ const clientEventsFunc = (clientId, workItemTerms) => {
       isFetching,
       refetch,
     } = useClientRelationsQuery(clientId)
+    // Одна активная подписка удерживает канонический каталог от GC.
+    // Карточки читают адаптер с локальными правками, не копию GET.
+    const servicesQuery = useServicesQuery()
+    const servicesState = servicesQuery.data !== undefined
+      ? 'ready'
+      : servicesQuery.isError ? 'error' : 'loading'
     const events = useMemo(() => relations?.events ?? [], [relations?.events])
 
     const clientRequests = useMemo(
@@ -88,6 +133,22 @@ const clientEventsFunc = (clientId, workItemTerms) => {
           <Notice role="status">Загружаем список…</Notice>
         ) : null}
 
+        {servicesQuery.isError && (
+          <Notice tone="warning" role="alert" className="flex flex-wrap items-center gap-2">
+            Не удалось {servicesQuery.data !== undefined ? 'обновить' : 'загрузить'} услуги.
+            <AppButton
+              variant="secondary"
+              size="sm"
+              aria-label="Повторить загрузку услуг"
+              disabled={servicesQuery.isFetching}
+              aria-busy={servicesQuery.isFetching}
+              onClick={() => servicesQuery.refetch()}
+            >
+              Повторить
+            </AppButton>
+          </Notice>
+        )}
+
         <div className={styles.section}>
           <div className="flex items-center justify-between gap-2">
             <h3>Заявки клиента</h3>
@@ -96,18 +157,12 @@ const clientEventsFunc = (clientId, workItemTerms) => {
             )}
           </div>
           {clientRequests.length > 0 ? (
-            <div className="mt-3 grid gap-2">
-              {clientRequests.map((request) => (
-                <EventCard
-                  key={request._id}
-                  eventId={request._id}
-                  event={request}
-                  transactions={relations?.transactions ?? []}
-                  showClient={request.clientId !== clientId}
-                  noHorizontalPadding
-                />
-              ))}
-            </div>
+            <ClientEventYears
+              events={clientRequests}
+              clientId={clientId}
+              transactions={relations?.transactions ?? []}
+              servicesState={servicesState}
+            />
           ) : relations ? (
             <div className={styles.muted}>Заявок нет</div>
           ) : null}
@@ -195,18 +250,12 @@ const clientEventsFunc = (clientId, workItemTerms) => {
             </Menu>
           </div>
           {clientEvents.length > 0 ? (
-            <div className="mt-3 grid gap-2">
-              {clientEvents.map((event) => (
-                <EventCard
-                  key={event._id}
-                  eventId={event._id}
-                  event={event}
-                  transactions={relations?.transactions ?? []}
-                  showClient={event.clientId !== clientId}
-                  noHorizontalPadding
-                />
-              ))}
-            </div>
+            <ClientEventYears
+              events={clientEvents}
+              clientId={clientId}
+              transactions={relations?.transactions ?? []}
+              servicesState={servicesState}
+            />
           ) : relations ? (
             <div className={styles.muted}>Нет {terms.pluralGenitive}</div>
           ) : null}

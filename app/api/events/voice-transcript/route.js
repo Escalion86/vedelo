@@ -3,7 +3,7 @@ import dbConnect from '@server/dbConnect'
 import getRequestContext from '@server/getRequestContext'
 import { getTenantAiSettings } from '@server/aiSettings'
 import { transcribeAudioBlob } from '@server/callTranscription'
-import getUserTariffAccess from '@server/getUserTariffAccess'
+import { getAiAssistantAccess, limitAiAssistant } from '@server/aiAssistantAccess'
 import {
   getAiBalanceErrorMessage,
   isAiBalanceError,
@@ -17,8 +17,9 @@ const FU02_ERRORS = {
 
 export async function POST(request) {
   try {
-    const { tenantId, user } = await getRequestContext(request)
-    if (!tenantId) {
+    const context = await getRequestContext(request)
+    const { tenantId, user } = context
+    if (!tenantId || !user?._id) {
       return NextResponse.json(
         { success: false, error: 'Неавторизованный доступ' },
         { status: 401 }
@@ -26,13 +27,16 @@ export async function POST(request) {
     }
 
     await dbConnect()
-    const tariffAccess = await getUserTariffAccess(user?._id)
+    const tariffAccess = await getAiAssistantAccess(context)
     if (!tariffAccess?.allowAi) {
       return NextResponse.json(
         { success: false, error: 'Голосовой ввод доступен только в тарифе с ИИ' },
         { status: 403 }
       )
     }
+
+    const limited = await limitAiAssistant(context, { success: false })
+    if (limited) return limited
 
     const formData = await request.formData()
     const audioFile = formData.get('audio')
@@ -55,7 +59,8 @@ export async function POST(request) {
       )
     }
 
-    const aiSettings = await getTenantAiSettings(tenantId, { user })
+    const actor = tariffAccess.user ? { ...user, role: tariffAccess.user.role } : user
+    const aiSettings = await getTenantAiSettings(tenantId, { user: actor })
     const { transcript, provider, model } = await transcribeAudioBlob(
       audioFile,
       audioFile.name || 'voice-draft.webm',

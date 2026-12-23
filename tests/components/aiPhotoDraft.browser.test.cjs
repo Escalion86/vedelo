@@ -12,11 +12,13 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
   const bundle = await esbuild.build({ outdir:'qa', stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
     import React from 'react';import {createRoot} from 'react-dom/client';import {Provider,createStore} from 'jotai';
     import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+    import {bindQueryStore} from './state/queryCollectionBridge';
     import Nav from './components/MobileBottomNav';import Fab from './components/CreateEventFab';
     import useMenu from './helpers/useEventCreateMenu';import userAtom from './state/atoms/loggedUserAtom';import tariffsAtom from './state/atoms/tariffsAtom';
     import settingsAtom from './state/atoms/siteSettingsAtom';import dimensionsAtom from './state/atoms/windowDimensionsAtom';import {modalsFuncAtom} from '@state/atoms';
     import Input from './components/Input';import Compact from './components/CompactEventForm';
-    const store=createStore();store.set(userAtom,{_id:'user-a',tariffId:'ai',role:'user'});store.set(tariffsAtom,[{_id:'ai',allowAi:true}]);
+    const store=createStore();const client=new QueryClient();bindQueryStore(store,client);
+    store.set(userAtom,{_id:'user-a',tariffId:'ai',role:'user'});store.set(tariffsAtom,[{_id:'ai',allowAi:true}]);
     window.configure=(allow,term,role='user')=>{store.set(userAtom,{_id:'user-a',tariffId:'ai',role});store.set(tariffsAtom,[{_id:'ai',allowAi:allow}]);store.set(settingsAtom,{custom:{primaryEntityTerminology:term}})};
     store.set(dimensionsAtom,{width:innerWidth,height:innerHeight});
     window.created=[];window.openForm=()=>{};
@@ -25,7 +27,7 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
     function App(){const [draft,setDraft]=React.useState(null);window.openForm=setDraft;return <><main className="cabinet-canvas" style={{padding:16}}>
       {draft?<div data-testid="draft-form"><Compact fields={{description:<Input label="Распознанный запрос" value={draft.initialEvent.description||''} onChange={()=>{}}/>,eventType:<Input label="Тип события" value={draft.initialEvent.eventType||''} onChange={()=>{}}/>}} errors={{}} additionalEvents={[]} otherContacts={[]} documents={[]} services={[]} servicesIds={[]} status="draft" statusLabel="Заявка" isNew onSelectClient={()=>{}}/></div>:<p>Карточки заказов под меню</p>}
       </main><div style={{position:'fixed',bottom:0,width:'100%'}}><Nav/></div><Desktop/></>}
-    createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={new QueryClient()}><App/></QueryClientProvider></Provider>);
+    createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={client}><App/></QueryClientProvider></Provider>);
   ` }, bundle: true, write: false, platform: 'browser', jsx: 'automatic', loader: { '.js': 'jsx' }, define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' }, plugins: [{ name:'contexts', setup(build) {
     const mocks={
       '@state/atoms':'import {atom} from "jotai";export const modalsFuncAtom=atom({});',
@@ -45,12 +47,13 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
   let failureGate = Promise.resolve()
   let releaseFailure = () => {}
   const api=await harness()
+  const failedApi=await harness({failure:'event_photo_ocr'})
   const server=http.createServer(async(req,res)=>{
     if(req.url==='/api/events/ai-photo-draft'){
       paidRequests++;await new Promise(r=>setTimeout(r,200));const chunks=[];for await(const chunk of req) chunks.push(chunk)
       const request=new Request('http://localhost'+req.url,{method:'POST',headers:req.headers,body:Buffer.concat(chunks)})
       if (failure) await failureGate
-      const response=failure?Response.json({error:'Не удалось распознать. Выберите другое фото.'},{status:502}):await api.POST(request)
+      const response=await (failure?failedApi:api).POST(request)
       res.writeHead(response.status,{'Content-Type':'application/json'});res.end(await response.text());return
     }
     if(req.url==='/api/events'&&req.method==='POST')eventPosts++
@@ -79,6 +82,8 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
   try{
     for(const width of [390,1365])for(const dark of [false,true])for(const term of ['orders','events']){
       const page=await browser.newPage({viewport:{width,height:740}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+      // Изолированный запуск без внешней сети: имитируем подключение для локального HTTP-сервера.
+      await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true}))
       page.on('console',msg=>{if(msg.type()==='error'&&!msg.text().includes('status of 502'))errors.push(msg.text())});
       await page.goto(`http://127.0.0.1:${server.address().port}`)
       await page.evaluate(({dark,term})=>{document.body.classList.toggle('theme-dark',dark);window.configure(true,term)},{dark,term})
@@ -110,7 +115,20 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
       await page.locator('input[type=file]').first().setInputFiles({name:'note.png',mimeType:'image/png',buffer:await sharp(Buffer.from('<svg width="640" height="360"><rect width="100%" height="100%" fill="white"/><text x="25" y="60" font-size="28">Клиент Анна. Шоу 15 октября.</text><text x="25" y="110" font-size="28">Гонорар 50000 рублей.</text></svg>')).png().toBuffer()})
       await page.getByAltText('Предпросмотр выбранной заметки').waitFor();assert.equal(paidRequests,before)
       await capture(page,`dialog-${width}-${dark?'dark':'light'}-${term}`)
-      failure=true;failureGate=new Promise(resolve=>{releaseFailure=resolve});await page.getByRole('button',{name:'Распознать и заполнить ИИ',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Распознаём фото… ИИ',exact:true}).isDisabled(),true);releaseFailure();await page.getByRole('alert').waitFor();assert.equal((await page.evaluate(()=>window.created)).length,0)
+      failure=true;failureGate=new Promise(resolve=>{releaseFailure=resolve})
+      const failedCallsBefore=failedApi.calls.provider.length
+      const failedResponse=page.waitForResponse(response=>response.url().endsWith('/api/events/ai-photo-draft'))
+      await page.getByRole('button',{name:'Распознать и заполнить ИИ',exact:true}).click()
+      assert.equal(await page.getByRole('button',{name:'Распознаём фото… ИИ',exact:true}).isDisabled(),true)
+      releaseFailure()
+      const response=await failedResponse
+      const failedPayload=await response.json()
+      assert.equal(response.status(),502,JSON.stringify(failedPayload))
+      assert.deepEqual(failedPayload,{error:'Не удалось распознать фото. Переснимите заметку, выберите другое фото или повторите позже.',fields:null})
+      await page.getByRole('alert').filter({hasText:failedPayload.error}).waitFor()
+      assert.equal(failedApi.calls.provider.length,failedCallsBefore+1)
+      assert.equal(failedApi.calls.provider.at(-1).feature,'event_photo_ocr')
+      assert.equal((await page.evaluate(()=>window.created)).length,0)
       await capture(page,`error-${width}-${dark?'dark':'light'}-${term}`)
       failure=false;await page.getByRole('button',{name:'Распознать и заполнить ИИ',exact:true}).click()
       await page.getByText('Распознанный текст',{exact:true}).waitFor()
@@ -126,6 +144,7 @@ test('photo: actual nav/shared hook/modal, HTTP mock OCR, both themes and respon
       assert.equal(await personal.getByRole('button').count(),2)
       for (const role of ['user', 'admin', 'performer']) {
         await page.evaluate(({term,role})=>window.configure(true,term,role),{term,role})
+        await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).waitFor()
         assert.equal(await page.getByRole('button',{name:'Из фотографии ИИ',exact:true}).count(),1)
         assert.equal(await page.getByRole('button',{name:'Создать/Ред. голосом ИИ',exact:true}).count(),1)
         assert.equal(await page.getByRole('button',{name:'Создать/Ред. свободным текстом ИИ',exact:true}).count(),1)

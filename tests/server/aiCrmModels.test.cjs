@@ -6,6 +6,7 @@ const tenantId = 'a'.repeat(24)
 const callId = 'b'.repeat(24)
 const transcript = 'Бюджет двадцать тысяч рублей. Задаток четыре тысячи.'
 const summary = { summary: 'Согласована стоимость', budget: 20000, waitDeposit: true, depositExpectedAmount: 4000 }
+const providerErrorText = 'МЕТКА_СЫРОГО_ОТВЕТА_ПРОВАЙДЕРА'
 
 async function setup(t) {
   const env = {
@@ -47,7 +48,7 @@ async function setup(t) {
     }
     assert.equal(url, 'https://api.aitunnel.ru/v1/chat/completions')
     state.requests.push(JSON.parse(options.body))
-    if (state.unavailable) return Response.json({}, { status: 503 })
+    if (state.unavailable) return Response.json({ error: providerErrorText }, { status: 503 })
     return Response.json({
       choices: [{ message: { content: JSON.stringify(state.answer) } }], usage: { cost_rub: 0.2 },
     })
@@ -111,9 +112,15 @@ test('запись звонка проходит через две модели,
 test('при ошибке анализа текст сохранён, повтор не распознаёт аудио заново и проверяет организацию', async t => {
   const h = await setup(t)
   h.unavailable = true
-  await assert.rejects(h.upload(), /503/)
+  await assert.rejects(h.upload(), {
+    code: 'AI_PROVIDER_HTTP_FAILED',
+    message: 'AI_PROVIDER_HTTP_FAILED',
+    providerStatus: 503,
+  })
   assert.equal(h.call.transcript, transcript)
   assert.equal(h.call.status, 'failed')
+  assert.match(h.call.processingError, /Текст сохранён/)
+  assert.ok(!h.call.processingError.includes(providerErrorText))
   assert.deepEqual(h.failed, [['gpt-5.4-mini', 'AI_PROVIDER_HTTP_503']])
   h.actor.tenantId = 'c'.repeat(24)
   assert.equal((await h.reanalyze()).status, 404)

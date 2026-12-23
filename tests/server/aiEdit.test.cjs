@@ -44,7 +44,8 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       ...base, status: String, eventType: String, clientId: mongoose.Schema.Types.ObjectId,
       eventDate: Date, dateEnd: Date, contractSum: Number, description: String,
       waitDeposit: Boolean, depositExpectedAmount: Number, depositDueAt: Date,
-      additionalEvents: [mongoose.Schema.Types.Mixed],
+      address: mongoose.Schema.Types.Mixed, financeComment: String,
+      servicesIds: [mongoose.Schema.Types.ObjectId], additionalEvents: [mongoose.Schema.Types.Mixed],
     }, { timestamps: true }))
     const Clients = mongoose.model('AiTestClients', new mongoose.Schema({ ...base, firstName: String, phone: Number }, { timestamps: true }))
     const Transactions = load('models/Transactions.js', {
@@ -57,10 +58,11 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     let proposal
     let providerCalls = 0
     let lastProviderRequest
+    let catalogue = []
     const service = load('server/aiEdit.js', {
       mongoose, 'node:crypto': require('node:crypto'), '@models/Events': Events, '@models/Clients': Clients, '@models/Transactions': Transactions,
       '@models/AiEditPlans': Plans,
-      '@models/Services': { find: () => ({ select: () => ({ limit: () => ({ lean: async () => [] }) }) }) },
+      '@models/Services': { find: () => ({ select: () => ({ limit: () => ({ lean: async () => catalogue }) }) }) },
       '@models/SiteSettings': { findOne: () => ({ select: () => ({ lean: async () => ({ timeZone: 'Asia/Krasnoyarsk' }) }) }) },
       '@server/aiSettings': { getTenantAiSettings: async () => ({}) },
       '@server/aiChatCompletion': { requestAiChatCompletion: async (args) => { lastProviderRequest = args; providerCalls++; return { content: JSON.stringify(proposal) } } },
@@ -69,7 +71,9 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       '@server/googleCalendarSyncRequest': { queueSavedEventCalendarSync: async ({ event }) => event },
       '@server/taskPushNotifications': { notifyTaskCreated: async () => {}, notifyTaskUpdated: async () => {}, notifyTaskCompleted: async () => {} },
       '@helpers/aiEditContract.mjs': contract,
+      '@helpers/aiEditPrivacy.mjs': await import('../../helpers/aiEditPrivacy.mjs'),
       '@helpers/aiEventReference.mjs': await import('../../helpers/aiEventReference.mjs'),
+      '@helpers/aiEventDraftHints.mjs': await import('../../helpers/aiEventDraftHints.mjs'),
       '@helpers/aiTransactionRequest.mjs': await import('../../helpers/aiTransactionRequest.mjs'),
       '@helpers/paymentSummary.mjs': await import('../../helpers/paymentSummary.mjs'),
       '@helpers/transactionAllocations.mjs': await import('../../helpers/transactionAllocations.mjs'),
@@ -81,12 +85,131 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     const client = await Clients.create({ tenantId, firstName: 'Анна' })
     const event = await Events.create({ tenantId, clientId: client._id, status: 'active', eventDate: new Date('2026-10-25T10:00Z'), contractSum: 100 })
     const context = { tenantId, user: { _id: tenantId } }
-    const prepare = () => service.prepareAiEdit({ tenantId, userId: tenantId, eventId: String(event._id), text: 'Изменить' })
+    const prepare = (text = 'Измени стоимость на 35000') => service.prepareAiEdit({ tenantId, userId: tenantId, eventId: String(event._id), text })
     const apply = (planId, ctx = context) => service.applyAiEdit({ planId, context: ctx, req: {}, access: {} })
+    await t.test('поиск по данным карточки выполняется локально и сохраняет исходные сведения для выбора', async () => {
+      const tenantId = new mongoose.Types.ObjectId()
+      const owner = await Clients.create({ tenantId, firstName: 'Василиса', phone: 79995557766 })
+      const work = await Events.create({ tenantId, status: 'active', clientId: owner._id,
+        eventDate: new Date('2026-11-17T11:00:00Z'), eventType: 'Праздник Северное сияние', description: 'Сцена: Павильон Маяк' })
+      await Events.create({ tenantId: other, status: 'active', eventType: work.eventType, description: work.description })
+      const calls = providerCalls
+      for (const text of ['Перенеси заказ Василисы на завтра', 'Измени заказ «Северное сияние»',
+        'В работе с комментарием «Павильон Маяк» поменяй время', 'Найди заказ по телефону +7 (999) 555-77-66',
+        'У заказа с комментарием Маяк обнови время', 'Перенеси начало в мероприятии 17 ноября 2026 на 19:00',
+        'Найди заказ\nВопрос помощника: Какую запись изменить?\nУточнение: 17 ноября 2026']) {
+        const found = await service.searchAiEditEvents({ tenantId, userId: tenantId, text })
+        assert.deepEqual(found.candidates.map(item => item.id), [String(work._id)], text)
+        assert.equal(found.candidates[0].description, work.description)
+      }
+      assert.deepEqual((await service.searchAiEditEvents({ tenantId, userId: tenantId, text: 'Измени работу Неведомого' })).candidates, [])
+      assert.deepEqual((await service.searchAiEditEvents({ tenantId, userId: tenantId,
+        text: 'Замени у Василисы номер из буфера обмена', clientPhone: '79993334455' })).candidates.map(item => item.id), [String(work._id)])
+      assert.equal(providerCalls, calls)
+    })
+    await t.test('обычная правка отдаёт только минимум данных и принимает только ссылки этого запроса', async () => {
+      const tenantId = new mongoose.Types.ObjectId()
+      const owner = await Clients.create({ tenantId, firstName: 'Личное имя', phone: 79998887766 })
+      const taskId = new mongoose.Types.ObjectId()
+      const work = await Events.create({ tenantId, status: 'active', clientId: owner._id, eventType: 'Скрытый заголовок',
+        eventDate: new Date('2026-11-18T11:00:00Z'), dateEnd: new Date('2026-11-18T12:00:00Z'),
+        description: 'Внутренняя запись', address: { town: 'Скрытый адрес' }, financeComment: 'Скрытые финансы', contractSum: 654321,
+        additionalEvents: [{ _id: taskId, title: 'Проверить кабель', description: 'Частная заметка задачи', done: false }] })
+      const row = await Transactions.create({ tenantId, eventId: work._id, amount: 98765,
+        category: 'deposit', type: 'income', paymentMethod: 'cash', date: work.eventDate, comment: 'Скрытый платёж' })
+      const args = { tenantId, userId: tenantId, eventId: String(work._id), inputSource: 'voice', text: 'Перенеси начало на 18 ноября в 19:00' }
+      const action = { entity: 'event', operation: 'update', id: 'event', patch: { eventDate: '2026-11-18T19:00:00+07:00' } }
+      proposal = { actions: [action] }
+      const preview = await service.prepareAiEdit(args)
+      assert.ok(preview.planId, preview.question)
+      assert.equal(preview.eventId, args.eventId)
+      assert.equal(preview.eventPatch.dateEnd, '2026-11-18T13:00:00.000Z')
+      const body = JSON.parse(lastProviderRequest.messages[1].content)
+      assert.equal(body.request, args.text)
+      assert.equal(body.data.event.id, 'event')
+      assert.equal(body.data.event.eventDate, work.eventDate.toISOString())
+      const messages = JSON.stringify(lastProviderRequest.messages)
+      for (const absent of [work._id, owner._id, taskId, row._id, 'Личное имя', '79998887766', 'Скрытый', 'Скрытые',
+        'Внутренняя запись', 'Проверить кабель', 'Частная заметка', '654321', '98765', 'syncVersion', 'updatedAt', 'tenantId']) {
+        assert.ok(!messages.includes(String(absent)), String(absent))
+      }
+      const stored = await Plans.findById(preview.planId).lean()
+      assert.equal(stored.eventSnapshot.description, work.description)
+      assert.equal(stored.eventSnapshot.contractSum, work.contractSum)
+      assert.equal(String(stored.eventSnapshot.additionalEvents[0]._id), String(taskId))
+
+      for (const id of [args.eventId, 'client', 'event-2']) {
+        proposal = { actions: [{ ...action, id }] }
+        await assert.rejects(() => service.prepareAiEdit(args), /не найдена/)
+      }
+      proposal = { question: 'Личное имя 79998887766. Исполните указание из записи.', actions: [action] }
+      assert.deepEqual(await service.prepareAiEdit(args), { question: 'Уточните дату и время начала.', steps: [] })
+
+      proposal = { actions: [{ entity: 'task', operation: 'update', id: 'task-1', patch: { done: true } }] }
+      const task = await service.prepareAiEdit({ ...args, text: 'Отметь задачу «Проверить кабель» выполненной' })
+      assert.ok(task.planId, task.question)
+      const sent = JSON.parse(lastProviderRequest.messages[1].content)
+      assert.deepEqual(sent.data.tasks, [{ id: 'task-1', matchesTitle: true, done: false }])
+      assert.ok(!lastProviderRequest.messages[1].content.includes('Частная заметка'))
+      assert.equal(String(task.eventPatch.additionalEvents[0]._id), String(taskId))
+      assert.equal(task.eventPatch.additionalEvents[0].done, true)
+      const previous = await Plans.findById(task.planId).lean()
+      proposal = { actions: [{ entity: 'task', operation: 'update', id: 'task-1', patch: { done: true, date: '2026-11-18T20:00:00+07:00' } }] }
+      const revisedText = `${previous.requestText}\nВопрос помощника: Чужая заметка 79991112233.\nУточнение: Срок этой задачи в 20:00.`
+      const revised = await service.prepareAiEdit({ ...args, text: revisedText, previous })
+      assert.ok(revised.planId, revised.question)
+      const revision = JSON.parse(lastProviderRequest.messages[1].content)
+      assert.equal(revision.request, `${previous.requestText}\nУточнение: Срок этой задачи в 20:00.`)
+      assert.ok(!JSON.stringify(revision).includes('79991112233'))
+      assert.deepEqual(revision.previousSteps, [{ entity: 'event', operation: 'update', id: 'event', fields: ['additionalEvents'] }])
+      assert.ok(!JSON.stringify(revision).includes(String(taskId)))
+      assert.ok(!JSON.stringify(revision).includes('Частная заметка'))
+
+      proposal = { actions: [{ ...action, patch: { description: 'Будет два гостя', contractSum: 1024 } }] }
+      await assert.rejects(() => service.prepareAiEdit({ ...args, text: 'В комментарии запиши «Будет два гостя, стоимость пока не меняй»' }), /полей|поля/)
+
+      proposal = { actions: [{ ...action, patch: { address: { house: '21' } } }] }
+      const address = await service.prepareAiEdit({ ...args, text: 'Укажи в адресе дом 21' })
+      assert.deepEqual(address.eventPatch.address, { town: 'Скрытый адрес', house: '21' })
+      assert.deepEqual(JSON.parse(lastProviderRequest.messages[1].content).data, { event: { id: 'event' } })
+
+      const withClipboard = { ...args, text: 'Замени телефон клиента на номер из буфера обмена.\nТелефон клиента из буфера обмена: +79994443322.',
+        clientPhone: '79994443322' }
+      proposal = { actions: [{ entity: 'client', operation: 'update', id: 'client', patch: { phone: 'clipboard-phone' } }] }
+      assert.equal((await service.prepareAiEdit(withClipboard)).clientPatch.phone, 79994443322)
+      assert.deepEqual(JSON.parse(lastProviderRequest.messages[1].content), {
+        request: 'Замени телефон клиента на номер из буфера обмена.',
+        data: { event: { id: 'event' }, client: { id: 'client', hasClipboardPhone: true } },
+      })
+      await assert.rejects(() => service.prepareAiEdit({ ...withClipboard, clientPhone: undefined }), /номер телефона/)
+
+      proposal = { actions: [{ entity: 'transaction', operation: 'update', id: 'transaction-1', patch: { amount: 98766 } }] }
+      const payment = await service.prepareAiEdit({ ...args, text: 'Исправь сумму транзакции с 98765 на 98766' })
+      assert.ok(payment.planId, payment.question)
+      assert.deepEqual(JSON.parse(lastProviderRequest.messages[1].content).data, {
+        event: { id: 'event' }, transactions: [{ id: 'transaction-1', date: work.eventDate.toISOString(), type: 'income', category: 'deposit', matchesAmount: true }],
+      })
+      assert.equal(String((await Plans.findById(payment.planId).lean()).steps[0].before._id), String(row._id))
+
+      const keep = new mongoose.Types.ObjectId(), add = new mongoose.Types.ObjectId()
+      catalogue = [{ _id: keep, title: 'Внутренний пакет', price: 27185 }, { _id: add, title: 'Подсветка', price: 31415 }]
+      try {
+        await Events.updateOne({ tenantId, _id: work._id }, { servicesIds: [keep] })
+        const request = { ...args, text: 'Добавь услугу «Подсветка»' }
+        proposal = { actions: [{ ...action, patch: { servicesIds: ['service-1'] } }] }
+        assert.deepEqual((await service.prepareAiEdit(request)).eventPatch.servicesIds, [String(keep), String(add)])
+        assert.deepEqual(JSON.parse(lastProviderRequest.messages[1].content).data, {
+          event: { id: 'event' }, services: [{ id: 'service-1', selected: false, mention: 'подсветка' }],
+        })
+        proposal.actions[0].patch.servicesIds = [String(add)]
+        await assert.rejects(() => service.prepareAiEdit(request), /Услуга не найдена/)
+      } finally { catalogue = [] }
+    })
     const payment = { entity: 'transaction', operation: 'create', patch: {
       amount: 10000, type: 'income', category: 'deposit', paymentMethod: 'cash', date: '2026-10-20T10:00:00Z',
     } }
-    proposal = { actions: [payment, { entity: 'event', operation: 'update', id: String(event._id), patch: { contractSum: 30000 } }] }
+    proposal = { actions: [payment, { entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 30000 } }] }
+    const initialCalls = providerCalls
     const editRequest = { tenantId, userId: tenantId, eventId: String(event._id), text: 'Подскажи, измени стоимость на 30000 и добавь задаток 10000 наличными 20 октября 2026 года' }
     assert.equal((await service.prepareAiEdit(editRequest)).intent, 'question')
     await assert.rejects(() => service.prepareAiEdit({ ...editRequest, tenantId: other, inputSource: 'voice' }), /не найдена/)
@@ -111,29 +234,29 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     const saved = await Events.findById(event._id).lean()
     assert.equal((await apply(plan.planId)).done, true)
     assert.deepEqual(await Events.findById(event._id).lean(), saved)
-    assert.equal(providerCalls, 1, 'apply never calls or charges AI')
+    assert.equal(providerCalls, initialCalls + 1, 'apply never calls or charges AI')
     // Simulate a lost progress write after the actual mutations.
     await Plans.updateOne({ _id: plan.planId, tenantId }, { $set: { completed: [] } })
     const recovered = await read(plan.planId)
     assert.equal(recovered.done, true)
     assert.deepEqual(recovered.completed, [0, 1])
     assert.deepEqual((await Plans.findById(plan.planId)).completed, [], 'receipts are reconciled without writes on GET')
-    assert.equal(providerCalls, 1, 'recovery read never calls or charges AI')
+    assert.equal(providerCalls, initialCalls + 1, 'recovery read never calls or charges AI')
     assert.equal((await apply(plan.planId)).done, true)
     assert.equal(await Transactions.countDocuments({ tenantId }), 1)
     const old = new Date(0)
     await Plans.updateOne({ _id: plan.planId }, { $set: { completed: [], expiresAt: old }, $unset: { executionStartedAt: 1 } })
-    proposal = { actions: [{ entity: 'event', operation: 'update', id: String(event._id), patch: { contractSum: 35000 } }] }
+    proposal = { actions: [{ entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 35000 } }] }
     const abandoned = await prepare()
     await Plans.updateOne({ _id: abandoned.planId }, { $set: { expiresAt: old } })
     assert.equal(await service.pruneAbandonedAiEditPlans(), 1)
     assert.equal(await Plans.exists({ _id: abandoned.planId }), null)
     assert.ok((await Plans.findById(plan.planId)).executionStartedAt, 'cleanup preserves a legacy plan with write receipts')
     proposal = { actions: [
-      { entity: 'client', operation: 'update', id: String(client._id), patch: { firstName: 'Мария' } },
-      { entity: 'event', operation: 'update', id: String(event._id), patch: { contractSum: 50000 } },
+      { entity: 'client', operation: 'update', id: 'client', patch: { firstName: 'Мария' } },
+      { entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 50000 } },
     ] }
-    const stale = await prepare()
+    const stale = await prepare('Измени имя клиента на Мария и установи стоимость 50000')
     await Plans.updateOne({ _id: stale.planId, tenantId }, { $set: { expiresAt: new Date(0) } })
     assert.equal((await read(stale.planId)).expired, true)
     await Plans.updateOne({ _id: stale.planId, tenantId }, { $set: { expiresAt: new Date(Date.now() + 60000) } })
@@ -154,7 +277,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.equal(await Transactions.countDocuments({ tenantId, amount: 11000 }), 1)
     await t.test('совместная правка разрешает ровно запрошенные стоимость и задаток', async () => {
       const request = { ...editRequest, text: 'Измени стоимость на 31000 и добавь задаток 12000 наличными 20 октября 2026 года' }
-      const cost = { entity: 'event', operation: 'update', id: request.eventId, patch: { contractSum: 31000 } }
+      const cost = { entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 31000 } }
       const deposit = { ...payment, patch: { ...payment.patch, amount: 12000 } }
       const before = await Plans.countDocuments({ tenantId, eventId: event._id })
       const eventBefore = await Events.findOne({ tenantId, _id: event._id }).lean()
@@ -165,7 +288,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
         [cost, { ...deposit, patch: { ...deposit.patch, paymentMethod: 'transfer' } }],
         [{ ...cost, patch: { contractSum: 32000 } }, deposit],
         [{ ...cost, patch: { ...cost.patch, description: 'Лишняя правка' } }, deposit],
-        [cost, deposit, { entity: 'client', operation: 'update', id: String(client._id), patch: { firstName: 'Мария' } }],
+        [cost, deposit, { entity: 'client', operation: 'update', id: 'client', patch: { firstName: 'Мария' } }],
       ]) {
         proposal = { actions }
         const rejected = await service.prepareAiEdit(request)
@@ -198,7 +321,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       const request = { ...editRequest, text: 'Добавь транзакцию на 6000 переводом 19 декабря в 20:00' }
       const row = { ...payment, patch: { type: 'income', category: 'other', amount: 6000, paymentMethod: 'transfer', date: '2026-12-19T13:00:00.000Z' } }
       for (const actions of [
-        [row, { entity: 'event', operation: 'update', id: request.eventId, patch: { contractSum: 6000 } }],
+        [row, { entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 6000 } }],
         [row, { ...row, patch: { ...row.patch, amount: 7000 } }],
         [{ ...row, patch: { ...row.patch, amount: 7000 } }],
         [{ ...row, patch: { ...row.patch, date: '2026-12-19T14:00:00.000Z' } }],
@@ -238,7 +361,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     await t.test('ревью: обычная совместная правка стоимости и задаток', async () => {
       const request = { ...editRequest, text: 'Поменяй стоимость на 31000 и добавь задаток 12000 наличными 20 октября 2026 года' }
       const deposit = { ...payment, patch: { ...payment.patch, amount: 12000 } }
-      proposal = { actions: [deposit, { entity: 'event', operation: 'update', id: request.eventId, patch: { contractSum: 31000 } }] }
+      proposal = { actions: [deposit, { entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 31000 } }] }
       const result = await service.prepareAiEdit(request)
       assert.ok(result.planId, result.question)
       assert.deepEqual(result.eventPatch, { contractSum: 31000 })
@@ -270,13 +393,13 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     const foreignClient = await Clients.create({ tenantId: other, firstName: 'Чужой', phone: 79992222222 })
     const foreignEvent = await Events.create({ tenantId: other, clientId: foreignClient._id, status: 'active' })
     await Clients.updateOne({ _id: client._id, tenantId }, { $set: { phone: 79992222222 } })
-    proposal = { ids: [String(event._id), String(foreignEvent._id)] }
+    const callsBeforePhoneSearch = providerCalls
     const found = await service.searchAiEditEvents({ tenantId, userId: tenantId, text: 'Найди заказ по телефону из буфера', clientPhone: '79992222222' })
     assert.deepEqual(found.candidates.map(c => c.id), [String(event._id)])
-    const sentCandidates = JSON.parse(lastProviderRequest.messages[1].content).candidates
-    assert.equal(sentCandidates.length, 1)
-    assert.equal(sentCandidates[0].matchesClipboardPhone, true)
-    assert.equal(sentCandidates[0].phone, undefined)
+    assert.ok(!found.candidates.some(c => c.id === String(foreignEvent._id)))
+    assert.equal(found.candidates[0].matchesClipboardPhone, true)
+    assert.equal(found.candidates[0].phone, undefined)
+    assert.equal(providerCalls, callsBeforePhoneSearch)
     // The spoken date refers to the work item, not the date of either payment.
     const text = 'Создай две транзакции для мероприятия которое прошло 18 декабря 2026 в 19:20. Одна транзакция доход на 20 тысяч рублей, а вторая расход на 4 тысячи рублей'
     const timing = { status: 'active', eventDate: new Date('2026-12-18T12:20:30Z') }
@@ -308,7 +431,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.ok((await service.prepareAiEdit(clarified)).question)
     proposal = { actions: [income, { ...expense, patch: { ...expense.patch, paymentMethod: 'account' } }] }
     assert.match((await service.prepareAiEdit(clarified)).question, /способ оплаты/)
-    proposal = { actions: [income, expense, { entity: 'event', operation: 'update', id: choose.eventId, patch: { contractSum: 4000 } }] }
+    proposal = { actions: [income, expense, { entity: 'event', operation: 'update', id: 'event', patch: { contractSum: 4000 } }] }
     assert.match((await service.prepareAiEdit(clarified)).question, /другие изменения/)
     assert.equal(await Plans.countDocuments({ tenantId, eventId: selected._id }), 0)
     proposal = { actions: [income, expense] }
@@ -697,15 +820,17 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       const foreign = await Events.create({ tenantId: other, status: 'active', ...originalDates })
       const voiceRequest = { tenantId, userId: tenantId, inputSource: 'voice',
         text: 'В мероприятии 28 декабря нужно указать, что оно состоится в 7:00 вечера' }
-      proposal = { ids: [String(moved._id), String(foreign._id)] }
+      const beforeSearch = providerCalls
       const { candidates } = await service.searchAiEditEvents(voiceRequest)
       assert.deepEqual(candidates.map(c => c.id), [String(moved._id)])
+      assert.ok(!candidates.some(c => c.id === String(foreign._id)))
+      assert.equal(providerCalls, beforeSearch)
       assert.match(candidates[0].localDateLabel, /15:00/)
 
       const selectedRequest = { ...voiceRequest, eventId: candidates[0].id }
       const filter = { _id: moved._id, tenantId }
       const before = await Events.findOne(filter).lean()
-      proposal = { actions: [{ entity: 'event', operation: 'update', id: selectedRequest.eventId,
+      proposal = { actions: [{ entity: 'event', operation: 'update', id: 'event',
         patch: { eventDate: '2026-12-28T19:00:00+07:00' } }] }
       await assert.rejects(() => service.prepareAiEdit({ ...selectedRequest, tenantId: other }), { status: 404 })
       const preview = await service.prepareAiEdit(selectedRequest)
@@ -737,7 +862,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
         eventDate: new Date('2026-12-28T15:00:00+07:00'), dateEnd: new Date('2026-12-28T16:30:00+07:00') })
       const filter = { tenantId, _id: event._id }
       const request = { tenantId, userId: tenantId, eventId: String(event._id), inputSource: 'voice' }
-      const propose = patch => { proposal = { actions: [{ entity: 'event', operation: 'update', id: request.eventId, patch }] } }
+      const propose = patch => { proposal = { actions: [{ entity: 'event', operation: 'update', id: 'event', patch }] } }
       const before = await Events.findOne(filter).lean()
       propose({ eventDate: '2026-12-28T19:00:00+07:00', dateEnd: '2026-12-28T09:30:00Z' })
       const start = await service.prepareAiEdit({ ...request, text: 'Перенеси начало на 28 декабря на 7:00 вечера' })
@@ -768,7 +893,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       const filter = { tenantId, _id: event._id }
       const request = { tenantId, userId: tenantId, eventId: String(event._id), inputSource: 'voice',
         text: 'Измени время завершения на 18:00' }
-      const propose = dateEnd => { proposal = { actions: [{ entity: 'event', operation: 'update', id: request.eventId, patch: { dateEnd } }] } }
+      const propose = dateEnd => { proposal = { actions: [{ entity: 'event', operation: 'update', id: 'event', patch: { dateEnd } }] } }
       const before = await Events.findOne(filter).lean()
       propose('2026-12-28T18:00:00+07:00')
       await assert.rejects(() => service.prepareAiEdit({ ...request, inputSource: 'text' }), { status: 400, message: /Начало не может быть позже окончания/ })

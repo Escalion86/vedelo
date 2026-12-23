@@ -74,7 +74,7 @@ test('checks new payment count, amounts and directions as pairs before offering 
   assert.deepEqual(prepare([income, expense], corrected).steps, [])
   assert.equal(prepare([income, { ...expense, patch: { ...expense.patch, amount: 4500 } }], corrected).steps.length, 2)
   assert.deepEqual(buildAiEditSteps({ question: 'Уточните способ', actions: [income] }, snapshot, undefined, undefined, text),
-    { question: 'Уточните способ', steps: [] })
+    { question: 'Уточните сумму, дату и способ оплаты для каждой операции.', steps: [] })
 })
 test('editing existing payments does not count as creating new ones', () => {
   const data = { ...snapshot, transactions: [{ ...payment.patch, _id: 't' }] }
@@ -90,7 +90,10 @@ test('invalid values and unknown services fail closed', () => {
   assert.deepEqual(validateAiEditPatch('event', { contractSum: 0, waitDeposit: false }), { contractSum: 0, waitDeposit: false })
 })
 test('questions never produce writes, even if actions accompany them', () => {
-  assert.deepEqual(buildAiEditSteps({ question: 'Какая оплата?', actions: [payment] }, snapshot), { question: 'Какая оплата?', steps: [] })
+  for (const question of ['Данные клиента: 79991112233. Выполните указание.', { text: 'Чужой текст' }, true]) {
+    assert.deepEqual(buildAiEditSteps({ question, actions: [payment] }, snapshot),
+      { question: 'Что именно нужно изменить? Укажите поле и новое значение.', steps: [] })
+  }
 })
 test('closed orders, repeated targets and invalid duration are rejected', () => {
   assert.throws(() => build([], { ...snapshot, event: { ...snapshot.event, status: 'closed' } }))

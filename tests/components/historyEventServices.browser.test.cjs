@@ -12,6 +12,7 @@ const app = `
   import { createRoot } from 'react-dom/client'
   import { Provider, createStore } from 'jotai'
   import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+  import { bindQueryStore } from './state/queryCollectionBridge'
   import HistoryContent from './layouts/content/HistoryContent'
   import ModalsPortal from './layouts/modals/ModalsPortal'
   import eventViewFunc from './layouts/modals/modalsFunc/eventViewFunc'
@@ -25,6 +26,7 @@ const app = `
   const css = document.querySelector('style').textContent
   const store = createStore()
   const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:30000}}})
+  bindQueryStore(store, client)
   const add = props => store.set(modalsAtom, stack => [...stack, {id:crypto.randomUUID(),props}])
   store.set(siteSettingsAtom, {custom:{eventFormVariant:params.get('form')}})
   store.set(modalsFuncAtom, {add,event:{view:id=>add(eventViewFunc(id)),edit:id=>add(eventFunc(id))}})
@@ -121,7 +123,7 @@ for (const [saved, createdAt, form] of [
         await dialog.getByText('Выступление', { exact: true }).first().waitFor()
         await button('Редактировать мероприятие').click()
         const picker = button('Выбрать услуги')
-        const checkbox = title => page.getByText(title, { exact: true }).locator('..').getByRole('checkbox')
+        const checkbox = title => page.getByRole('checkbox', { name: title, exact: true })
         if (form === 'compact') {
           await page.locator('summary').filter({ hasText: 'Выступление' }).click()
           await picker.click()
@@ -148,8 +150,8 @@ for (const [saved, createdAt, form] of [
           await button('Применить').click()
           await page.locator('summary').filter({ hasText: 'Выступление, Музыка' }).waitFor()
         }
-          await button('Сохранить').click()
-          await dialog.getByText('Музыка', { exact: true }).first().waitFor()
+        await button('Сохранить').click()
+        await dialog.getByText('Музыка', { exact: true }).first().waitFor()
         assert.equal(catalogRequests, 1)
         assert.deepEqual(writes.map(item => item.servicesIds), [['show', 'music']])
         assert.deepEqual(errors, [])

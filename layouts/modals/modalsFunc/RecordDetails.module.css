@@ -12,6 +12,21 @@
   --record-pad: clamp(13px, 2.8cqi, 20px);
   padding: 0 var(--record-pad) 18px;
 }
+.clientYear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 0;
+  color: var(--cabinet-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.clientYear::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--cabinet-divider);
+}
 .transfer {
   display: flex;
   align-items: center;

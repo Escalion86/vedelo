@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { explicitAiEventRequestKind } from './aiEventRequestKind.mjs'
 import { aiEventReference } from './aiEventReference.mjs'
-import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource, paymentSpeech, resolvePaymentSpeech, simplePaymentSpeech } from './aiTransactionRequest.mjs'
+import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource, paymentSpeech, recoverPaymentSpeech, resolvePaymentSpeech, simplePaymentSpeech } from './aiTransactionRequest.mjs'
 
 test('минуты не склеиваются с количеством транзакций', () => {
   for (const time of ['19:20', '19.20', '19:00']) {
@@ -222,6 +222,79 @@ test('узкий разбор: отдельные цитаты, оговорка
   ]) assert.equal(solve(text + question + '18 декабря в 20:00', bad).items, undefined)
   for (const extra of ['Перенеси начало на 20:00.', 'И добавь задачу.', 'Пока не перевели.', 'Добавь третий расход 4000 ₽.'])
     assert.equal(solve(`${text} ${extra}` + question + '18 декабря в 20:00').items, undefined, extra)
+})
+
+test('остаток и рекомендация: порядок из речи, общие реквизиты и безопасный ответ после старого вопроса', () => {
+  const context = { full: false, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  const expense = 'Расход за рекомендацию — четыре тысячи рублей.'
+  const income = 'А остаток оплаты — сорок тысяч рублей.'
+  const initial = `Добавь платежи. ${expense} ${income} Оба платежа сделаны 18 декабря в 20:00 переводом.`
+  const rows = { operations: [{ kind: 'referral_out', quote: expense }, { kind: 'final_payment', quote: income }] }
+  const solve = (source, model = rows) => resolvePaymentSpeech(paymentSpeech(source), model, context)
+  const expected = [
+    { type: 'expense', category: 'referral_out', amount: 4000, paymentMethod: 'transfer', date: '2026-12-18T13:00:00.000Z' },
+    { type: 'income', category: 'final_payment', amount: 40000, paymentMethod: 'transfer', date: '2026-12-18T13:00:00.000Z' },
+  ]
+  assert.deepEqual(solve(initial).items, expected)
+  const transfer = income.replace('рублей.', 'рублей, тоже.')
+  const explicit = expense.replace('рублей.', 'рублей переводом.')
+  assert.deepEqual(solve(`Внеси платежи. ${explicit} ${transfer} Платежи проведены 18 декабря в 20:00.`, {
+    operations: [{ kind: 'referral_out', quote: explicit }, { kind: 'final_payment', quote: transfer }],
+  }).items, expected)
+  assert.equal(solve(initial, { operations: [rows.operations[0], { ...rows.operations[1], type: 'expense' }] }).items, undefined)
+  for (const [source, operations] of [
+    [initial.replace(income, 'А остаток оплаты — 40 000 рублей.'), [rows.operations[0], { kind: 'final_payment', quote: 'А остаток оплаты — 40' }]],
+    [initial.replace(income + ' ', ''), [rows.operations[0]]],
+    [initial.replace(expense, 'Расход за рекомендацию — 4 процента.'), [{ kind: 'referral_out', quote: 'Расход за рекомендацию — 4 процента.' }, rows.operations[1]]],
+    [initial.replace('20:00', '25:00'), rows.operations],
+    [initial.replace('20:00', '20:00 МСК'), rows.operations],
+  ]) assert.equal(solve(source, { operations }).items, undefined, source)
+  for (const value of ['минус четыре тысячи рублей', 'четыре с половиной тысячи рублей', 'четыре тысячи евро', 'от 4000 рублей']) {
+    const amended = expense.replace('четыре тысячи рублей', value)
+    const result = solve(initial.replace(expense, amended), { operations: [{ ...rows.operations[0], quote: amended }, rows.operations[1]] })
+    assert.equal(result.items, undefined, value)
+    assert.match(result.question, /Сколько вы заплатили за рекомендацию/u)
+  }
+  const pending = initial.replace('сорок тысяч рублей', '20 или 40 тысяч рублей')
+  const pendingModel = { operations: [rows.operations[0], { kind: 'final_payment', quote: income.replace('сорок тысяч рублей', '20 или 40 тысяч рублей') }] }
+  for (const reply of ['Остаток оплаты 40 тысяч рублей переводом.', 'Сорок тысяч рублей, остаток оплаты.']) {
+    const text = `${pending}\nВопрос помощника: Какую операцию добавить первой?\nУточнение: ${reply}`
+    assert.deepEqual(solve(text, pendingModel).items, expected)
+  }
+  for (const bad of ['расход 40 тысяч рублей', '4 процента', '–4000', '.50', '40 тысяч рублей и добавь ещё расход', 'не добавляй остаток оплаты']) {
+    assert.equal(solve(pending + '\nУточнение: ' + bad, pendingModel).items, undefined, bad)
+  }
+  assert.equal(solve(`${pending}\nУточнение: Добавь ещё расход.\nУточнение: 40 тысяч`, pendingModel).items, undefined)
+  for (const extra of [' Отмени платёж.', ' Перенеси встречу.', ' Ещё один расход.', ' Запиши третью операцию.']) {
+    const amended = expense + extra
+    assert.equal(solve(initial.replace(expense, amended), { operations: [{ ...rows.operations[0], quote: amended }, rows.operations[1]] }).items, undefined)
+  }
+})
+
+test('после потери черновика восстановление сохраняет границы строк, но не сдвигает «вчера»', () => {
+  const context = { full: false, unanchored: true, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  const text = 'Добавь к мероприятию 18 декабря в 19:20 две транзакции:\nОстаток оплаты 20 или 40 тысяч переводом\nРасход за рекомендацию 4000 рублей наличными\nОбе вчера в 20:00.'
+  const speech = reply => paymentSpeech(text + reply, { originalDate: 'мероприятию 18 декабря в 19:20' })
+  const withAmount = '\nУточнение: 40 тысяч'
+  const ask = recoverPaymentSpeech(speech(withAmount), context)
+  assert.match(ask.question, /Укажите дату для всех операций/u)
+  const result = recoverPaymentSpeech(speech(withAmount + '\nУточнение: 19 декабря'), context)
+  assert.deepEqual(result.items?.map(({ amount, date }) => [amount, date]), [
+    [40000, '2026-12-19T13:00:00.000Z'], [4000, '2026-12-19T13:00:00.000Z'],
+  ])
+})
+
+test('восстановление не назначает короткий ответ произвольной строке', () => {
+  const context = { full: false, unanchored: true, year: 2026, timeZone: 'Asia/Krasnoyarsk' }
+  const initial = 'Добавь две транзакции. Первая — остаток оплаты 40 тысяч рублей переводом. Вторая — расход за рекомендацию 4 тысячи рублей, тоже переводом. Обе 18 декабря в 20:00.'
+  const recover = (...replies) => recoverPaymentSpeech({ initial, replies }, context)
+  const orphan = recover('4 тысячи')
+  assert.equal(orphan.items, undefined)
+  assert.match(orphan.question, /номер|назначение/u)
+  assert.deepEqual(orphan.draft.rows.map(row => row.amount), [40000, 4000])
+  assert.deepEqual(recover('4 тысячи', 'Вторая операция').items?.map(row => row.amount), [40000, 4000])
+  assert.deepEqual(recover('4 тысячи', 'Остаток оплаты 50 тысяч', '№ 2').items?.map(row => row.amount), [50000, 4000])
+  assert.equal(recover('4 процента', 'Вторая операция').items, undefined)
 })
 
 test('опасная команда не проходит, исправление суммы не считается отрицанием команды', () => {

@@ -71,6 +71,7 @@ async function fixture({ context = requester, owner = ownerUser, initial = saved
     },
     '@server/dbConnect': async () => {},
     '@server/getRequestContext': async () => context,
+    '@server/rateLimit': { checkRateLimit: async () => ({ ok: true }) },
     '@server/getTenantContext': async () => context,
     '@server/getUserTariffAccess': async (tenantId) => {
       assert.equal(tenantId, ownerId)

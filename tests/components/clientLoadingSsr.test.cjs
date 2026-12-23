@@ -7,6 +7,8 @@ const user = {
   tenantId: '123456789012345678901234',
 }
 const event = { _id: 'event', clientId: 'client', status: 'draft' }
+const expectedEvent = { ...event, importantNote: '' }
+const service = { _id: 'show', title: 'Выступление' }
 before(() => loadBindings())
 function load(filename, resolve) {
   const { code } = transformSync(fs.readFileSync(filename, 'utf8'), {
@@ -35,6 +37,9 @@ function fetcher({
   failDb = false,
   failTransactions = false,
   transactionReads = [],
+  services = [service],
+  failServices = false,
+  serviceReads = [],
 } = {}) {
   const model = (name) => ({
     updateMany: async () => {},
@@ -45,6 +50,10 @@ function fetcher({
         assert.equal(String(filter.tenantId), user.tenantId)
         transactionReads.push(filter)
       }
+      if (name === 'Services') {
+        assert.equal(String(filter.tenantId), user.tenantId)
+        serviceReads.push(filter)
+      }
       const chain = {
         select: () => chain,
         sort: () => chain,
@@ -54,6 +63,10 @@ function fetcher({
             throw new Error('test read failure')
           if (name === 'Transactions' && failTransactions)
             throw new Error('test transactions read failure')
+          if (name === 'Services') {
+            if (failServices) throw new Error('test services read failure')
+            return services
+          }
           return name === 'Events' ? [event] : []
         },
       }
@@ -100,6 +113,10 @@ const loadPage = (payload) => load('app/cabinet/[page]/page.js', (id) => {
     }
   if (id === './cabinet') return { default: () => null }
   if (id === '@server/fetchProps') return { default: async () => payload }
+  if (id === '@helpers/constants')
+    return { pages: ['clients', 'eventsUpcoming', 'transactions'].map(href => ({ href })) }
+  if (id === '@server/getTenantContext')
+    return { default: async () => ({ user, tenantId: user.tenantId }) }
   if (id.includes('_options')) return { default: {} }
   return require(id)
 })
@@ -111,7 +128,7 @@ test('fetchProps: не загруженный список — null, успеш�
 test('fetchProps: ошибка клиентов сохраняет события и не выдаёт фиктивный []', async () => {
   const result = await fetcher({ failClients: true })(user, 'eventsUpcoming')
   assert.equal(result.clients, null)
-  assert.deepEqual(result.events, [event])
+  assert.deepEqual(result.events, [expectedEvent])
 })
 test('fetchProps: общий degraded payload не подтверждает пустой список клиентов', async () => {
   assert.equal((await fetcher({ failDb: true })(user)).clients, null)
@@ -151,7 +168,7 @@ test('fetchProps подтверждает только полный успешн
   const failed = await fetcher({ failTransactions: true })(user, 'transactions')
   assert.equal(failed.transactionsComplete, false)
   assert.deepEqual(failed.transactions, [])
-  assert.deepEqual(failed.events, [event])
+  assert.deepEqual(failed.events, [expectedEvent])
   assert.equal((await fetcher({ failDb: true })(user, 'transactions')).transactionsComplete, false)
 })
 test('серверный page normalizer не превращает unavailable clients в []', async () => {
@@ -162,6 +179,55 @@ test('серверный page normalizer не превращает unavailable c
       result.props.clients,
       Array.isArray(clients) ? clients : null
     )
+  }
+})
+
+test('«Клиенты»: сервер передаёт каталог услуг и подтверждает успешный пустой список', async () => {
+  for (const services of [[service], []]) {
+    const serviceReads = []
+    const payload = await fetcher({ services, serviceReads })(user, 'clients')
+    assert.deepEqual(payload.services, services)
+    assert.equal(payload.servicesComplete, true)
+    assert.deepEqual(payload.events, [expectedEvent])
+    assert.equal(serviceReads.length, 1)
+    const result = await loadPage(payload)({ params: Promise.resolve({ page: 'clients' }) })
+    assert.deepEqual(result.props.services, services)
+    assert.equal(result.props.servicesComplete, true)
+  }
+})
+
+test('незагруженные услуги и сбои чтения не подтверждают полный каталог «Клиентов»', async () => {
+  const serviceReads = []
+  const skipped = await fetcher({ serviceReads })(user, 'profile')
+  assert.deepEqual(skipped.services, [])
+  assert.equal(skipped.servicesComplete, false)
+  assert.equal(serviceReads.length, 0)
+  for (const options of [{ failDb: true }, { failServices: true }]) {
+    const payload = await fetcher(options)(user, 'clients')
+    assert.ok(payload.error)
+    assert.deepEqual(payload.services, [])
+    assert.equal(payload.servicesComplete, false)
+    const result = await loadPage(payload)({ params: Promise.resolve({ page: 'clients' }) })
+    assert.deepEqual(result.props.services, [])
+    assert.equal(result.props.servicesComplete, false)
+  }
+})
+
+test('«Клиенты»: нормализатор не подтверждает отсутствующий каталог услуг', async () => {
+  for (const [services, servicesComplete, expected] of [
+    [[service], true, true],
+    [[], true, true],
+    [[service], false, false],
+    [[], undefined, false],
+    [undefined, true, false],
+    [null, true, false],
+    [{}, true, false],
+  ]) {
+    const result = await loadPage({ services, servicesComplete })({
+      params: Promise.resolve({ page: 'clients' }),
+    })
+    assert.deepEqual(result.props.services, Array.isArray(services) ? services : [])
+    assert.equal(result.props.servicesComplete, expected)
   }
 })
 

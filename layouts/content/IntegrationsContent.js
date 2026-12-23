@@ -529,8 +529,8 @@ const AvitoGuide = () => (
 
     <h3 className="font-semibold">3. Заполните три поля в Ведело</h3>
     <ol className="list-decimal space-y-2 pl-5">
-      <li><b>Avito Client ID</b> — скопируйте значение «Client_id».</li>
       <li><b>Avito User ID</b> — укажите числовой номер своего профиля Авито. Это не «Client_id», не телефон и не номер объявления. Без него подключение может пройти, но ответить из Ведело не получится. Если номер не виден в профиле, уточните его в поддержке Авито.</li>
+      <li><b>Avito Client ID</b> — скопируйте значение «Client_id».</li>
       <li><b>Avito Client Secret</b> — скопируйте значение «Client_secret» из того же профиля.</li>
     </ol>
     <p>Нажмите «Подключить». Ведело автоматически настраивает получение сообщений из Авито. Дождитесь статуса «Подключено». На снимке вместо личных данных показаны подсказки.</p>
@@ -1555,17 +1555,17 @@ const IntegrationsContent = () => {
 
               <div className="tablet:grid-cols-2 grid grid-cols-1 gap-3">
                 <Input
-                  label="Avito Client ID"
-                  help={fieldHelp['integrations.avitoCredentials']}
-                  value={avitoClientId}
-                  onChange={(value) => saveCustom({ avitoClientId: value })}
+                  label="Avito User ID"
+                  value={avitoUserId}
+                  onChange={(value) => saveCustom({ avitoUserId: value })}
                   noMargin
                   fullWidth
                 />
                 <Input
-                  label="Avito User ID"
-                  value={avitoUserId}
-                  onChange={(value) => saveCustom({ avitoUserId: value })}
+                  label="Avito Client ID"
+                  help={fieldHelp['integrations.avitoCredentials']}
+                  value={avitoClientId}
+                  onChange={(value) => saveCustom({ avitoClientId: value })}
                   noMargin
                   fullWidth
                 />

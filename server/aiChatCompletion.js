@@ -105,6 +105,41 @@ export const isAiVisionProvider = (provider) =>
   ['gpt-4o-mini', 'gpt-4o-mini-2024-07-18', 'gpt-4o',
     'gpt-4o-2024-05-13', 'gpt-4o-2024-08-06', 'gpt-4o-2024-11-20'].includes(provider.model)
 
+const aiProviderError = (code) => Object.assign(new Error(code), { code })
+
+const normalizeAiMessages = (messages) => {
+  const invalidMessage = () => aiProviderError('AI_PROVIDER_INVALID_MESSAGES')
+  if (!Array.isArray(messages)) throw invalidMessage()
+  return Array.from(messages, message => {
+    const { role, content } = message ?? {}
+    if (role !== 'system' && role !== 'user') throw invalidMessage()
+    if (typeof content === 'string') return { role, content }
+    if (role !== 'user' || !Array.isArray(content) || !content.length) throw invalidMessage()
+
+    return { role, content: Array.from(content, part => {
+      if (part?.type === 'text' && typeof part.text === 'string') return { type: 'text', text: part.text }
+      if (part?.type === 'image_url') {
+        const { url, detail } = part.image_url ?? {}
+        if (typeof url === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url) &&
+          (detail === undefined || ['auto', 'low', 'high'].includes(detail))) {
+          return { type: 'image_url', image_url: { url, ...(detail === undefined ? {} : { detail }) } }
+        }
+      }
+      throw invalidMessage()
+    }) }
+  })
+}
+
+const getCompletionContent = (payload) => {
+  const choice = Array.isArray(payload?.choices) ? payload.choices[0] : null
+  const message = choice?.message
+  const tools = message?.tool_calls
+  if (typeof message?.content !== 'string' || (message.role != null && message.role !== 'assistant') ||
+    (tools != null && (!Array.isArray(tools) || tools.length > 0)) || message.function_call != null ||
+    ['tool_calls', 'function_call'].includes(choice.finish_reason)) return ''
+  return message.content.trim()
+}
+
 export const requestAiChatCompletion = async ({
   settings = {},
   messages,
@@ -123,16 +158,17 @@ export const requestAiChatCompletion = async ({
   const selected = getAiAnalysisProviderConfig(settings, { allowLocal: !requireVision && !prepaidImport, purpose })
   const local = selected.name === 'local' ? selected : null
   const provider = local ? getAiAnalysisProviderConfig(settings, { allowLocal: false, purpose }) : selected
+  const localMessages = local && normalizeAiMessages(messages)
   const localResult = await tryLocalAiProvider(local, async ({ apiUrl, apiKey, model, timeoutMs: localTimeout }) => {
     const response = await fetch(apiUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.min(localTimeout, timeoutMs || localTimeout)),
       headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens,
+      body: JSON.stringify({ model, messages: localMessages, temperature, max_tokens: maxTokens,
         ...(jsonResponse ? { response_format: { type: 'json_object' } } : {}) }),
     })
     if (!response.ok) throw new Error('LOCAL_AI_HTTP')
     const payload = await response.json()
-    const content = typeof payload?.choices?.[0]?.message?.content === 'string' ? payload.choices[0].message.content.trim() : ''
+    const content = getCompletionContent(payload)
     if (!content) return null
     if (jsonResponse) {
       const value = JSON.parse(content)
@@ -148,6 +184,7 @@ export const requestAiChatCompletion = async ({
     throw Object.assign(new Error('Выбранная модель не поддерживает распознавание фото'), { code: 'AI_VISION_UNSUPPORTED' })
   }
   if (!provider.apiKey) return null
+  const providerMessages = localMessages ?? normalizeAiMessages(messages)
   let reservation = null
   let platformBilling = null
 
@@ -168,7 +205,7 @@ export const requestAiChatCompletion = async ({
   const isGpt54Mini = /^(?:openai\/)?gpt-5\.4-mini(?:-2026-03-17)?$/.test(provider.model)
   const body = {
     model: provider.model,
-    messages,
+    messages: providerMessages,
     ...(isGpt54Mini
       ? { max_completion_tokens: maxTokens, reasoning_effort: 'none' }
       : { temperature, max_tokens: maxTokens }),
@@ -179,14 +216,23 @@ export const requestAiChatCompletion = async ({
     body.thinking = { type: 'disabled' }
   }
 
-  let response
-  let payload
+  const networkErrorCode = 'AI_PROVIDER_NETWORK_FAILED'
+  let serializedBody
   try {
-    const serializedBody = JSON.stringify(body)
+    serializedBody = JSON.stringify(body)
     await onDispatch?.()
     await platformBilling?.markPlatformAiDispatched(reservation)
+  } catch (error) {
+    // Сохраняем обработку резерва и исходную ошибку локальной отметки.
+    await platformBilling?.failPlatformAiUsage(reservation, networkErrorCode)
+    throw error
+  }
+
+  let response
+  try {
     response = await fetch(provider.apiUrl, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${provider.apiKey}`,
         'Content-Type': 'application/json',
@@ -194,30 +240,27 @@ export const requestAiChatCompletion = async ({
       body: serializedBody,
       ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     })
-    payload = await response.json().catch(() => null)
-  } catch (error) {
-    await platformBilling?.failPlatformAiUsage(
-      reservation,
-      'AI_PROVIDER_NETWORK_FAILED'
-    )
-    throw error
+  } catch {
+    await platformBilling?.failPlatformAiUsage(reservation, networkErrorCode)
+    throw aiProviderError(networkErrorCode)
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     await platformBilling?.failPlatformAiUsage(
       reservation,
       `AI_PROVIDER_HTTP_${response.status}`
     )
-    const message =
-      payload?.error?.message ||
-      `${provider.name} request failed: ${response.status}`
-    throw new Error(message)
+    // Статус провайдера не является статусом публичного ответа Ведело.
+    throw Object.assign(aiProviderError('AI_PROVIDER_HTTP_FAILED'), { providerStatus: response.status })
   }
 
-  const content = String(payload?.choices?.[0]?.message?.content || '').trim()
+  const payload = await response.json().catch(() => null)
+  const content = getCompletionContent(payload)
   if (!content) {
-    await platformBilling?.failPlatformAiUsage(reservation, 'AI_PROVIDER_EMPTY_RESPONSE')
-    throw new Error('AI вернул пустой ответ')
+    const code = 'AI_PROVIDER_EMPTY_RESPONSE'
+    await platformBilling?.failPlatformAiUsage(reservation, code)
+    throw aiProviderError(code)
   }
   if (reservation) {
     await platformBilling.settlePlatformAiUsage(reservation, payload?.usage)

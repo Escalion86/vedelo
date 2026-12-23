@@ -171,9 +171,20 @@ export function aiPaymentConfirmation(rows, source) {
   return { status: 'active', ...(received && { waitDeposit: false, depositExpectedAmount: null, depositDueAt: null }) }
 }
 
+function modelClarification(text, paymentRequest) {
+  const spoken = text.split(/\nУточнение:\s*/iu).map(part => part.split(/\nВопрос помощника:/iu)[0]).join('\n')
+  if ((paymentRequest || parseAiTransactionRequest(text)).requested)
+    return 'Уточните сумму, дату и способ оплаты для каждой операции.'
+  if (/задач|напоминани/iu.test(spoken)) return 'Уточните, какую задачу и что в ней изменить, или укажите название и срок новой задачи.'
+  if (/услуг/iu.test(spoken)) return 'Укажите название услуги и нужно ли её добавить или убрать.'
+  const bound = requestedTimeBound(spoken)?.field
+  if (bound) return `Уточните дату и время ${bound === 'eventDate' ? 'начала' : 'окончания'}.`
+  return 'Что именно нужно изменить? Укажите поле и новое значение.'
+}
+
 export function buildAiEditSteps(proposal, snapshot, newId, now = new Date().toISOString(), text = '', paymentRequest) {
   exactKeys(proposal, ['actions', 'question'])
-  if (proposal.question) return { question: string(proposal.question, 1000), steps: [] }
+  if (proposal.question) return { question: modelClarification(text, paymentRequest), steps: [] }
   if (!Array.isArray(proposal.actions) || proposal.actions.length > 12)
     throw editError('Слишком много изменений. Разделите запрос')
   const { event, client, transactions, services } = snapshot

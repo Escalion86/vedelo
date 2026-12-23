@@ -139,6 +139,7 @@ const EventCard = ({
   style,
   event: eventProp,
   transactions: transactionsProp,
+  servicesState,
   noHorizontalPadding = false,
   showClient = true,
   inList = false,
@@ -530,7 +531,17 @@ const EventCard = ({
               {eventTitle}
             </button>
           </div>
-          <EventCardServices titles={serviceTitles} />
+          {servicesState && event.servicesIds?.length > 0 && !serviceTitles.length ? (
+            <div className={styles.services}>
+              {servicesState === 'loading'
+                ? 'Загружаем услуги…'
+                : servicesState === 'error'
+                  ? 'Услуги недоступны'
+                  : 'Услуги не найдены'}
+            </div>
+          ) : (
+            <EventCardServices titles={serviceTitles} />
+          )}
         </div>
 
         {eventCardDate ? (

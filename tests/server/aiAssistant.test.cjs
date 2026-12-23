@@ -10,6 +10,7 @@ async function harness({ intent = 'create', editInstruction, needsClipboardPhone
     '@server/getRequestContext': async () => context,
     '@server/getUserTariffAccess': async () => access,
     '@server/dbConnect': async () => {},
+    '@server/rateLimit': { checkRateLimit: async () => ({ ok: true }) },
     '@models/Clients': {
       find(filter) { assert.deepEqual(filter, { tenantId: 'tenant-a' }); return query(clients.filter(c => c.tenantId === filter.tenantId)) },
       async create(value) { assert.equal(value.tenantId, 'tenant-a'); const client = { ...value, _id: 'created' }; created.push(client); return client },

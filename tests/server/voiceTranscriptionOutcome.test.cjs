@@ -11,6 +11,7 @@ async function probe(t, payload, {busy=false, covered=true, status=200}={}) {
   t.mock.method(console,'error',(...args)=>logs.push(args))
   const loader = await createLoader({
     '@server/dbConnect':async()=>{}, '@server/getRequestContext':async()=>({tenantId:'tenant',user:{_id:'user'}}),
+    '@server/rateLimit': { checkRateLimit: async () => ({ ok: true }) },
     '@server/getUserTariffAccess':async()=>({allowAi:true}), '@server/aiSettings':{getTenantAiSettings:async()=>({aiTranscriptionProvider:'artistcrm',tenantId:'tenant',userId:'user'})},
     '@server/aiBilling':{
       isAiBalanceError:()=>false,

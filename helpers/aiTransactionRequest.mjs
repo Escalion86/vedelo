@@ -3,7 +3,7 @@ import { getAiDraftToday } from './aiEventDraftHints.mjs'
 
 // A price, an expected deposit or a request for information is not a payment.
 const command = /(?<!\p{L})(?:создай(?:те)?|создать|добав(?:ь|ьте|ить|им)|внес(?:и|ите|ти|ем)|запи(?:ши(?:те)?|сать)|зафиксируй(?:те)?|оформи(?:те)?|заведи(?:те)?|проведи(?:те)?|учти(?:те)?|отрази(?:те)?|сделай(?:те)?)(?!\p{L})/gu
-const subject = /(?<![\p{L}\d])(?:(\d{1,2})\s+)?(?:нов(?:ую|ые|ых|ый)\s+)?(тран[зс]акци(?:ю|и|й)|платеж(?:а|и|ей)?|оплат(?:у|ы)?|операци(?:ю|и|й)|поступлени(?:е|я|й)|доход(?:а|ы|ов)?|расход(?:а|ы|ов)?|задаток|предоплату|аванс)(?!\p{L})/u
+const subject = /(?<![\p{L}\d])(?:(\d{1,2})\s+)?(?:нов(?:ую|ые|ых|ый)\s+)?(тран[зс]акци(?:ю|и|й)|платеж(?:а|и|ей)?|остаток\s+(?:по\s+)?оплат[ые]|оплат(?:у|ы)?|операци(?:ю|и|й)|поступлени(?:е|я|й)|доход(?:а|ы|ов)?|расход(?:а|ы|ов)?|задаток|предоплату|аванс)(?!\p{L})/u
 const reference = /(?<!\p{L})(?:к|ко|для|в|по|на)\s+(?:(?:этому|это|этого|существующ\p{L}+|прошедш\p{L}+)\s+)?(?:мероприяти[еияю]|заказ[ауе]?|заявк[уеия]|юбиле[йеюя]|свадьб[аеуы]|корпоратив[ауе]?|нему|ней|нем|него|нее)(?!\p{L})/u
 const unrelated = /(?<!\p{L})(?:задач\p{L}*|напоминани\p{L}*|комментари\p{L}*|заметк\p{L}*|срок|ожидани\p{L}*|ссылк\p{L}*|счет|клиента|договор|нов(?:ое|ый|ую))(?!\p{L})/u
 const question = /^(?:(?:подскажи|скажи|пожалуйста)[, ]+)*(?:сколько|как|какие|какая|какой|где|когда|почему|зачем|можно ли|есть ли|покажи|расскажи|объясни|научи|нужно ли|напомни|что)(?!\p{L})/u
@@ -124,7 +124,7 @@ const thousands = String.raw`(?:тыс(?:яч[аи]?)?\.?|[кk])`
 const rubles = String.raw`(?:руб(?:л(?:ей|я|ь))?\.?|р\.?|₽)`
 const exactSum = new RegExp(String.raw`^([1-9]\d{0,2}(?: \d{3})+|\d+)(?:[,.](\d{1,2}))?(?: ?(${thousands}))?(?: ?${rubles})?$`, 'u')
 // First identify the entire amount slot, including recognisable but ambiguous input.
-const numericSum = String.raw`[+−-]?\s*\d[\d., ]*(?:\s*${thousands})?(?:\s*${rubles})?`
+const numericSum = String.raw`(?:[+−-]?\s*|[—–](?=\d))\d[\d., ]*(?:\s*${thousands})?(?:\s*${rubles})?`
 const sum = String.raw`(${numericSum}(?:\s+или\s+${numericSum})*|не знаю(?: сколько)?)`
 const balanceRow = new RegExp(String.raw`^(?:(?:внеси|запиши|добавь|зафиксируй|укажи)\s+)?(?:первая\s+(?:транзакция\s+)?(?:[—–:-]\s*)?)?${fullPayment.source}(?:\s+(?:на\s+)?${sum})?$`, 'u')
 const expenseRow = new RegExp(String.raw`^(?:(?:вторая\s+)?тран[зс]акция\s+на\s+${sum}\s*[—–:-]?\s*расход|(?:вторая\s+(?:[—–:-]\s*)?)?расход(?:\s+(?:на\s+)?${sum})?)$`, 'u')
@@ -208,13 +208,12 @@ export function fullPaymentDetails(text, { reference, timeZone, year }) {
 }
 
 function withoutWorkReference(text, reference) {
-  const source = text.replace(/\s+/gu, ' ')
-  if (!reference?.originalDate) return source
-  const ref = reference.originalDate.replace(/\s+/gu, ' ').toLowerCase()
-  const pos = source.toLowerCase().indexOf(ref)
-  if (pos < 0) return source
-  const before = source.slice(0, pos).replace(/(?:^|\s)(?:за|для|по|к|в)\s*$/iu, '')
-  const after = source.slice(pos + ref.length)
+  if (!reference?.originalDate) return text
+  const ref = reference.originalDate.toLowerCase()
+  const pos = text.toLowerCase().indexOf(ref)
+  if (pos < 0) return text
+  const before = text.slice(0, pos).replace(/(?:^|\s)(?:за|для|по|к|в)\s*$/iu, '')
+  const after = text.slice(pos + ref.length)
   return (before + (/^[\s,.;!?]/u.test(after) ? '' : ' ') + after).trim()
 }
 
@@ -292,30 +291,32 @@ export function parseAiTransactionRequest(text = '') {
 
 const speechKinds = {
   full: ['income', 'final_payment', fullPayment, 'полная оплата'],
-  final_payment: ['income', 'final_payment', /(?<!\p{L})(?:оплат[ауые](?:\s+(?:от )?клиента)?|платеж[а]?\s+(?:от )?клиента)(?!\p{L})/u, 'оплата клиента'],
+  final_payment: ['income', 'final_payment', /(?<!\p{L})(?:(?:остаток\s+(?:по\s+)?|окончательн\p{L}+\s+)?оплат[ауые](?:\s+(?:от )?клиента)?|платеж[а]?\s+(?:от )?клиента)(?!\p{L})/u, 'оплата клиента'],
   deposit: ['income', 'deposit', /(?<!\p{L})(?:задаток|предоплат[ау]|аванс)(?!\p{L})/u, 'задаток'],
-  referral_out: ['expense', 'referral_out', /(?<!\p{L})(?:за рекомендаци[юи]|реферальн\p{L}+\s+вознаграждени\p{L}+)(?!\p{L})/u, 'расход за рекомендацию'],
+  referral_out: ['expense', 'referral_out', /(?<!\p{L})(?:за рекомендаци[юи]|рекомендаци[яюи]\s+за\s+процент|реферальн\p{L}+\s+вознаграждени\p{L}+)(?!\p{L})/u, 'расход за рекомендацию'],
   referral_in: ['income', 'referral_in', /(?<!\p{L})(?:полученн(?:ая|ую) комисси[яю]|комисси[яю] полученн(?:ая|ую))(?!\p{L})/u, 'полученная комиссия'],
   travel: ['expense', 'travel', /(?<!\p{L})(?:(?:на|за)\s+)?(?:дорог[ауи]|такси|проезд)(?!\p{L})/u, 'расход на дорогу'],
   tips: ['income', 'tips', /(?<!\p{L})чаевы[ех](?!\p{L})/u, 'чаевые'],
   taxes: ['expense', 'taxes', /(?<!\p{L})(?:(?:на|за)\s+)?налог(?:и|ов|а)?(?!\p{L})/u, 'налоги'],
   refund: ['expense', 'refund', /(?<!\p{L})возврат(?:\s+клиенту)?(?!\p{L})/u, 'возврат клиенту'],
   organizer: ['expense', 'organizer', /(?<!\p{L})организатору(?!\p{L})/u, 'расход организатору'],
-  income: ['income', 'other', /(?<!\p{L})(?:доход|поступление|получил[аи]?)(?!\p{L})/u, 'доход'],
-  expense: ['expense', 'expense', /(?<!\p{L})(?:расход|потратил[аи]?|заплатил[аи]?)(?!\p{L})/u, 'расход'],
+  income: ['income', 'other', /(?<!\p{L})(?:доход|поступление|получил[аи]?|(?:мне|нам|клиент)\s+заплатил[аи]?)(?!\p{L})/u, 'доход'],
+  expense: ['expense', 'expense', /(?<!\p{L})(?:расход|потратил[аи]?|(?<!мне )(?<!нам )(?<!клиент )заплатил[аи]?)(?!\p{L})/u, 'расход'],
 }
-const speechBlocked = /(?<!\p{L})(?:не|нельзя|без|стоп|отмен\p{L}*|удал\p{L}*|завтра|послезавтра|если|будет|будут|позже)(?!\p{L})/u
+const speechBlocked = /(?<!\p{L})(?:не|нельзя|без|стоп|отмен\p{L}*|удал\p{L}*|завтра|послезавтра|если|будет|будут|позже|заплатит|поступит)(?!\p{L})/u
 const falseStart = /(?<!\p{L})(?:ой|прошу прощения|извините?|точнее|вернее|поправка|на самом деле)(?!\p{L})/u
-const inexactAmount = /%|(?<!\p{L})(?:процент\p{L}*|примерно|около|приблизительно|с чем[-‑– ]то)(?!\p{L})/gu
+const inexactAmount = /%|(?<!\p{L})(?:процент\p{L}*|примерно|около|приблизительно|почти|ориентировочно|с (?:чем[-‑– ]то|половиной|копейками))(?!\p{L})/gu
 const uncertainAmount = /(?<!\p{L})(?:или|либо|наверное|может быть|кажется|вроде|не знаю|не помню)(?!\p{L})/u
 const sharedSpeech = /(?<!\p{L})(?:обе|оба|все)(?!\p{L})/u
 const calendarDay = String.raw`(?:\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+20\d{2}(?:\s+года)?)?|\d{1,2}[./]\d{1,2}(?:[./\s]+20\d{2}(?:\s+года)?)?(?=\s+(?:в\s+)?\d{1,2}:))`
 const speechDate = new RegExp(String.raw`(?<![\p{L}\d.:/])(?:(?:на\s+|от\s+)?(${calendarDay})|(позавчера|вчера|сегодня|в (?:тот же день|день (?:работы|мероприятия|заказа))))(?![\p{L}\d]|[.:/]\d)`, 'gu')
-const speechClock = /(?<![\p{L}\d.:/])(?:в\s+)?([01]?\d|2[0-3])(?::([0-5]\d)|\s+час(?:а|ов)?(?:\s+(?:и\s+)?([0-5]?\d)\s+минут[аы]?)?)(?![\p{L}\d:]|[./]\d|\s+(?:утра|дня|вечера|ночи)(?!\p{L}))/gu
+const speechClock = /(?<![\p{L}\d.:/])(?:в\s+)?(\d{1,2})(?::(\d{1,2})|\s+час(?:а|ов)?(?:\s+(?:и\s+)?(\d{1,2})\s+минут[аы]?)?)(?![\p{L}\d:]|[./]\d|\s+(?:утра|дня|вечера|ночи)(?!\p{L}))/gu
+const nonLocalClock = /(?<!\p{L})(?:мск|по московскому времени|(?:utc|gmt)(?:\s*[+-]\s*\d{1,2}(?::\d{2})?)?)(?![\p{L}\d])/gu
 const speechMoney = new RegExp(String.raw`(?<![\p{L}\d.,:/])(${numericSum})(?![\d\p{L}:/.]\d)`, 'gu')
-const cleanClause = text => text.replace(/^[\s,.:;—–!?]+|[\s,.:;—–!?]+$/gu, '')
+const cleanClause = text => text.replace(/^(?:[\s;!?]|[,.:—–](?!\d))+|[\s,.:;—–!?]+$/gu, '')
 const header = /^(?:(?:пожалуйста|а|и|мне|еще|денежные)\s+)*(?:(?:\d{1,2}\s+)?(?:тран[зс]акци(?:я|ю|и|й)|операци(?:я|ю|и|й)|платеж(?:а|и|ей)?))?$/u
-const sharedDetails = /^(?:(?:а|и)\s+)?(?:обе|оба|все)(?:\s+(?:тран[зс]акции|операции|платежа|платежи))?(?:\s+(?:указаны|были|прошли|проведены))?$/u
+const sharedDetails = /^(?:(?:а|и)\s+)?(?:(обе|оба|все)(?:\s+(?:(\d{1,2})\s+)?(?:тран[зс]акции|операции|платежа|платежи))?|(?:тран[зс]акции|операции|платежи))(?:\s+были)?(?:\s+(?:указаны|прошли|проведены|сделаны|совершены|оплачены))?$/u
+const extraInstruction = /(?<!\p{L})(?:перенес\p{L}*|перенос\p{L}*|измен[иия]\p{L}*|поменяй\p{L}*|исправь\p{L}*|обнови\p{L}*|поставь\p{L}*|назначь\p{L}*|отметь\p{L}*|закрой\p{L}*|открой\p{L}*|купи\p{L}*|отправ\p{L}*|удал\p{L}*|отмен\p{L}*|выстав[иь]\p{L}*|напомни\p{L}*|позвон\p{L}*|привяж\p{L}*|покажи\p{L}*)(?!\p{L})/u
 
 export function paymentSpeech(text, reference) {
   const [original, ...replies] = text.split(/\nУточнение:\s*/iu)
@@ -335,6 +336,7 @@ export function needsPaymentSpeech({ initial, replies }, payment) {
   const source = normalize(initial)
   const instruction = findInstruction(source)
   return falseStart.test(source) || source.search(correctedAmount) !== -1 || speechKinds.referral_out[2].test(source) ||
+    /(?<!\p{L})остаток\s+(?:по\s+)?оплат[ыау](?!\p{L})/u.test(source) ||
     (payment.requested && payment.items.some(item => !item.amount)) ||
     (payment.requested && instruction && (amounts(instruction.text).length > payment.items.length ||
       (payment.count === null && !/(?:^| )по \d/u.test(instruction.text) && payment.items.length > 1))) ||
@@ -365,25 +367,32 @@ export function refusesPaymentCommand(text) {
   return Boolean(findInstruction(phrase.replace(refusal, 'добавь')))
 }
 
-function speechFields(source, { timeZone, year, eventDate, now = new Date() }) {
+function speechFields(source, { timeZone, year, eventDate, now = new Date(), unanchored = false }, sources) {
   const days = [], clocks = [], methods = []
   // Keep the boundary of each extracted field until we know it is not
   // separating two fragments of an amount («4 наличными тысячи»).
   const field = ' \uFFFC '
-  const rest = cleanClause(normalize(source).replace(speechDate, (_, absolute, relative) => {
+  const normal = normalize(source)
+  const foreignClock = normal.search(nonLocalClock) !== -1
+  const rest = cleanClause(normal.replace(nonLocalClock, field).replace(speechDate, (_, absolute, relative) => {
+    sources?.day.add(absolute ?? relative)
     if (absolute) {
       const midnight = aiPaymentDateTime(`${absolute} в 00:00`, timeZone, year)
       days.push(midnight && getAiDraftToday(new Date(midnight), timeZone))
     } else if (relative.startsWith('в ')) {
       days.push(eventDate ? getAiDraftToday(new Date(eventDate), timeZone) : null)
+    } else if (unanchored) {
+      days.push(null)
     } else {
       const day = new Date(getAiDraftToday(now, timeZone))
       day.setUTCDate(day.getUTCDate() + ({ позавчера: -2, вчера: -1, сегодня: 0 })[relative])
       days.push(day.toISOString().slice(0, 10))
     }
     return field
-  }).replace(speechClock, (_, hour, minute, spokenMinute) => {
-    clocks.push(`${hour.padStart(2, '0')}:${(minute ?? spokenMinute ?? '00').padStart(2, '0')}`)
+  }).replace(speechClock, (text, hour, minute, spokenMinute) => {
+    sources?.clock.add(text.replace(/^в\s+/u, ''))
+    const min = minute ?? spokenMinute ?? '00'
+    clocks.push(Number(hour) < 24 && Number(min) < 60 && minute?.length !== 1 ? `${hour.padStart(2, '0')}:${min.padStart(2, '0')}` : null)
     return field
   }).replace(speechMethod, (_, negated, method) => {
     methods.push(negated ? null : exactMethods[method])
@@ -392,7 +401,7 @@ function speechFields(source, { timeZone, year, eventDate, now = new Date() }) {
     .replaceAll('\uFFFC', ' ').replace(/\s+/gu, ' '))
   return { rest, fields: {
     ...(days.length && { day: days.length === 1 ? days[0] : null }),
-    ...(clocks.length && { clock: clocks.length === 1 ? clocks[0] : null }),
+    ...((clocks.length || foreignClock) && { clock: clocks.length === 1 && !foreignClock ? clocks[0] : null }),
     ...(methods.length && { paymentMethod: methods.length === 1 && paymentMethodsInText(source).length === 1 ? methods[0] : null }),
   } }
 }
@@ -493,15 +502,23 @@ export function singlePaymentQuestion({ initial, replies }, patch, context) {
 }
 
 function amountEvidence(source) {
-  if (source.search(inexactAmount) !== -1) return { amount: null, values: [] }
+  // «За процент» can describe a commission; a numerical percentage is
+  // never a rouble amount, even in a row that also mentions a commission.
+  const qualifier = /(?<![\p{L}\d])за\s+процент(?![\p{L}\d]|\s+(?:от|с)\s+\d)/gu
+  const explicitRubles = new RegExp(String.raw`\d[\d., ]*(?:\s*${thousands})?\s*${rubles}(?!\p{L})`, 'u')
+  if (explicitRubles.test(source)) source = source.replace(qualifier, ' ')
+  if (source.includes('|') || source.search(inexactAmount) !== -1) return { amount: null, values: [] }
   const candidates = [...source.matchAll(speechMoney)]
   const values = candidates.map(match => exactPaymentAmount(match[1].trim().replace(/\.$/u, '')))
   if (!values.length) return { amount: undefined, values: [] }
   // Do not turn malformed amounts, date fragments or list counts into money.
   const stray = source.replace(speechMoney, ' ')
-  if (/\d/u.test(stray) || candidates.some(match => /^(?:\s*[:/%]|\s+(?:час|минут|год|миллион|миллиард))/u.test(source.slice(match.index + match[0].length)) ||
-    /(?:номер(?:\s+(?:платежа|чека|договора))?|договор(?:\s+на)?|квитанция|№|чек)\s*$/u.test(source.slice(0, match.index)) ||
-    workPriceLabel.test(source.slice(0, match.index))))
+  if (/\d/u.test(stray) || candidates.some(match => {
+    const before = source.slice(0, match.index), after = source.slice(match.index + match[0].length)
+    return /^(?:\s*[:/%€$¥£]|\s*(?:доллар|евро|тенге|юан|usd|eur|kzt|cny|час|минут|год|миллион|миллиард))/u.test(after) ||
+      /(?:номер(?:\s+(?:платежа|чека|договора))?|договор(?:\s+на)?|квитанция|№|чек)\s*$/u.test(before) ||
+      /(?<!\p{L})(?:минус|от|до|в|\$|€)\s*$/u.test(before) || workPriceLabel.test(before)
+  }))
     return { amount: null, values: [] }
   const latest = candidates.at(-1), previous = candidates.at(-2)
   const between = previous && source.slice(previous.index + previous[0].length, latest.index)
@@ -513,7 +530,7 @@ function amountEvidence(source) {
   return { amount: certain ? values.at(-1) : null, values: [...new Set(values.filter(Boolean))] }
 }
 
-const paymentClarification = 'Какую операцию добавить первой? Укажите её назначение и сумму.'
+const paymentClarification = 'Не удалось надёжно разделить операции. В новом запросе перечислите операции отдельно: назначение, сумма, дата и способ оплаты.'
 const excludedSpeech = 'Уточните, какие фактические транзакции нужно добавить. Другие изменения в этот план не входят.'
 const formatAmount = value => new Intl.NumberFormat('ru-RU').format(value)
 const amountQuestion = ({ kind, values }, index, count) => {
@@ -524,144 +541,316 @@ const amountQuestion = ({ kind, values }, index, count) => {
   return `Какая точная сумма по операции «${speechKinds[kind][3]}»${suffix}${alternatives}?`
 }
 
-export function paymentSpeechFallback(speech, context, result) {
-  if (!result.unverified) return result
-  // Even when the provider fails, explicit numbered clauses can ground a
-  // targeted question. Do not prepare a plan on an invalid reply alone.
-  const starts = [...speech.initial.toLowerCase().matchAll(ordinalPattern)].map(match => match.index)
-  if (!starts.length) return result
-  const operations = starts.map((start, index) => {
-    const tail = speech.initial.slice(start, starts[index + 1])
-    const end = tail.toLowerCase().search(sharedSpeech)
-    const quote = (end === -1 ? tail : tail.slice(0, end)).trim()
-    return { kind: singleKind(kindsInSpeech(normalize(quote))), quote }
-  })
-  const known = resolvePaymentSpeech(speech, { operations }, context)
-  if (known.question && !known.unverified) return known
-  if (known.items && speech.replies.length) {
-    const initial = resolvePaymentSpeech({ ...speech, replies: [] }, { operations }, context)
-    if (initial.question && !initial.unverified) return known
-  }
-  return result
+const unverified = { question: paymentClarification, unverified: true }
+const rowWords = /(?<!\p{L})(?:тран[зс]акци[яиюй]|операци[яиюй]|платеж(?:а|и|ей)?)(?!\p{L})/gu
+const extraRow = /(?<!\p{L})(?:(?:а|и) еще|еще один|еще одна|дополнительно|плюс|отдельно)\s+(?:\d|\p{L})/u
+const otherWork = /(?<!\p{L})(?:к|ко|для|по|в|за)\s+(?:(?:друг\p{L}+|эт\p{L}+)\s+)?(?:мероприяти\p{L}+|заявк\p{L}+|заказ\p{L}*)(?!\p{L})/u
+const internalSentence = /[;!?]|(?<!тыс|руб|\sр)\.\s+\p{L}/u
+const genericPurpose = /(?<!\p{L})(?:на|за|для)\s+\p{L}/u
+const extraCategory = /(?<!\p{L})(?:задач\p{L}*|напоминани\p{L}*|комментари\p{L}*|заметк\p{L}*|бюджет|стоимость|цену)(?!\p{L})/u
+const validSharedCount = (shared, count) => count > 1 &&
+  (!shared[1] || shared[1] === 'все' || count === 2) && (!shared[2] || Number(shared[2]) === count)
+const repeatsKind = (kind, source) => [...source.matchAll(new RegExp(speechKinds[kind][2].source, 'gu'))].length > 1
+const addFields = (row, fields) => {
+  for (const [key, val] of Object.entries(fields)) row[key] = Object.hasOwn(row, key) && row[key] !== val ? null : val
 }
 
-// The provider can segment and label the instruction, but it doesn't supply
-// amounts, timestamps, methods, cardinality, database identifiers or actions.
-export function resolvePaymentSpeech({ initial, replies }, value, context) {
-  if (paymentSpeechBlocked(initial, replies, { replayMethods: true })) return { question: excludedSpeech }
-  const unverified = { question: paymentClarification, unverified: true }
+const semanticKeys = ['amount', 'paymentMethod', 'dateText', 'timeText']
+const dateTimeSources = () => ({ day: new Set(), clock: new Set() })
+const mergeDateTimeSources = (target, source) => {
+  for (const key of ['day', 'clock']) for (const text of source[key]) target[key].add(text)
+}
+
+// Match each claim against this row's independently verified evidence. A
+// disputed field remains open; it cannot discard the rest of the draft.
+function reconcileSpeechRow(item, model, sources) {
+  if (model.amount !== item.amount && !(model.amount === null && item.amount === undefined)) item.amount = null
+  if (model.paymentMethod !== item.paymentMethod) item.paymentMethod = null
+  for (const [field, key] of [['day', 'dateText'], ['clock', 'timeText']]) {
+    const text = typeof model[key] === 'string' && normalize(model[key])
+    if (!text || !sources[field].has(field === 'clock' ? text.replace(/^в\s+/u, '') : text)) item[field] = null
+  }
+}
+
+// First account for every span, then verify the model's fields against the
+// accepted row-specific or shared evidence. Quote-only fixtures also use
+// this evidence pass, without a second extraction path.
+function verifiedSpeechRows(initial, value, context) {
   const operations = value?.operations
   if (!value || Object.keys(value).length !== 1 || !Array.isArray(operations) || !operations.length || operations.length > 12)
-    return unverified
+    return null
   const payment = parseAiTransactionRequest(initial)
-  if (payment.count !== null && payment.count !== operations.length) return unverified
-  const items = [], gaps = []
+  if (payment.count !== null && payment.count !== operations.length) return null
+  const structured = operations.some(row => row && semanticKeys.some(key => Object.hasOwn(row, key)))
+  const items = [], gaps = [], rowSources = []
   let end = 0
   for (const [index, row] of operations.entries()) {
-    if (!row || Object.keys(row).length !== 2 || typeof row.kind !== 'string' || !Object.hasOwn(speechKinds, row.kind) ||
-      typeof row.quote !== 'string' || row.quote.length < 3 || row.quote !== row.quote.trim()) return unverified
+    if (!row || !Object.keys(row).every(key => ['kind', 'quote', 'type', ...semanticKeys].includes(key)) ||
+      (structured && !semanticKeys.every(key => Object.hasOwn(row, key))) ||
+      typeof row.kind !== 'string' || !Object.hasOwn(speechKinds, row.kind) ||
+      typeof row.quote !== 'string' || row.quote.length < 3 || row.quote !== row.quote.trim()) return null
     const pos = initial.indexOf(row.quote, end)
-    if (pos < 0) return unverified
+    if (pos < 0 || /[\p{L}\d]{2}/u.test(initial.slice(Math.max(0, pos - 1), pos + 1))) return null
     gaps.push(initial.slice(end, pos))
     end = pos + row.quote.length
-    const { rest, fields } = speechFields(row.quote, context)
+    if (/[\p{L}\d]{2}/u.test(initial.slice(end - 1, end + 1))) return null
+    // Neither quote boundary may bisect an amount or its currency/scale.
+    if (/\d$/u.test(row.quote) && new RegExp(String.raw`^(?:[.,]\d|\s+(?:\d{3}(?!\d)|${thousands}(?!\p{L})|${rubles}(?!\p{L})))`, 'iu').test(initial.slice(end))) return null
+    const sources = dateTimeSources()
+    const { rest, fields } = speechFields(row.quote, context, sources)
     const ordinals = [...rest.matchAll(ordinalPattern)]
     const kinds = kindsInSpeech(rest)
     const specific = specificKinds(kinds)
     const [type, category] = speechKinds[row.kind]
-    const directions = [...rest.matchAll(direction)].map(match => directionOf(match[0]))
+    const directions = generalKinds.filter(kind => kinds.includes(kind))
+    const directionCount = [...rest.matchAll(direction)].length
+    const genericWithLostPurpose = generalKinds.includes(row.kind) && genericPurpose.test(amountSlot(rest, row.kind)) &&
+      hasUnparsedPurpose(rest, row.kind)
     if (!kinds.includes(row.kind) || specific.length > 1 || (specific.length && specific[0] !== row.kind) ||
-      directions.length > 1 || directions.some(dir => dir !== type) || sharedSpeech.test(rest) || hasUnparsedPurpose(rest, row.kind) ||
+      (Object.hasOwn(row, 'type') && row.type !== type) || directions.some(dir => dir !== type) || directionCount > 1 ||
+      repeatsKind(row.kind, rest) || sharedSpeech.test(rest) || genericWithLostPurpose || otherWork.test(rest) ||
+      extraInstruction.test(rest) || extraCategory.test(rest) || extraRow.test(rest) || internalSentence.test(rest) ||
       ordinals.length > 1 || ordinals.some(match => ordinalRoots.indexOf(match[1]) !== index) ||
       [...rest.matchAll(command)].length > (index === 0 && pos === 0 ? 1 : 0) ||
-      /(?<!\p{L})(?:а еще|еще один|дополнительно|плюс)\s+\d/u.test(rest) ||
-      /(?<!\p{L})(?:тран[зс]акци(?:и|й)|операци(?:и|й)|расходы|доходы)(?!\p{L})/u.test(rest)) return unverified
+      [...rest.matchAll(rowWords)].length > 1 ||
+      /(?<!\p{L})(?:тран[зс]акци(?:и|й)|операци(?:и|й)|расходы|доходы)(?!\p{L})/u.test(rest)) return null
+    // Abbreviated «тоже» can inherit a method only from the preceding row,
+    // and only as a trailing qualifier with no competing method of its own.
+    if (!Object.hasOwn(fields, 'paymentMethod') && /(?:^|[\s,])тоже$/u.test(rest) && index)
+      fields.paymentMethod = items[index - 1].paymentMethod ?? null
     const evidence = amountEvidence(rest)
+    if (evidence.values.length > 1 && !falseStart.test(rest) && rest.search(correctedAmount) === -1 &&
+      !/(?<!\p{L})(?:или|либо)(?!\p{L})/u.test(rest)) return null
     const impliedRemainder = row.kind === 'full' && evidence.amount === undefined && !uncertainAmount.test(rest) &&
       !/(?:сумм|тысяч|миллион|миллиард|рубл|\d)/u.test(rest)
     const amount = impliedRemainder ? undefined : evidence.amount ?? null
     if ((row.kind === 'full' && index !== 0) || (index === 0 && Boolean(context.full) !== (row.kind === 'full')))
-      return unverified
+      return null
     items.push({ type, category, amount, ...fields, kind: row.kind, values: evidence.values })
+    rowSources.push(sources)
   }
   gaps.push(initial.slice(end))
   const sharedFields = {}
+  const sharedSources = dateTimeSources()
   for (const [index, gap] of gaps.entries()) {
-    const { rest, fields } = speechFields(index ? gap : normalize(gap).replace(command, ' '), context)
-    const appliesToAll = sharedDetails.test(rest)
-    if (!(index === 0 && header.test(rest)) && !appliesToAll && !/^(?:а|и)?$/u.test(rest)) return unverified
-    if (Object.keys(fields).length && !appliesToAll && items.length > 1 && index !== 0) return unverified
-    for (const [key, val] of Object.entries(fields)) sharedFields[key] = Object.hasOwn(sharedFields, key) && sharedFields[key] !== val ? null : val
+    // An unquoted header can contain one command, not another action.
+    if ([...normalize(gap).matchAll(command)].length > (index === 0 ? 1 : 0)) return null
+    const fragments = gap.split(/[;\n]+|(?<!тыс|руб|\sр)\.\s+/iu)
+    for (const [part, fragment] of fragments.entries()) {
+      const sources = dateTimeSources()
+      const { rest, fields } = speechFields(index ? fragment : normalize(fragment).replace(command, ' '), context, sources)
+      const shared = sharedDetails.exec(rest)
+      const isHeader = index === 0 && header.test(rest) && !shared?.[1]
+      if (shared && !isHeader && !validSharedCount(shared, items.length)) return null
+      if (!isHeader && !shared && !/^(?:а|и|тоже)?$/u.test(rest)) return null
+      if (!Object.keys(fields).length) continue
+      if (!shared && items.length > 1) {
+        // A field-only suffix before a sentence boundary belongs to its
+        // preceding row. A loose field between rows is ambiguous.
+        if (!index || part || !/[.!;]\s*(?:(?:а|и)\s*)?$/iu.test(gap)) return null
+        addFields(items[index - 1], fields)
+        mergeDateTimeSources(rowSources[index - 1], sources)
+      } else {
+        addFields(sharedFields, fields)
+        mergeDateTimeSources(sharedSources, sources)
+      }
+    }
   }
-  for (const row of items) for (const [key, val] of Object.entries(sharedFields))
-    row[key] = Object.hasOwn(row, key) && row[key] !== val ? null : val
+  for (const [index, row] of items.entries()) {
+    addFields(row, sharedFields)
+    if (structured) {
+      mergeDateTimeSources(rowSources[index], sharedSources)
+      reconcileSpeechRow(row, operations[index], rowSources[index])
+    }
+  }
+  return items
+}
+
+export function resolvePaymentSpeech({ initial, replies }, value, context) {
+  if (paymentSpeechBlocked(initial, replies, { replayMethods: true })) return { question: excludedSpeech }
+  const rows = verifiedSpeechRows(initial, value, context)
+  return rows ? continuePaymentSpeech({ rows }, replies, context) : unverified
+}
+
+// Rebuild from explicit user clauses after a cache miss or unusable provider
+// segmentation. The same verifier must account for the entire instruction.
+const kindStart = Object.values(speechKinds).map(([, , pattern]) => pattern.source).join('|')
+const recoveryBoundary = new RegExp(String.raw`[;\n]+|(?<!тыс|руб|\sр)\.\s+|(?<!\p{L})(?=(?:обе|оба|все)(?!\p{L}))|(?:,\s*|\s+(?:а|и)\s+|\s+(?=(?:следом|затем|потом)\s+))(?=(?:(?:а|и|следом|затем|потом)\s+)?(?:${kindStart}))`, 'giu')
+export function recoverPaymentSpeech({ initial, replies }, context) {
+  if (paymentSpeechBlocked(initial, replies, { replayMethods: true })) return { question: excludedSpeech }
+  const ordinalStarts = [...initial.matchAll(new RegExp(ordinalPattern.source, 'giu'))].map(match => match.index)
+  const commonStart = initial.search(new RegExp(sharedSpeech.source, 'iu'))
+  const numbered = ordinalStarts.length && ordinalStarts.map((start, index) =>
+    initial.slice(start, ordinalStarts[index + 1] ?? (commonStart > start ? commonStart : undefined)))
+  const candidates = [numbered, initial.split(recoveryBoundary)].filter(Boolean)
+  for (const clauses of candidates) {
+    const operations = clauses.map(clause => {
+      const quote = clause.trim()
+      return { kind: singleKind(kindsInSpeech(speechFields(quote, context).rest)), quote }
+    }).filter(row => row.kind)
+    const rows = verifiedSpeechRows(initial, { operations }, context)
+    if (!rows) continue
+    const fresh = continuePaymentSpeech({ rows }, [], context)
+    // The local reconstruction cannot tell which field the model disputed.
+    if (replies.length && (context.requireAddress || (context.unanchored && !fresh.question)))
+      return continuePaymentSpeech({ rows }, replies, { ...context, requireAddress: true })
+    if (fresh.question) return continuePaymentSpeech({ rows }, replies, context)
+    // A bad model response alone cannot yield a preview. Have the user
+    // confirm the locally identified row without discarding other values.
+    const checkRow = Math.max(0, rows.findIndex(row => row.kind === 'final_payment' || row.kind === 'full'))
+    return continuePaymentSpeech({ rows, checkRow }, replies, context)
+  }
+  return unverified
+}
+
+const missingPaymentFields = [
+  [row => !row.day && !row.clock, 'дату и время'], [row => !row.day, 'дату'], [row => !row.clock, 'время'],
+  [row => !row.paymentMethod, 'способ оплаты'],
+]
+function paymentFieldPrompt(rows) {
+  for (const [isMissing, label] of missingPaymentFields) {
+    const pending = rows.flatMap((row, i) => isMissing(row) ? [i] : [])
+    if (pending.length) return { pending, label }
+  }
+  return null
+}
+
+const replyAddress = new RegExp(String.raw`(?<![\p{L}\d])(?:(?:по\s+|для\s+)?(?:(?:операци[яию]|тран[зс]акци[яию])\s+)?(?:№|номер)\s*(\d+)(?![\p{L}\d])|${ordinalPattern.source})`, 'gu')
+const addressQuestion = 'К какой операции относится ответ? Укажите её номер (например, «№ 2») или назначение.'
+
+export function continuePaymentSpeech(draft, replies, context) {
+  if (paymentSpeechBlocked('', replies, { replayMethods: true }) || replies.some(reply => {
+    const source = normalize(reply)
+    return [...source.matchAll(command)].length || extraInstruction.test(source) || extraRow.test(source) || extraCategory.test(source)
+  })) return { question: excludedSpeech }
+  const items = draft.rows.map(row => ({ ...row }))
   // The balance can change between turns. It must not change which row an
   // earlier answer belongs to; compare the result with it after replay.
   const needsAmount = item => item.amount === null
   const askAmount = (row, index) => amountQuestion(row, index, items.length)
-  let review
-  for (const reply of replies) {
+  let review = draft.review, checkRow = draft.checkRow, unassigned = draft.unassigned
+  for (const [turn, reply] of replies.entries()) {
     const working = items.map(row => ({ ...row }))
     const normal = normalize(reply)
-    // An unnumbered amount answers the next unresolved amount, never an
-    // earlier value or all rows. Recompute that target without reading questions.
-    const ordinal = [...normal.matchAll(ordinalPattern)]
+    const mustAddress = working.length > 1 && (context.requireAddress || unassigned)
+    const ordinal = [...normal.matchAll(replyAddress)]
     const parts = ordinal.length ? ordinal.map((match, index) => ({
-      index: ordinalRoots.indexOf(match[1]), text: normal.slice(match.index + match[0].length, ordinal[index + 1]?.index),
+      index: match[1] === undefined ? ordinalRoots.indexOf(match[2]) : Number(match[1]) - 1,
+      text: normal.slice(match.index + match[0].length, ordinal[index + 1]?.index).replace(/^\s*:\s*/u, ''),
     })) : [{ text: normal }]
+    const pendingAmount = working.findIndex(needsAmount)
+    const focus = pendingAmount !== -1 ? [pendingAmount] : checkRow !== undefined ? [checkRow]
+      : paymentFieldPrompt(working)?.pending ?? []
+    let confirmed = false, consumed = false
     review = null
     if ((ordinal.length && !/^(?:(?:да|а|нет|тогда)[, ]*)?$/u.test(normal.slice(0, ordinal[0].index))) ||
-      new Set(parts.map(part => part.index)).size !== parts.length) {
+      new Set(parts.map(part => part.index)).size !== parts.length || normal.includes('?')) {
       review = paymentClarification
       continue
     }
     for (const part of parts) {
-      const { rest, fields } = speechFields(part.text, context)
-      const detail = cleanClause(rest).replace(/^(?:(?:да|нет|обе|оба|все|сумма|на|по|тран[зс]акци[яю]|операци[яю]|платеж|перевел[аи]?|заплатил[аи]?)(?:[ ,:]+|$))*/u, '')
+      const parsed = speechFields(part.text, turn === replies.length - 1 ? { ...context, unanchored: false } : context)
+      const { rest } = parsed
+      let { fields } = parsed
       const targeted = part.index !== undefined
       if (targeted && !working[part.index]) { review = 'Уточните номер операции.'; break }
-      if (detail && !sharedDetails.test(rest)) {
-        const row = targeted ? working[part.index] : working.length === 1 ? working[0] : working.find(needsAmount)
-        if (!row || sharedSpeech.test(part.text)) { review = 'Для какой операции вы уточняете сумму? Укажите её номер.'; break }
+      const kinds = kindsInSpeech(rest)
+      const named = singleKind(kinds)
+      const namedRows = kinds.length ? working.filter(row => named && !repeatsKind(named, rest) &&
+        (row.kind === named || (generalKinds.includes(named) && row.type === named)) &&
+        generalKinds.filter(kind => kinds.includes(kind)).every(kind => row.type === kind)) : []
+      const shared = sharedDetails.exec(rest)
+      if (shared && (targeted || !validSharedCount(shared, working.length))) { review = 'Уточните, к каким операциям относится ответ.'; break }
+      const detail = shared ? '' : cleanClause((named ? amountSlot(rest, named) : rest)
+        .replace(/^(?:(?:да|нет|сумма|на|по|тран[зс]акци[яию]|операци[яию]|платеж|перевел[аи]?|заплатил[аи]?)(?:[ ,:]+|$))*/u, '')
+        .replace(/^(?:это\s+)|(?:[ ,]+это)$/u, ''))
+      const selected = targeted ? working[part.index] : namedRows.length === 1 ? namedRows[0]
+        : kinds.length || mustAddress ? null : pendingAmount !== -1 && detail ? working[pendingAmount]
+          : checkRow !== undefined && detail ? working[checkRow] : working.length === 1 ? working[0] : null
+      if (kinds.length && (!selected || !namedRows.includes(selected))) {
+        review = 'Уточните назначение или номер операции: ответ не совпадает с текущей строкой.'
+        break
+      }
+      if (mustAddress && !selected && !shared) {
         const amount = exactPaymentAmount(detail)
-        if (amount) row.amount = amount
+        const values = !detail || amount ? { ...fields, ...(amount && { amount }) } : {}
+        if (!unassigned || !Object.keys(unassigned).length) unassigned = values
+        else if (Object.keys(values).length) {
+          if (Object.keys(unassigned).length !== Object.keys(values).length ||
+            Object.entries(values).some(([key, value]) => unassigned[key] !== value)) unassigned = {}
+        }
+        review = addressQuestion
+        break
+      }
+      if (unassigned && selected && parts.length === 1) {
+        if (!detail && !Object.keys(fields).length) {
+          if (!Object.keys(unassigned).length) { review = 'Укажите номер операции и её значение в одном ответе.'; break }
+          const { amount, ...pendingFields } = unassigned
+          if (amount) {
+            selected.amount = amount
+            if (working[checkRow] === selected) confirmed = true
+          }
+          fields = pendingFields
+          consumed = true
+        } else {
+          // An explicit repeat can attach the pending answer, but a different
+          // correction may belong to another row and must not drop it.
+          const amount = exactPaymentAmount(detail)
+          const supplied = { ...fields, ...(amount && { amount }) }
+          consumed = Object.keys(supplied).length > 0 && Object.entries(unassigned).every(([key, value]) => supplied[key] === value)
+        }
+      }
+      if (detail) {
+        if (!selected || sharedSpeech.test(part.text)) { review = 'Для какой операции вы уточняете сумму? Укажите её номер.'; break }
+        const amount = exactPaymentAmount(detail)
+        if (amount) {
+          selected.amount = amount
+          if (working[checkRow] === selected) confirmed = true
+        }
         else {
           const evidence = amountEvidence(detail)
-          if (evidence.amount === undefined && !/(?:не знаю|не помню)/u.test(detail)) {
-            review = askAmount(row, working.indexOf(row))
+          if (evidence.amount !== null && evidence.values.length < 2 && !/(?:не знаю|не помню)/u.test(detail)) {
+            review = askAmount(selected, working.indexOf(selected))
             break
           }
-          row.amount = null
-          if (evidence.values.length > 1) row.values = evidence.values
+          selected.amount = null
+          if (evidence.values.length > 1) selected.values = evidence.values
         }
       }
       for (const [key, val] of Object.entries(fields)) {
-        const pending = working.filter(item => !item[key])
-        const targets = targeted ? [working[part.index]] : sharedSpeech.test(part.text) || working.length === 1 ? working : pending
+        const targets = selected && !shared ? [selected] : shared ? working : focus.map(i => working[i]).filter(item => !item[key])
         if (!targets.length) { review = 'К какой операции относится уточнение? Укажите её номер.'; break }
         for (const row of targets) row[key] = val
       }
+      if (!detail && !Object.keys(fields).length && !consumed) review = paymentClarification
       if (review) break
     }
-    if (!review) items.splice(0, items.length, ...working)
+    if (!review) {
+      items.splice(0, items.length, ...working)
+      if (confirmed) checkRow = undefined
+      if (consumed) unassigned = undefined
+    }
   }
+  const next = { rows: items, review, checkRow, unassigned }
+  const ask = question => ({ question, draft: next })
+  if (unassigned) return ask(!Object.keys(unassigned).length
+    ? 'Укажите номер операции и её значение в одном ответе.' : review || addressQuestion)
   const missingAmount = items.findIndex(needsAmount)
-  if (missingAmount !== -1) return { question: askAmount(items[missingAmount], missingAmount) }
-  for (const [isMissing, label] of [
-    [row => !row.day && !row.clock, 'дату и время'], [row => !row.day, 'дату'], [row => !row.clock, 'время'],
-    [row => !row.paymentMethod, 'способ оплаты'],
-  ]) {
-    const pending = items.flatMap((row, i) => isMissing(row) ? [i] : [])
-    if (pending.length) return { question: `Укажите ${label} ${pending.length === 1
-      ? `для ${speechKinds[items[pending[0]].kind][3]} (операция № ${pending[0] + 1})`
-      : `для ${pending.length === items.length ? 'всех операций' : `операций № ${pending.map(i => i + 1).join(', ')}`}`}.` }
+  if (missingAmount !== -1) return ask(askAmount(items[missingAmount], missingAmount))
+  if (checkRow !== undefined) return ask(askAmount(items[checkRow], checkRow))
+  const prompt = paymentFieldPrompt(items)
+  if (prompt) {
+    const { pending, label } = prompt
+    return ask(`Укажите ${label} ${pending.length === 1
+      ? `для операции № ${pending[0] + 1} («${speechKinds[items[pending[0]].kind][3]}»)`
+      : `для ${pending.length === items.length ? 'всех операций' : `операций № ${pending.map(i => i + 1).join(', ')}`}`}.`)
   }
-  if (review) return { question: review }
+  if (review) return ask(review)
   const patches = items.map(({ kind, values, day, clock, ...patch }) => ({ ...patch,
     date: paymentInstant({ day, clock }, context),
   }))
-  if (patches.some(patch => !patch.date)) return { question: 'Уточните дату и время: такого местного времени нет.' }
-  return { items: patches }
+  if (patches.some(patch => !patch.date)) return ask('Уточните дату и время: такого местного времени нет.')
+  return { items: patches, draft: next }
 }
 
 export function aiTransactionQuestion(text, steps, paymentRequest = parseAiTransactionRequest(text)) {

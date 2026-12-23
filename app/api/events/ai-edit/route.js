@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import getRequestContext from '@server/getRequestContext'
-import getUserTariffAccess from '@server/getUserTariffAccess'
 import dbConnect from '@server/dbConnect'
 import { applyAiEdit, getAiEditPlan, prepareAiEdit, searchAiEditEvents } from '@server/aiEdit'
 import { getAiBalanceErrorMessage, isAiBalanceError } from '@server/aiBilling'
@@ -13,20 +12,27 @@ import { aiAssistantTarget, aiIntentQuestion, aiReadOnlyQuestion, explicitAiEven
 import { aiEventReference, aiTimeZone } from '@helpers/aiEventReference.mjs'
 import { paymentInstructionSource } from '@helpers/aiTransactionRequest.mjs'
 
+const hasAi = (access) => access?.allowAi && (access.hasTariff || access.trialActive)
+const tariffRequired = () => NextResponse.json({ error: 'Для помощника нужен действующий тариф с ИИ' }, { status: 403 })
+
 export async function GET(req) {
   try {
     const context = await getRequestContext(req)
     if (!context.tenantId || !context.user?._id) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
+    const { getAiAssistantAccess } = await import('@server/aiAssistantAccess')
+    const access = await getAiAssistantAccess(context)
+    if (!access) return NextResponse.json({ error: 'Нет доступа к кабинету' }, { status: 403 })
     await dbConnect()
-    if (new URL(req.url).searchParams.get('pendingActions') === '1') {
-      const access = await getUserTariffAccess(context.user._id)
-      if (!access?.allowAi || (!access.hasTariff && !access.trialActive))
-        return NextResponse.json({ error: 'Для помощника нужен действующий тариф с ИИ' }, { status: 403 })
+    const params = new URL(req.url).searchParams
+    if (params.get('pendingActions') === '1') {
+      if (!hasAi(access)) return tariffRequired()
       return NextResponse.json(await pendingAiActions({ tenantId: context.tenantId, userId: context.user._id }),
         { headers: { 'Cache-Control': 'private, no-store' } })
     }
+    // Уже выданный личный план можно перечитать, чтобы сверить результат.
+    // Это не даёт прав на новую подготовку или продолжение записи.
     return NextResponse.json(await getAiEditPlan({
-      planId: new URL(req.url).searchParams.get('planId'),
+      planId: params.get('planId'),
       tenantId: context.tenantId, userId: context.user._id,
     }), { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
@@ -38,9 +44,9 @@ export async function POST(req) {
   try {
     const context = await getRequestContext(req)
     if (!context.tenantId || !context.user?._id) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
-    const access = await getUserTariffAccess(context.user._id)
-    if (!access?.allowAi || (!access.hasTariff && !access.trialActive))
-      return NextResponse.json({ error: 'Для помощника нужен действующий тариф с ИИ' }, { status: 403 })
+    const { getAiAssistantAccess, limitAiAssistant } = await import('@server/aiAssistantAccess')
+    const access = await getAiAssistantAccess(context)
+    if (!hasAi(access)) return tariffRequired()
     const raw = await req.text()
     if (raw.length > 16000) return NextResponse.json({ error: 'Запрос слишком длинный' }, { status: 413 })
     let body
@@ -56,6 +62,8 @@ export async function POST(req) {
       const kind = explicitAiEventRequestKind(text, { allowQuestion: false })
       if (aiAssistantTarget(text) || aiActionTarget(text)?.chain || ['edit', 'clarify'].includes(kind))
         return NextResponse.json({ intent: 'question', question: 'Здесь заполняется новая заявка для выбранного клиента. Для других действий откройте помощника через «+» или из нужной карточки.' })
+      const limited = await limitAiAssistant(context)
+      if (limited) return limited
       return processEventAiDraft({
         text, tenantId: context.tenantId, userId: context.user._id,
         strict: true, skipClientResolution: true,
@@ -66,6 +74,8 @@ export async function POST(req) {
     if (body.revisePlanId !== undefined) {
       if (!auto || body.supportsActionPlan !== true)
         return NextResponse.json({ error: 'Уточнение недоступно для этого запроса' }, { status: 400 })
+      const limited = await limitAiAssistant(context)
+      if (limited) return limited
       return NextResponse.json(await reviseAiPlan({
         tenantId: context.tenantId, userId: context.user._id, text, access,
       }, body.revisePlanId, body.actionPlan === true))
@@ -100,15 +110,19 @@ export async function POST(req) {
       args.text += `\nТелефон клиента из буфера обмена: +${clipboardPhone}.`
       args.clientPhone = clipboardPhone
     }
+    if (action && body.supportsActionPlan !== true)
+      return NextResponse.json({ intent: 'question', question: 'Для этого действия обновите приложение или используйте веб-версию.' })
+    if (!action && target?.entity && body.supportsRecordDraft === false)
+      return NextResponse.json({ intent: 'question', question: 'Для открытия этой формы обновите приложение или используйте веб-версию.' })
+
+    // Один допуск на всю подготовку, включая определение намерения и черновик.
+    const limited = await limitAiAssistant(context)
+    if (limited) return limited
     if (action) {
-      if (body.supportsActionPlan !== true)
-        return NextResponse.json({ intent: 'question', question: 'Для этого действия обновите приложение или используйте веб-версию.' })
       const result = await prepareAiActions({ ...args, access, target: action, recordTarget: body.recordTarget })
       return NextResponse.json(result.question && !result.recordCandidates?.length ? { intent: 'clarify', ...result } : result)
     }
     if (target?.entity) {
-      if (body.supportsRecordDraft === false)
-        return NextResponse.json({ intent: 'question', question: 'Для открытия этой формы обновите приложение или используйте веб-версию.' })
       return NextResponse.json(await prepareAiRecordDraft({ ...args, ...target }))
     }
     if (auto && !target?.summary && !target?.linked) {

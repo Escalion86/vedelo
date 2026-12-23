@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createLoader } = require('./loadWithAliases.cjs')
 
-async function harness({ fields, clients = [], question = '', timeZone = 'Asia/Krasnoyarsk' } = {}) {
+async function harness({ fields, clients = [], question = '', questionField, timeZone = 'Asia/Krasnoyarsk' } = {}) {
   const calls = []
   const { load } = await createLoader({
     '@models/SiteSettings': { findOne(filter) {
@@ -26,7 +26,7 @@ async function harness({ fields, clients = [], question = '', timeZone = 'Asia/K
       assert.equal(args.purpose, 'command')
       assert.deepEqual(args.settings, { tenantId: 'own', userId: 'user' })
       calls.push(args.messages)
-      return { content: JSON.stringify({ question, fields }) }
+      return { content: JSON.stringify({ question, questionField, fields }) }
     } },
   })
   const { prepareAiRecordDraft } = load('server/aiRecordDraft.js')
@@ -151,5 +151,26 @@ test('requires a scoped caller and rejects untrusted identifiers and service fie
   const p = await harness({ fields: { title: 'Личное', ownerUserId: 'another' } })
   assert.equal((await p.prepare('personalItem', 'Запиши задачу', { kind: 'task' })).intent, 'clarify')
   const q = await harness({ fields: expense, question: 'Уточните назначение.' })
-  assert.deepEqual(await q.prepare('transaction', request), { intent: 'clarify', question: 'Уточните назначение.' })
+  assert.deepEqual(await q.prepare('transaction', request), { intent: 'clarify', question: 'Уточните назначение операции.' })
+})
+
+test('model clarification uses only fields allowed for the current draft', async () => {
+  const question = 'МЕТКА_МОДЕЛИ: сумма 998877 рублей'
+  const amount = await harness({ fields: expense, question, questionField: 'amount' })
+  assert.deepEqual(await amount.prepare('transaction', request), {
+    intent: 'clarify', question: 'Уточните сумму операции в рублях.',
+  })
+  const unrelated = await harness({ fields: {}, question, questionField: 'paymentMethod' })
+  assert.deepEqual(await unrelated.prepare('client', 'Создай клиента Анну'), {
+    intent: 'clarify', question: 'Укажите имя или контакт нового клиента.',
+  })
+})
+
+test('a short reply carries the known field, not the echoed question', async () => {
+  const { calls, prepare } = await harness({ fields: { title: 'Встреча', startAt: '2026-12-19T13:00:00+07:00' } })
+  const original = 'Назначь личную встречу 19 декабря'
+  const question = 'Укажите дату и время начала записи.'
+  const result = await prepare('personalItem', `${original}\nВопрос помощника: ${question}\nУточнение: 13:00`, { kind: 'event' })
+  assert.equal(result.recordDraft.fields.startAt, '2026-12-19T06:00:00.000Z')
+  assert.deepEqual(JSON.parse(calls[0][1].content), { request: `${original}\nУточнение: 13:00`, replyField: 'startAt' })
 })

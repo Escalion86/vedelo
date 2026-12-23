@@ -114,6 +114,30 @@ test('a correction can change the second payment while preserving the original r
   assert.match((await h.prepare(proposal, text, { previousSteps: steps })).question, /расходятся/)
 })
 
+test('chain clarification does not quote model or assistant text and previous steps use a minimal projection', async () => {
+  const h = await harness()
+  const original = 'Создай клиента Анну, телефон 79991112233, создай заказ на 25 декабря 2026 в 18:00. Поставь задачу 23 декабря подтвердить адрес.'
+  const result = await h.prepare({ client, event: { ...event, additionalEvents: [task] },
+    question: 'МЕТКА_МОДЕЛИ: сумма 998877', questionField: 'additionalEvents' },
+  reply(original, 'МЕТКА_ИСТОРИИ', 'Адрес согласовать с площадкой'), {
+    previousSteps: [
+      { entity: 'client', id: 'МЕТКА_ID', patch: { firstName: 'Анна', phone: 79991112233, email: 'directory-only@example.invalid' } },
+      { entity: 'event', patch: { eventDate: event.eventDate, clientId: 'МЕТКА_ID', servicesIds: ['МЕТКА_ID'],
+        address: { town: 'Красноярск', tenantId: 'МЕТКА_ID' }, additionalEvents: [{ ...task, _id: 'МЕТКА_ID' }] } },
+    ],
+  })
+  assert.equal(result.question, 'Уточните названия и сроки задач для новой заявки.')
+  assert.equal(result.steps, undefined)
+  assert.equal(result.manualDraft.fields.additionalEvents[0].title, task.title)
+  assert.equal(result.manualDraft.clientDraft.phone, 79991112233)
+  const context = JSON.parse(h.calls[0][1].content)
+  assert.doesNotMatch(JSON.stringify(context), /МЕТКА|directory-only|servicesIds|tenantId|clientId/)
+  assert.match(context.request, /Анну, телефон 79991112233/)
+  assert.match(context.request, /Адрес согласовать с площадкой/)
+  assert.equal(context.previousSteps[0].entity, 'event')
+  assert.deepEqual(context.previousSteps[0].patch.address, { town: 'Красноярск' })
+})
+
 test('a new client can have one personal meeting or task without creating a work item', async () => {
   const h = await harness()
   const text = 'Создай клиента Анну, а встречу поставь на пятницу'
