@@ -175,7 +175,7 @@ export const createApiClient = () => {
     upload: async <TResponse>(
       path: string,
       formData: FormData,
-      { assertCurrent, signal, skipRefresh, includeErrorData }: Pick<RequestOptions, 'assertCurrent' | 'signal' | 'skipRefresh'> & { includeErrorData?: boolean } = {}
+      { assertCurrent, signal, skipRefresh, includeErrorData, headers }: Pick<RequestOptions, 'assertCurrent' | 'signal' | 'skipRefresh'> & { includeErrorData?: boolean; headers?: { 'X-Vedelo-Dialog': string } } = {}
     ) => {
       const send = async (retry = true): Promise<TResponse> => {
         assertCurrent?.()
@@ -188,6 +188,7 @@ export const createApiClient = () => {
           headers: {
             ...deviceHeaders,
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(headers?.['X-Vedelo-Dialog'] ? { 'X-Vedelo-Dialog': headers['X-Vedelo-Dialog'] } : {}),
           },
           body: formData,
           signal,

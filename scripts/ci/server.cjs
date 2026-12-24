@@ -45,6 +45,10 @@ const files = [
   'server/mobile/syncMongo.integration.test.js',
   'tests/server/aiActions.test.cjs',
   'tests/server/aiEdit.test.cjs',
+  'tests/server/aiDiagnostics.test.cjs',
+  'tests/server/aiDiagnosticsConsent.test.cjs',
+  'tests/server/aiDiagnosticsRaces.test.cjs',
+  'tests/server/aiDiagnosticPlan.test.cjs',
   'tests/server/receiveDeposit.test.cjs',
   'tests/server/transactionAllocations.test.cjs',
 ]

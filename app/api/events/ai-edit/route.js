@@ -11,6 +11,7 @@ import { parseClipboardPhone, requestsClipboardPhone } from '@helpers/aiAssistan
 import { aiAssistantTarget, aiIntentQuestion, aiReadOnlyQuestion, explicitAiEventRequestKind, newWorkTaskIndex } from '@helpers/aiEventRequestKind.mjs'
 import { aiEventReference, aiTimeZone } from '@helpers/aiEventReference.mjs'
 import { paymentInstructionSource } from '@helpers/aiTransactionRequest.mjs'
+import { withAiDiagnostics } from '../../../../server/aiDiagnostics.mjs'
 
 const hasAi = (access) => access?.allowAi && (access.hasTariff || access.trialActive)
 const tariffRequired = () => NextResponse.json({ error: 'Для помощника нужен действующий тариф с ИИ' }, { status: 403 })
@@ -41,6 +42,10 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  return withAiDiagnostics(req, 'ai-edit', diagnostic => postWithDiagnostics(req, diagnostic))
+}
+
+async function postWithDiagnostics(req, diagnostic) {
   try {
     const context = await getRequestContext(req)
     if (!context.tenantId || !context.user?._id) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
@@ -48,9 +53,11 @@ export async function POST(req) {
     const access = await getAiAssistantAccess(context)
     if (!hasAi(access)) return tariffRequired()
     const raw = await req.text()
+    await diagnostic.authorize(context)
     if (raw.length > 16000) return NextResponse.json({ error: 'Запрос слишком длинный' }, { status: 413 })
     let body
     try { body = JSON.parse(raw) } catch { return NextResponse.json({ error: 'Некорректный запрос' }, { status: 400 }) }
+    diagnostic.mode(body?.mode)
     await dbConnect()
     if (body?.mode === 'apply') {
       const apply = body.actionPlan === true ? applyAiActions : applyAiEdit
@@ -58,6 +65,7 @@ export async function POST(req) {
     }
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > 12000) return NextResponse.json({ error: 'Введите запрос до 12000 символов' }, { status: 400 })
+    diagnostic.input(text, body.inputSource)
     if (body.mode === 'create' && !body.eventId) {
       const kind = explicitAiEventRequestKind(text, { allowQuestion: false })
       if (aiAssistantTarget(text) || aiActionTarget(text)?.chain || ['edit', 'clarify'].includes(kind))

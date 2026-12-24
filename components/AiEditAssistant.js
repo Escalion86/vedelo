@@ -2,6 +2,7 @@
 
 import AiBadge from '@components/AiBadge'
 import AiPlanReview from '@components/AiPlanReview'
+import AiDiagnosticsConsent from '@components/AiDiagnosticsConsent'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -106,7 +107,11 @@ function Clarification({ question, requestText, actions, answer, onAnswer, onDic
   </div>
 }
 
-export default function AiEditAssistant({
+export default function AiEditAssistant(props) {
+  return <AiDiagnosticsConsent onCancel={props.closeModal}><AiEditAssistantContent {...props} /></AiDiagnosticsConsent>
+}
+
+function AiEditAssistantContent({
   eventId: initialEventId = null, mode = 'text', unified = false,
   standaloneVoice = false, initialClient,
   setOnShowOnCloseConfirmDialog, setDisableConfirm, setDisableDecline,
@@ -131,6 +136,8 @@ export default function AiEditAssistant({
   const [error, setError] = useState('')
   const [applyStarted, setApplyStarted] = useState(false)
   const [clipboardPhone, setClipboardPhone] = useState('')
+  // Только для связи этапов одной беседы, не для авторизации и не в тексте ИИ.
+  const [dialogId] = useState(() => globalThis.crypto?.randomUUID?.())
   const inputSource = useRef('text')
   const inFlight = useRef(false)
   const mounted = useRef(true)
@@ -190,7 +197,9 @@ export default function AiEditAssistant({
 
   const request = async (body) => {
     const response = await fetch('/api/events/ai-edit', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(dialogId && { 'X-Vedelo-Dialog': dialogId }) },
+      body: JSON.stringify(body),
     })
     const payload = await response.json()
     if (!response.ok) throw Object.assign(new Error(payload.error || 'Не удалось выполнить запрос'), { status: response.status })
@@ -395,7 +404,7 @@ export default function AiEditAssistant({
   }, [pendingVoiceRequest])
 
   if (standaloneVoice && voice)
-    return <VoiceDraftOverlay onClose={closeVoice} onTranscript={receiveTranscript} />
+    return <VoiceDraftOverlay dialogId={dialogId} onClose={closeVoice} onTranscript={receiveTranscript} />
   if (standaloneVoice && (pendingVoiceRequest || (busy && !result?.planId)))
     return <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 px-6 text-white" role="status">Обрабатываю запрос…</div>
 
@@ -467,6 +476,7 @@ export default function AiEditAssistant({
   )
   if (standaloneVoice && clarifying) return (
     <VoiceClarificationOverlay
+      dialogId={dialogId}
       question={result.question}
       requestText={text}
       error={error}
@@ -553,7 +563,7 @@ export default function AiEditAssistant({
       {!review && dialogActions}
       {matches?.length ? <RecordPicker {...picker} /> : null}
       </>}
-      {voice ? <VoiceDraftOverlay onClose={closeVoice} onTranscript={receiveTranscript} /> : null}
+      {voice ? <VoiceDraftOverlay dialogId={dialogId} onClose={closeVoice} onTranscript={receiveTranscript} /> : null}
       {result?.steps?.length ? <AiPlanReview {...review} /> : null}
       {!result?.done ? <p className="text-sm opacity-70">{clientId
         ? 'Заполнение формы использует ИИ по условиям вашего тарифа.'

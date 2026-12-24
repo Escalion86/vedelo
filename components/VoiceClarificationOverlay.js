@@ -17,7 +17,7 @@ const findRussianVoice = (voices) =>
   voices.find((voice) => /рус/i.test(voice.name || '')) ||
   null
 
-export default function VoiceClarificationOverlay({ question, requestText, error, actions, onClose, onSubmit }) {
+export default function VoiceClarificationOverlay({ dialogId, question, requestText, error, actions, onClose, onSubmit }) {
   const [provider, setProvider] = useState('loading')
   const [speaking, setSpeaking] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -213,6 +213,7 @@ export default function VoiceClarificationOverlay({ question, requestText, error
   if (recording) {
     return (
       <VoiceDraftOverlay
+        dialogId={dialogId}
         onClose={() => setRecording(false)}
         onTranscript={submitRecording}
       />
@@ -275,6 +276,7 @@ export default function VoiceClarificationOverlay({ question, requestText, error
 }
 
 VoiceClarificationOverlay.propTypes = {
+  dialogId: PropTypes.string,
   question: PropTypes.string.isRequired,
   requestText: PropTypes.string,
   error: PropTypes.string,

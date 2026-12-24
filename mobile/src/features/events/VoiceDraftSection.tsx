@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { File } from 'expo-file-system'
+import { randomUUID } from 'expo-crypto'
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -16,6 +17,8 @@ import { radius, spacing, type Palette } from '../../shared/ui/theme'
 import { countApplicableVoiceDraftFields, type VoiceDraftFields } from './voiceDraft'
 import { useThemeStyles, useTheme } from '../../shared/ui/ThemeProvider'
 import { useAiDraftAccess } from './useAiDraftAccess'
+import { useDiagnosticsConsent } from './useDiagnosticsConsent'
+import { subscribeAuthSession } from '../../shared/auth/tokenStore'
 
 const MAX_RECORDING_MS = 120_000
 
@@ -27,6 +30,8 @@ type Props = {
   initialMode?: 'manual' | 'voice' | 'text'
   initialText?: string
   followUp?: boolean
+  beforeProcess?: () => Promise<boolean>
+  dialogId?: string
 }
 
 type TranscriptResponse = { success: boolean; transcript?: string }
@@ -47,7 +52,13 @@ export const VoiceDraftSection = (props: Props) => {
   return <VoiceDraftEditor {...props} access={access} />
 }
 
-const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, followUp, access }: Props & { access: ReturnType<typeof useAiDraftAccess> }) => {
+const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, followUp, beforeProcess, dialogId, access }: Props & { access: ReturnType<typeof useAiDraftAccess> }) => {
+  const privacy = useDiagnosticsConsent()
+  const [ownDialogId] = useState(() => dialogId || randomUUID())
+  const assertCurrent = () => { if (!mounted.current || !privacy.current()) throw new Error('SESSION_CHANGED') }
+  const requestOptions = { headers: { 'X-Vedelo-Dialog': dialogId || ownDialogId }, assertCurrent }
+  const ensureConsent = beforeProcess || privacy.ensure
+  const operation = useRef(false)
   const styles = useThemeStyles(createStyles)
   const { palette } = useTheme()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
@@ -95,14 +106,14 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
 
   const requestDraft = async (text: string, source: AiAssistantInputSource) => {
     await access.assertAvailable()
-    if (!mounted.current) return
+    if (!mounted.current || !await ensureConsent() || !privacy.current()) return
     if (onAnalyzeText) {
       await onAnalyzeText(text, source)
       if (mounted.current) setMessage(followUp ? '' : 'Проверьте результат перед сохранением.')
       return
     }
-    const response = await api.post<DraftResponse>('/mobile/v1/events/ai-draft', { text })
-    if (!mounted.current) return
+    const response = await api.post<DraftResponse>('/mobile/v1/events/ai-draft', { text }, requestOptions)
+    if (!mounted.current || !privacy.current()) return
     const fields = response.fields || null
     if (!fields || countApplicableVoiceDraftFields(fields) === 0) {
       throw new Error(response.error || 'Не удалось выделить поля мероприятия')
@@ -127,15 +138,15 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
       if (!uri) throw new Error('Файл записи не создан')
 
       await access.assertAvailable()
-      if (!mounted.current) return
+      if (!mounted.current || !privacy.current()) return
       const form = new FormData()
       form.append('audio', {
         uri,
         name: 'vedelo-voice-draft.m4a',
         type: 'audio/mp4',
       } as unknown as Blob)
-      const response = await api.upload<TranscriptResponse>('/mobile/v1/events/voice-transcript', form)
-      if (!mounted.current) return
+      const response = await api.upload<TranscriptResponse>('/mobile/v1/events/voice-transcript', form, requestOptions)
+      if (!mounted.current || !privacy.current()) return
       const text = response.transcript?.trim() || ''
       if (!text) throw new Error('Не удалось распознать речь')
       inputSource.current = 'voice'
@@ -153,24 +164,33 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
   }
 
   const startRecording = async () => {
-    if (busy || recordingRef.current) return
+    if (busy || recordingRef.current || operation.current) return
+    operation.current = true
     setError('')
     setMessage('')
     setPendingFields(null)
     setBusy(true)
     try {
       await access.assertAvailable()
-      if (!mounted.current) return
+      if (!mounted.current || !await ensureConsent() || !privacy.current()) return
       const permission = await requestRecordingPermissionsAsync()
-      if (!mounted.current) return
+      if (!mounted.current || !privacy.current()) return
       if (!permission.granted) {
         setError('Без доступа к микрофону запись невозможна. Можно ввести текст вручную ниже.')
         return
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
-      if (!mounted.current) return
+      if (!mounted.current || !privacy.current()) {
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined)
+        return
+      }
       await recorder.prepareToRecordAsync()
-      if (!mounted.current) return
+      if (!mounted.current || !privacy.current()) {
+        await recorder.stop().catch(() => undefined)
+        deleteRecording(recorder.uri)
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined)
+        return
+      }
       recorder.record()
       recordingRef.current = true
       setRecording(true)
@@ -181,17 +201,19 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
       await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined)
       setError(reason instanceof Error ? reason.message : 'Не удалось начать запись')
     } finally {
+      operation.current = false
       setBusy(false)
     }
   }
 
   const analyzeText = async () => {
-    if (busy || recordingRef.current) return
+    if (busy || recordingRef.current || operation.current) return
     const text = transcript.trim()
     if (!text) {
       setError('Запишите голос или введите описание мероприятия')
       return
     }
+    operation.current = true
     setBusy(true)
     setError('')
     setMessage(onAnalyzeText ? 'Разбираю запрос…' : 'Собираю поля мероприятия…')
@@ -202,13 +224,21 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
       setMessage('')
       setError(reason instanceof Error ? reason.message : 'Не удалось подготовить черновик')
     } finally {
+      operation.current = false
       setBusy(false)
     }
   }
 
   useEffect(() => {
     mounted.current = true
+    const unsubscribe = subscribeAuthSession(() => {
+      if (!privacy.current()) {
+        mounted.current = false
+        void discardRecording().catch(() => undefined)
+      }
+    })
     return () => {
+      unsubscribe()
       mounted.current = false
       clearTimer()
       if (recordingRef.current) void discardRecording().catch(() => undefined)
@@ -218,6 +248,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
 
   return (
     <Surface>
+      {!beforeProcess ? privacy.ui : null}
       <View style={styles.titleRow}>
         <View style={styles.icon}><MaterialCommunityIcons name="microphone-outline" size={22} color={palette.primary} /></View>
         <View style={styles.grow}>

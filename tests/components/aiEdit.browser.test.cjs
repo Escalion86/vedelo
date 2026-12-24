@@ -4,12 +4,27 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 
+// Один случайный номер на открытие помощника: не часть запроса к модели.
+const seenDialogs = new Set()
+function checkDialog(ids, count) {
+  assert.equal(ids.length, count)
+  assert.match(ids[0] || '', /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu)
+  assert.equal(new Set(ids).size, 1)
+  assert.ok(!seenDialogs.has(ids[0]))
+  seenDialogs.add(ids[0])
+}
+
 let browser, server
 
 test.before(async () => {
-  const esbuild = require(process.env.ESBUILD_MODULE || '../../mobile/node_modules/esbuild')
-  const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+  const installed = (configured, fallback) => configured && require('node:fs').existsSync(configured) ? configured : fallback
+  const esbuild = require(installed(process.env.ESBUILD_MODULE, '/home/escalion/projects/vedelo-qa-c911b02c/tools/mobile/node_modules/esbuild'))
+  const { chromium } = require(installed(process.env.PLAYWRIGHT_MODULE, '/home/escalion/projects/vedelo-qa-c911b02c/reports/integration-deps/node_modules/playwright'))
   const mocks = {
+    'next-auth/react': 'export const signOut=async()=>{},signIn=async()=>{};',
+    'next/link': 'export default ({href,children,...props})=><a href={href} {...props}>{children}</a>;',
+    '@components/YandexProfileSection': 'export default ()=>null;',
+    '@components/InputImages': 'export default ()=>null;',
     '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0;export const useAgendaEvents=()=>({data:{data:[]}});export const usePersonalItems=()=>({data:[]});export const usePersonalMutation=()=>({mutateAsync:async arg=>{window.personalSaved=arg.fields;return {_id:"task"}}});export const personalError=()=>"";',
     '@state/atoms': 'import {atom} from "jotai"; export const modalsFuncAtom=atom({});export {default as modalsAtom} from "./state/atoms/modalsAtom";',
   '@state/atoms/loggedUserAtom': 'import {atom} from "jotai"; export default atom({_id:"user",role:"dev",createdAt:"2026-12-01T00:00:00Z"});',
@@ -35,6 +50,10 @@ test.before(async () => {
         import {bindQueryStore} from './state/queryCollectionBridge';
         import MobileBottomNav from './components/MobileBottomNav';
         import AiEditAssistant from './components/AiEditAssistant';
+        import ProfileContent from './layouts/content/ProfileContent';
+        import VoiceDraftButton from './components/VoiceDraftButton';
+        import VoiceDraftOverlay from './components/VoiceDraftOverlay';
+        import loggedUserAtom from '@state/atoms/loggedUserAtom';
         import CreateEventFab from './components/CreateEventFab';
         import eventFunc from './layouts/modals/modalsFunc/eventFunc';
         import {aiEventEditorOptions} from './helpers/aiEventEditor.mjs';
@@ -54,7 +73,7 @@ test.before(async () => {
         window.openTaskPlan=(patch)=>openEditor('event',aiEventEditorOptions({planId:'task-plan',eventId:'event',eventPatch:patch,steps:[]},window.fixtureEvent));
         window.openPastDateEditor=()=>openEditor(null,{initialEvent:{clientId:'client',status:'active',contractSum:5000,eventDate:'2025-10-15T12:00:00',dateEnd:'2025-10-15T13:00:00'}});
         window.openCommentEditor=()=>openEditor('event',{aiFilledFields:['description']});
-        store.set(itemsFuncAtom,{event:{set:async(payload)=>{const res=await fetch('/api/events/'+payload._id,{method:'PUT',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}});return (await res.json()).data}}});
+        store.set(itemsFuncAtom,{user:{set:async()=>{}},event:{set:async(payload)=>{const res=await fetch('/api/events/'+payload._id,{method:'PUT',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}});return (await res.json()).data}}});
         store.set(siteSettingsAtom,{custom:{primaryEntityTerminology:new URLSearchParams(location.search).get('terms')||'orders'}});
         window.openAi=(id=null,mode='text',options={})=>store.set(modalsAtom,[{id:crypto.randomUUID(),props:{
           title:options.unified?'Создать / редактировать заказ':'Редактировать заказ с ИИ',Children:AiEditAssistant,frameless:mode==='voice',childrenProps:{eventId:id,mode,...options,standaloneVoice:mode==='voice'},
@@ -66,10 +85,11 @@ test.before(async () => {
         window.invalidated=[]
         const invalidate=client.invalidateQueries.bind(client)
         client.invalidateQueries=(options)=>{window.invalidated.push(options.queryKey[0]);return invalidate(options)}
-        createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={client}>
+        function Screen(){const [view,setView]=React.useState('assistant');window.showView=setView;window.changeAccount=()=>store.set(loggedUserAtom,{_id:'other',tenantId:'other-tenant',role:'dev'});return view==='profile'?<ProfileContent/>:view==='quick'?<VoiceDraftButton onDraft={()=>{window.quickDone=true}}/>:view==='overlay'?<VoiceDraftOverlay onClose={()=>setView('assistant')} onDraft={()=>{window.quickDone=true}}/>:<>
           <main style={{padding:24}}><h1>Заказы</h1><button onClick={()=>window.openAi('event')}>Изменить с ИИ</button></main>
           <MobileBottomNav/><DesktopCreate/><ModalsPortal/>
-        </QueryClientProvider></Provider>);
+        </>}
+        createRoot(document.getElementById('root')).render(<Provider store={store}><QueryClientProvider client={client}><Screen/></QueryClientProvider></Provider>);
       `, resolveDir: process.cwd(), loader: 'jsx',
     },
     bundle: true, write: false, outfile: path.join(require('node:os').tmpdir(), 'vedelo-ai-review.js'), format: 'iife', jsx: 'automatic', loader: { '.js': 'jsx' },
@@ -90,6 +110,10 @@ test.before(async () => {
     await fs.readFile('app/globals.css', 'utf8'), { from: path.resolve('app/globals.css') }
   )).css + (bundled.outputFiles.find(file=>file.path.endsWith('.css'))?.text || '')
   server = http.createServer((req, res) => {
+    if (req.url === '/api/ai/diagnostics-consent') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ available:true,status:'denied',version:'1',revision:'fixture',decidedAt:'2026-12-24T00:00:00Z',audioEligible:false,audioUntil:null }))
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(`<!doctype html><html><head><meta charset="utf-8"><title>AI editor QA</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css} #root{height:100dvh;display:grid;grid-template-rows:1fr auto;grid-template-areas:"main" "bottomnav"}main{grid-area:main}</style></head><body><div id="root"></div><script>${bundled.outputFiles.find(file=>file.path.endsWith('.js')).text.replaceAll('</script','<\\/script')}</script></body></html>`)
   })
@@ -101,6 +125,346 @@ test.before(async () => {
 test.after(async () => {
   await browser?.close()
   if (server?.listening) await new Promise((resolve) => server.close(resolve))
+})
+
+const consentFixture = (patch = {}) => ({ available: true, status: 'unknown', version: '1', revision: 'r1', decidedAt: null, audioEligible: false, audioUntil: null, ...patch })
+const consentUrl = '**/api/ai/diagnostics-consent'
+async function saveConsentScreen(page, name) {
+  if (!process.env.QA_SCREENSHOT_DIR) return
+  const dir = process.env.QA_SCREENSHOT_DIR
+  await fs.mkdir(dir, { recursive: true })
+  await page.screenshot({ path: path.join(dir, `web-consent-${name}.png`), fullPage: true })
+  const html = await page.evaluate(() => {
+    const clone = document.documentElement.cloneNode(true)
+    clone.querySelectorAll('script,style,link[rel="stylesheet"]').forEach(node => node.remove())
+    const style = document.createElement('style')
+    style.textContent = Array.from(document.styleSheets).flatMap(sheet => {
+      try { return Array.from(sheet.cssRules, rule => rule.cssText) } catch { return [] }
+    }).join('\n')
+    clone.querySelector('head').append(style)
+    return '<!doctype html>' + clone.outerHTML
+  })
+  await fs.writeFile(path.join(dir, `web-consent-${name}.html`), html)
+  console.log('Снимки согласия:', dir)
+}
+function mockMicrophone(page) {
+  return page.addInitScript(() => {
+    window.microphoneCalls = 0
+    window.AudioContext = window.webkitAudioContext = undefined
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => {
+      window.microphoneCalls++
+      return { getTracks: () => [{ stop() {} }] }
+    } } })
+    window.MediaRecorder = class {
+      static isTypeSupported() { return true }
+      start() { this.state = 'recording' }
+      stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['fixture'], { type: 'audio/webm' }) }); this.onstop?.() }
+    }
+  })
+}
+
+async function checkConsentContrast(locator) {
+  const ratios = await locator.evaluate(root => {
+    const rgba = text => (text.match(/[\d.]+/g) || []).map(Number)
+    const blend = (front, back) => front.slice(0, 3).map((v, i) => v * (front[3] ?? 1) + back[i] * (1 - (front[3] ?? 1)))
+    const background = el => {
+      const stack = []; for (let node = el; node; node = node.parentElement) stack.unshift(rgba(getComputedStyle(node).backgroundColor))
+      return stack.reduce((back, front) => blend(front, back), [255, 255, 255])
+    }
+    const luminance = color => color.slice(0, 3).map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+    return Array.from(root.querySelectorAll('h2,p,button:not(:disabled)')).filter(el => el.getClientRects().length).map(el => {
+      const bg = background(el), fg = blend(rgba(getComputedStyle(el).color), bg)
+      const a = luminance(bg), b = luminance(fg)
+      return { text: el.textContent, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+    })
+  })
+  for (const result of ratios) assert.ok(result.ratio >= 4.5, JSON.stringify(result))
+}
+
+test('Согласие: реальные входы ждут выбор, отказ не мешает, клавиатура и обе темы', { timeout: 120000 }, async () => {
+  for (const width of [320, 390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } })
+    page.setDefaultTimeout(4500)
+    const writes = [], requests = [], errors = []
+    let state = consentFixture()
+    page.on('pageerror', e => errors.push(e.message))
+    try {
+      await mockMicrophone(page)
+      await page.route(consentUrl, async route => {
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON(); writes.push(body)
+          state = consentFixture({ status: body.action === 'allow' ? 'allowed' : 'denied', revision: 'r2', decidedAt: '2026-12-24T00:00:00Z' })
+        }
+        await route.fulfill({ json: state })
+      })
+      await page.route('**/api/events/ai-edit', route => { requests.push(route.request().postDataJSON()); return route.fulfill({ json: { intent: 'question', question: 'Готово' } }) })
+      await page.goto(`http://127.0.0.1:${server.address().port}/`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      assert.deepEqual(writes, [])
+      assert.equal(await page.getByText('Разрешить сохранение диалогов?', { exact: true }).count(), 0)
+      await page.evaluate(dark => { document.body.classList.toggle('theme-dark', dark); window.openAi('event') }, dark)
+      const dialog = page.getByRole('dialog', { name: 'Разрешить сохранение диалогов?', exact: true })
+      await dialog.waitFor()
+      const deny = dialog.getByRole('button', { name: 'Не разрешать', exact: true })
+      const allow = dialog.getByRole('button', { name: 'Разрешить', exact: true })
+      await page.waitForFunction(() => document.activeElement?.textContent === 'Не разрешать')
+      assert.deepEqual(requests, [])
+      assert.equal(await page.evaluate(() => window.microphoneCalls), 0)
+      for (const button of [deny, allow]) {
+        const box = await button.boundingBox(); assert.ok(box.height >= 44 && box.width >= 44)
+        assert.equal(await button.evaluate(el => getComputedStyle(el).cursor), 'pointer')
+      }
+      assert.deepEqual(await deny.evaluate(el => ({ color: getComputedStyle(el).color, bg: getComputedStyle(el).backgroundColor })), await allow.evaluate(el => ({ color: getComputedStyle(el).color, bg: getComputedStyle(el).backgroundColor })))
+      await deny.press('Shift+Tab'); assert.equal(await allow.evaluate(el => document.activeElement === el), true)
+      await allow.press('Tab'); assert.equal(await deny.evaluate(el => document.activeElement === el), true)
+      await checkConsentContrast(dialog)
+      await saveConsentScreen(page, `request-${width}-${dark ? 'dark' : 'light'}`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+      await deny.click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(writes, [{ action: 'deny', version: '1', revision: 'r1' }])
+      const text = page.getByRole('textbox').first()
+      await text.fill('Проверочный запрос')
+      await page.getByRole('button', { name: 'Подготовить изменения ИИ', exact: true }).click()
+      await page.getByText('Готово', { exact: true }).waitFor()
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].text, 'Проверочный запрос')
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+      await page.getByRole('textbox').waitFor({ state: 'hidden' })
+      const outside = page.getByRole('button', { name: 'Изменить с ИИ', exact: true })
+      await outside.focus(); await outside.press('Tab')
+      assert.equal(await outside.evaluate(el => document.activeElement === el), false)
+      await page.evaluate(() => window.openAi('event'))
+      await page.getByRole('textbox').waitFor()
+      assert.equal(await dialog.count(), 0)
+      assert.equal(writes.length, 1)
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
+test('Согласие: быстрый голос и оверлей не открывают микрофон до выбора, Escape отменяет', { timeout: 60000 }, async () => {
+  for (const view of ['quick', 'overlay', 'voice']) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 850 } })
+    page.setDefaultTimeout(4500)
+    const posts = []
+    try {
+      await mockMicrophone(page)
+      await page.route(consentUrl, route => {
+        if (route.request().method() === 'POST') posts.push(route.request().postDataJSON())
+        return route.fulfill({ json: consentFixture({ status: posts.length ? 'allowed' : 'unknown' }) })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(view => view === 'voice' ? window.openAi(null, 'voice', { unified: true }) : window.showView(view), view)
+      if (view === 'quick') await page.getByRole('button', { name: 'Голосовой ввод ИИ', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Разрешить сохранение диалогов?', exact: true })
+      await dialog.waitFor()
+      assert.equal(await page.evaluate(() => window.microphoneCalls), 0)
+      await dialog.getByRole('button', { name: 'Не разрешать', exact: true }).press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(posts, [])
+      assert.equal(await page.evaluate(() => window.microphoneCalls), 0)
+      // Повторное открытие: явное разрешение запускает только одну запись.
+      await page.reload(); await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(view => view === 'voice' ? window.openAi(null, 'voice', { unified: true }) : window.showView(view), view)
+      if (view === 'quick') await page.getByRole('button', { name: 'Голосовой ввод ИИ', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Разрешить', exact: true }).click()
+      await page.waitForFunction(() => window.microphoneCalls === 1)
+      assert.deepEqual(posts, [{ action: 'allow', version: '1', revision: 'r1' }])
+    } finally { await page.close() }
+  }
+})
+
+test('Согласие: профиль меняет выбор, удаляет отдельно историю и звук только выделенной пары', { timeout: 120000 }, async () => {
+  for (const width of [320, 390, 1365]) for (const dark of [false, true]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } })
+    page.setDefaultTimeout(5000)
+    const writes = [], errors = []
+    let state = consentFixture({ status: 'allowed', audioEligible: true, decidedAt: '2026-12-24T00:00:00Z' })
+    page.on('pageerror', e => errors.push(e.message))
+    try {
+      await page.route(consentUrl, route => {
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON(); writes.push(body)
+          assert.deepEqual(Object.keys(body).sort(), ['action', 'revision', 'version'])
+          assert.equal(body.revision, state.revision)
+          state = { ...state, revision: `r${writes.length + 1}`, status: body.action === 'allow' ? 'allowed' : body.action === 'deny' ? 'denied' : state.status,
+            audioUntil: body.action === 'audio-on' ? '2099-12-25T00:00:00Z' : ['deny','audio-off'].includes(body.action) ? null : state.audioUntil }
+        }
+        return route.fulfill({ json: state })
+      })
+      await page.goto(`http://127.0.0.1:${server.address().port}/`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(dark => { document.body.classList.toggle('theme-dark', dark); window.showView('profile') }, dark)
+      await page.getByRole('button', { name: /Конфиденциальность ИИ/ }).click()
+      const click = name => page.getByRole('button', { name, exact: true }).click()
+      await page.getByText('Сохранение диалогов разрешено', { exact: true }).waitFor()
+      await saveConsentScreen(page, `profile-${width}-${dark ? 'dark' : 'light'}`)
+      const region = page.getByRole('region', { name: 'Настройки конфиденциальности ИИ' })
+      await checkConsentContrast(region)
+      for (const button of await region.getByRole('button').all()) assert.ok((await button.boundingBox()).height >= 44)
+      await click('Удалить сохранённые диалоги')
+      assert.equal(writes.length, 0)
+      await page.getByRole('dialog', { name: 'Удалить сохранённые диалоги?' }).getByRole('button', { name: 'Удалить', exact: true }).click()
+      await page.getByText('Диалоги удалены; дальнейшее сохранение не изменено', { exact: true }).waitFor()
+      assert.equal(state.status, 'allowed')
+      await click('Разрешить аудио на 24 часа')
+      await page.getByText(/Аудио разрешено до/).waitFor()
+      await click('Отключить и удалить звук')
+      await page.getByText('Аудио отключено и удалено', { exact: true }).waitFor()
+      await click('Не разрешать и удалить данные')
+      await page.getByText('Сохранение диалогов запрещено', { exact: true }).waitFor()
+      await click('Разрешить сохранение диалогов')
+      await page.getByText('Сохранение диалогов разрешено', { exact: true }).waitFor()
+      assert.deepEqual(writes.map(item => item.action), ['clear', 'audio-on', 'audio-off', 'deny', 'allow'])
+      state = consentFixture({ status: 'allowed', audioEligible: false })
+      await page.evaluate(() => window.changeAccount())
+      await page.getByText('Сохранение диалогов разрешено', { exact: true }).waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Разрешить аудио на 24 часа' }).count(), 0)
+      assert.equal(await page.getByText('Аудио на 24 часа', { exact: true }).count(), 0)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
+test('Согласие: старый сервер, выключение, отказ сети и таймаут не блокируют помощник', { timeout: 60000 }, async () => {
+  for (const scenario of ['old', 'invalid', 'off', 'denied', 'allowed', 'timeout', 'post-error', 'post-timeout']) {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    const writes = [], requests = []
+    try {
+      await page.route(consentUrl, async route => {
+        const post = route.request().method() === 'POST'
+        if (post) writes.push(route.request().postDataJSON())
+        if (scenario === 'timeout' || (post && scenario === 'post-timeout')) return
+        if (scenario === 'old') return route.fulfill({ status: 404, json: {} })
+        if (post && scenario === 'post-error') return route.fulfill({ status: 503, json: {} })
+        return route.fulfill({ json: scenario === 'invalid' ? {} : consentFixture({ available: scenario !== 'off', status: ['denied','allowed'].includes(scenario) ? scenario : 'unknown' }) })
+      })
+      await page.route('**/api/events/ai-edit', route => { requests.push(route.request().postDataJSON()); return route.fulfill({ json: { question: 'Работает', intent: 'question' } }) })
+      await page.goto(`http://127.0.0.1:${server.address().port}/`)
+      await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+      await page.evaluate(() => window.openAi('event'))
+      if (scenario.startsWith('post-')) {
+        await page.getByRole('button', { name: 'Не разрешать', exact: true }).click()
+        await page.getByText(/Сохранение не подтверждено/).waitFor()
+      }
+      const text = page.getByRole('textbox').first()
+      await text.fill('Не потерять текст')
+      assert.equal(await page.getByRole('dialog', { name: 'Разрешить сохранение диалогов?', exact: true }).count(), 0)
+      await page.getByRole('button', { name: 'Подготовить изменения ИИ', exact: true }).dblclick()
+      await page.getByText('Работает', { exact: true }).waitFor()
+      assert.equal(requests.length, 1)
+      assert.equal(await text.inputValue(), 'Не потерять текст')
+      assert.equal(writes.length, scenario.startsWith('post-') ? 1 : 0)
+    } finally { await page.close() }
+  }
+})
+
+test('Согласие: конфликт обновляет revision без повтора, смена аккаунта отбрасывает поздний ответ', { timeout: 45000 }, async () => {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  let state = consentFixture(), gets = 0, release
+  const writes = []
+  try {
+    await mockMicrophone(page)
+    await page.route(consentUrl, async route => {
+      if (route.request().method() === 'GET') { gets++; return route.fulfill({ json: state }) }
+      writes.push(route.request().postDataJSON())
+      if (writes.length === 1) { state = consentFixture({ revision: 'r2' }); return route.fulfill({ status: 409, json: {} }) }
+      await new Promise(resolve => { release = resolve })
+      await route.fulfill({ json: consentFixture({ status: 'allowed' }) }).catch(() => {})
+    })
+    await page.goto(`http://127.0.0.1:${server.address().port}/`)
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+    await page.evaluate(() => window.openAi(null, 'voice', { unified: true }))
+    const allow = page.getByRole('button', { name: 'Разрешить', exact: true })
+    await allow.click()
+    await page.getByText(/Настройка изменилась/).waitFor()
+    assert.equal(gets, 2); assert.equal(writes.length, 1)
+    assert.equal(await page.evaluate(() => window.microphoneCalls), 0)
+    await allow.click()
+    while (!release) await new Promise(resolve => setTimeout(resolve, 10))
+    state = consentFixture({ revision: 'other-account' })
+    await page.evaluate(() => window.changeAccount())
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Не разрешать')
+    release()
+    await page.waitForTimeout(100)
+    assert.equal(await page.evaluate(() => window.microphoneCalls), 0)
+    assert.equal(await page.getByRole('dialog', { name: 'Разрешить сохранение диалогов?', exact: true }).isVisible(), true)
+    assert.deepEqual(writes, [{ action: 'allow', version: '1', revision: 'r1' }, { action: 'allow', version: '1', revision: 'r2' }])
+  } finally { release?.(); await page.close() }
+})
+
+test('Согласие: профиль не выдаёт сбой за успех, при available=false остаются отзыв и удаление', { timeout: 45000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 } })
+  page.setDefaultTimeout(5000)
+  let state = consentFixture({ available: false, status: 'allowed', audioEligible: true, audioUntil: '2099-12-25T00:00:00Z' }), conflict = true, gets = 0
+  const writes = []
+  try {
+    await page.route(consentUrl, route => {
+      if (route.request().method() === 'GET') { gets++; return route.fulfill({ json: state }) }
+      writes.push(route.request().postDataJSON())
+      if (conflict) { conflict = false; state = { ...state, revision: 'r2' }; return route.fulfill({ status: 409, json: {} }) }
+      return route.fulfill({ status: 503, json: {} })
+    })
+    await page.goto(`http://127.0.0.1:${server.address().port}/`)
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+    await page.evaluate(() => window.showView('profile'))
+    await page.getByRole('button', { name: /Конфиденциальность ИИ/ }).click()
+    const region = page.getByRole('region', { name: 'Настройки конфиденциальности ИИ' })
+    await region.getByText('Сохранение диалогов разрешено', { exact: true }).waitFor()
+    for (const name of ['Разрешить сохранение диалогов', 'Разрешить аудио на 24 часа']) assert.equal(await region.getByRole('button', { name, exact: true }).isDisabled(), true)
+    await region.getByRole('button', { name: 'Не разрешать и удалить данные', exact: true }).click()
+    await region.getByRole('alert').getByText(/Настройка изменилась/).waitFor()
+    assert.equal(gets, 2); assert.equal(writes.length, 1)
+    await region.getByRole('button', { name: 'Не разрешать и удалить данные', exact: true }).click()
+    await region.getByRole('alert').getByText(/Изменение не подтверждено/).waitFor()
+    assert.equal(writes.at(-1).revision, 'r2')
+    assert.equal(await region.getByText('Сохранение диалогов разрешено', { exact: true }).isVisible(), true)
+    await region.getByRole('button', { name: 'Отключить и удалить звук', exact: true }).click()
+    await region.getByRole('alert').getByText(/Изменение не подтверждено/).waitFor()
+    assert.equal(await page.getByText('Аудио отключено и удалено', { exact: true }).count(), 0)
+    await region.getByRole('button', { name: 'Удалить сохранённые диалоги', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Удалить сохранённые диалоги?' })
+    await dialog.getByRole('button', { name: 'Отмена', exact: true }).press('Escape')
+    assert.equal(writes.length, 3)
+    await region.getByRole('button', { name: 'Удалить сохранённые диалоги', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Удалить', exact: true }).click()
+    await region.getByRole('alert').getByText(/Изменение не подтверждено/).waitFor()
+    assert.equal(await page.getByText('Диалоги удалены; дальнейшее сохранение не изменено', { exact: true }).count(), 0)
+    assert.deepEqual(writes.map(item => item.action), ['deny','deny','audio-off','clear'])
+  } finally { await page.close() }
+})
+
+test('Согласие: быстрый голос закрывает поздний микрофон после смены аккаунта', { timeout: 20000 }, async () => {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  try {
+    await page.addInitScript(() => {
+      window.recordings = 0; window.stops = 0
+      Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: () => new Promise(resolve => {
+        window.releaseMicrophone = () => resolve({ getTracks: () => [{ stop() { window.stops++ } }] })
+      }) } })
+      window.MediaRecorder = class {
+        static isTypeSupported() { return true }
+        start() { window.recordings++; this.state = 'recording' }
+        stop() { this.state = 'inactive'; this.onstop?.() }
+      }
+    })
+    await page.goto(`http://127.0.0.1:${server.address().port}/`)
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
+    await page.evaluate(() => window.showView('quick'))
+    await page.getByRole('button', { name: 'Голосовой ввод ИИ', exact: true }).click()
+    await page.waitForFunction(() => !!window.releaseMicrophone)
+    await page.evaluate(() => { window.changeAccount(); window.showView('profile') })
+    await page.getByRole('button', { name: /Конфиденциальность ИИ/ }).waitFor()
+    await page.evaluate(() => window.releaseMicrophone())
+    await page.waitForFunction(() => window.stops === 1)
+    assert.equal(await page.evaluate(() => window.recordings), 0)
+  } finally { await page.close() }
 })
 
 test('Отдельное создание открывает свою форму, задача сохраняется только по подтверждению', { timeout: 90000 }, async () => {
@@ -663,17 +1027,21 @@ test('Голосом: сумма и время операций уточняют
           }
         }
       })
+      const dialogIds = []
       const transcripts = [prompt, ...turns.map(([, answer]) => answer)]
       await page.route('**/api/**', route => {
         unexpected.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
         return route.abort()
       })
+      await page.route(consentUrl, route => route.fulfill({ json: consentFixture({ status: 'denied' }) }))
       await page.route('**/api/events/voice-transcript', route => {
+        dialogIds.push(route.request().headers()['x-vedelo-dialog'])
         recordings.push(route.request().method())
         return route.fulfill({ json: { transcript: transcripts[recordings.length - 1] } })
       })
       await page.route('**/api/events/ai-voice/tts', route => route.fulfill({ status: 204 }))
       await page.route('**/api/events/ai-edit', route => {
+        dialogIds.push(route.request().headers()['x-vedelo-dialog'])
         const body = route.request().postDataJSON()
         requests.push(body)
         if (body.mode === 'apply') return route.fallback()
@@ -736,6 +1104,7 @@ test('Голосом: сумма и время операций уточняют
       assert.equal(await button('Применить изменения').isEnabled(), true)
       assert.equal(await page.evaluate(() => window.createdDraft), undefined)
       assert.deepEqual(recordings, transcripts.map(() => 'POST'))
+      checkDialog(dialogIds, requests.length + recordings.length)
       assert.deepEqual(requests, prepared)
       assert.deepEqual(unexpected, [])
       assert.deepEqual(errors, [])
@@ -750,8 +1119,10 @@ test('Две транзакции из текста сохраняют запр�
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
     try {
+      const dialogIds = []
       const dateQuestion = 'На какую дату назначена свадьба?'
       await page.route('**/api/events/ai-edit', async route => {
+        dialogIds.push(route.request().headers()['x-vedelo-dialog'])
         const body = route.request().postDataJSON()
         requests.push(body)
         const payload = body.mode === 'apply' ? { ...paymentPlan, conflict: true, completed: [0], error: 'Данные изменились' }
@@ -799,6 +1170,7 @@ test('Две транзакции из текста сохраняют запр�
       for (const turn of [paymentRequest, dateQuestion, '20 декабря', methodQuestion, methodAnswer]) assert.ok(transcript.includes(turn), turn)
       assert.ok(!transcript.includes(paymentPlan.planId))
       assert.deepEqual(requests.at(-1), { mode: 'apply', planId: paymentPlan.planId })
+      checkDialog(dialogIds, requests.length)
       assert.deepEqual(errors, [])
     } finally { await page.close() }
   }

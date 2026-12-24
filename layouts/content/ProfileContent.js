@@ -10,6 +10,7 @@ import contacts from '@components/ContactFields.module.css'
 import ErrorsList from '@components/ErrorsList'
 import FormWrapper from '@components/FormWrapper'
 import YandexProfileSection from '@components/YandexProfileSection'
+import AiDiagnosticsPrivacy from '@components/AiDiagnosticsPrivacy'
 import Input from '@components/Input'
 import formatRecordPhone from '../cards/RecordPhone'
 import InputImages from '@components/InputImages'
@@ -225,6 +226,13 @@ const ProfileContent = () => {
           active={selection.key === 'security'}
           onClick={() => selection.select('security')}
         />
+        <CatalogRow
+          name="Конфиденциальность ИИ"
+          description="Сохранение и удаление диалогов"
+          icon="lock"
+          active={selection.key === 'ai-privacy'}
+          onClick={() => selection.select('ai-privacy')}
+        />
       </div>
       <CatalogHeading>Подписка</CatalogHeading>
       <div className={css.group}>
@@ -272,7 +280,7 @@ const ProfileContent = () => {
   return (
     <CatalogWorkspace
       selection={selection}
-      title={selection.key === 'contacts' ? 'Контакты' : 'Безопасность'}
+      title={selection.key === 'contacts' ? 'Контакты' : selection.key === 'ai-privacy' ? 'Конфиденциальность ИИ' : 'Безопасность'}
       list={list}
     >
       <div hidden={selection.key !== 'contacts'} className={css.stack}>
@@ -384,6 +392,9 @@ const ProfileContent = () => {
           <ErrorsList errors={errors} />
         </FormWrapper>
       </div>
+      {selection.key === 'ai-privacy' ? <AiDiagnosticsPrivacy
+        key={JSON.stringify([loggedUser._id, loggedUser.tenantId, loggedUser.impersonation])}
+      /> : null}
       <div hidden={selection.key !== 'security'} className={css.stack}>
         <h2 className={css.title}>Безопасность</h2>
         <div className={css.group}>

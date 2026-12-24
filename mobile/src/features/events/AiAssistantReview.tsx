@@ -12,13 +12,14 @@ import { VoiceDraftSection } from './VoiceDraftSection'
 type Props = {
   initial: AssistantPlan
   resume: boolean
+  dialogId: string
   current: () => boolean
   open: (review: AiReview) => void
   onProgress: (plan: ActionPlan) => void
   onClose: () => void
 }
 
-export function AiAssistantReview({ initial, resume, current, open, onProgress, onClose }: Props) {
+export function AiAssistantReview({ initial, resume, dialogId, current, open, onProgress, onClose }: Props) {
   const query = useQueryClient()
   const [plan, setPlan] = useState(initial)
   const [started, setStarted] = useState(resume || initial.completed.length > 0 || initial.canRevise === false)
@@ -52,7 +53,7 @@ export function AiAssistantReview({ initial, resume, current, open, onProgress, 
     const text = revision.text ? `${revision.text}\nВопрос помощника: ${revision.question}\nУточнение: ${answer}` : answer
     const result = await api.post<Record<string, unknown>>('/mobile/v1/events/ai-assistant', {
       supportsActionPlan: true, revisePlanId: plan.planId, actionPlan: isActionPlan(plan), text,
-    }, { assertCurrent })
+    }, { assertCurrent, headers: { 'X-Vedelo-Dialog': dialogId } })
     if (!current()) return
     if (!result.planId && typeof result.question === 'string' && result.question.trim()) {
       setRevision({ text, question: result.question })
@@ -102,7 +103,7 @@ export function AiAssistantReview({ initial, resume, current, open, onProgress, 
       <Button title="Готово" disabled={busy} onPress={onClose} />
     </> : revision ? <>
       <Notice message={revision.question} />
-      <VoiceDraftSection key={revision.text.length} initialMode="voice" followUp onApply={() => {}} onAnalyzeText={revise} />
+      <VoiceDraftSection key={revision.text.length} dialogId={dialogId} initialMode="voice" followUp onApply={() => {}} onAnalyzeText={revise} />
       {showError ? <ErrorNotice message={error} /> : null}
       <Button title="Отменить уточнение" variant="secondary" disabled={busy} onPress={() => { setError(''); setRevision(null) }} />
     </> : <>

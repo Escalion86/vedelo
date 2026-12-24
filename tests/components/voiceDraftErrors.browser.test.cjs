@@ -30,6 +30,9 @@ test('запись, ограничения ИИ и обработка разли
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     let attempts=0
+    await page.route('**/api/ai/diagnostics-consent', route => route.fulfill({ json: {
+      available:true,status:'denied',version:'1',revision:'voice-fixture',decidedAt:null,audioEligible:false,audioUntil:null,
+    } }))
     await page.route('**/api/events/voice-transcript', async route => {
       attempts++
       await route.fulfill({ status: mode === 'busy' ? 409 : 422, json: { success:false, error:message } })

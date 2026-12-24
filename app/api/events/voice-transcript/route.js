@@ -5,6 +5,7 @@ import { getTenantAiSettings } from '@server/aiSettings'
 import { transcribeAudioBlob } from '@server/callTranscription'
 import { getAiAssistantAccess, limitAiAssistant } from '@server/aiAssistantAccess'
 import { safeVoiceProviderCategory } from '../../../../server/aitunnelVoiceJournal.mjs'
+import { withAiDiagnostics } from '../../../../server/aiDiagnostics.mjs'
 import {
   getAiBalanceErrorMessage,
   isAiBalanceError,
@@ -17,6 +18,10 @@ const FU02_ERRORS = {
 }
 
 export async function POST(request) {
+  return withAiDiagnostics(request, 'voice-transcript', diagnostic => postWithDiagnostics(request, diagnostic))
+}
+
+async function postWithDiagnostics(request, diagnostic) {
   try {
     const context = await getRequestContext(request)
     const { tenantId, user } = context
@@ -36,6 +41,7 @@ export async function POST(request) {
       )
     }
 
+    await diagnostic.authorize(context)
     const limited = await limitAiAssistant(context, { success: false })
     if (limited) return limited
 
@@ -60,6 +66,7 @@ export async function POST(request) {
       )
     }
 
+    await diagnostic.voice(audioFile)
     const actor = tariffAccess.user ? { ...user, role: tariffAccess.user.role } : user
     const aiSettings = await getTenantAiSettings(tenantId, { user: actor })
     const { transcript, provider, model } = await transcribeAudioBlob(

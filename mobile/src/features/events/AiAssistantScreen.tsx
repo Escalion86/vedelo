@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Text } from 'react-native'
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { z } from 'zod'
+import { randomUUID } from 'expo-crypto'
 import { api } from '../../shared/api/client'
+import { useDiagnosticsConsent } from './useDiagnosticsConsent'
 import { getAuthSessionEpoch, subscribeAuthSession } from '../../shared/auth/tokenStore'
 import { localDataEpoch } from '../../shared/storage/localEntityCoordination'
 import { Button, ErrorNotice, Field, Notice, PageHeader, Screen, SectionTitle, Surface } from '../../shared/ui/components'
@@ -34,6 +36,7 @@ type Turn = {
 }
 
 export default function AiAssistantScreen() {
+  const privacy = useDiagnosticsConsent()
   const { palette } = useTheme()
   const params = useLocalSearchParams<{ eventId?: string; mode?: string; shareDraft?: string }>()
   const [entry] = useState(params)
@@ -43,11 +46,13 @@ export default function AiAssistantScreen() {
   const [scope] = useState(() => ({ epoch: localDataEpoch(), auth }))
   const alive = useRef(true), working = useRef(false)
   const current = useCallback(() => alive.current && scope.epoch === localDataEpoch() && scope.auth === getAuthSessionEpoch(), [scope])
+  const assertCurrent = useCallback(() => { if (!current()) throw new Error('SESSION_CHANGED') }, [current])
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const [pending, setPending] = useState<AiReview[]>([])
   const [actions, setActions] = useState<ActionPlan[]>([])
   const [pendingError, setPendingError] = useState(false)
-  const [preview, setPreview] = useState<{ plan: AssistantPlan; resume: boolean } | null>(null)
+  const [dialogId, setDialogId] = useState(randomUUID)
+  const [preview, setPreview] = useState<{ plan: AssistantPlan; resume: boolean; dialogId: string } | null>(null)
   const pendingRequest = useRef(0)
   const [creations, setCreations] = useState<AiCreateReview[]>([])
   const [turn, setTurn] = useState<Turn | null>(null)
@@ -80,6 +85,7 @@ export default function AiAssistantScreen() {
   const open = (review: AiReview) => router.push({ pathname: '/events/edit/[id]', params: { id: review.plan.eventId, aiPlan: review._id } } as never)
   const openCreate = (review: AiCreateReview) => router.push({ pathname: '/events/edit/[id]', params: { id: 'new', aiDraft: review._id } } as never)
   const reset = () => {
+    setDialogId(randomUUID())
     setTurn(null)
     setPhone('')
     setError('')
@@ -92,6 +98,7 @@ export default function AiAssistantScreen() {
     const eventId = entry.eventId || (!record ? selected?.id : undefined)
     working.current = true; setBusy(true); setError(''); setChoosing(selected?.id || '')
     try {
+      if (!await privacy.ensure() || !current()) return
       // Searching never guesses one of several matching records.
       const result = await api.post<Record<string, unknown>>('/mobile/v1/events/ai-assistant', {
         text,
@@ -100,7 +107,7 @@ export default function AiAssistantScreen() {
         ...(record ? { recordTarget: { entity: record.entity, id: record.id } } : {}),
         ...(inputSource === 'voice' ? { inputSource } : {}),
         ...(clipboardPhone ? { clipboardPhone } : {}),
-      })
+      }, { headers: { 'X-Vedelo-Dialog': dialogId }, assertCurrent })
       if (!current()) return
       if ((eventId || record) && (result.recordDraft || result.fields ||
         (eventId && (result.actionPlan || (result.planId && result.eventId && result.eventId !== eventId))) ||
@@ -109,7 +116,7 @@ export default function AiAssistantScreen() {
       if (result.actionPlan || (result.planId && result.canRevise === true)) {
         const plan = result.actionPlan ? actionPlanSchema.parse(result) : aiPlanSchema.parse(result)
         reset()
-        setPreview({ plan, resume: false })
+        setPreview({ plan, resume: false, dialogId })
         return
       }
       if (!eventId && result.intent === 'record') {
@@ -140,15 +147,16 @@ export default function AiAssistantScreen() {
     finally { working.current = false; if (current()) { setBusy(false); setChoosing('') } }
   }
   if (auth !== scope.auth || !current()) return <Screen><ErrorNotice message="Сессия изменилась. Откройте помощника заново." /></Screen>
-  if (preview) return <AiAssistantReview initial={preview.plan} resume={preview.resume} current={current}
+  if (preview) return <AiAssistantReview initial={preview.plan} resume={preview.resume} dialogId={preview.dialogId} current={current}
     open={open} onClose={() => setPreview(null)} onProgress={plan => {
       pendingRequest.current++
       setActions(previous => [...(plan.done ? [] : [plan]), ...previous.filter(item => item.planId !== plan.planId)])
     }} />
   return <Screen keyboardShouldPersistTaps="handled"><PageHeader title={entry.eventId ? 'Изменить с ИИ' : 'Помощник ИИ'} />
+    {privacy.ui}
     {!turn && actions.length ? <Surface><SectionTitle>Незавершённые действия</SectionTitle>
       {actions.map(plan => <Button key={plan.planId} title={`${plan.title} · ${plan.completed.length} из ${plan.steps.length}`}
-        variant="secondary" disabled={busy} onPress={() => setPreview({ plan, resume: true })} />)}
+        variant="secondary" disabled={busy} onPress={() => setPreview({ plan, resume: true, dialogId })} />)}
     </Surface> : null}
     {!turn && pendingError ? <Surface>
       <Notice tone="warning" message="Не удалось проверить незавершённые действия." />
@@ -173,12 +181,14 @@ export default function AiAssistantScreen() {
       <Button title="Продолжить с этим телефоном" usesAi onPress={() => void analyze({ ...turn.request, clipboardPhone: phone.trim() }, turn.selected)}
         loading={busy} disabled={!phone.trim()} />
     </Surface> : turn?.mode === 'answer' ? (
-      <VoiceDraftSection key={turn.index} initialMode="voice" followUp onApply={() => {}} onAnalyzeText={answer => analyze({
+      <VoiceDraftSection key={turn.index} dialogId={dialogId} initialMode="voice" followUp beforeProcess={privacy.ensure} onApply={() => {}} onAnalyzeText={answer => analyze({
         ...turn.request,
         text: `${turn.request.text}\nВопрос помощника: ${turn.question}\nУточнение: ${answer}`,
       }, turn.selected)} />
     ) : (
       <VoiceDraftSection key={turn?.index ?? 0} initialMode={entry.mode === 'text' || sharedDraft ? 'text' : 'voice'}
+        dialogId={dialogId}
+        beforeProcess={privacy.ensure}
         initialText={sharedDraft?.text} onApply={() => {}} onAnalyzeText={(text, inputSource) => analyze({ text, inputSource }, turn?.selected)} />
     )}
     {error ? <ErrorNotice message={error} /> : null}

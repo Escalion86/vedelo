@@ -14,10 +14,12 @@ jest.mock('./aiCreateReview', () => ({ openAiCreateReview: (...args: unknown[]) 
 jest.mock('../../shared/native/device', () => ({ deviceSession: () => ({ generation: 'test' }) }))
 let mockParams: Record<string, string> = {}, mockEpoch = 1
 let mockRequest = 'Перенеси на завтра'
+let mockDialogSequence = 0
+const mockUuid = jest.fn(() => `00000000-0000-4000-8000-${String(++mockDialogSequence).padStart(12, '0')}`)
 jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args), back: jest.fn() }, useLocalSearchParams: () => mockParams,
   useFocusEffect: (fn: () => unknown) => require('react').useEffect(fn, [fn]) }))
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon' }))
-jest.mock('expo-crypto', () => ({ randomUUID: () => 'draft-reference' }))
+jest.mock('expo-crypto', () => ({ randomUUID: () => mockUuid() }))
 jest.mock('../../shared/api/client', () => ({ api: { post: (...args: unknown[]) => mockPost(...args), get: (...args: unknown[]) => mockGet(...args) } }))
 jest.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: mockInvalidate }) }))
 jest.mock('../../shared/sync/syncEngine', () => ({ runSync: () => mockSync() }))
@@ -28,10 +30,10 @@ jest.mock('../../shared/auth/tokenStore', () => ({
 }))
 jest.mock('../../shared/storage/localEntityCoordination', () => ({ localDataEpoch: () => mockEpoch }))
 jest.mock('./aiReview', () => ({ openAiReview: (...args: unknown[]) => mockOpen(...args), listAiReviews: () => mockList(), aiReviewError: (reason: Error) => reason.message }))
-jest.mock('./VoiceDraftSection', () => ({ VoiceDraftSection: ({ onAnalyzeText, initialText }: { onAnalyzeText: (text: string, inputSource: AiAssistantInputSource) => Promise<void>; initialText?: string }) => {
+jest.mock('./VoiceDraftSection', () => ({ VoiceDraftSection: ({ onAnalyzeText, initialText, dialogId }: { onAnalyzeText: (text: string, inputSource: AiAssistantInputSource) => Promise<void>; initialText?: string; dialogId?: string }) => {
   const { Button } = require('../../shared/ui/components')
   const { Text } = require('react-native')
-  return <><Text>{initialText}</Text>
+  return <><Text>{initialText}</Text><Text testID="dialog-id">{dialogId}</Text>
     <Button title="Разобрать тестовый запрос" onPress={() => void onAnalyzeText(initialText || mockRequest, 'text')} />
     <Button title="Разобрать тестовую запись" onPress={() => void onAnalyzeText(mockRequest, 'voice')} />
   </>
@@ -42,13 +44,80 @@ const press = async (target: Parameters<typeof fireEvent.press>[0]) => {
   await act(async () => { fireEvent.press(target) })
 }
 beforeEach(() => {
-  mockGet.mockReset().mockResolvedValue({ plans: [] })
+  mockGet.mockReset().mockImplementation(async (path: string) => path.endsWith('diagnostics-consent')
+    ? {success:true,data:{available:true,status:'denied',version:'1',revision:'r1',decidedAt:null,audioEligible:false,audioUntil:null}} : {plans:[]})
   mockSync.mockReset().mockResolvedValue({})
   mockSyncState.mockReset().mockResolvedValue({ status: 'idle' })
   mockInvalidate.mockReset().mockResolvedValue(undefined)
 })
-beforeEach(() => { jest.clearAllMocks(); mockParams = {}; mockEpoch = 1; mockRequest = 'Перенеси на завтра'; mockPost.mockReset(); mockCreateList.mockResolvedValue([]); mockCreateOpen.mockResolvedValue({ _id: 'creation' }); mockList.mockResolvedValue([]); mockOpen.mockResolvedValue({ _id: 'plan', plan: { eventId: second } }) })
+beforeEach(() => { jest.clearAllMocks(); mockDialogSequence = 0; mockParams = {}; mockEpoch = 1; mockRequest = 'Перенеси на завтра'; mockPost.mockReset(); mockCreateList.mockResolvedValue([]); mockCreateOpen.mockResolvedValue({ _id: 'creation' }); mockList.mockResolvedValue([]); mockOpen.mockResolvedValue({ _id: 'plan', plan: { eventId: second } }) })
+const dialogOptions = (sequence = 1) => ({ headers: { 'X-Vedelo-Dialog': `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}` }, assertCurrent: expect.any(Function) })
 afterEach(() => clearSharedDraft())
+it('один UUID проходит через выбор и уточнения, новый запрос получает другой', async () => {
+  mockPost.mockResolvedValueOnce({ candidates: [{ id: second, title: 'Работа', client: 'Анна' }] })
+    .mockResolvedValue({ question: 'Уточните дату' })
+  const screen = render(<AiAssistantScreen />)
+  await act(async () => undefined)
+  const dialogId = screen.getByTestId('dialog-id').props.children
+  expect(dialogId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
+  await press(screen.getByText('Разобрать тестовую запись'))
+  await press(await screen.findByText('Работа · Анна'))
+  await screen.findByText('Уточните дату')
+  expect(screen.getByTestId('dialog-id').props.children).toBe(dialogId)
+  await press(screen.getByText('Разобрать тестовый запрос'))
+  expect(mockPost).toHaveBeenCalledTimes(3)
+  for (const call of mockPost.mock.calls) expect(call[2]).toEqual({ headers: { 'X-Vedelo-Dialog': dialogId }, assertCurrent: expect.any(Function) })
+  await press(screen.getByText('Новый запрос'))
+  const next = screen.getByTestId('dialog-id').props.children
+  expect(next).not.toBe(dialogId)
+  await press(screen.getByText('Разобрать тестовый запрос'))
+  expect(mockPost.mock.calls[3][2].headers).toEqual({ 'X-Vedelo-Dialog': next })
+})
+
+it('уточнения предложенного плана сохраняют UUID исходного запроса', async () => {
+  mockPost.mockResolvedValueOnce(action).mockResolvedValueOnce({ question: 'Новое имя?' }).mockResolvedValueOnce(action)
+  const screen = await submit()
+  const dialogId = mockPost.mock.calls[0][2]?.headers['X-Vedelo-Dialog']
+  expect(dialogId).toBeTruthy()
+  await press(await screen.findByText('Уточнить'))
+  expect(screen.getByTestId('dialog-id').props.children).toBe(dialogId)
+  await press(screen.getByText('Разобрать тестовую запись'))
+  await screen.findByText('Новое имя?')
+  expect(screen.getByTestId('dialog-id').props.children).toBe(dialogId)
+  await press(screen.getByText('Разобрать тестовый запрос'))
+  expect(mockPost.mock.calls[1][2].headers).toEqual({ 'X-Vedelo-Dialog': dialogId })
+  expect(mockPost.mock.calls[2][2].headers).toEqual({ 'X-Vedelo-Dialog': dialogId })
+})
+
+it('настоящий помощник ждёт решения и сохраняет исходный запрос без двойной отправки', async () => {
+  let consent = {available:true,status:'unknown',version:'1',revision:'r1',decidedAt:null,audioEligible:false,audioUntil:null}
+  mockGet.mockImplementation(async (path: string) => path.endsWith('diagnostics-consent') ? {success:true,data:consent} : {plans:[]})
+  mockPost.mockImplementation(async (path: string) => path.endsWith('diagnostics-consent')
+    ? {success:true,data:(consent={...consent,status:'allowed',revision:'r2'})} : {question:'Готово',intent:'question'})
+  const screen=render(<AiAssistantScreen />)
+  await press(screen.getByText('Разобрать тестовый запрос'))
+  await screen.findByText('Разрешить сохранение диалогов?')
+  expect(mockPost).not.toHaveBeenCalled()
+  await press(screen.getByText('Разрешить'))
+  await screen.findByText('Готово')
+  expect(mockPost.mock.calls.filter(([path])=>path.endsWith('ai-assistant'))).toEqual([
+    ['/mobile/v1/events/ai-assistant',{supportsActionPlan:true,text:mockRequest,supportsRecordDraft:true}, dialogOptions()],
+  ])
+  await press(screen.getByText('Разобрать тестовый запрос'))
+  await waitFor(()=>expect(mockPost.mock.calls.filter(([path])=>path.endsWith('ai-assistant'))).toHaveLength(2))
+  expect(screen.queryByText('Разрешить сохранение диалогов?')).toBeNull()
+})
+
+it('смена аккаунта во время GET согласия не запускает обработку чужого ввода', async () => {
+  let finish: (value:unknown)=>void = () => undefined
+  mockGet.mockImplementation(async (path:string) => path.endsWith('diagnostics-consent') ? new Promise(resolve=>{finish=resolve}) : {plans:[]})
+  const screen=render(<AiAssistantScreen />)
+  await press(screen.getByText('Разобрать тестовый запрос'))
+  await act(async () => { mockEpoch++; mockSessionChange?.(); finish({success:true,data:{available:true,status:'allowed',version:'1',revision:'old',decidedAt:null,audioEligible:true,audioUntil:null}}) })
+  await screen.findByText('Сессия изменилась. Откройте помощника заново.')
+  expect(mockPost).not.toHaveBeenCalled()
+})
+
 it('a clipboard phone is attached only to its own request, never to a new unrelated instruction', async () => {
   mockPost.mockResolvedValueOnce({ needsClipboardPhone: true }).mockResolvedValue({ question: 'Уточните дату' })
   const screen = render(<AiAssistantScreen />)
@@ -57,12 +126,12 @@ it('a clipboard phone is attached only to its own request, never to a new unrela
   fireEvent.changeText(await screen.findByLabelText('Телефон из буфера обмена'), '79992222222')
   await press(screen.getByText('Продолжить с этим телефоном'))
   await screen.findByText('Уточните дату')
-  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, clipboardPhone: '79992222222', supportsRecordDraft: true })
+  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, clipboardPhone: '79992222222', supportsRecordDraft: true }, dialogOptions())
   await press(screen.getByText('Новый запрос'))
   mockRequest = 'Создай заявку для другого клиента'
   await press(screen.getByText('Разобрать тестовый запрос'))
   await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(3))
-  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, supportsRecordDraft: true })
+  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, supportsRecordDraft: true }, dialogOptions(2))
 })
 it('повтор с телефоном сохраняет голосовой источник и ID из карточки', async () => {
   mockParams = { eventId: first, mode: 'voice' }
@@ -75,8 +144,8 @@ it('повтор с телефоном сохраняет голосовой и�
   await press(screen.getByText('Продолжить с этим телефоном'))
   await screen.findByText('Уточните дату')
   expect(mockPost.mock.calls).toEqual([
-    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, eventId: first, inputSource: 'voice' }],
-    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, eventId: first, inputSource: 'voice', clipboardPhone: '79992222222' }],
+    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, eventId: first, inputSource: 'voice' }, dialogOptions()],
+    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, eventId: first, inputSource: 'voice', clipboardPhone: '79992222222' }, dialogOptions()],
   ])
 })
 it('shared text waits for explicit analysis, then creates only a local review and opens the ordinary new form', async () => {
@@ -111,8 +180,8 @@ it('a unique search match still requires confirming the target before review', a
   await press(candidate)
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/events/edit/[id]', params: { id: second, aiPlan: 'plan' } }))
   expect(mockPost.mock.calls).toEqual([
-    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: 'Перенеси на завтра', supportsRecordDraft: true }],
-    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: 'Перенеси на завтра', eventId: second }],
+    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: 'Перенеси на завтра', supportsRecordDraft: true }, dialogOptions()],
+    ['/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: 'Перенеси на завтра', eventId: second }, dialogOptions()],
   ])
 })
 it.each(['light', 'dark'] as const)('ambiguous matches require choosing a record before preparing its plan: %s', async mode => {
@@ -125,7 +194,7 @@ it.each(['light', 'dark'] as const)('ambiguous matches require choosing a record
   expect(mockPost).toHaveBeenCalledTimes(1); expect(mockOpen).not.toHaveBeenCalled(); expect(mockPush).not.toHaveBeenCalled()
   await press(screen.getByText('Вторая · Анна'))
   await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1))
-  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: 'Перенеси на завтра', eventId: second })
+  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: 'Перенеси на завтра', eventId: second }, dialogOptions())
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/events/edit/[id]', params: { id: second, aiPlan: 'plan' } })
 })
 it('recovery opens the stored plan without a paid request; changing session discards late search', async () => {
@@ -150,9 +219,10 @@ it.each([
   mockPost.mockResolvedValueOnce({ intent: 'record', recordDraft: { entity, fields } })
   const screen = render(<AiAssistantScreen />)
   await act(async () => undefined)
+  mockUuid.mockReturnValueOnce('draft-reference')
   await press(screen.getByText('Разобрать тестовую запись'))
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname, params: { id: 'new', aiRecord: 'draft-reference' } }))
-  expect(mockPost).toHaveBeenCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, inputSource: 'voice', supportsRecordDraft: true })
+  expect(mockPost).toHaveBeenCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, inputSource: 'voice', supportsRecordDraft: true }, dialogOptions())
   expect(mockCreateOpen).not.toHaveBeenCalled()
   expect(mockOpen).not.toHaveBeenCalled()
   const editor = renderHook(() => useAiRecordDraft(mockPush.mock.calls[0][0].params.aiRecord, entity))
@@ -182,13 +252,13 @@ it.each(['light', 'dark'] as const)('голос, выбор, ответ текс
   await press(screen.getByText('Разобрать тестовый запрос'))
   await screen.findByText('А расход?')
   const text = `${paymentRequest}\nВопрос помощника: ${paymentQuestion}\nУточнение: ${mockRequest}`
-  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text, eventId: second, inputSource: 'voice' })
+  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text, eventId: second, inputSource: 'voice' }, dialogOptions())
   mockRequest = 'За дорогу наличными'
   await press(screen.getByText('Разобрать тестовую запись'))
   await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(1))
   expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true,
     text: `${text}\nВопрос помощника: А расход?\nУточнение: За дорогу наличными`, eventId: second, inputSource: 'voice',
-  })
+  }, dialogOptions())
   expect(mockCreateOpen).not.toHaveBeenCalled()
 })
 
@@ -203,11 +273,11 @@ it('позволяет сменить выбранную работу без п�
   expect(mockPost).toHaveBeenCalledTimes(2)
   await press(screen.getByText(/Юбилей · Ольга/))
   await screen.findByText(paymentQuestion)
-  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: paymentRequest, eventId: second })
+  expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: paymentRequest, eventId: second }, dialogOptions())
   await press(screen.getByText('Новый запрос'))
   mockRequest = 'Создай заявку на свадьбу'
   await press(screen.getByText('Разобрать тестовый запрос'))
-  await waitFor(() => expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, supportsRecordDraft: true }))
+  await waitFor(() => expect(mockPost).toHaveBeenLastCalledWith('/mobile/v1/events/ai-assistant', { supportsActionPlan: true, text: mockRequest, supportsRecordDraft: true }, dialogOptions(2)))
 })
 
 it('ошибка после уточнения сохраняет вопрос, повтор не дублирует текст и не открывает создание из карточки', async () => {

@@ -468,6 +468,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
     assert.match(month.question, /12\s000/)
     assert.equal(providerCalls, callsBefore + 5, 'month total is computed by CRM')
     const route = load('app/api/events/ai-edit/route.js', {
+      '../../../../server/aiDiagnostics.mjs': await import('../../server/aiDiagnostics.mjs'),
       'next/server': { NextResponse: { json: (data, options) => Response.json(data, options) } },
       '@server/getRequestContext': async () => ({ tenantId: null }),
       '@server/getUserTariffAccess': async () => { throw new Error('must not be called') },

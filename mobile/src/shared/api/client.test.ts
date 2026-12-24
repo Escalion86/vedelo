@@ -67,6 +67,21 @@ describe('mobile api refresh policy', () => {
     global.fetch = jest.fn()
   })
 
+  it('загрузка сохраняет UUID при обновлении токена, не подменяя авторизацию', async () => {
+    const form = new FormData()
+    const headers = { 'X-Vedelo-Dialog': '11111111-1111-4111-8111-111111111111' }
+    jest.mocked(global.fetch).mockResolvedValueOnce(response(401, {}))
+      .mockResolvedValueOnce(response(200, { success: true, data: session }))
+      .mockResolvedValueOnce(response(200, { transcript: 'Текст' }))
+    await expect(createApiClient().upload('/mobile/v1/events/voice-transcript', form, { headers, assertCurrent: jest.fn() })).resolves.toEqual({ transcript: 'Текст' })
+    const calls = jest.mocked(global.fetch).mock.calls
+    expect(calls).toHaveLength(3)
+    expect(calls[0][1]).toMatchObject({ body: form, headers: { ...headers, Authorization: 'Bearer expired-access' } })
+    expect(calls[2][1]).toMatchObject({ body: form, headers: { ...headers, Authorization: 'Bearer next-access' } })
+    expect(calls[0][1]?.headers).not.toHaveProperty('Content-Type')
+    expect(calls[1][1]?.headers).not.toHaveProperty('X-Vedelo-Dialog')
+  })
+
   it('не отправляет запись повторно при 401 и возвращает частичный результат только по запросу', async () => {
     const data = { transcript: 'Текст' }
     const signal = new AbortController().signal

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
 import AppButton from '@components/AppButton'
+import AiDiagnosticsConsent from '@components/AiDiagnosticsConsent'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
   faExclamationTriangle,
@@ -28,7 +29,7 @@ const getAudioFileName = (mimeType) => {
   return 'voice-draft.webm'
 }
 
-const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
+const VoiceDraftOverlay = ({ dialogId, onClose, onDraft, onTranscript }) => {
   const [status, setStatus] = useState('starting')
   const [errorMessage, setErrorMessage] = useState('')
   const [errorTitle, setErrorTitle] = useState('Не удалось записать')
@@ -124,6 +125,7 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
 
         const transcriptResponse = await fetch('/api/events/voice-transcript', {
           method: 'POST',
+          headers: dialogId ? { 'X-Vedelo-Dialog': dialogId } : undefined,
           body: formData,
           signal: controller.signal,
         })
@@ -146,6 +148,7 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
         const draftResponse = await fetch('/api/events/ai-draft', {
           method: 'POST',
           headers: {
+            ...(dialogId && { 'X-Vedelo-Dialog': dialogId }),
             Accept: 'application/json',
             'Content-Type': 'application/json',
           },
@@ -173,7 +176,7 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
           : error?.message || 'Не удалось обработать запрос. Укажите время ошибки при обращении в поддержку.')
       }
     },
-    [cleanupAudio, onDraft, onTranscript]
+    [cleanupAudio, dialogId, onDraft, onTranscript]
   )
 
   const startRecording = useCallback(async (generation) => {
@@ -313,9 +316,12 @@ const VoiceDraftOverlay = ({ onClose, onDraft, onTranscript }) => {
 }
 
 VoiceDraftOverlay.propTypes = {
+  dialogId: PropTypes.string,
   onClose: PropTypes.func.isRequired,
   onDraft: PropTypes.func,
   onTranscript: PropTypes.func,
 }
 
-export default VoiceDraftOverlay
+export default function ConsentedVoiceDraftOverlay(props) {
+  return <AiDiagnosticsConsent onCancel={props.onClose}><VoiceDraftOverlay {...props} /></AiDiagnosticsConsent>
+}

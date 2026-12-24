@@ -1,8 +1,10 @@
 'use client'
 
 import AiBadge from '@components/AiBadge'
+import AiDiagnosticsConsent from '@components/AiDiagnosticsConsent'
+import AppButton from '@components/AppButton'
 
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import PropTypes from 'prop-types'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
@@ -24,12 +26,16 @@ import {
  *   disabled         — блокирует кнопку.
  *   className        — дополнительные классы для обёртки.
  */
-const VoiceDraftButton = ({ onDraft, disabled, className }) => {
+const VoiceDraftButton = ({ onDraft, disabled, className, autoStart = false }) => {
   const [status, setStatus] = useState('idle') // idle | listening | processing | success | error | unsupported
   const [errorMessage, setErrorMessage] = useState('')
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
   const chunksRef = useRef([])
+  const activeRef = useRef(true)
+  const startingRef = useRef(false)
+  const requestRef = useRef(null)
+  const successTimer = useRef(null)
 
   const recordingSupported =
     typeof window !== 'undefined' &&
@@ -72,14 +78,18 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
       setStatus('processing')
 
       try {
+        const controller = new AbortController()
+        requestRef.current = controller
         const formData = new FormData()
         formData.set('audio', audioBlob, getAudioFileName(audioBlob.type || ''))
 
         const transcriptResponse = await fetch('/api/events/voice-transcript', {
           method: 'POST',
           body: formData,
+          signal: controller.signal,
         })
         const transcriptPayload = await transcriptResponse.json().catch(() => null)
+        if (!activeRef.current) return
         if (!transcriptResponse.ok || transcriptPayload?.error) {
           throw new Error(
             transcriptPayload?.error || 'Не удалось распознать голос'
@@ -91,6 +101,7 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
 
         const draftResponse = await fetch('/api/events/ai-draft', {
           method: 'POST',
+          signal: controller.signal,
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
@@ -98,13 +109,14 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
           body: JSON.stringify({ text: transcript }),
         })
         const draftPayload = await draftResponse.json().catch(() => null)
+        if (!activeRef.current) return
         if (!draftResponse.ok || draftPayload?.error) {
           throw new Error(draftPayload?.error || 'Не удалось разобрать текст')
         }
 
         const fields = draftPayload?.fields ?? {}
         setStatus('success')
-        setTimeout(() => setStatus('idle'), 2000)
+        successTimer.current = setTimeout(() => setStatus('idle'), 2000)
         if (onDraft)
           onDraft(
             fields,
@@ -114,6 +126,7 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
             draftPayload?.aiWarnings ?? []
           )
       } catch (err) {
+        if (!activeRef.current) return
         setStatus('error')
         setErrorMessage(err?.message || 'Ошибка при обработке голоса')
         console.error('[VoiceDraftButton] voice draft error:', err)
@@ -125,7 +138,7 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
   )
 
   const handleStart = useCallback(async () => {
-    if (disabled || status !== 'idle') return
+    if (disabled || status !== 'idle' || startingRef.current || !activeRef.current) return
 
     if (!recordingSupported) {
       setStatus('unsupported')
@@ -133,8 +146,10 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
       return
     }
 
+    startingRef.current = true
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!activeRef.current) { stream.getTracks().forEach(track => track.stop()); return }
       streamRef.current = stream
       chunksRef.current = []
 
@@ -159,6 +174,7 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
       setErrorMessage('')
       recorder.start()
     } catch (err) {
+      if (!activeRef.current) return
       setStatus('error')
       cleanupStream()
       setErrorMessage(
@@ -167,7 +183,7 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
           : 'Не удалось запустить запись'
       )
       console.error('[VoiceDraftButton] recording start error:', err)
-    }
+    } finally { startingRef.current = false }
   }, [
     cleanupStream,
     disabled,
@@ -182,6 +198,27 @@ const VoiceDraftButton = ({ onDraft, disabled, className }) => {
       recorderRef.current.stop()
     }
   }, [])
+
+  const started = useRef(false)
+  useEffect(() => {
+    activeRef.current = true
+    return () => {
+      activeRef.current = false
+      clearTimeout(successTimer.current)
+      requestRef.current?.abort()
+      const recorder = recorderRef.current
+      if (recorder) {
+        recorder.onstop = null
+        recorder.ondataavailable = null
+        if (recorder.state !== 'inactive') recorder.stop()
+      }
+      chunksRef.current = []
+      cleanupStream()
+    }
+  }, [cleanupStream])
+  useEffect(() => {
+    if (autoStart && !started.current) { started.current = true; handleStart() }
+  }, [autoStart, handleStart])
 
   if (!recordingSupported) {
     return (
@@ -268,4 +305,9 @@ VoiceDraftButton.propTypes = {
   className: PropTypes.string,
 }
 
-export default VoiceDraftButton
+export default function ConsentedVoiceDraftButton(props) {
+  const [active, setActive] = useState(false)
+  if (!active) return <AppButton variant="secondary" className={`min-h-11 ${props.className || ''}`}
+    disabled={props.disabled} onClick={() => setActive(true)}>Голосовой ввод<AiBadge /></AppButton>
+  return <AiDiagnosticsConsent onCancel={() => setActive(false)}><VoiceDraftButton {...props} autoStart /></AiDiagnosticsConsent>
+}

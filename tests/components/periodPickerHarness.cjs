@@ -3,8 +3,9 @@ const path = require('node:path')
 const http = require('node:http')
 const artifactDir = process.env.PERIOD_QA_DIR || '/home/aleksei/.hermes/cache/scratch/vedelo-period-web'
 async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}, { dev = false } = {}) {
-  const esbuild = require(process.env.ESBUILD_MODULE)
-  const { chromium } = require(process.env.PLAYWRIGHT_MODULE)
+  const installed = (configured, fallback) => configured && require('node:fs').existsSync(configured) ? configured : fallback
+  const esbuild = require(installed(process.env.ESBUILD_MODULE, '/home/escalion/projects/vedelo-qa-c911b02c/tools/mobile/node_modules/esbuild'))
+  const { chromium } = require(installed(process.env.PLAYWRIGHT_MODULE, '/home/escalion/projects/vedelo-qa-c911b02c/reports/integration-deps/node_modules/playwright'))
   const bundle = await esbuild.build({
     stdin: { resolveDir: process.cwd(), loader: 'jsx', contents },
     bundle: true,
