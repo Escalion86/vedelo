@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
+import { useEventClock } from './useEventClock'
 import { useAtomValue } from 'jotai'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
@@ -91,26 +92,7 @@ export const useAgendaEvents = (enabled = true) =>
 export const useAgendaTransactions = (enabled = true) =>
   useTransactionsQuery(undefined, useAgendaOptions(queryKeys.transactions, enabled))
 
-export const useAgendaNow = (enabled = true) => {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    if (!enabled) return
-    let timer
-    const tick = () => {
-      clearTimeout(timer)
-      setNow(new Date())
-      // Пересчитываем просрочку одновременно на экране и в меню при смене минуты.
-      timer = setTimeout(tick, 60_001 - Date.now() % 60_000)
-    }
-    tick()
-    window.addEventListener('focus', tick)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('focus', tick)
-    }
-  }, [enabled])
-  return now
-}
+export const useAgendaNow = (enabled = true, items) => useEventClock(enabled, items)
 
 const empty = []
 export const useOverdueTaskCount = (enabled = true) => {

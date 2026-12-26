@@ -96,15 +96,16 @@ export const buildAgenda = ({ personal, events, contacts, transactions, now }) =
   }
   payments.sort((a, b) => a.kind !== b.kind ? a.kind === 'deposit' ? -1 : 1
     : a.kind === 'deposit' ? (stamp(a.date) || Infinity) - (stamp(b.date) || Infinity) : stamp(b.date) - stamp(a.date))
-  const leads = getRequestsWithoutNextStep(events).filter(event => !isPastRequest(event, now))
+  const leads = getRequestsWithoutNextStep(events, now).filter(event => !isPastRequest(event, now))
     .sort((a, b) => (stamp(a.eventDate) || 0) - (stamp(b.eventDate) || 0) ||
       stamp(b.requestCreatedAt || b.createdAt) - stamp(a.requestCreatedAt || a.createdAt))
     .map(event => ({ event, key: 'lead:' + event._id, ...lookup(event), date: event.eventDate }))
-  return { tasks, jobs, payments, leads }
+  const attentionTasks = tasks.filter(row => row.linkedPhase !== 'past')
+  return { tasks, attentionTasks, jobs, payments, leads }
 }
 
 export const selectTaskGroups = (rows, now, query, source, status) => {
-  const filtered = rows.filter(row => matches(row, query) && (source === 'all' ||
+  const filtered = rows.filter(row => row.linkedPhase !== 'past' && matches(row, query) && (source === 'all' ||
     (source === 'personal' && row.personal) || (source === 'linked' && row.event) || row.kind === source))
   const buckets = {
     open: filtered.filter(row => !row.done),

@@ -1,6 +1,7 @@
 import React from 'react'
-import { Linking } from 'react-native'
-import { fireEvent, render, within } from '@testing-library/react-native'
+import { AppState, Linking } from 'react-native'
+import { act, fireEvent, render, within } from '@testing-library/react-native'
+import { buildEventCalendarOccurrences } from './calendar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { router } from 'expo-router'
 import { ThemeProvider } from '../../shared/ui/ThemeProvider'
@@ -32,6 +33,45 @@ const setup = (values: Partial<ListEvent> = {}, props = {}, dark = false) => {
 }
 beforeEach(() => { jest.clearAllMocks(); jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined) })
 afterEach(() => jest.restoreAllMocks())
+it.each([false, true])('вложенное событие меняется без перезагрузки, календарь хранит историю, тёмная тема: %s', dark => {
+  const start = new Date(2026, 9, 1, 12, 0, 17).getTime()
+  jest.useFakeTimers().setSystemTime(start - 900001)
+  const state = jest.spyOn(AppState, 'addEventListener')
+  const palette = dark ? darkPalette : lightPalette
+  const work: ListEvent = { ...event, additionalEvents: [
+    { kind: 'event', title: 'Монтаж', date: new Date(start).toISOString(), dateEnd: new Date(start + 45000).toISOString() },
+    { title: 'Звонок', date: new Date(start + 120000).toISOString() },
+  ] }
+  const card = setup(work, {}, dark)
+  const calendar = setup(work, { occurrence: buildEventCalendarOccurrences([work])[0] }, dark)
+  const tick = (ms: number) => act(() => { jest.advanceTimersByTime(ms) })
+  try {
+    expect(card.getByText('Монтаж')).toHaveStyle({ color: palette.notice.info.text })
+    expect(card.getByText(/12:00/)).toBeTruthy()
+    expect(card.getByText('+1')).toBeTruthy()
+    tick(1)
+    expect(card.getByText('Через 15 мин')).toHaveStyle({ color: palette.notice.warning.text })
+    tick(59999)
+    expect(card.getByText('Через 15 мин')).toBeTruthy()
+    tick(1)
+    expect(card.getByText('Через 14 мин')).toBeTruthy()
+    tick(840000)
+    expect(card.getByText('Сейчас')).toHaveStyle({ color: palette.notice.success.text })
+    tick(44999)
+    expect(card.getByText('Сейчас')).toBeTruthy()
+    tick(1)
+    expect(card.queryByText('Монтаж')).toBeNull()
+    expect(card.queryByText('+1')).toBeNull()
+    expect(card.getByText('Звонок')).toBeTruthy()
+    expect(calendar.getByText('Монтаж')).toHaveStyle({ color: palette.notice.neutral.text })
+    const listeners = state.mock.calls.filter(([type]) => type === 'change')
+    expect(listeners).toHaveLength(1)
+    act(() => { listeners[0][1]('background'); jest.setSystemTime(start); listeners[0][1]('active') })
+    expect(card.getByText('Сейчас')).toBeTruthy()
+  } finally {
+    card.unmount(); calendar.unmount(); jest.useRealTimers()
+  }
+})
 it('резервирует место для счётчика целых услуг, скрывает ровно остаток', () => {
   const widths = [50, 42, 75]
   expect(visibleServiceCount(13, widths, 10, 20)).toBe(0)

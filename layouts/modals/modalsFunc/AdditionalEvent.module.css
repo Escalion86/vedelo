@@ -36,6 +36,11 @@
 .when { display:flex; align-items:center; gap:5px; }
 .when svg, .record svg, .contact svg { flex:none; }
 .card[data-state=late] .when { color:var(--cabinet-danger); }
+.card[data-state=future] .when, .detail[data-state=future] .info > div:first-child dd { color:var(--cabinet-info); }
+.card[data-state=soon] .when, .detail[data-state=soon] .info > div:first-child dd { color:color-mix(in srgb, darkorange 32%, var(--cabinet-ink)); }
+.card[data-state=current] .when, .detail[data-state=current] .info > div:first-child dd { color:var(--cabinet-success); }
+.card[data-state=past] strong, .card[data-state=past] .kind,
+.detail[data-state=past] .info { color:var(--cabinet-muted); }
 .card[data-state=done] strong { color:var(--cabinet-muted); }
 .card[data-state=done] .when { color:var(--cabinet-success); }
 .skeletonDot, .skeletonLines, .loading { background:var(--cabinet-divider); }

@@ -21,6 +21,7 @@ export const taskRows = (events: Event[], items: PersonalItem[], origin: Origin,
   if (origin !== 'personal') {
     for (const event of events) {
       event.additionalEvents?.forEach((task, index) => {
+        if (task.kind === 'event') return
         if (!task.done && ['closed', 'canceled'].includes(event.status)) return
         rows.push({ key: event._id + ':task:' + (task._id || index), kind: 'task', event, task, index })
       })

@@ -58,6 +58,10 @@ test('task editor lets choose task or event, hides done for event and saves kind
   }
   const editor = load('layouts/modals/modalsFunc/eventAdditionalEventEditorModal.js', {
     '@helpers/fieldHelp.json': require('../../helpers/fieldHelp.json'),
+    '@helpers/formatDateTime': () => '20 дек., 10:00',
+    '@helpers/upcomingEventsOverview': await import('../../helpers/upcomingEventsOverview.js'),
+    '@helpers/useWorkItemTerminology': () => ({ accusative: 'заказ' }),
+    '@components/Notice': Box,
     '@state/atoms/loggedUserAtom': {},
     jotai: { useAtomValue: () => ({ role: 'user' }) },
     '@tanstack/react-query': { useQuery: () => ({ data: null, isLoading: false }) },
@@ -199,10 +203,8 @@ test('task cards label task/event and hide the done toggle for events', async ()
     '@helpers/formatEventDateRange.mjs': { formatEventDateRange: (start, end) =>
       end ? '20 дек., 10:00 - 11:00' : '20 дек., 10:00' },
     '@helpers/useWorkItemTerminology': () => ({ accusative: 'заказ' }),
-    '@helpers/additionalEvents': {
-      isAdditionalEventEvent: (item) => item?.kind === 'event',
-      isAdditionalEventOverdue: () => false,
-    },
+    '@helpers/additionalEvents': await import('../../helpers/additionalEvents.js'),
+    '@helpers/useEventClock': { useEventClock: () => new Date('2026-12-20T08:00:00Z') },
   }).default
 
   const container = document.createElement('div')

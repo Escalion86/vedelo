@@ -54,6 +54,7 @@ function ScheduleRow({ row, labels, open }) {
     <button
       className="vc-row"
       data-cal-kind={row.kind}
+      data-phase={row.linkedPhase}
       data-transferred={transferred || undefined}
       onClick={() => open(row)}
     >
@@ -65,6 +66,7 @@ function ScheduleRow({ row, labels, open }) {
       </span>
       <span className="vc-label">
         <b>{row.title || labels[row.kind]}</b>
+        {row.linkedLabel && <small className="vc-phase">{row.linkedLabel}</small>}
         {transferred && (
           <small className="vc-transfer">
             <Icon name="share" size={13} />

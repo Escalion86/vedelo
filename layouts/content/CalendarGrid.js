@@ -5,10 +5,11 @@ import { calendarConflicts, timeLabel } from '@helpers/cabinetCalendar.mjs'
 const weekNames = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const hours = Array.from({ length: 9 }, (_, i) => i * 3)
 const pct = (n) => n / 14.4 + '%'
-const Mark = ({ kind, transferred }) => (
+const Mark = ({ kind, transferred, phase }) => (
   <i
     className="vc-mark"
     data-cal-kind={kind}
+    data-phase={phase}
     data-transferred={transferred || undefined}
   />
 )
@@ -37,6 +38,7 @@ export function DayScale({ items, pairs, small, findSlot }) {
         <i
           key={item.key}
           data-cal-kind={item.kind}
+          data-phase={item.linkedPhase}
           data-transferred={item.event?.isTransferred || undefined}
           data-uncertain={item.unknown || undefined}
           style={style(item)}
@@ -85,6 +87,7 @@ function WeekLane({ items, pairs }) {
           <span
             className="kc-period"
             data-cal-kind={item.kind}
+            data-phase={item.linkedPhase}
             data-transferred={item.event?.isTransferred || undefined}
             title={item.event?.isTransferred ? 'Передано коллеге' : undefined}
             key={item.key}
@@ -146,6 +149,7 @@ function DesktopDay({ day, items, pairs, week, index, rows }) {
           <span
             className="kc-mark"
             data-cal-kind={item.kind}
+            data-phase={item.linkedPhase}
             data-transferred={item.event?.isTransferred || undefined}
             key={item.key}
           >
@@ -319,6 +323,7 @@ export default function CalendarGrid({
                       timeLabel(item.a) +
                       ' ' +
                       item.title +
+                      (item.linkedLabel ? ' — ' + item.linkedLabel : '') +
                       (item.event?.isTransferred ? ' — передано коллеге' : '')
                   ),
                 ]
@@ -338,6 +343,7 @@ export default function CalendarGrid({
                       {items.slice(0, 4).map((row) => (
                         <Mark
                           kind={row.kind}
+                          phase={row.linkedPhase}
                           transferred={row.event?.isTransferred}
                           key={row.key}
                         />

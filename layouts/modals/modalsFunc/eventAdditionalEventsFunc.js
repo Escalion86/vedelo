@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useEventClock } from '@helpers/useEventClock'
 import { useAtomValue } from 'jotai'
 import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import { modalsFuncAtom } from '@state/atoms'
@@ -31,9 +32,10 @@ const eventAdditionalEventsFunc = (eventId) => {
         Array.isArray(event?.additionalEvents) ? event.additionalEvents : [],
       [event?.additionalEvents]
     )
+    const now = useEventClock(additionalEvents.length > 0, additionalEvents)
     const additionalEventGroups = useMemo(
-      () => getAdditionalEventsDisplayGroups(additionalEvents),
-      [additionalEvents]
+      () => getAdditionalEventsDisplayGroups(additionalEvents, now),
+      [additionalEvents, now]
     )
 
     const updateAdditionalEvents = async (nextItems) => {

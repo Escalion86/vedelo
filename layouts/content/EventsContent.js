@@ -34,7 +34,9 @@ import { useClientsQuery } from '@helpers/useClientsQuery'
 import servicesAtom from '@state/atoms/servicesAtom'
 import list from './CardList.module.css'
 import { useSearchParams, useRouter, usePathname } from 'next/navigation'
-import { eventHasAdditionalSegment } from '@helpers/additionalEvents'
+import { eventHasAdditionalSegment, getLinkedEventPhase, isAdditionalEventDone, linkedEventTiming } from '@helpers/additionalEvents'
+import { useEventClock } from '@helpers/useEventClock'
+import agendaStyles from './WorkAgendaPanels.module.css'
 import AppButton from '@components/AppButton'
 import useUiDensity from '@helpers/useUiDensity'
 import { getData } from '@helpers/CRUD'
@@ -151,6 +153,7 @@ const getMonthItemToneClassName = (item) => {
     return 'border-blue-200 bg-blue-50 text-blue-700'
   }
 
+  if (item.linkedPhase) return agendaStyles.phase
   if (item.done) {
     return 'border-emerald-200 bg-emerald-50 text-emerald-700 line-through'
   }
@@ -383,16 +386,8 @@ const EventsContent = ({
   const statusFilterKeys = useMemo(() => getStatusFilterKeys(filter), [filter])
   const itemHeight = isCompact ? 204 : 210
 
-  const [nowTime, setNowTime] = useState(Date.now)
-  useEffect(() => {
-    const updateTime = () => setNowTime(Date.now())
-    const timer = window.setInterval(updateTime, 60000)
-    window.addEventListener('focus', updateTime)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('focus', updateTime)
-    }
-  }, [])
+  const eventNow = useEventClock(true, events)
+  const nowTime = eventNow.getTime()
 
   const baseEvents = useMemo(() => {
     if (filter === 'all') return events
@@ -1010,15 +1005,18 @@ const EventsContent = ({
         ? event.additionalEvents
         : []
       ).forEach((item, index) => {
+        const done = isAdditionalEventDone(item)
         pushByDate(item?.date, {
           type: 'additional',
+          source: item,
+          ...linkedEventTiming(item, eventNow),
           eventId: event?._id,
-          title: item?.title || `Задача #${index + 1}`,
+          title: item?.title || `${item?.kind === 'event' ? 'Событие' : 'Задача'} #${index + 1}`,
           description: item?.description || '',
           date: item?.date ?? null,
           index,
-          status: item?.done ? 'done' : 'active',
-          done: Boolean(item?.done),
+          status: done ? 'done' : 'active',
+          done,
           time: toMinuteOfDay(item?.date),
         })
       })
@@ -1045,7 +1043,7 @@ const EventsContent = ({
       )
     })
     return map
-  }, [sortedEvents, personal.data, monthGridDays, viewMode])
+  }, [sortedEvents, personal.data, monthGridDays, viewMode, eventNow])
 
   const monthMeta = useMemo(() => {
     const meta = { events: 0, additional: 0 }
@@ -1056,7 +1054,7 @@ const EventsContent = ({
       dayItems.forEach((item) => {
         if (item.type === 'personal') personalIds.add(item.personal._id)
         else if (item.type === 'event') meta.events += 1
-        else meta.additional += 1
+        else if (item.linkedPhase !== 'past') meta.additional += 1
       })
     })
     return { ...meta, personal: personalIds.size }
@@ -1257,8 +1255,9 @@ const EventsContent = ({
     (index) => {
       if (index >= listContentRowCount) return 16
       const row = sortedEvents[index]
+      const pending = (item) => !isAdditionalEventDone(item) && getLinkedEventPhase(item, eventNow) !== 'past'
       const hasNote =
-        row?.additionalEvents?.some((item) => item?.date && !item.done) ||
+        row?.additionalEvents?.some((item) => item?.date && pending(item)) ||
         (row?.waitDeposit &&
           (row.status === 'active' || row.status === 'draft')) ||
         (row?.status === 'canceled' && row.cancelReason)
@@ -1267,7 +1266,7 @@ const EventsContent = ({
         wideList &&
         !row?.cancelReason &&
         !row?.additionalEvents?.some(
-          (item) => !item?.done && (item?.title?.length || 0) > 21
+          (item) => pending(item) && (item?.title?.length || 0) > 21
         ) &&
         Object.values(row?.address || {}).join(' ').length <= 35
       return (
@@ -1277,7 +1276,7 @@ const EventsContent = ({
         (isPastRequest(row, new Date(nowTime)) ? 64 : 0)
       )
     },
-    [listContentRowCount, itemHeight, sortedEvents, nowTime, wideList]
+    [listContentRowCount, itemHeight, sortedEvents, nowTime, eventNow, wideList]
   )
 
   const { draftModals, createRequest: handleCreateRequest } =
@@ -1685,6 +1684,7 @@ const EventsContent = ({
                             {visibleDayItems.map((item, index) => (
                               <button
                                 key={`${day.key}-${item.type}-${item.personal?._id ?? item.eventId}-${index}`}
+                                data-phase={item.linkedPhase}
                                 type="button"
                                 className={`flex w-full cursor-pointer items-center gap-1 truncate rounded border px-1 py-0.5 text-left text-[10px] leading-tight ${getMonthItemToneClassName(item)}`}
                                 title={
@@ -1712,6 +1712,7 @@ const EventsContent = ({
                                   {item.personal
                                     ? `${item.personal.kind === 'event' ? 'Событие' : 'Задача'} · `
                                     : ''}
+                                  {item.linkedPhase && `${item.linkedLabel || new Date(item.date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} · `}
                                   {item.title}
                                 </span>
                               </button>

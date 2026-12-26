@@ -30,6 +30,13 @@ const setup = (draft: EventDraft = createEventDraft(), availableClients = client
 const lastDraft = (spy: jest.Mock): EventDraft => spy.mock.calls[spy.mock.calls.length - 1][0]
 
 beforeEach(() => jest.clearAllMocks())
+it('редактор показывает галочку только для задачи', () => {
+  const screen = setup(createEventDraft({ _id: 'work', status: 'active', additionalEvents: [
+    { kind: 'event', title: 'Монтаж' }, { kind: 'task', title: 'Звонок' },
+  ] }))
+  expect(screen.queryByTestId('event-task-0-done')).toBeNull()
+  expect(screen.getByTestId('event-task-1-done')).toBeTruthy()
+})
 
 it('поиск основного клиента по имени и телефону открывается по нажатию', () => {
   const screen = setup()

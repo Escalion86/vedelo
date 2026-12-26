@@ -25,7 +25,10 @@ import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
   import windowDimensionsAtom from '@state/atoms/windowDimensionsAtom'
   import { modalsFuncAtom, modalsAtom } from '@state/atoms'
   import loggedUserAtom from '@state/atoms/loggedUserAtom'
-  const store = createStore()
+  import { bindQueryStore } from '@state/queryCollectionBridge'
+const store = createStore()
+const queryClient = new QueryClient()
+bindQueryStore(store, queryClient)
   store.set(windowDimensionsAtom, {width: innerWidth, height: innerHeight})
   let id = 0
   const add = props => store.set(modalsAtom, current => [...current, {id: ++id, props}])
@@ -37,7 +40,7 @@ import openPersonalItem from '@layouts/modals/modalsFunc/personalItemFunc'
 window.openSlot = initialStartAt => openPersonalItem(store.get(modalsFuncAtom), {kind:'event',initialStartAt})
 document.title = 'Ведело · Задачи и события'
   createRoot(document.querySelector('#root')).render(
-    <Provider store={store}><QueryClientProvider client={new QueryClient()}>
+    <Provider store={store}><QueryClientProvider client={queryClient}>
     <SnackbarProvider autoHideDuration={800} maxSnack={1} anchorOrigin={{vertical:'top',horizontal:'center'}}>
         <main className="cabinet-canvas min-h-0"><TasksContent /></main>
         <CabinetDock mobile={innerWidth<604} /><ModalsPortal />
@@ -87,6 +90,7 @@ test('Задачи и события без привязки и задачи м�
         endAt: new Date(+date + 3600000).toISOString(), status: 'open', syncVersion: 1 }]
       const event = { _id: 'work', status:'active', eventType: 'Конференция', eventDate: date.toISOString(),
         additionalEvents: [
+          {_id: 'history', kind: 'event', title: 'Выход в прошлом', date: new Date(+now - 3600000).toISOString()},
           {_id: 'past', title: 'Что решили клиенты', date: new Date(+now - 3600000).toISOString()},
           {_id: 'today', title: 'Связаться с клиентом', date: new Date(+now + 3600000).toISOString()},
           {_id: 'p', title: 'Уточнить число гостей', date: date.toISOString()},
@@ -145,6 +149,7 @@ test('Задачи и события без привязки и задачи м�
         assert.match(page.url(), /\/cabinet\/tasks$/)
         assert.match(await page.title(), /Задачи и события/)
         await button('Уточнить число гостей').waitFor()
+        assert.equal(await page.getByText('Выход в прошлом').count(), 0)
         assert.equal(await button('+ Задача').count() + await button('+ Событие').count(), 0)
         assert.equal(await plus.count(), 1)
         assert.equal(await page.locator('.mobile-bottomnav').count(), width < 604 ? 1 : 0)
@@ -152,7 +157,7 @@ test('Задачи и события без привязки и задачи м�
         assert.equal(await button('Без привязки').count() + await button('Все статусы').count(), 0)
         for (const [group, count] of [['overdue',1],['today',1],['tomorrow',2]]) {
           const section = page.locator('#tasks-' + group)
-          const header = section.locator('h3 button')
+          const header = section.getByRole('heading').getByRole('button')
           assert.equal(await header.locator('span').innerText(), String(count))
           await header.press('Enter')
           assert.equal(await header.getAttribute('aria-expanded'), 'false')
@@ -239,8 +244,9 @@ test('Задачи и события без привязки и задачи м�
         await button('Сохранить').waitFor({state:'detached'})
         const patch = await page.evaluate(() => window.patch)
         assert.equal(patch._id,'work')
-        assert.equal(patch.additionalEvents.length,4)
-        assert.equal(patch.additionalEvents[3].title,'Связаться с подрядчиком')
+        assert.equal(patch.additionalEvents.length,5)
+        assert.deepEqual(patch.additionalEvents[0], event.additionalEvents[0])
+        assert.equal(patch.additionalEvents[4].title,'Связаться с подрядчиком')
         await page.evaluate(value=>window.openSlot(value),date.toISOString())
         await page.getByRole('textbox').first().fill('Занять свободное время')
         await button('Сохранить').click()

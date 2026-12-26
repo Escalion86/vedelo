@@ -10,6 +10,16 @@ import {
   moveDateToSelectedDay,
 } from './upcomingEventsOverview.js'
 
+test('Счётчик «Важного» игнорирует прошедшее событие, но не задачу и не личную запись', () => {
+  const now = new Date(2026, 11, 16, 9)
+  const date = new Date(2026, 11, 16, 8)
+  const item = { reminderType: 'additional', kind: 'event', date }
+  assert.equal(getPendingAttentionCount([
+    item, { ...item, dateEnd: new Date(2026, 11, 16, 10) },
+    { ...item, kind: 'task' }, { ...item, reminderType: 'personal' },
+  ], now), 3)
+})
+
 test('attention badge excludes completed tasks kept in the today list', () => {
   assert.equal(
     getPendingAttentionCount([

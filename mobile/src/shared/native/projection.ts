@@ -99,7 +99,7 @@ export function buildDeviceProjection(clients: Client[], events: Event[], lastSy
         ...projectWork(event),
         ...(event.eventDate && dateOnly.test(event.eventDate) ? { widgetStartDay: event.eventDate } : {}),
         ...(endDate && dateOnly.test(endDate) ? { widgetEndDay: endDate } : {}),
-        tasks: (event.additionalEvents || []).filter(task => !task.done).map(task => ({ title: task.title || 'Следующий контакт', date: timestamp(task.date) })),
+        tasks: (event.additionalEvents || []).filter(task => task.kind !== 'event' && !task.done).map(task => ({ title: task.title || 'Следующий контакт', date: timestamp(task.date) })),
       }
     }),
     // Closed call context belongs to the caller. Calendar counts come from all dated occurrences.

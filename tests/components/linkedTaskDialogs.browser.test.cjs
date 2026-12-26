@@ -25,7 +25,10 @@ import itemsFuncAtom from '@state/atoms/itemsFuncAtom'
 import settingsAtom from '@state/atoms/siteSettingsAtom'
 import loggedUserAtom from '@state/atoms/loggedUserAtom'
 import dimensions from '@state/atoms/windowDimensionsAtom'
+import { bindQueryStore } from '@state/queryCollectionBridge'
 const store = createStore()
+const queryClient = new QueryClient()
+bindQueryStore(store, queryClient)
 store.set(dimensions, {width:innerWidth,height:innerHeight})
 store.set(loggedUserAtom, {_id:'owner',role:'user',tenantId:'test'})
 store.set(settingsAtom, {custom:{primaryEntityTerminology:'orders'}})
@@ -54,7 +57,7 @@ window.schedule = () => editor({modalsFunc,requireScheduled:true,sourceItem:{dat
   onConfirm:item=>mark('schedule',item)})
 modalsFunc.add(linkedTasks('one'))
 createRoot(document.getElementById('root')).render(<Provider store={store}>
-  <QueryClientProvider client={new QueryClient()}><SnackbarProvider>
+  <QueryClientProvider client={queryClient}><SnackbarProvider>
     <ModalsPortal/>
   </SnackbarProvider></QueryClientProvider>
 </Provider>)

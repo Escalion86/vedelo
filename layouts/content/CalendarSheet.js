@@ -179,6 +179,7 @@ export default function CalendarSheet({
                 key={row.key}
                 className="vc-row"
                 data-cal-kind={row.kind}
+                data-phase={row.linkedPhase}
                 onClick={() => open(row)}
               >
                 <span className="vc-times">
@@ -187,6 +188,7 @@ export default function CalendarSheet({
                 </span>
                 <span className="vc-label">
                   <b>{row.title || label}</b>
+                  {row.linkedLabel && <small className="vc-phase">{row.linkedLabel}</small>}
                   {row.event?.isTransferred && (
                     <small className="vc-transfer">
                       <Icon name="share" size={13} />

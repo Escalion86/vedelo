@@ -306,6 +306,18 @@
   background: var(--cabinet-danger-soft);
   color: var(--cabinet-danger);
 }
+.work .next > .future {
+  background: var(--cabinet-info-soft);
+  color: var(--cabinet-info);
+}
+.work .next > .soon {
+  background: color-mix(in srgb, darkorange 22%, var(--cabinet-surface));
+  color: color-mix(in srgb, darkorange 32%, var(--cabinet-ink));
+}
+.work .next > .current {
+  background: var(--cabinet-success-soft);
+  color: var(--cabinet-success);
+}
 .roomy .next :global(.event-additional-status-chip__title) {
   font-size: 0.75rem;
   display: -webkit-box;

@@ -1,4 +1,6 @@
 import { useEffect, useMemo } from 'react'
+import { linkedEventTiming } from '@helpers/additionalEvents'
+import { useEventClock } from '@helpers/useEventClock'
 import CardButtons from '@components/CardButtons'
 import Icon from '@components/CabinetIcon'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
@@ -160,6 +162,8 @@ const openEventAdditionalEventViewModal = ({
       : formatDateTime(displayDate) || 'Без даты'
 
   const AdditionalEventViewContent = ({ closeModal, setTopLeftComponent }) => {
+    const now = useEventClock(isEventKind, item)
+    const { linkedPhase, linkedLabel } = linkedEventTiming(item, now)
     const { data: clients = [], isPending: areClientsPending } =
       useClientsQuery()
     const handleOpenEvent = () => {
@@ -202,11 +206,11 @@ const openEventAdditionalEventViewModal = ({
     }, [closeModal, setTopLeftComponent])
 
     return (
-      <div className={styles.detail}>
+      <div className={styles.detail} data-state={linkedPhase}>
         <dl className={styles.info}>
           <div className={styles.line}>
             <dt>Тип</dt>
-            <dd>{isEventKind ? 'Событие' : 'Задача'}</dd>
+            <dd>{isEventKind ? 'Событие' : 'Задача'}{linkedLabel && ` · ${linkedLabel}`}</dd>
           </div>
           <div className={styles.line}>
             <dt>{displayDateLabel}</dt>

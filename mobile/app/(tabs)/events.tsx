@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { subscribeEventClock } from '../../src/features/events/useEventClock'
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -69,11 +70,7 @@ export default function EventsScreen() {
     }
   }, [selection, unclosedOnly])
   const [now, setNow] = useState(() => new Date())
-  useFocusEffect(useCallback(() => {
-    setNow(new Date())
-    const timer = setInterval(() => setNow(new Date()), 30_000)
-    return () => clearInterval(timer)
-  }, []))
+  useFocusEffect(useCallback(() => subscribeEventClock(setNow), []))
   const [month, setMonth] = useState(() => startOfMonth(new Date()))
   const [selectedDateKey, setSelectedDateKey] = useState(() => toDateKey(new Date()) as string)
   useEffect(() => {

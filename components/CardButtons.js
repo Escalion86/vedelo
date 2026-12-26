@@ -31,6 +31,7 @@ import { useAtomValue } from 'jotai'
 import CardButton from './CardButton'
 import AiBadge from './AiBadge'
 import DropDown from './DropDown'
+import { useEventClock } from '@helpers/useEventClock'
 import { getAdditionalEventsSummary } from '@helpers/additionalEvents'
 import { shouldShowAdditionalEventsAction } from '@helpers/eventCardActions'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
@@ -156,9 +157,10 @@ const CardButtons = ({
 
 
   // Keep hooks unconditional while the item is loading or has been removed.
+  const now = useEventClock(Boolean(item?.additionalEvents?.length), item?.additionalEvents)
   if (!item?._id) return null
 
-  const additionalEventsSummary = getAdditionalEventsSummary([item], new Date())
+  const additionalEventsSummary = getAdditionalEventsSummary([item], now)
   const additionalEventsBadges = [
     {
       key: 'overdue',

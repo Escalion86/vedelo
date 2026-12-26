@@ -13,6 +13,7 @@ import { Button, EmptyState, Notice, PageHeader, Screen, SectionTitle, StatusChi
 import { QuickContacts, openContactUrl } from '../../src/shared/ui/QuickContacts'
 import { useTheme, useThemeStyles } from '../../src/shared/ui/ThemeProvider'
 import type { Palette } from '../../src/shared/ui/theme'
+import { useEventClock } from '../../src/features/events/useEventClock'
 import { buildEventNavigationLinks, formatEventAddress } from '../../src/features/events/navigation'
 import { eventIncomingSource, isEventImportChecked } from '../../src/features/events/filters'
 import { getEventCardClientName, getEventCardStatus, getEventCardStatusKey, getEventCardTaskPresentation } from '../../src/features/events/eventCard'
@@ -54,6 +55,7 @@ export default function EventDetailScreen() {
   const feedback = useEventSaveFeedback(queryClient, routeId)
   const event = events.data?.find((item) => item._id === feedback.id)
     ?? (routeId !== feedback.id ? events.data?.find((item) => item._id === routeId) : undefined)
+  const now = useEventClock(event?.additionalEvents)
   const proposalStatuses = useProposalOverview('statuses', Boolean(online && event && !event._id.startsWith('local-') && (!event.syncStatus || event.syncStatus === 'synced') && !('isDemo' in event && event.isDemo)))
   if (events.isPending) return <Screen><PageHeader title={terms.labelCapitalized} /><ActivityIndicator accessibilityLabel="Загрузка работы" color={palette.primary} /></Screen>
   if (events.isError) return <Screen><PageHeader title={terms.labelCapitalized} /><Notice tone="danger" message="Не удалось прочитать работу" /><Button title="Повторить" onPress={() => void events.refetch()} /></Screen>
@@ -70,7 +72,7 @@ export default function EventDetailScreen() {
     { clientId: event.clientId, comment: 'Основной клиент' }, ...(event.otherContacts || []),
   ]
   const toggleTask = async (index: number) => {
-    if (mutationBusy.current) return
+    if (mutationBusy.current || event.additionalEvents?.[index]?.kind === 'event') return
     mutationBusy.current = true; setTaskBusy(true); setTaskError('')
     try {
       const tasks = [...(event.additionalEvents || [])], task = tasks[index]
@@ -143,9 +145,19 @@ export default function EventDetailScreen() {
         <Button title="Добавить задачу" variant="secondary" onPress={() => router.push({ pathname: '/events/edit/[id]', params: { id: event._id, section: 'contacts', addTask: '1' } } as never)} />
       </View>
       {!event.additionalEvents?.length ? <Text style={styles.muted}>Задач пока нет.</Text> : null}
+      {event.additionalEvents?.map((item, index) => {
+        if (item.kind !== 'event') return null
+        const info = getEventCardTaskPresentation(item, now)
+        const color = palette.notice[info.linkedTone ?? 'neutral'].text
+        return <View key={item._id || index} style={styles.task}>
+          <Text style={[styles.text, { color }]}>{info.title}</Text>
+          <Text style={[styles.muted, { color }]}>{info.dateLabel}</Text>
+          {item.description ? <Text style={styles.muted}>{eventPlainText(item.description)}</Text> : null}
+        </View>
+      })}
       {taskGroups.map(([group, label]) => {
         const tasks = (event.additionalEvents ?? []).map((task, index) => ({ task, index }))
-          .filter(({ task }) => (task.done ? 'completed' : getEventCardTaskPresentation(task).temporalTone) === group)
+          .filter(({ task }) => task.kind !== 'event' && (task.done ? 'completed' : getEventCardTaskPresentation(task, now).temporalTone) === group)
           .sort((a, b) => (Date.parse((a.task.done ? a.task.doneAt : null) || a.task.date || '') || Infinity)
             - (Date.parse((b.task.done ? b.task.doneAt : null) || b.task.date || '') || Infinity))
         if (!tasks.length) return null

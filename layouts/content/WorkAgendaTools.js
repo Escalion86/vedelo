@@ -11,6 +11,7 @@ import useSnackbar from '@helpers/useSnackbar'
 import openPersonalItem, { openAgendaMove } from '@layouts/modals/modalsFunc/personalItemFunc'
 import openLinkedEditor from '@layouts/modals/modalsFunc/eventAdditionalEventEditorModal'
 import receiveDepositFunc from '@layouts/modals/modalsFunc/receiveDepositFunc'
+import { useEventBoundaries } from '@helpers/useEventClock'
 import { buildAgenda, dayStart } from './WorkAgendaData.mjs'
 
 const changed = 'Запись изменилась. Откройте её заново и проверьте данные.'
@@ -22,6 +23,7 @@ export function useWorkAgenda({ events, personal, clients, transactions, now }) 
   const { mutateAsync } = usePersonalMutation()
   const [busy, setBusy] = useState('')
   const writing = useRef(false)
+  useEventBoundaries(events, now)
   const latest = useRef(events)
   useEffect(() => { latest.current = events }, [events])
 

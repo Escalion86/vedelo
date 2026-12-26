@@ -86,8 +86,8 @@ export const buildEventCalendarOccurrences = (events: Event[]): EventCalendarOcc
         date: contact.date,
         event,
         kind: 'contact',
-        title: contact.title || 'Следующий контакт',
-        done: Boolean(contact.done),
+        title: contact.title || (contact.kind === 'event' ? 'Событие' : 'Следующий контакт'),
+        done: contact.kind !== 'event' && Boolean(contact.done),
       })
     })
     return occurrences

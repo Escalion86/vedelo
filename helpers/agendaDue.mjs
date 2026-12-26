@@ -1,11 +1,15 @@
+import { linkedEventTiming } from './additionalEvents.js'
 import { taskRows } from './personalItems.mjs'
 import { expandTransactions } from './transactionAllocations.mjs'
 
 const before = (date, now) => Boolean(date) && new Date(date).getTime() < +now
 
 export const agendaTasks = (personal, events, now) =>
-  taskRows(personal, events, 'all').map(row => {
+  taskRows(personal, events, 'all', now).map(row => {
     const date = row.date || row.personal?.remindAt || null
+    if (row.task?.kind === 'event') {
+      return { ...row, ...linkedEventTiming(row.task, now), overdue: false }
+    }
     return { ...row, date, overdue: !row.done && before(date, now) }
   })
 

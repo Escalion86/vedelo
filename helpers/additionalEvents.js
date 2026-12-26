@@ -36,6 +36,25 @@ export const getAdditionalEventEnd = (item) => {
   return new Date(start.getTime() + duration * 60000)
 }
 
+export const getLinkedEventPhase = (item, now = new Date()) => {
+  if (!isAdditionalEventEvent(item)) return null
+  const start = toDate(item.date)
+  const time = toDate(now)
+  const end = getAdditionalEventEnd(item)
+  if (!start || !time || !Number.isFinite(end?.getTime())) return null
+  if (time >= end) return 'past'
+  if (time >= start) return 'current'
+  return start - time <= 15 * 60000 ? 'soon' : 'future'
+}
+
+export const linkedEventTiming = (item, now = new Date()) => {
+  const linkedPhase = getLinkedEventPhase(item, now)
+  const linkedLabel = linkedPhase === 'soon'
+    ? `Через ${Math.ceil((new Date(item.date) - now) / 60000)} мин`
+    : linkedPhase === 'current' ? 'Сейчас' : linkedPhase === 'past' ? 'Прошло' : ''
+  return { linkedPhase, linkedLabel }
+}
+
 export const isWaitingForDeposit = (event, transactions = []) =>
   Boolean(event?.waitDeposit) &&
   !['canceled', 'closed'].includes(event?.status) &&
@@ -64,14 +83,15 @@ const endOfDay = (date) =>
 
 // A dated overdue task already belongs to the overdue section. Do not create
 // a second warning for it; completed and undated tasks do not define a next step.
-export const getRequestsWithoutNextStep = (events) =>
+export const getRequestsWithoutNextStep = (events, now = new Date()) =>
   (Array.isArray(events) ? events : [])
     .filter(
       (event) =>
         event?.status === 'draft' &&
         !(
           Array.isArray(event.additionalEvents) ? event.additionalEvents : []
-        ).some((item) => item && !isAdditionalEventDone(item) && toDate(item.date))
+        ).some((item) => !isAdditionalEventDone(item) && toDate(item?.date) &&
+          getLinkedEventPhase(item, now) !== 'past')
     )
     .sort(
       (a, b) =>
@@ -85,11 +105,15 @@ const ADDITIONAL_EVENTS_DISPLAY_GROUPS = Object.freeze([
   { key: 'tomorrow', label: 'Завтра' },
   { key: 'later', label: 'Позднее' },
   { key: 'withoutDate', label: 'Без даты' },
+  { key: 'past', label: 'Прошедшие события' },
   { key: 'completed', label: 'Выполненные' },
 ])
 
 const getAdditionalEventDisplayGroupKey = (item, now = new Date()) => {
   if (isAdditionalEventDone(item)) return 'completed'
+  const phase = !item?.personal && getLinkedEventPhase(item?.task ?? item, now)
+  if (phase === 'current') return 'today'
+  if (phase === 'past') return 'past'
   const dateValue = item?.date
   const date = toDate(dateValue)
   if (!date) return 'withoutDate'
@@ -123,6 +147,14 @@ export const getAdditionalEventSegment = (dateValue, now = new Date()) => {
   return null
 }
 
+const pendingSegment = (item, now) => {
+  if (isAdditionalEventDone(item)) return null
+  const phase = getLinkedEventPhase(item, now)
+  if (phase === 'current') return 'today'
+  if (phase === 'past') return null
+  return getAdditionalEventSegment(item?.date, now)
+}
+
 export const getAdditionalEventsSummary = (events, now = new Date()) => {
   const summary = {
     overdue: 0,
@@ -133,8 +165,7 @@ export const getAdditionalEventsSummary = (events, now = new Date()) => {
   ;(Array.isArray(events) ? events : []).forEach((event) => {
     ;(Array.isArray(event?.additionalEvents) ? event.additionalEvents : []).forEach(
       (item) => {
-        if (isAdditionalEventDone(item)) return
-        const segment = getAdditionalEventSegment(item?.date, now)
+        const segment = pendingSegment(item, now)
         if (segment) summary[segment] += 1
       }
     )
@@ -162,14 +193,17 @@ export const getInAppReminderSummary = (events, now = new Date()) => {
         const date = toDate(item?.date)
         if (!date) return
         const dateMs = date.getTime()
-        const segment = getAdditionalEventSegment(date, now)
+        const segment = pendingSegment(item, now)
         if (segment && segment in summary) summary[segment] += 1
-        if (dateMs >= nowMs && dateMs <= soonMs) summary.soon2h += 1
+        const soon = dateMs >= nowMs && dateMs <= soonMs
+        if (soon) summary.soon2h += 1
+        if (segment === 'overdue' || segment === 'today') summary.total += 1
+        // Сохраняем подсчёт задач, но не дублируем сегодняшнее событие.
+        if (soon && (!isAdditionalEventEvent(item) || segment !== 'today')) summary.total += 1
       }
     )
   })
 
-  summary.total = summary.overdue + summary.today + summary.soon2h
   return summary
 }
 
@@ -179,7 +213,7 @@ export const eventHasAdditionalSegment = (event, segment, now = new Date()) => {
     ? event.additionalEvents
     : []
   return additionalEvents.some(
-    (item) => !isAdditionalEventDone(item) && getAdditionalEventSegment(item?.date, now) === segment
+    (item) => pendingSegment(item, now) === segment
   )
 }
 
@@ -214,8 +248,7 @@ export const getAdditionalEventsListBySegments = (events, now = new Date()) => {
   ;(Array.isArray(events) ? events : []).forEach((event) => {
     ;(Array.isArray(event?.additionalEvents) ? event.additionalEvents : []).forEach(
       (item, index) => {
-        if (isAdditionalEventDone(item)) return
-        const segment = getAdditionalEventSegment(item?.date, now)
+        const segment = pendingSegment(item, now)
         if (!segment) return
         segments[segment].push({
           eventId: event?._id,
@@ -226,6 +259,11 @@ export const getAdditionalEventsListBySegments = (events, now = new Date()) => {
           eventTown: event?.address?.town ?? '',
           eventDescription: event?.description ?? '',
           kind: getAdditionalEventKind(item),
+          ...(isAdditionalEventEvent(item) && {
+            dateEnd: item.dateEnd,
+            googleDurationMinutes: item.googleDurationMinutes,
+            ...linkedEventTiming(item, now),
+          }),
           title: item?.title ?? '',
           description: item?.description ?? '',
           date: item?.date ?? null,
@@ -285,7 +323,7 @@ export const getAdditionalEventsDisplayGroups = (
 }
 
 export const isAdditionalEventOverdue = (item, now = new Date()) => {
-  if (!item || isAdditionalEventDone(item)) return false
+  if (!item || isAdditionalEventEvent(item) || isAdditionalEventDone(item)) return false
   const date = toDate(item?.date)
   if (!date) return false
   return date.getTime() < now.getTime()

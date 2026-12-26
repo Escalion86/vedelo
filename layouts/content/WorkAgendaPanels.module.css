@@ -349,6 +349,12 @@
   --kind-bg: var(--cabinet-info-soft);
 }
 .entry[data-kind=event], .item[data-kind=event] { --kind: var(--meeting); --kind-bg: var(--meeting-bg); }
+:is(.entry, .item, .due, .alertLink, .phase)[data-phase=future] { --kind: var(--cabinet-info); }
+:is(.entry, .item, .due, .alertLink, .phase)[data-phase=soon] { --kind: color-mix(in srgb, darkorange 32%, var(--cabinet-ink)); }
+:is(.entry, .item, .due, .alertLink, .phase)[data-phase=current] { --kind: var(--cabinet-success); }
+:is(.item, .due, .phase)[data-phase=past] { --kind: var(--cabinet-muted); }
+.entry[data-phase] { --kind-bg: color-mix(in srgb, var(--kind) 12%, var(--cabinet-surface)); }
+.entry[data-phase] .time b, .alertLink[data-phase] > svg, .due[data-phase], .phase[data-phase] { color: var(--kind); }
 .entry[data-kind=lead], .entry[data-kind=deposit] { --kind: var(--cabinet-accent); --kind-bg: var(--cabinet-selected); }
 .time { display: grid; padding-top: 3px; justify-items: end; gap: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .time b { font-weight: 600; }

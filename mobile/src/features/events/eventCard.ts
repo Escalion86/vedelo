@@ -2,6 +2,7 @@ import type { Client, Event, Service, Transaction } from '../../shared/domain/ty
 import { eventFilterStatus } from './filters'
 import { toDateKey } from './calendar'
 import { isWaitingForDeposit } from '../../shared/domain/deposits'
+import { isPendingItem, linkedEventTiming } from '../../shared/domain/linkedEvent'
 import { eventTransactionsFor } from '../../shared/domain/transactionAllocations'
 import { paymentSummary } from '../../shared/domain/paymentSummary.generated'
 
@@ -102,6 +103,16 @@ const formatTaskDate = (date: Date, now: Date) => {
 
 export const getEventCardTaskPresentation = (task: NonNullable<Event['additionalEvents']>[number], now = new Date()) => {
   const date = validDate(task.date)
+  if (task.kind === 'event') {
+    const timing = linkedEventTiming(task, now.getTime())
+    return {
+      title: task.title || 'Событие',
+      dateLabel: timing?.phase === 'past' && date ? `${timing.label} · ${formatTaskDate(date, now)}`
+        : timing?.label || (date ? formatTaskDate(date, now) : 'Без даты'),
+      linkedTone: timing?.tone ?? 'neutral' as const,
+      temporalTone: 'neutral' as const,
+    }
+  }
   const tomorrow = new Date(now)
   tomorrow.setDate(tomorrow.getDate() + 1)
   return {
@@ -129,6 +140,12 @@ export const getEventCardAttention = (
       depositDueAt &&
       depositDueAt.getTime() <= now.getTime()
   )
+  const visible = (event.additionalEvents || []).filter(item => isPendingItem(item, now))
+  const tasks = visible.flatMap(task => {
+    const date = validDate(task.date)
+    return date ? [{ task, date }] : []
+  }).sort((left, right) => left.date.getTime() - right.date.getTime())
+  const overdue = tasks.filter(({ task, date }) => task.kind !== 'event' && date < now)
   if (hasOverdueDeposit && depositDueAt) {
     const amount = Number(event.depositExpectedAmount || 0)
     const details = [
@@ -141,32 +158,19 @@ export const getEventCardAttention = (
       title: null, dateLabel: null, temporalTone: 'overdue' as const,
       label: `Просрочен задаток${details ? `: ${details}` : ''}`,
       tone: 'danger' as EventCardTone,
-      hiddenCount: (event.additionalEvents || []).filter((item) => !item.done).length,
-      overdueCount: (event.additionalEvents || []).filter((item) => {
-        const date = validDate(item.date)
-        return !item.done && date && date.getTime() < now.getTime()
-      }).length,
+      hiddenCount: visible.length,
+      overdueCount: overdue.length,
     }
   }
 
-  const tasks = (event.additionalEvents || [])
-    .map((task) => {
-      const date = validDate(task.date)
-      return !task.done && date ? { task, date } : null
-    })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .sort((left, right) => left.date.getTime() - right.date.getTime())
   if (!tasks.length) return null
-  const overdue = tasks.filter((item) => item.date.getTime() < now.getTime())
   const nearest = overdue.at(-1) || tasks[0]
+  const presentation = getEventCardTaskPresentation(nearest.task, now)
+  const taskTone = overdue.length ? 'danger' : sameDay(nearest.date, now) ? 'warning' : 'blue'
   return {
-    ...getEventCardTaskPresentation(nearest.task, now),
-    label: `${nearest.task.title || 'Задача'}: ${formatTaskDate(nearest.date, now)}`,
-    tone: (overdue.length
-      ? 'danger'
-      : sameDay(nearest.date, now)
-        ? 'warning'
-        : 'blue') as EventCardTone,
+    ...presentation,
+    label: `${presentation.title}: ${presentation.dateLabel}`,
+    tone: (presentation.linkedTone === 'info' ? 'blue' : presentation.linkedTone ?? taskTone) as EventCardTone,
     hiddenCount: Math.max(0, tasks.length - 1),
     overdueCount: overdue.length,
   }

@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation'
 import Icon from '@components/CabinetIcon'
 import EventCard from '@layouts/cards/EventCard'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
+import { useAgendaNow } from '@helpers/usePersonalItems'
+import { linkedEventTiming } from '@helpers/additionalEvents'
 import { dayKey, clock, dayTitle, dayStart, prettyDay } from './WorkAgendaData.mjs'
 import { Caption, ContactButtons, Initials, TextLink } from './WorkAgendaChrome'
 import s from './WorkAgendaPanels.module.css'
@@ -62,7 +64,7 @@ function DepositActions({ row, agenda, action, closeModal }) {
   </>
 }
 
-export default function TaskDetail({ row, agenda, onSelect, closeModal, now = new Date() }) {
+export default function TaskDetail({ row, agenda, onSelect, closeModal, now: suppliedNow }) {
   const terms = useWorkItemTerminology()
   const router = useRouter()
   const [saving, setSaving] = useState(false)
@@ -70,6 +72,9 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
   const money = row.kind === 'deposit'
   const personalEvent = personal?.kind === 'event'
   const linkedEvent = Boolean(event) && !personal && row.kind === 'event'
+  const liveNow = useAgendaNow(!suppliedNow && Boolean(event), event?.additionalEvents)
+  const now = suppliedNow ?? liveNow
+  const timing = linkedEventTiming(row.task, now)
   const meeting = personalEvent || linkedEvent
   const locked = agenda.locked(row)
   const draft = event?.status === 'draft'
@@ -77,7 +82,7 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
   const role = money ? 'Ожидание задатка' : personalEvent ? 'Личное событие'
     : linkedEvent ? 'Событие по ' + linked
     : personal ? 'Личная задача' : 'Задача по ' + linked
-  const status = linkedEvent ? '' : done ? (personalEvent ? 'Завершено' : 'Выполнено') : overdue ? 'Просрочено' : ''
+  const status = linkedEvent ? timing.linkedLabel : done ? (personalEvent ? 'Завершено' : 'Выполнено') : overdue ? 'Просрочено' : ''
   const contacts = [
     ...(row.client ? [{ name: row.name, client: row.client, comment: 'Клиент' }] : []),
     ...(event?.otherContacts || []).map(({ clientId, comment }) => ({
@@ -85,6 +90,8 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
     })),
   ]
   const others = event ? agenda.tasks.filter(other => other.event?._id === event._id && other.key !== row.key && !other.done)
+    .map(other => other.task?.kind === 'event' ? { ...other, ...linkedEventTiming(other.task, now) } : other)
+    .filter(other => other.linkedPhase !== 'past')
     .sort((a, b) => (Date.parse(a.date) || Infinity) - (Date.parse(b.date) || Infinity)) : []
   const action = callback => () => {
     closeModal?.()
@@ -110,7 +117,7 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
     </div>
     <div className={s.detailMain}>
       <h2>{title}</h2>
-      <div className={s.due} data-state={done ? 'done' : overdue ? 'late' : ''}>
+      <div className={s.due} data-phase={timing.linkedPhase} data-state={done ? 'done' : overdue ? 'late' : ''}>
         <Icon name="clock" size={16} /><span>{dateLine(row, now)}</span>{status && <b>{status}</b>}
       </div>
       {note && <p className={s.note}>{note}</p>}
@@ -147,10 +154,10 @@ export default function TaskDetail({ row, agenda, onSelect, closeModal, now = ne
       </>}
       {!!others.length && <>
         <h3>Ещё по {linked}</h3>
-        {others.map(other => <button key={other.key} type="button" className={s.alertLink}
+        {others.map(other => <button key={other.key} type="button" className={s.alertLink} data-phase={other.linkedPhase}
           onClick={action(() => onSelect ? onSelect(other) : openTaskPanel(agenda, other))}>
-          <Icon name={other.kind === 'deposit' ? 'wallet' : 'task'} size={17} />
-          <Caption title={other.title} sub={dateLine(other, now)} /><Icon name="next" size={14} />
+          <Icon name={other.kind === 'deposit' ? 'wallet' : other.kind === 'event' ? 'date' : 'task'} size={17} />
+          <Caption title={other.title} sub={[other.linkedLabel, dateLine(other, now)].filter(Boolean).join(' · ')} /><Icon name="next" size={14} />
         </button>)}
       </>}
     </div>

@@ -27,7 +27,7 @@ export default function NotificationTaskActionScreen() {
     }).catch(() => { if (current()) setError('Не удалось прочитать задачу.') })
     return () => { alive.current = false }
   }, [authenticated, locked, action, eventId])
-  const task = event?.additionalEvents?.find(item => item._id === taskId)
+  const task = event?.additionalEvents?.find(item => item.kind !== 'event' && item._id === taskId)
   const apply = async () => {
     if (!authenticated || locked || !task || !action || running.current || !current()) return
     running.current = true; setBusy(true); setError('')

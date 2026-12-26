@@ -1,10 +1,49 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { overdueTaskCount } from '../../helpers/agendaDue.mjs'
+import { calendarIndex } from '../../helpers/cabinetCalendar.mjs'
 import { buildAgenda, dayRows, intersections, matches, selectTaskGroups } from '../../layouts/content/WorkAgendaData.mjs'
 
 const now = new Date(2026, 11, 16, 9)
 const date = (hour, day = 16) => new Date(2026, 11, day, hour).toISOString()
 const context = { now, contacts: new Map(), personal: [], events: [], transactions: [] }
+
+test('В очереди нет прошедших событий, календарь и пересечения сохраняются', () => {
+  const events = [{ _id: 'show', additionalEvents: [
+    { kind: 'event', date: date(8), done: true },
+    { kind: 'event', date: date(8), dateEnd: date(10) },
+    { kind: 'event', date: new Date(+now + 61000) },
+    { kind: 'event', date: date(11) },
+    { date: date(8) },
+  ] }]
+  const personal = [{ kind: 'event', startAt: date(7) }]
+  const { tasks, attentionTasks } = buildAgenda({ ...context, personal, events })
+  assert.equal(overdueTaskCount(personal, events, [], now), 2)
+  const { buckets, groups } = selectTaskGroups(tasks, now, '', 'all', 'all')
+  assert.equal(buckets.open.length, 5)
+  assert.equal(buckets.completed.length, 0)
+  assert.deepEqual(groups.map(group => [group.key, group.items.length]), [['overdue', 2], ['today', 3]])
+  assert.equal(buckets.all.some(row => row.linkedPhase === 'past'), false)
+  assert.equal(intersections(dayRows(tasks, now)).length, 2)
+  assert.deepEqual(attentionTasks, tasks.filter(row => row.linkedPhase !== 'past'))
+  assert.equal(dayRows(attentionTasks, now).some(row => row.linkedPhase === 'past'), false)
+  const start = new Date(2026, 11, 16)
+  const calendar = calendarIndex(tasks, start, start).get(+start).filter(row => row.task?.kind === 'event')
+  assert.deepEqual(calendar.map(row => row.linkedPhase), ['current', 'past', 'soon', 'future'])
+  assert.deepEqual(calendar.map(row => row.linkedLabel), ['Сейчас', 'Прошло', 'Через 2 мин', ''])
+})
+
+test('Сценический выход закрытого заказа остаётся в календаре, но не в задачах', () => {
+  const events = [{ _id: 'closed', status: 'closed', additionalEvents: [
+    { kind: 'event', date: date(7), title: 'Выход' }, { date: date(7) },
+  ] }]
+  const { tasks, attentionTasks } = buildAgenda({ ...context, events })
+  const start = new Date(2026, 11, 16)
+  const history = calendarIndex(tasks, start, start).get(+start) ?? []
+  assert.deepEqual(history.map(row => [row.title, row.linkedPhase]), [['Выход', 'past']])
+  assert.deepEqual(attentionTasks, [])
+  assert.deepEqual(selectTaskGroups(tasks, now, '', 'all', 'all').groups, [])
+})
 
 test('Важная заметка находится по тексту и не добавляет задачу', () => {
   const events = [{ _id: 'show', status: 'active', eventDate: date(17), importantNote: 'Белый костюм' }]

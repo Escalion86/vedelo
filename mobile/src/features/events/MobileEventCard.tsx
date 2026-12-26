@@ -1,4 +1,5 @@
 import { EventServiceLine } from './EventServiceLine'
+import { useEventClock } from './useEventClock'
 import { EventImportantNote } from './EventImportantNote'
 import { eventPlainText, importantNoteText } from '../../shared/domain/eventForm'
 import { EventClientReviewStatus } from '../reviews/EventClientReviewStatus'
@@ -42,9 +43,10 @@ export const MobileEventCard = ({ event, defaultTown, client, clientsById, servi
   const importantNote = importantNoteText(event.importantNote)
   const calendar = useCalendarSyncInfo(event)
   const calendarRetry = useRetryCalendarSync(event._id)
-  const status = getEventCardStatus(event)
+  const now = useEventClock(event.additionalEvents)
+  const status = getEventCardStatus(event, now)
   const finance = getEventCardFinance(event, transactions)
-  const attention = getEventCardAttention(event, transactions)
+  const attention = getEventCardAttention(event, transactions, now)
   const address = getEventCardAddress(event, defaultTown)
   const endOnly = !event.eventDate && Boolean(event.dateEnd)
   const date = getEventCardDateParts(endOnly ? event.dateEnd : event.eventDate)
@@ -58,8 +60,9 @@ export const MobileEventCard = ({ event, defaultTown, client, clientsById, servi
   const quickContactsWidth = width - 132 - (otherContacts.length ? 48 : 0)
   const selectedTask = occurrence?.kind === 'contact' ? (event.additionalEvents || []).find((task, index) =>
     occurrence.key === `${event._id}:contact:${task._id || index}`) : null
-  const taskInfo = selectedTask ? getEventCardTaskPresentation(selectedTask) : attention?.dateLabel ? attention : null
-  const attentionTone = selectedTask?.done ? palette.status.tomorrow : taskInfo ? palette.status[taskInfo.temporalTone] : palette.status.overdue
+  const taskInfo = selectedTask ? getEventCardTaskPresentation(selectedTask, now) : attention?.dateLabel ? attention : null
+  const attentionTone = taskInfo?.linkedTone ? palette.notice[taskInfo.linkedTone]
+    : selectedTask?.done ? palette.status.tomorrow : taskInfo ? palette.status[taskInfo.temporalTone] : palette.status.overdue
   const busy = (loading && !event.clientId) || event.syncStatus === 'syncing'
   const canChangeStatus = !busy && !event.isDemo
   const syncError = error || (event.syncStatus === 'failed' ? 'Не удалось синхронизировать' : event.syncStatus === 'conflict' ? 'Конфликт изменений' : '')

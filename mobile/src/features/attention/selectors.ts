@@ -1,5 +1,6 @@
 import type { Client, Event, Transaction } from '../../shared/domain/types'
 import { isWaitingForDeposit } from '../../shared/domain/deposits'
+import { isPendingItem } from '../../shared/domain/linkedEvent'
 
 export type Segment = 'overdue' | 'today' | 'tomorrow'
 export type Task = NonNullable<Event['additionalEvents']>[number]
@@ -50,6 +51,7 @@ export function selectAttention(events: Event[], transactions: Transaction[], cl
   const open = events.filter(isOpen)
   for (const event of open) {
     ;(event.additionalEvents || []).forEach((task, index) => {
+      if (task.kind === 'event') return
       let segment = getTaskSegment(task.date, now)
       if (task.done) {
         const doneToday = sameDay(task.doneAt, now)
@@ -98,7 +100,7 @@ export function selectAttention(events: Event[], transactions: Transaction[], cl
   const pastRequests = events.filter((event) => isPastRequest(event, now))
     .sort((a, b) => parseDate(a.dateEnd ?? a.eventDate)!.getTime() - parseDate(b.dateEnd ?? b.eventDate)!.getTime())
   const withoutNextStep = events.filter((event) => event.status === 'draft' && !isPastRequest(event, now) &&
-    !(event.additionalEvents || []).some((task) => !task.done && parseDate(task.date)))
+    !(event.additionalEvents || []).some(task => parseDate(task.date) && isPendingItem(task, now)))
     .sort((a, b) => (parseDate(a.requestCreatedAt || a.createdAt)?.getTime() ?? 0) - (parseDate(b.requestCreatedAt || b.createdAt)?.getTime() ?? 0))
   return { groups, pending, deposits, upcoming, clientDates, pastRequests, withoutNextStep, pastUnclosed: events.filter((event) => isPastUnclosed(event, now)) }
 }

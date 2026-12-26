@@ -38,6 +38,7 @@ export const performNotificationTaskAction = async (
   try {
     const event = await dependencies.loadEvent(payload.eventId)
     if (event) {
+      if (event.additionalEvents?.some(item => item._id === payload.taskId && item.kind === 'event')) return 'ignored' as const
       const updated = applyTaskActionToEvent(
         event,
         payload.taskId,

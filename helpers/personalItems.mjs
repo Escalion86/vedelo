@@ -1,4 +1,4 @@
-import { getAdditionalEventSegment } from './additionalEvents.js'
+import { getAdditionalEventSegment, getLinkedEventPhase } from './additionalEvents.js'
 
 export const reminderOptions = [
   { value: 'none', name: 'Не напоминать' },
@@ -34,7 +34,7 @@ export const movePersonalItem = (item, nextStart) => {
   }
 }
 
-export const taskRows = (personal, events, scope) => {
+export const taskRows = (personal, events, scope, now = new Date()) => {
   const rows = []
   if (scope !== 'linked') {
     for (const item of personal) {
@@ -52,7 +52,12 @@ export const taskRows = (personal, events, scope) => {
     for (const event of events) {
       if (!Array.isArray(event.additionalEvents)) continue
       event.additionalEvents.forEach((task, index) => {
-        if (!task || (!task.done && ['closed', 'canceled'].includes(event.status))) return
+        if (!task) return
+        if (['closed', 'canceled'].includes(event.status)) {
+          if (task.kind === 'event') {
+            if (event.status !== 'closed' || getLinkedEventPhase(task, now) !== 'past') return
+          } else if (!task.done) return
+        }
         rows.push({
           key: `linked:${event._id}:${task._id ?? index}`,
           event,

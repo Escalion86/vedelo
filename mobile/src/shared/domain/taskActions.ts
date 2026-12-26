@@ -29,7 +29,7 @@ export const applyTaskActionToEvent = (
   now = new Date()
 ) => {
   const taskIndex = (event.additionalEvents || []).findIndex(
-    (task) => String(task._id || '') === taskId
+    (task) => task.kind !== 'event' && String(task._id || '') === taskId
   )
   if (taskIndex < 0) return null
 
@@ -62,7 +62,7 @@ export type TaskChange =
 
 export const applyTaskChangeToEvent = (event: Event, index: number, change: TaskChange, now: Date): Event | null => {
   const task = event.additionalEvents?.[index]
-  if (!task) return null
+  if (!task || task.kind === 'event') return null
   if (change.type === 'complete' && task._id) return applyTaskActionToEvent(event, task._id, 'complete', now)
   const additionalEvents = (event.additionalEvents || []).flatMap((item, position) => {
     if (position !== index) return [{ ...item }]

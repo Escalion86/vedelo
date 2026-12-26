@@ -275,6 +275,13 @@ body.theme-dark .vedelo-calendar {
 .vedelo-calendar [data-cal-kind='task'] {
   --c-type: var(--c-task);
 }
+.vedelo-calendar [data-phase='future'] { --c-type: var(--cabinet-info); }
+.vedelo-calendar [data-phase='soon'] { --c-type: color-mix(in srgb, darkorange 32%, var(--v-ink)); }
+.vedelo-calendar [data-phase='current'] { --c-type: var(--v-ok); }
+.vedelo-calendar [data-phase='past'] { --c-type: var(--v-muted); }
+.vedelo-calendar .kc-mark[data-phase] .vc-mark { --c-type: inherit; }
+.vedelo-calendar .vc-row[data-phase] .vc-times,
+.vedelo-calendar .vc-row .vc-label .vc-phase { color: var(--c-type); }
 .vedelo-calendar [data-transferred] {
   --c-type: var(--c-transferred);
 }

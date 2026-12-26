@@ -97,13 +97,13 @@ function Queue({ rows, query, render }) {
 function Inbox({ agenda, query, now, actions, selectedDay, notices, counts, openTasks, failures }) {
   const router = useRouter()
   const terms = useWorkItemTerminology()
-  const late = agenda.tasks.filter(row => row.overdue && matches(row, query))
+  const late = agenda.attentionTasks.filter(row => row.overdue && matches(row, query))
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
-  const completed = agenda.tasks.filter(row => row.done && row.doneAt && +dayStart(row.doneAt) === +dayStart(now))
+  const completed = agenda.attentionTasks.filter(row => row.done && row.doneAt && +dayStart(row.doneAt) === +dayStart(now))
   const leads = agenda.leads.filter(row => matches(row, query))
   const payments = agenda.payments.filter(row => matches(row, query))
   const looking = !!query.trim()
-  const others = looking ? agenda.tasks.filter(row => !row.done && !row.overdue && matches(row, query) &&
+  const others = looking ? agenda.attentionTasks.filter(row => !row.done && !row.overdue && matches(row, query) &&
     (!row.date || +dayStart(row.date) !== +selectedDay)) : []
   const allTasks = <TextLink onClick={openTasks}>Все задачи</TextLink>
   return <>
@@ -182,9 +182,9 @@ function Inbox({ agenda, query, now, actions, selectedDay, notices, counts, open
     </section>}
     {others.length > 0 && <section>
       <Heading title="Другие задачи и события" count={others.length} />
-      {others.map(row => <button key={row.key} className={s.alertLink} type="button" onClick={() => actions.select(row)}>
+      {others.map(row => <button key={row.key} className={s.alertLink} data-phase={row.linkedPhase} type="button" onClick={() => actions.select(row)}>
         <Icon name={row.kind === 'deposit' ? 'wallet' : row.kind === 'event' ? 'date' : 'task'} size={18} />
-        <Caption title={row.title} sub={[row.name, dayTitle(row.date, now) || 'Без срока'].filter(Boolean).join(' · ')} eventDay={row.eventDay} />
+        <Caption title={row.title} sub={[row.name, row.linkedLabel || (row.linkedPhase && clock(row.date)), dayTitle(row.date, now) || 'Без срока'].filter(Boolean).join(' · ')} eventDay={row.eventDay} />
         <Icon name="next" size={14} />
       </button>)}
     </section>}
@@ -198,8 +198,8 @@ function DayPlan({ agenda, actions, selectedDay, offset, setOffset, now, query }
   const router = useRouter()
   const [expanded, setExpanded] = useState(false)
   const timeline = useRef(null)
-  const entries = useMemo(() => dayRows([...agenda.jobs, ...agenda.tasks], selectedDay),
-    [agenda.jobs, agenda.tasks, selectedDay])
+  const entries = useMemo(() => dayRows([...agenda.jobs, ...agenda.attentionTasks], selectedDay),
+    [agenda.jobs, agenda.attentionTasks, selectedDay])
   const visible = entries.filter(row => matches(row, query))
   const clashes = intersections(entries).filter(pair => visible.includes(pair.left) || visible.includes(pair.right))
   const span = pair => clock(pair.start) + '–' + (pair.finish === +dayStart(selectedDay, 1) ? '24:00' : clock(pair.finish))
@@ -240,7 +240,7 @@ function DayPlan({ agenda, actions, selectedDay, offset, setOffset, now, query }
         const place = order ? getEventAddressLine(row.event) : ''
         const name = row.name || (row.personal ? 'Личное' : '')
         const title = row.kind === 'deposit' ? 'Жду ' + row.title.toLowerCase() : label(row)
-        return <div key={row.key} className={s.entry} data-kind={row.kind}>
+        return <div key={row.key} className={s.entry} data-kind={row.kind} data-phase={row.linkedPhase}>
           <div className={s.time}><b>{clock(row.start)}</b>
             {(order || row.kind === 'event') && <small>{row.untilMidnight ? '24:00' : row.finish ? clock(row.finish) : '—'}</small>}
           </div>
@@ -249,14 +249,14 @@ function DayPlan({ agenda, actions, selectedDay, offset, setOffset, now, query }
               aria-label={'Выполнить · ' + row.title} onClick={() => agenda.toggle(row)}><span><Icon name="check" size={13} /></span></button>
               : row.kind === 'deposit' ? <span className={s.coin}><Icon name="wallet" size={17} /></span> : <i />}
           </div>
-          <button type="button" className={s.entryBody} aria-label={[clock(row.start), title, name, place,
+          <button type="button" className={s.entryBody} aria-label={[clock(row.start), row.linkedLabel, title, name, place,
             row.eventDay && 'Дата ' + terms.genitive + ' · ' + row.eventDay].filter(Boolean).join(' · ')}
             onClick={() => actions.select(row)}>
             <Caption title={title} sub={name} eventDay={row.eventDay}>
               {place && <small className={s.place}><Icon name="pin" size={13} />{place}</small>}
             </Caption>
           </button>
-          {tag ? <button type="button" className={s.tag} onClick={() => actions.select(row)}>{tag}</button>
+          {tag ? <button type="button" className={s.tag} onClick={() => actions.select(row)}>{row.linkedLabel || tag}</button>
             : <button type="button" className={s.shift} aria-label={'Перенести · ' + title}
               onClick={() => agenda.move(row)}><Icon name="reschedule" size={18} /></button>}
           {order && <ImportantNote text={row.event?.importantNote} preview className={s.important}

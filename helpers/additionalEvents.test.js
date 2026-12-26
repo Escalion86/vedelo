@@ -2,6 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  getLinkedEventPhase,
+  getAdditionalEventsSummary,
+  getInAppReminderSummary,
+  getEventOverdueAdditionalCount,
+  eventHasAdditionalSegment,
+  getRequestsWithoutNextStep,
   getAdditionalEventsDisplayGroups,
   isWaitingForDeposit,
   getWaitingDepositEvents,
@@ -10,6 +16,41 @@ import {
   isAdditionalEventEvent,
   getAdditionalEventsListBySegments,
 } from './additionalEvents.js'
+
+test('Событие через полночь остаётся в сегодняшнем плане до конца, затем только в истории', () => {
+  const now = new Date(2026, 5, 23, 0, 10)
+  const date = new Date(2026, 5, 22, 23)
+  const dateEnd = new Date(2026, 5, 23, 1)
+  const item = Object.freeze({ kind: 'event', date, dateEnd, done: true })
+  const event = { status: 'draft', additionalEvents: [item] }
+  const events = [event]
+  assert.equal(getEventOverdueAdditionalCount(event, now), 0)
+  assert.deepEqual(getAdditionalEventsSummary(events, now), { overdue: 0, today: 1, tomorrow: 0 })
+  assert.equal(eventHasAdditionalSegment(event, 'today', now), true)
+  assert.equal(getAdditionalEventsListBySegments(events, now).today[0].dateEnd, dateEnd)
+  assert.equal(getInAppReminderSummary(events, now).total, 1)
+  assert.equal(getInAppReminderSummary(events, date).total, 1)
+  assert.equal(getRequestsWithoutNextStep(events, now).length, 0)
+  assert.equal(getRequestsWithoutNextStep(events, dateEnd).length, 1)
+  assert.equal(getInAppReminderSummary(events, dateEnd).total, 0)
+  assert.equal(eventHasAdditionalSegment(event, 'overdue', dateEnd), false)
+  assert.deepEqual(getAdditionalEventsListBySegments(events, dateEnd), { overdue: [], today: [], tomorrow: [] })
+  assert.equal(getAdditionalEventsDisplayGroups([item], dateEnd)[0].key, 'past')
+})
+
+test('Границы связанного события и резервная длительность', () => {
+  const date = new Date(2026, 5, 22, 12)
+  const at = (minutes) => new Date(+date + minutes * 60000)
+  const item = { kind: 'event', date, dateEnd: at(60), googleDurationMinutes: 10 }
+  for (const [minute, phase] of [[-15.01, 'future'], [-15, 'soon'], [-0.01, 'soon'], [0, 'current'], [59.99, 'current'], [60, 'past']]) {
+    assert.equal(getLinkedEventPhase(item, at(minute)), phase)
+  }
+  assert.equal(getLinkedEventPhase({ ...item, dateEnd: null }, at(10)), 'past')
+  assert.equal(getLinkedEventPhase({ kind: 'event', date }, at(29)), 'current')
+  assert.equal(getLinkedEventPhase({ date }, date), null)
+  assert.equal(getLinkedEventPhase({ ...item, date: 'нет' }, date), null)
+  assert.equal(getLinkedEventPhase(item, new Date(NaN)), null)
+})
 
 test('deposit reminders include future dates and drafts, exclude actual payments and closed work', () => {
   const event = { _id: 'event', status: 'active', waitDeposit: true, depositDueAt: '2026-10-22T12:00:00Z' }

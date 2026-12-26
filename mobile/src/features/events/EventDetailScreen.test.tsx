@@ -35,6 +35,32 @@ beforeEach(() => {
   mockSave.mockResolvedValue(mockEvent)
 })
 const setup = (dark = false) => render(<ThemeProvider storage={null} forcedMode={dark ? 'dark' : 'light'}><EventDetailScreen /></ThemeProvider>)
+it('соседняя задача становится просроченной, даже когда все события прошли', () => {
+  const due = new Date(2026, 11, 26, 12).getTime()
+  jest.useFakeTimers().setSystemTime(due - 60000)
+  mockEvent.additionalEvents = [
+    { kind: 'event', title: 'Монтаж', date: new Date(due - 3600000).toISOString() },
+    { title: 'Звонок', date: new Date(due).toISOString() },
+  ]
+  const screen = setup()
+  try {
+    expect(screen.queryByText(/^Просрочено/)).toBeNull()
+    act(() => { jest.advanceTimersByTime(60001) })
+    expect(screen.getByText(/^Просрочено/)).toBeTruthy()
+  } finally {
+    screen.unmount()
+    jest.useRealTimers()
+  }
+})
+it('прошедшее событие остаётся без галочки, соседняя задача доступна', () => {
+  mockEvent.additionalEvents!.unshift({ kind: 'event', title: 'Монтаж', date: '2020-01-01T10:00:00Z' })
+  const screen = setup()
+  expect(screen.getByText('Монтаж')).toHaveStyle({ color: lightPalette.notice.neutral.text })
+  expect(screen.queryByText('Просрочено')).toBeNull()
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+  expect(screen.getByRole('checkbox', { name: 'Позвонить' })).toBeTruthy()
+  expect(mockSave).not.toHaveBeenCalled()
+})
 it.each(['draft', 'active', 'closed', 'canceled'] as const)('статус %s: финансы, ограничения оплаты и section deep link', (status) => {
   mockEvent.status = status
   const screen = setup()

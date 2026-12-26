@@ -32,7 +32,7 @@ const RequestsWithoutNextStep = ({ onOpenEvent, now }) => {
   }, [data])
   const [visibleCount, setVisibleCount] = useState(5)
   const requests = useMemo(
-    () => getRequestsWithoutNextStep(data?.data).filter(
+    () => getRequestsWithoutNextStep(data?.data, now).filter(
       (event) => !isPastRequest(event, now)
     ),
     [data, now]

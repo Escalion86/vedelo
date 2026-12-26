@@ -36,8 +36,10 @@ import Image from 'next/image'
 import sanitizeHtml from '@helpers/sanitizeHtml'
 import {
   getAdditionalEventsDisplayGroups,
+  getLinkedEventPhase,
   isAdditionalEventEvent,
 } from '@helpers/additionalEvents'
+import { useEventClock } from '@helpers/useEventClock'
 import { useEffect, useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { useQueryClient } from '@tanstack/react-query'
@@ -436,9 +438,10 @@ const eventViewFunc = (eventId, options = {}) => {
         Array.isArray(event?.additionalEvents) ? event.additionalEvents : [],
       [event?.additionalEvents]
     )
+    const now = useEventClock(additionalEvents.length > 0, additionalEvents)
     const additionalEventGroups = useMemo(
-      () => getAdditionalEventsDisplayGroups(additionalEvents),
-      [additionalEvents]
+      () => getAdditionalEventsDisplayGroups(additionalEvents, now),
+      [additionalEvents, now]
     )
     const calendarLink = useMemo(() => {
       return getGoogleCalendarLinkFromText(event?.description)
@@ -920,7 +923,9 @@ const eventViewFunc = (eventId, options = {}) => {
             <>
               Задачи и события{' '}
               <span className={styles.count}>
-                {additionalEvents.filter((item) => item && !item.done).length}
+                {additionalEvents.filter((item) => item && (isAdditionalEventEvent(item)
+                  ? getLinkedEventPhase(item, now) !== 'past'
+                  : !item.done)).length}
               </span>
             </>
           }

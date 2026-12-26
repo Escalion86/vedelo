@@ -16,6 +16,15 @@ const event: Event = {
 }
 
 describe('performNotificationTaskAction', () => {
+  it('устаревшая команда для вложенного события не пишет локально и не уходит на сервер', async () => {
+    const saveEvent = jest.fn(), sendRemote = jest.fn()
+    await performNotificationTaskAction(
+      { eventId: event._id, taskId: 'show', action: 'complete' },
+      { loadEvent: async () => ({ ...event, additionalEvents: [{ _id: 'show', kind: 'event' }] }), saveEvent, sendRemote }
+    )
+    expect(saveEvent).not.toHaveBeenCalled()
+    expect(sendRemote).not.toHaveBeenCalled()
+  })
   it('сохраняет действие в локальный outbox без сетевого запроса', async () => {
     const saveEvent = jest.fn(async () => undefined)
     const sendRemote = jest.fn(async () => undefined)

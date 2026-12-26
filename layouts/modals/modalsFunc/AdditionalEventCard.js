@@ -6,9 +6,11 @@ import menu from '@components/CardButtons.module.css'
 import formatDateTime from '@helpers/formatDateTime'
 import { formatEventDateRange } from '@helpers/formatEventDateRange.mjs'
 import {
+  linkedEventTiming,
   isAdditionalEventEvent,
   isAdditionalEventOverdue,
 } from '@helpers/additionalEvents'
+import { useEventClock } from '@helpers/useEventClock'
 import useWorkItemTerminology from '@helpers/useWorkItemTerminology'
 import styles from './AdditionalEvent.module.css'
 
@@ -77,11 +79,14 @@ const AdditionalEventCard = ({
   const isClickable = typeof onOpen === 'function'
   const isEvent = isAdditionalEventEvent(item)
   const done = !isEvent && Boolean(item?.done)
+  const now = useEventClock(!done, item)
+  const { linkedPhase, linkedLabel } = linkedEventTiming(item, now)
+  const late = !isEvent && isAdditionalEventOverdue(item, now)
   const title = item?.title || (isEvent ? `Событие #${index + 1}` : `Задача #${index + 1}`)
   const displayDate =
     item?.displayDate ?? (done ? item?.doneAt : item?.date)
   const displayDateLabel =
-    item?.displayDateLabel || (done ? 'Выполнено' : '')
+    linkedLabel || item?.displayDateLabel || (done ? 'Выполнено' : '')
   const displayWhen =
     isEvent && item?.dateEnd
       ? formatEventDateRange(displayDate, item.dateEnd)
@@ -108,7 +113,7 @@ const AdditionalEventCard = ({
       <div role={isClickable ? 'group' : undefined}
         className={styles.card + ' additional-event-list-card'}
         data-kind={isEvent ? 'event' : 'task'}
-        data-state={done ? 'done' : isAdditionalEventOverdue(item) ? 'late' : 'open'}
+        data-state={linkedPhase || (done ? 'done' : late ? 'late' : 'open')}
         onClick={onOpen}>
         <div className={styles.copy}>
           {isClickable ? (

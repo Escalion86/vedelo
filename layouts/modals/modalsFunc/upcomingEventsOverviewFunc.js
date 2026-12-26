@@ -1,3 +1,4 @@
+import agendaStyles from '@layouts/content/WorkAgendaPanels.module.css'
 import AttentionWorkspace from '@layouts/content/AttentionWorkspace'
 import DepositReminderCard from '@components/DepositReminderCard'
 import receiveDepositFunc from './receiveDepositFunc'
@@ -190,7 +191,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
     typeof navigator === 'undefined' ? true : navigator.onLine
   )
 
-  const now = useAgendaNow()
+  const now = useAgendaNow(true, events)
   const pastRequests = useMemo(
     () => getPastRequests(events, now),
     [events, now]
@@ -559,19 +560,19 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
           key: 'overdue',
           targetId: 'attention-seg-overdue',
           label: 'просрочено',
-          count: getPendingAttentionCount(segmentedItems.overdue),
+          count: getPendingAttentionCount(segmentedItems.overdue, now),
         },
         {
           key: 'today',
           targetId: 'attention-seg-today',
           label: 'сегодня',
-          count: getPendingAttentionCount(segmentedItems.today),
+          count: getPendingAttentionCount(segmentedItems.today, now),
         },
         {
           key: 'tomorrow',
           targetId: 'attention-seg-tomorrow',
           label: 'завтра',
-          count: getPendingAttentionCount(segmentedItems.tomorrow),
+          count: getPendingAttentionCount(segmentedItems.tomorrow, now),
         },
         {
           key: 'messages',
@@ -598,7 +599,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
           count: clientEvents.length,
         },
       ].filter((chip) => chip.count > 0),
-    [segmentedItems, totalUnreadMessages, pastClosableCount, clientEvents, pastRequests.length, eventsError]
+    [now, segmentedItems, totalUnreadMessages, pastClosableCount, clientEvents, pastRequests.length, eventsError]
   )
 
   const scrollToSection = (key, id) => {
@@ -655,7 +656,7 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
         id={`attention-seg-${key}`}
         group={key}
         title={meta.title}
-        count={getPendingAttentionCount(items)}
+        count={getPendingAttentionCount(items, now)}
       >
         {items.length === 0 ? (
           <div className="card-muted mt-2 text-sm">{meta.emptyText}</div>
@@ -712,6 +713,11 @@ export const UpcomingEventsOverview = ({ closeModal, inboxFooter, page = false, 
                       confirmDeleteAdditionalEvent(item.eventId, index)
                     }
                   >
+                    {item.linkedPhase && (
+                      <strong className={agendaStyles.phase} data-phase={item.linkedPhase}>
+                        {item.linkedLabel || new Date(item.date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+                      </strong>
+                    )}
                     <div className={taskStyles.muted}>
                       {getEventTitle(item)}
                       {item.eventDate

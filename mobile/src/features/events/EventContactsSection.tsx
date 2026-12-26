@@ -43,10 +43,10 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
   const v = draft.values
   const clientsById = useMemo(() => group === 'tasks' ? null : new Map(clients.map((client) => [client._id, client])), [clients, group])
   const selectedClient = clientsById?.get(v.clientId)
-  const hasDone = draft.tasks.some((task) => task.done)
+  const hasDone = draft.tasks.some((task) => task.kind !== 'event' && task.done)
   const visibleTasks = draft.tasks
     .map((task, index) => ({ task, index }))
-    .filter(({ task }) => showDone || !task.done)
+    .filter(({ task }) => task.kind === 'event' || showDone || !task.done)
 
   const replaceTask = (target: EventTaskDraft, patch: Partial<EventTaskDraft>) =>
     onChange({ ...draft, tasks: draft.tasks.map((task) => task.localKey === target.localKey ? { ...task, ...patch } : task) })
@@ -116,7 +116,7 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
         {visibleTasks.map(({ task, index }) => (
           <View key={task.localKey} style={styles.card} testID={`event-task-${index}`}>
             <View style={styles.cardHeader}>
-              <Pressable
+              {task.kind !== 'event' ? <Pressable
                 accessibilityLabel={task.done ? 'Отметить как не выполнено' : 'Отметить как выполнено'}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: Boolean(task.done) }}
@@ -128,9 +128,9 @@ export const EventContactsSection = ({ draft, onChange, clients, onCreateClient,
                   name={task.done ? 'check-circle' : 'circle-outline'} size={24}
                   color={task.done ? palette.notice.success.text : palette.cardMuted}
                 />
-              </Pressable>
-              <Text style={styles.cardTitle}>Задача {index + 1}</Text>
-              <FieldHelp label="Сделано" text={getFieldHelp('event.taskDone')} />
+              </Pressable> : null}
+              <Text style={styles.cardTitle}>{task.kind === 'event' ? 'Событие' : 'Задача'} {index + 1}</Text>
+              {task.kind !== 'event' ? <FieldHelp label="Сделано" text={getFieldHelp('event.taskDone')} /> : null}
               <Pressable
                 accessibilityLabel="Удалить задачу"
                 accessibilityRole="button"

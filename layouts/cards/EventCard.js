@@ -40,7 +40,12 @@ import { isPastRequest } from '@helpers/pastRequests'
 import EventProposalStatus from '@components/EventProposalStatus'
 import EventClientReviewStatus from '@components/EventClientReviewStatus'
 import EventCalendarSyncIndicator from '@components/EventCalendarSyncIndicator'
-import { isWaitingForDeposit } from '@helpers/additionalEvents'
+import {
+  getLinkedEventPhase,
+  isAdditionalEventDone,
+  isWaitingForDeposit,
+} from '@helpers/additionalEvents'
+import { useEventClock } from '@helpers/useEventClock'
 import getGoogleCalendarLinkFromText from '@helpers/getGoogleCalendarLinkFromText'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { getEventIncomingSourceLabel } from '@helpers/eventSource'
@@ -114,6 +119,8 @@ const UndatedEventLabel = ({ event }) => {
     </div>
   )
 }
+
+const linkedEventTones = { future: 'info', soon: 'today', current: 'success' }
 
 const getAdditionalEventTone = (date, nowDate) => {
   if (date.getTime() < nowDate.getTime()) return 'overdue'
@@ -221,7 +228,9 @@ const EventCard = ({
 
   const eventStart = event?.eventDate ? new Date(event.eventDate) : null
   const eventEnd = event?.dateEnd ? new Date(event.dateEnd) : eventStart
-  const now = new Date()
+  const now = useEventClock(
+    Boolean(event?.additionalEvents?.length || event?.depositDueAt || eventEnd), event?.additionalEvents
+  )
   const rawStatus = status?.value ?? event?.status
   const needsCheck = !isEventImportChecked(event)
   const isCanceled = rawStatus === 'canceled'
@@ -291,43 +300,38 @@ const EventCard = ({
       : []
     if (additionalEvents.length === 0) return null
 
-    const nowDate = new Date()
     const prepared = additionalEvents
       .map((item) => {
-        if (item?.done) return null
+        if (isAdditionalEventDone(item)) return null
         const date = item?.date ? new Date(item.date) : null
         if (!date || Number.isNaN(date.getTime())) return null
+        const phase = getLinkedEventPhase(item, now)
+        if (phase === 'past') return null
         return {
-          title: item?.title || 'Задача',
+          title: item?.title || (phase ? 'Событие' : 'Задача'),
           date,
+          phase,
+          tone: linkedEventTones[phase] ?? getAdditionalEventTone(date, now),
         }
       })
       .filter(Boolean)
       .sort((a, b) => a.date.getTime() - b.date.getTime())
     if (prepared.length === 0) return null
 
-    const overdueItems = prepared.filter(
-      (item) => item.date.getTime() < nowDate.getTime()
-    )
-    const upcomingItems = prepared.filter(
-      (item) => item.date.getTime() >= nowDate.getTime()
-    )
-    const orderedItems = overdueItems.slice().reverse().concat(upcomingItems)
-    const nearest = orderedItems[0]
-    if (!nearest) return null
+    // Сохраняем приоритет просроченных задач, но не считаем идущее событие просрочкой.
+    const overdueItems = prepared.filter((item) => item.tone === 'overdue')
+    const upcomingItems = prepared.filter((item) => item.tone !== 'overdue')
+    const [nearest, next] = overdueItems.reverse().concat(upcomingItems)
 
-    const tone = getAdditionalEventTone(nearest.date, nowDate)
-    const nextTone = orderedItems[1]
-      ? getAdditionalEventTone(orderedItems[1].date, nowDate)
-      : null
+    const day = getAdditionalEventTone(nearest.date, now)
     const timeLabel = nearest.date.toLocaleTimeString('ru-RU', {
       hour: '2-digit',
       minute: '2-digit',
     })
     const prefix =
-      tone === 'today'
+      day === 'today'
         ? 'Сегодня'
-        : tone === 'tomorrow'
+        : day === 'tomorrow'
           ? 'Завтра'
           : shortDate(nearest.date)
     return {
@@ -335,12 +339,17 @@ const EventCard = ({
       date: nearest.date,
       dayLabel: prefix,
       timeLabel,
-      tone,
-      nextTone,
+      phase: nearest.phase,
+      relative: nearest.phase === 'soon'
+        ? `Через ${Math.ceil((nearest.date - now) / 60000)} мин`
+        : nearest.phase === 'current' ? 'Сейчас' : null,
+      tone: nearest.tone,
+      nextTone: next?.tone,
+      nextPhase: next?.phase,
       totalCount: prepared.length,
       remainingCount: prepared.length - 1,
     }
-  }, [event?.additionalEvents])
+  }, [event?.additionalEvents, now])
 
   const hiddenAdditionalCount = waitingDeposit
     ? (nearestAdditionalEventInfo?.totalCount ?? 0)
@@ -352,6 +361,9 @@ const EventCard = ({
   const hiddenAdditionalStatusTone = waitingDeposit
     ? (nearestAdditionalEventInfo?.tone ?? 'overdue')
     : (nearestAdditionalEventInfo?.nextTone ?? additionalStatusTone)
+  const hiddenPhase = waitingDeposit
+    ? nearestAdditionalEventInfo?.phase
+    : nearestAdditionalEventInfo?.nextPhase
 
   if (!event) return null
   const addressText = formatAddress(displayAddress, '')
@@ -634,14 +646,21 @@ const EventCard = ({
             ) : nearestAdditionalEventInfo ? (
               <StatusChip
                 tone={additionalStatusTone}
-                className="event-additional-status-chip"
+                className={cn(
+                  'event-additional-status-chip',
+                  styles[nearestAdditionalEventInfo.phase]
+                )}
               >
                 <time
                   className="event-additional-status-chip__date"
                   dateTime={nearestAdditionalEventInfo.date.toISOString()}
                 >
-                  <span>{nearestAdditionalEventInfo.dayLabel}</span>{' '}
-                  <span>{nearestAdditionalEventInfo.timeLabel}</span>
+                  {nearestAdditionalEventInfo.relative ?? (
+                    <>
+                      <span>{nearestAdditionalEventInfo.dayLabel}</span>{' '}
+                      <span>{nearestAdditionalEventInfo.timeLabel}</span>
+                    </>
+                  )}
                 </time>
                 <span className="event-additional-status-chip__title truncate">
                   {nearestAdditionalEventInfo.title}
@@ -651,7 +670,7 @@ const EventCard = ({
             {hiddenAdditionalCount > 0 ? (
               <StatusChip
                 tone={hiddenAdditionalStatusTone}
-                className="shrink-0"
+                className={cn('shrink-0', styles[hiddenPhase])}
               >
                 +{hiddenAdditionalCount}
               </StatusChip>

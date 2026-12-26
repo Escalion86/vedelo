@@ -40,7 +40,7 @@ function TaskRow({ row, selected, agenda, onSelect, group }) {
     onSelect(row)
     if (window.matchMedia('(max-width: 687px)').matches) openTaskPanel(agenda, row)
   }
-  return <div className={s.item} data-kind={kind} data-done={!!done} data-selected={selected}>
+  return <div className={s.item} data-kind={kind} data-phase={row.linkedPhase} data-done={!!done} data-selected={selected}>
     {task ? <button type="button" className={s.tick} disabled={!!agenda.busy || agenda.locked(row)}
       aria-label={(done ? 'Вернуть в работу' : 'Отметить выполненным') + ' «' + title + '»'}
       aria-pressed={!!done} onClick={() => agenda.toggle(row)}><span><Icon name="check" size={14} /></span></button>
@@ -48,7 +48,7 @@ function TaskRow({ row, selected, agenda, onSelect, group }) {
         onClick={money ? () => agenda.receive(row) : open}><Icon name={money ? 'wallet' : 'date'} size={20} /></button>}
     <button type="button" className={s.summary} aria-label={title} aria-describedby={row.eventDay ? contextId : undefined}
       aria-pressed={selected} onClick={open}>
-      {(stamp || tag) && <span>{stamp}{tag && <em>{stamp ? ' · ' : ''}{tag}</em>}</span>}
+      {(stamp || tag) && <span>{stamp}{tag && <em>{stamp ? ' · ' : ''}{row.linkedLabel || tag}</em>}</span>}
       <b>{title}</b>
       {row.eventDay ? <small id={contextId}><TaskContext eventDay={row.eventDay}>{desc}</TaskContext></small>
         : desc && <small>{desc}</small>}

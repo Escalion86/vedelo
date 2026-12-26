@@ -1,3 +1,5 @@
+import { getLinkedEventPhase } from './additionalEvents.js'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export const getEventTitle = (event, fallback = 'Мероприятие') => {
@@ -19,10 +21,11 @@ export const getEventAddressLine = (event) => {
     .join(', ')
 }
 
-export const getPendingAttentionCount = (items) =>
-  (Array.isArray(items) ? items : []).filter(
-    (item) => !['additional_done', 'personal_done'].includes(item?.reminderType)
-  ).length
+export const getPendingAttentionCount = (items, now = new Date()) =>
+  (Array.isArray(items) ? items : []).filter((item) => {
+    if (['additional_done', 'personal_done'].includes(item?.reminderType)) return false
+    return item?.reminderType !== 'additional' || getLinkedEventPhase(item, now) !== 'past'
+  }).length
 
 export const getPostponeActionsForSegment = (segment) => {
   if (segment === 'tomorrow') {
