@@ -7,6 +7,16 @@ const now = new Date('2026-12-19T04:30:00Z')
 const zone = 'Asia/Krasnoyarsk'
 const reference = text => aiEventReference(text, zone, now)
 
+test('время словами перед транзакцией сужает поиск до минуты', () => {
+  for (const prefix of ['За', 'Добавь за']) {
+    const result = reference(`${prefix} мероприятие 22 декабря в девятнадцать тридцать транзакцию на 12000 рублей`)
+    assert.equal(result.hasTime, true)
+    assert.equal(result.start.toISOString(), '2026-12-22T12:30:00.000Z')
+    assert.equal(result.end.toISOString(), '2026-12-22T12:31:00.000Z')
+    assert.equal(result.originalDate, 'мероприятие 22 декабря в девятнадцать тридцать')
+  }
+})
+
 test('находит начало прошедшего мероприятия в местном времени с точностью до минуты', () => {
   for (const phrase of [
     'Создай две транзакции для мероприятия которое прошло 18 декабря в 19:20.',

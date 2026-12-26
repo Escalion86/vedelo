@@ -3,8 +3,8 @@ import { getAiDraftToday } from './aiEventDraftHints.mjs'
 
 // A price, an expected deposit or a request for information is not a payment.
 const command = /(?<!\p{L})(?:создай(?:те)?|создать|добав(?:ь|ьте|ить|им)|внес(?:и|ите|ти|ем)|запи(?:ши(?:те)?|сать)|зафиксируй(?:те)?|оформи(?:те)?|заведи(?:те)?|проведи(?:те)?|учти(?:те)?|отрази(?:те)?|сделай(?:те)?)(?!\p{L})/gu
-const subject = /(?<![\p{L}\d])(?:(\d{1,2})\s+)?(?:нов(?:ую|ые|ых|ый)\s+)?(тран[зс]акци(?:ю|и|й)|платеж(?:а|и|ей)?|остаток\s+(?:по\s+)?оплат[ые]|оплат(?:у|ы)?|операци(?:ю|и|й)|поступлени(?:е|я|й)|доход(?:а|ы|ов)?|расход(?:а|ы|ов)?|задаток|предоплату|аванс)(?!\p{L})/u
-const reference = /(?<!\p{L})(?:к|ко|для|в|по|на)\s+(?:(?:этому|это|этого|существующ\p{L}+|прошедш\p{L}+)\s+)?(?:мероприяти[еияю]|заказ[ауе]?|заявк[уеия]|юбиле[йеюя]|свадьб[аеуы]|корпоратив[ауе]?|нему|ней|нем|него|нее)(?!\p{L})/u
+const subject = /(?<![\p{L}\d])(?:(?<!\d[:./])(\d{1,2})\s+)?(?:нов(?:ую|ые|ых|ый)\s+)?(тран[зс]акци(?:ю|и|й)|платеж(?:а|и|ей)?|остаток\s+(?:по\s+)?оплат[ые]|оплат(?:у|ы)?|операци(?:ю|и|й)|поступлени(?:е|я|й)|доход(?:а|ы|ов)?|расход(?:а|ы|ов)?|задаток|предоплату|аванс)(?!\p{L})/u
+const reference = /(?<!\p{L})(?:к|ко|для|за|в|по|на)\s+(?:(?:этому|это|этого|существующ\p{L}+|прошедш\p{L}+)\s+)?(?:мероприяти[еияю]|заказ[ауе]?|заявк[уеия]|юбиле[йеюя]|свадьб[аеуы]|корпоратив[ауе]?|нему|ней|нем|него|нее)(?!\p{L})/u
 const unrelated = /(?<!\p{L})(?:задач\p{L}*|напоминани\p{L}*|комментари\p{L}*|заметк\p{L}*|срок|ожидани\p{L}*|ссылк\p{L}*|счет|клиента|договор|нов(?:ое|ый|ую))(?!\p{L})/u
 const question = /^(?:(?:подскажи|скажи|пожалуйста)[, ]+)*(?:сколько|как|какие|какая|какой|где|когда|почему|зачем|можно ли|есть ли|покажи|расскажи|объясни|научи|нужно ли|напомни|что)(?!\p{L})/u
 
@@ -19,9 +19,20 @@ const numbers = {
 
 const numberWords = predicate => Object.keys(numbers).filter(word => predicate(numbers[word])).join('|')
 const compoundNumber = new RegExp(String.raw`(?<!\p{L})(${numberWords(n => n >= 20 && n < 100 && n % 10 === 0)}) (${numberWords(n => n < 10)})(?!\p{L})`, 'gu')
+const verblessEvent = String.raw`(?:за|по|для|к|на)\s+(?:(?:то\s+же|этому|это|этого|существующ\p{L}+|прошедш\p{L}+)\s+)?(?:мероприяти[еияю]|заказ[ауе]?|заявк[уеия]|юбиле[йеюя]|свадьб[аеуы]|корпоратив[ауе]?)(?!\p{L})`
+const verblessWhen = String.raw`(?:за\s+|на\s+|от\s+|к\s+)?(?:\d{1,2}\s+(?:январ[яь]|феврал[яь]|марта|апрел[яь]|мая|июн[яь]|июл[яь]|августа|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь])(?:\s+20\d{2}(?:\s+года)?)?|позавчера|сегодня|вчера|завтра|в\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)|в\s+\d{1,2}(?::\d{2}|\s+час(?:а|ов)?(?:\s+и?\s*\d{1,2}\s+минут[аы]?)?)?|\d{1,2}:\d{2}|\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?)(?!\p{L})`
+const verblessClause = String.raw`(?:(?:которое|что)\s+(?:было|будет|прошло|пройдет|состоялось|состоится)\s+)?`
+const verblessPayment = new RegExp(String.raw`^${verblessEvent}(?:[\s,]+${verblessClause}${verblessWhen})*[\s,]+(тран[зс]акци[юией]|плат[её]ж(?:а|и|ей)?|операци[юией]|остаток\s+(?:по\s+)?оплат[ыауе]|оплат[уы]|задаток|предоплату|аванс)(?!\p{L})`, 'u')
+
+const hundreds = { 100: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500,
+  шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900 }
+const spokenHundreds = new RegExp(String.raw`(?<![\d.,])(\d+) тысяч[аи]? (${Object.keys(hundreds).join('|')})(?![\p{L}\d])`, 'gu')
+
 const normalize = text => text.toLowerCase().replace(/ё/g, 'е').replace(/\s+/gu, ' ').trim()
   .replace(compoundNumber, (_, tens, units) => numbers[tens] + numbers[units])
   .replace(/\p{L}+/gu, word => Object.hasOwn(numbers, word) ? numbers[word] : word)
+  .replace(spokenHundreds, (_, thousands, rest) => Number(thousands) * 1000 + hundreds[rest])
+  .replace(/(?<!\p{L})в ([01]?\d|2[0-3]) ([0-5]\d)(?= тран[зс]акцию(?!\p{L}))/gu, 'в $1:$2')
 
 function findInstruction(text) {
   if (question.test(text)) return null
@@ -42,6 +53,15 @@ function findInstruction(text) {
   if (/^(?:доход|расход|по заказу|по мероприятию) /u.test(text) && reference.test(text) &&
     /(?<!\p{L})доход(?!\p{L})/u.test(text) && /(?<!\p{L})расход(?!\p{L})/u.test(text) && !text.includes('?'))
     return { text, count: null }
+  if (!text.includes('?')) {
+    const verbless = verblessPayment.exec(text)
+    if (verbless) {
+      const tail = text.slice(verbless[0].length - verbless[1].length)
+      const details = text.slice(verbless[0].length).replace(verblessSuffix, '').replace(/^ (?:на (?:сумму )?)?/u, '')
+      if (exactPaymentAmount(details) && amounts(tail).length === 1)
+        return { text: tail, count: null, noun: verbless[1], source: tail }
+    }
+  }
   return null
 }
 
@@ -118,6 +138,8 @@ export const paymentMethodsInText = source =>
 const operationDate = new RegExp(String.raw`(?:^|\s)(не\s+)?(?:на\s+|от\s+)?(${paymentDateTimeSource})(?=$|\s)`, 'gu')
 const exactMethods = { наличными: 'cash', наличкой: 'cash', переводом: 'transfer', сбп: 'transfer', картой: 'transfer',
   'на расчетный счет': 'account', бартером: 'barter' }
+// В коротком поручении после суммы допустимы только назначение и способ оплаты.
+const verblessSuffix = new RegExp(String.raw`(?:,? остаток (?:по )?оплаты)?(?:,? (?:${Object.keys(exactMethods).join('|')}))?[.!]?$`, 'u')
 const methodWord = String.raw`(?:не\s+)?(?:${Object.keys(exactMethods).join('|')})`
 const operationMethod = new RegExp(String.raw`(?:^|\s)(${methodWord}(?:(?:\s+(?:и|или)\s+|,\s*)${methodWord})*)(?=$|\s)`, 'gu')
 const thousands = String.raw`(?:тыс(?:яч[аи]?)?\.?|[кk])`

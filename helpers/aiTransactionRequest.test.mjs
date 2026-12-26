@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { explicitAiEventRequestKind } from './aiEventRequestKind.mjs'
+import { aiAssistantTarget, explicitAiEventRequestKind } from './aiEventRequestKind.mjs'
 import { aiEventReference } from './aiEventReference.mjs'
 import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource, paymentSpeech, recoverPaymentSpeech, resolvePaymentSpeech, simplePaymentSpeech } from './aiTransactionRequest.mjs'
 
 test('минуты не склеиваются с количеством транзакций', () => {
-  for (const time of ['19:20', '19.20', '19:00']) {
+  for (const time of ['19:20', '19.20', '19:00', '19:30']) {
     for (const count of ['две', '2']) {
       const text = `Добавь к мероприятию 18 декабря в ${time} ${count} транзакции: доход 40000 и расход 4000`
       assert.deepEqual(parse(text), {
@@ -16,6 +16,76 @@ test('минуты не склеиваются с количеством тра�
     }
   }
   assert.equal(parse('Добавь к мероприятию 18 декабря в 19:20 двадцать две транзакции').count, 22)
+})
+
+test('короткая фраза «за мероприятие … транзакцию» распознаётся как операция существующей записи', () => {
+  const text = 'За мероприятие 22 декабря в 16:30 транзакцию на сумму 12 тысяч рублей, остаток оплаты переводом.'
+  assert.deepEqual(parse(text), { requested: true, count: null, items: [{ amount: 12000 }] })
+  assert.equal(paymentInstructionSource(text), 'транзакцию на сумму 12 тысяч рублей, остаток оплаты переводом.')
+  for (const allowQuestion of [false, true]) assert.equal(explicitAiEventRequestKind(text, { allowQuestion }), 'edit')
+  assert.equal(aiAssistantTarget(text), null)
+  for (const variant of [
+    'За мероприятие завтра в 19:30 транзакцию на 12 тысяч рублей переводом.',
+    'За мероприятие, которое прошло 22 декабря в 16:30, транзакцию на 12 тысяч рублей переводом.',
+    'Добавь за мероприятие 22 декабря в 16:30 транзакцию на сумму 12 тысяч рублей переводом.',
+    'Внеси за заказ 18 декабря в 19:00 оплату 5000 рублей наличными.',
+    'Запиши за мероприятие 22 декабря расход 4000 на такси.',
+    'По заказу 18 декабря 2026 в 19:00 оплату 5000 рублей наличными.',
+    'За мероприятие 22 декабря в 16:30, остаток оплаты 12 тысяч рублей переводом.',
+  ]) assert.equal(parse(variant).requested, true, variant)
+  for (const bad of [
+    'За мероприятие 22 декабря в 16:30 обсудили транзакцию на 12 тысяч рублей.',
+    'За мероприятие, которое прошло 22 декабря в 16:30, обсудили транзакцию на 12 тысяч рублей.',
+    'За мероприятие 22 декабря в 16:30 обещали полную оплату завтра.',
+    'Свадьба Анны в субботу в шесть, задаток десять тысяч.',
+    'За мероприятие 22 декабря в 16:30 транзакцию не вноси.',
+  ]) assert.equal(parse(bad).requested, false, bad)
+})
+
+test('минуты начала мероприятия не задают число платежей', () => {
+  for (const time of ['19:30', '19.30']) {
+    const text = `Добавь за мероприятие завтра в ${time} транзакцию на сумму 12000 рублей переводом`
+    assert.deepEqual(parse(text), { requested: true, count: null, items: [{ amount: 12000 }] })
+  }
+})
+
+test('произнесённые минуты не задают количество транзакций', () => {
+  const text = 'Добавь за мероприятие завтра в девятнадцать тридцать транзакцию на 12000 рублей'
+  assert.deepEqual(parse(text), { requested: true, count: null, items: [{ amount: 12000 }] })
+})
+
+for (const prefix of ['За', 'Добавь за']) {
+  test(`${prefix} мероприятие: сотни после тысяч с валютой и без неё`, () => {
+    for (const currency of [' рублей', '']) {
+      const text = `${prefix} мероприятие 22 декабря в 19:30 транзакцию на двенадцать тысяч пятьсот${currency} переводом`
+      assert.deepEqual(parse(text), { requested: true, count: null, items: [{ amount: 12500 }] }, text)
+      assert.ok(paymentInstructionSource(text).endsWith(`транзакцию на 12500${currency} переводом`))
+    }
+    const spoken = `${prefix} мероприятие 22 декабря в девятнадцать тридцать транзакцию на 12000 рублей`
+    assert.deepEqual(parse(spoken), { requested: true, count: null, items: [{ amount: 12000 }] })
+  })
+}
+
+for (const tail of ['платёж 12000 заблокирован банком', 'платёж 12000 прошёл', 'платёж на 12000 переводом?',
+  'платёж 12000 поступил ли', 'транзакцию на 12000 рублей банк не провёл']) {
+  test(`без глагола не принимать за команду: ${tail}`, () => {
+    const text = `За мероприятие 22 декабря в 19:30 ${tail}`
+    assert.deepEqual(parse(text), { requested: false, count: null, items: [] })
+    assert.equal(paymentInstructionSource(text), '')
+  })
+}
+
+for (const tail of ['платёж 12000 отклонён банком', 'платёж 12000, плательщик отказался платить']) {
+  test(`не является поручением: ${tail}`, () => {
+    const text = `За мероприятие 22 декабря в 16:30 ${tail}`
+    assert.equal(parse(text).requested, false)
+    assert.equal(paymentInstructionSource(text), '')
+  })
+}
+
+test('отказ и обещание с суммой не являются короткой командой оплаты', () => {
+  for (const tail of ['транзакцию 12000 не вноси', 'оплату 12000 обещали', 'платёж 12000 ожидается', 'транзакцию 12000 отменили'])
+    assert.equal(parse(`За мероприятие завтра в 19:30 ${tail}`).requested, false, tail)
 })
 
 test('only an unambiguous numbered amount can bypass a new model call', () => {

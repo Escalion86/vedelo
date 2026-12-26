@@ -574,6 +574,17 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
         assert.equal(response.planId, undefined)
         assert.equal(response.fields, undefined)
       }
+      const shortPayment = 'За мероприятие 18 декабря в 19:00 транзакцию на сумму 15 тысяч рублей, остаток оплаты переводом.'
+      for (const inputSource of ['voice', 'text']) {
+        const intentCalls = aiCalls
+        const short = await (await post({ ...request, inputSource, text: shortPayment })).json()
+        assert.equal(short.intent, 'edit')
+        assert.deepEqual(short.candidates.map(c => c.id), [String(chosen._id)])
+        assert.match(short.candidates[0].localDateLabel, /19:00/)
+        assert.equal(short.fields, undefined)
+        assert.equal(short.planId, undefined)
+        assert.equal(aiCalls, intentCalls)
+      }
       const selectedRequest = { ...request, inputSource: 'voice', eventId: String(chosen._id) }
       const clarification = await (await post(selectedRequest)).json()
       assert.match(clarification.question, /18\s700.*4\s000.*способ/s)
@@ -634,6 +645,50 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       assert.equal((await (await post({ ...applyBody, planId: draftPlan.planId })).json()).done, true)
       assert.equal((await Events.findOne({ _id: draft._id, tenantId })).status, 'active')
       assert.equal(await Transactions.countDocuments({ tenantId, eventId: draft._id }), 2)
+    })
+
+    await t.test('короткая фраза «за мероприятие … транзакцию» добавляет оплату в существующую запись', async () => {
+      const localTenant = new mongoose.Types.ObjectId()
+      const localClient = await Clients.create({ tenantId: localTenant, firstName: 'Клиент' })
+      const localEvent = await Events.create({ tenantId: localTenant, clientId: localClient._id, status: 'active',
+        eventDate: new Date('2026-12-22T16:30:00+07:00'), dateEnd: new Date('2026-12-22T17:30:00+07:00'), contractSum: 25000 })
+      const text = 'За мероприятие 22 декабря 2026 в 16:30 транзакцию на сумму 12 тысяч рублей, остаток оплаты переводом.'
+      const request = { tenantId: localTenant, userId: localTenant, inputSource: 'voice', text }
+      const found = await service.searchAiEditEvents(request)
+      assert.deepEqual(found.candidates.map(c => c.id), [String(localEvent._id)])
+      assert.match(found.candidates[0].localDateLabel, /16:30/)
+      const before = await Events.findOne({ _id: localEvent._id, tenantId: localTenant }).lean()
+      const calls = providerCalls
+      proposal = { operations: [{ kind: 'final_payment', quote: 'транзакцию на сумму 12 тысяч рублей, остаток оплаты переводом.' }] }
+      const first = await service.prepareAiEdit({ ...request, eventId: String(localEvent._id) })
+      assert.match(first.question, /Укажите дату и время.*оплата клиента/)
+      assert.equal(first.planId, undefined)
+      assert.equal(providerCalls, calls + 1)
+      assert.equal(await Transactions.countDocuments({ tenantId: localTenant, eventId: localEvent._id }), 0)
+      proposal = { actions: [] }
+      const preview = await service.prepareAiEdit({ ...request, eventId: String(localEvent._id),
+        text: `${text}\nВопрос помощника: ${first.question}\nУточнение: 22 декабря 2026 в 18:45` })
+      assert.ok(preview.planId, preview.question)
+      assert.deepEqual(preview.transactionSummary, { count: 1, income: 12000, expense: 0, net: 12000 })
+      assert.equal(preview.steps.length, 1)
+      assert.equal(preview.steps[0].entity, 'transaction')
+      assert.equal(preview.steps[0].operation, 'create')
+      assert.equal(providerCalls, calls + 1)
+      assert.equal(await Transactions.countDocuments({ tenantId: localTenant }), 0)
+      assert.deepEqual(await Events.findOne({ _id: localEvent._id, tenantId: localTenant }).lean(), before)
+      const applied = await service.applyAiEdit({ planId: preview.planId,
+        context: { tenantId: localTenant, user: { _id: localTenant } }, req: {}, access: {} })
+      assert.equal(applied.done, true)
+      const saved = await Transactions.findOne({ tenantId: localTenant, eventId: localEvent._id }).lean()
+      assert.equal(saved.amount, 12000)
+      assert.equal(saved.type, 'income')
+      assert.equal(saved.category, 'final_payment')
+      assert.equal(saved.paymentMethod, 'transfer')
+      assert.equal(new Date(saved.date).toISOString(), '2026-12-22T11:45:00.000Z')
+      const after = await Events.findOne({ _id: localEvent._id, tenantId: localTenant }).lean()
+      assert.equal(after.contractSum, before.contractSum)
+      assert.equal(await Events.countDocuments({ tenantId: localTenant }), 1)
+      assert.equal(providerCalls, calls + 1)
     })
 
     const fullPaymentFixture = async () => {

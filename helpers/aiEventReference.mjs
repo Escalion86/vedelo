@@ -19,7 +19,10 @@ export const paymentDateTimeSource = String.raw`${calendarDateSource}\s+(?:в\s+
 const paymentDateTime = new RegExp(String.raw`^(?<date>${calendarDateSource})\s+(?:в\s+)?(?<clock>${paymentClockSource})$`, 'iu')
 const predicate = String.raw`(?:(?:котор(?:ое|ый|ая)\s+)?(?:прош[её]л|прошл[оа]|состоял(?:ся|ось|ась)|был[оа]?|будет|пройд[её]т)\s+)`
 const workName = '(?:мероприяти[еяюи]|мероприятием|заказ(?:а|у|е|ом)?|заявк[аеиу]|свадьб[аеуы]|юбиле[йяюе]|корпоратив[ауе]?)'
-const workDate = new RegExp(String.raw`(?<!\p{L})${workName}\s*,?\s*${predicate}?(?:от\s+|на\s+)?(?<date>${calendarDateSource})(?![\p{L}\d])(?<time>(?:\s*,\s*|\s+)(?:${predicate}в\s+|(?:в\s+)?)(?<clock>${workClockSource}))?`, 'iu')
+// Без единиц измерения отличаем минуты от количества по единственному числу «транзакцию».
+const spokenPair = String.raw`(${numberSource})\s+(${numberSource})`
+const spokenClock = new RegExp(`^${spokenPair}$`, 'iu')
+const workDate = new RegExp(String.raw`(?<!\p{L})${workName}\s*,?\s*${predicate}?(?:от\s+|на\s+)?(?<date>${calendarDateSource})(?![\p{L}\d])(?<time>(?:\s*,\s*|\s+)(?:${predicate}в\s+|(?:в\s+)?)(?<clock>${workClockSource}|(?<=в\s)${spokenPair}(?=\s+тран[зс]акцию(?!\p{L}))))?`, 'iu')
 
 function readDate(value) {
   const [day, month, year] = value.toLowerCase().split(/[./\s]+/u)
@@ -39,7 +42,7 @@ function readNumber(value) {
 
 function readClock(value) {
   const compact = /^(\d{1,2})[:.](\d{2})$/u.exec(value)
-  const match = compact || unitsClock.exec(value.toLowerCase())
+  const match = compact || unitsClock.exec(value.toLowerCase()) || spokenClock.exec(value)
   if (!match) return null
   const hour = readNumber(match[1]), minute = readNumber(match[2] ?? '0')
   return hour < 24 && minute < 60 ? { hour, minute } : null
