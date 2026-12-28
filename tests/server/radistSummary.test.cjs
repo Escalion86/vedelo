@@ -128,11 +128,15 @@ test('Сводка и переписка Авито после переключ�
     assert.deepEqual([...item.providerLabels.radist].sort(), ['WhatsApp', 'Авито'])
   })
 
-  await t.test('Не владелец видит только действующий прямой канал', async () => {
+  await t.test('Без доступа видна вся прямая переписка, но не Радист', async () => {
     actor = { ...owner, role: 'admin' }
     try {
       const { byClientId, unreadItems } = await summaryData()
-      assert.deepEqual(byClientId[clientId].avitoUnreadByEventId, { [otherEventId]: 4 })
+      assert.deepEqual(byClientId[clientId].avitoUnreadByEventId, { [eventId]: 14, [otherEventId]: 4 })
+      const direct = await data(call('GET'))
+      assert.ok(direct.conversations.every((row) => row.provider === 'avito' && !row.archived))
+      assert.deepEqual(direct.messages.map((row) => row.text), ['Прямая история'])
+      assert.equal((await call('PATCH', { provider: 'radist', conversationId: String(target._id), messageIds: [String(received._id)] })).status, 403)
       assert.deepEqual(unreadItems.find((item) => item.clientId === clientId).providers, ['avito'])
       assert.equal((await call('POST', { provider: 'radist', conversationId: String(target._id), text: 'Ответ' })).status, 403)
     } finally {

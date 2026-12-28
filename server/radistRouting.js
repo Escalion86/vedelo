@@ -1,3 +1,5 @@
+import { hasRadistAccess } from '@helpers/radistAccess'
+import getUserTariffAccess from '@server/getUserTariffAccess'
 import SiteSettings from '@models/SiteSettings'
 import { withThread } from '@server/messengerState'
 import { configs, problem } from './radistApi'
@@ -41,20 +43,31 @@ export const isSwitchedAccount = (sources, kind, account) => Boolean(account && 
   (s) => s.kind === kind && s.switchedAt && s.active && s.accountId === String(account)
 ))
 
+export const currentRadistAccess = async (tenantId) => {
+  const access = await getUserTariffAccess(String(tenantId))
+  return hasRadistAccess(access?.user, access, tenantId) ? access : null
+}
+
+// Сохранённое переключение не отключает прямой канал после отзыва допуска.
+export async function switchedSources(tenantId, kind) {
+  const cfg = await configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } })
+  const sources = cfg?.sources?.filter((s) => s.kind === kind && s.active && s.switchedAt)
+  return sources?.length && await currentRadistAccess(tenantId) ? sources : []
+}
+
 export async function directSwitched(tenantId, kind, account) {
   if (!account || !['avito', 'telegram'].includes(kind)) return false
-  const cfg = await configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } })
-  return isSwitchedAccount(cfg?.sources, kind, account)
+  return isSwitchedAccount(await switchedSources(tenantId, kind), kind, account)
 }
 
 export async function telegramDirectSwitched(tenantId, connection, account) {
   if (!tenantId || !connection) return false
-  const cfg = await configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } })
-  if (!cfg) return false
+  const sources = await switchedSources(tenantId, 'telegram')
+  if (!sources.length) return false
   const current = direct(await directSettings(tenantId), 'telegram')
   const identity = current.connection === String(connection) ? current.account : account
-  return identity ? isSwitchedAccount(cfg.sources, 'telegram', identity)
-    : cfg.sources.some((s) => s.kind === 'telegram' && s.active && s.switchedAt && s.directConnection === String(connection))
+  return identity ? isSwitchedAccount(sources, 'telegram', identity)
+    : sources.some((s) => s.directConnection === String(connection))
 }
 
 export function archivedDirect(sources, provider, thread) {

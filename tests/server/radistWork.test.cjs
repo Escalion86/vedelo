@@ -9,7 +9,7 @@ const oid = () => String(new mongoose.Types.ObjectId())
 
 test('Радист: маршруты первого сообщения, разбора и переключения', { skip: !process.env.MESSENGER_TEST_MONGOD, timeout: 60000 }, async (t) => {
   await startTestMongo(t, process.env.MESSENGER_TEST_MONGOD)
-  const tenantId = oid(), owner = { tenantId, _id: tenantId, role: 'user' }
+  const tenantId = oid(), owner = { tenantId, _id: tenantId, role: 'dev' }
   let actor = owner
   const context = async () => ({ tenantId: actor.tenantId, user: actor, session: { user: actor } })
   const notifications = [], scheduled = [], requests = [], hooks = new Map()
@@ -94,6 +94,7 @@ test('Радист: маршруты первого сообщения, разб
     const path = uri.pathname.replace('/v2/companies/7/', '')
     const payload = body && JSON.parse(body)
     requests.push({ path, method, payload, query: Object.fromEntries(uri.searchParams) })
+    if (path === '/v2/companies/7') return Response.json({ id: 7, is_partner: false })
     if (path === '/v2/users/me') return Response.json({ companies: [7] })
     if (path === 'messaging/chats/sources/') return Response.json(sources)
     if (path === 'connections/13') return Response.json({ id: 13, type: 'avito', params: { user_id: avitoAccount } })
@@ -164,6 +165,18 @@ test('Радист: маршруты первого сообщения, разб
     const before = await SiteSettings.findById(site._id).lean()
     const count = await Messages.countDocuments({ tenantId })
     const pushCount = notifications.length
+    await Users.updateOne({ _id: tenantId }, { $set: { role: 'user' } })
+    actor = { ...owner, role: 'user' }
+    try {
+      assert.equal((await routes.GET()).status, 403)
+      assert.equal((await call('inbox')).status, 403)
+      await deliver(11, 31, msg(31))
+      assert.equal(await Messages.countDocuments({ tenantId }), count)
+      assert.equal(notifications.length, pushCount)
+    } finally {
+      actor = owner
+      await Users.updateOne({ _id: tenantId }, { $set: { role: 'dev' } })
+    }
     for (const permission of ['allowAvitoIntegration', 'allowTelegramIntegration', 'allowVkIntegration']) {
       await Tariffs.updateOne({ _id: tariff._id }, { $set: { [permission]: false } })
       assert.equal((await routes.GET()).status, 403)

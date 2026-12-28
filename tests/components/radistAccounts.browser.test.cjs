@@ -25,7 +25,7 @@ import tariffsAtom from '@state/atoms/tariffsAtom'
 import siteSettingsAtom from '@state/atoms/siteSettingsAtom'
 import {useMessengerSummaryQuery} from '@helpers/useMessengerSummary'
 import {bindQueryStore} from '@state/queryCollectionBridge'
-const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:'user',tariffId:'plan'}
+const store=createStore(), cache=new QueryClient(), user={_id:'owner',role:'dev',tariffId:'plan'}
 bindQueryStore(store,cache)
 const initialTariffs=[{_id:'plan',allowTelephony:true,allowAvitoIntegration:true,allowVkIntegration:true,allowTelegramIntegration:!location.search.endsWith('-limited')}]
 store.set(tariffsAtom,initialTariffs)
@@ -69,9 +69,9 @@ const seams = {
   '@helpers/useSnackbar': 'const api={success(){},error(){},info(){}}; export default ()=>api',
   'next/link': 'export default ({prefetch,...props}) => <a {...props}/>',
   'next/navigation': 'export const useRouter=()=>({push:url=>location.assign(url)}),usePathname=()=>location.pathname,useSearchParams=()=>new URLSearchParams(location.search)',
-  './WorkAgendaTools': 'export const useWorkAgenda=()=>({tasks:[],leads:[],payments:[],jobs:[],modals:{}})',
+  './WorkAgendaTools': 'export const useWorkAgenda=()=>({tasks:[],attentionTasks:[],leads:[],payments:[],jobs:[],modals:{}})',
   '@helpers/useEventCreateMenu': 'export default ()=>({items:[]})',
-  '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0',
+  '@helpers/usePersonalItems': 'export const useOverdueTaskCount=()=>0; export const useAgendaNow=()=>Date.now()',
   '@helpers/useSupportTickets': 'export const useSupportSummaryQuery=()=>({})',
   '@helpers/usePaymentOperationsQuery': 'export const useMissingPaymentReceiptsCountQuery=()=>({})',
   '@helpers/useExpiredProposalsQuery': 'export const useExpiredProposalsQuery=()=>({data:[]})',

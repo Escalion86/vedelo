@@ -34,7 +34,7 @@ test('Веб-push МАКС через Радист закрывается тол
   assert.ok(process.env.MESSENGER_TEST_MONGOD, 'Не задан путь к тестовому mongod')
   await startTestMongo(t, process.env.MESSENGER_TEST_MONGOD)
   const tenantId = oid(), foreignTenantId = oid(), companyId = 41
-  const owner = { tenantId, _id: tenantId, role: 'user' }
+  const owner = { tenantId, _id: tenantId, role: 'dev' }
   let context = { tenantId, user: owner, session: { user: owner } }
   const sent = []
   const radistApi = (await createLoader()).load('server/radistApi.js')
@@ -177,7 +177,7 @@ test('Веб-push МАКС через Радист закрывается тол
       await setTariffAllowed(false)
       assert.equal((await readSummary(unknownId)).body.readRadistMaxPushIds, undefined)
       await setTariffAllowed(true)
-      for (const change of [{ session: null }, { session: { user: { ...owner, role: 'dev' } } },
+      for (const change of [{ session: null }, { session: { user: { ...owner, role: 'user' } } },
         { user: { ...owner, impersonation: { active: true } } }, { user: { ...owner, _id: oid() } }]) {
         context = { tenantId, session: { user: owner }, user: owner, ...change }
         assert.equal((await readSummary(unknownId)).body.readRadistMaxPushIds, undefined)

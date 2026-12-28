@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 const artifactDir = process.env.PERIOD_QA_DIR || '/home/aleksei/.hermes/cache/scratch/vedelo-period-web'
-async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}, { dev = false } = {}) {
+async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}, { dev = false, radistClients = false } = {}) {
   const installed = (configured, fallback) => configured && require('node:fs').existsSync(configured) ? configured : fallback
   const esbuild = require(installed(process.env.ESBUILD_MODULE, '/home/escalion/projects/vedelo-qa-c911b02c/tools/mobile/node_modules/esbuild'))
   const { chromium } = require(installed(process.env.PLAYWRIGHT_MODULE, '/home/escalion/projects/vedelo-qa-c911b02c/reports/integration-deps/node_modules/playwright'))
@@ -18,6 +18,7 @@ async function startHarness(contents, mocks = {}, extraCss = '', scripts = {}, {
     define: {
       'process.env.NODE_ENV': '"production"',
       'process.env.NEXT_PUBLIC_VEDELO_DEV': JSON.stringify(dev ? '1' : '0'),
+      'process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS': JSON.stringify(radistClients ? '1' : '0'),
       'process.env': '{}',
     },
     plugins: [

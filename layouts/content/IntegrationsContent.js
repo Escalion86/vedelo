@@ -1503,6 +1503,7 @@ const IntegrationsContent = () => {
           <IntegrationSection
             serviceId="radist"
             title="Радист"
+            devOnly={process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS !== '1'}
             description="МАКС, ВК, личный Телеграм, WhatsApp и Авито. Правила задаются отдельно для каждого аккаунта."
             guide={RadistGuide}
             loading={radist.query.isLoading}

@@ -176,13 +176,33 @@ test('Радист: фото клиента, восстановление и г�
 
     actor = { ...owner, role: 'admin' }
     try {
-      const restricted = await historyData(await reply('Ответ владельца без доступа к фото'), 201)
+      const restricted = await reply('Ответ владельца без доступа к фото')
+      assert.equal(restricted.status, 403)
+      const body = await restricted.text()
       for (const row of before) {
-        const updated = restricted.messages.find((m) => m._id === row._id)
-        assert.deepEqual(updated?.attachments, [])
-        assert.equal(updated.text, '[Фото]')
+        assert.ok(!body.includes(expectedPhoto(row)))
+        assert.ok(!body.includes(row._id))
       }
+      assert.ok(!body.includes(sourceUrl))
     } finally { actor = owner }
+  })
+
+  await t.test('Клиентский флаг не открывает фото и не сохраняет ссылки из истории', async () => {
+    process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS = '1'
+    actor = { ...owner, role: 'user' }
+    try {
+      const image = message('outbound', bucketUrl, 'Только разработчику')
+      history = [image]
+      await syncRecent(cfg, cfg.sources[0], thread)
+      const row = await Messages.findOne({ tenantId, conversationId: threadId, messageId: image.message_id }).select('+photoSource').lean()
+      assert.equal((await photo(String(row._id))).status, 403)
+      assert.equal(row.photoCaption, undefined)
+      assert.equal(row.photoSource, undefined)
+    } finally {
+      actor = owner
+      delete process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS
+      history = []
+    }
   })
 
   await t.test('Повторная история дополняет ровно совпавшую старую запись, не меняет прочтение', async () => {
@@ -295,7 +315,9 @@ test('Радист: фото клиента, восстановление и г�
     assert.equal((await photo(messageId)).status, 404)
     actor = { ...owner, role: 'admin' }
     assert.equal((await photo(messageId)).status, 403)
-    assert.ok((await local()).every((m) => !m.attachments.length && !m.text.includes('Подпись')))
+    const denied = await messenger.GET(new Request(`${messengerUrl(clientId)}?provider=radist`), paramsFor(clientId))
+    assert.equal(denied.status, 403)
+    assert.doesNotMatch(await denied.text(), /attachments|photoUrl|Подпись/)
     actor = { ...owner, impersonation: { active: true } }
     assert.equal((await photo(messageId)).status, 403)
     actor = owner; tariff = false

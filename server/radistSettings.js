@@ -2,21 +2,21 @@ import { randomBytes } from 'node:crypto'
 import mongoose from 'mongoose'
 import Clients from '@models/Clients'
 import Conversations from '@models/RadistConversations'
-import { radistLabel, hasRadistAccess } from '@helpers/radistAccess'
+import { radistLabel } from '@helpers/radistAccess'
 import Events from '@models/Events'
 import SiteSettings from '@models/SiteSettings'
 import { getTelegramBusinessOwner } from '@server/telegramBusiness'
-import getUserTariffAccess from '@server/getUserTariffAccess'
 import { withThread } from '@server/messengerState'
 import { ensureRadistClient, radistChatClientId, radistClientId, radistDraftFilter, syncRecent, threadKey } from './radistMessages'
 import { startRadist } from './radistStart'
 import { confirmSwitch, directConflict, directSettings, withDirectRadistRoute } from './radistRouting'
+import { disconnectCompany, requireRadistAccess, setupCompany } from './radistCompany'
+import { changeWizard, wizardStatus } from './radistWizard'
 import { normalizeRadistRules, sourceLabel } from './radistRules'
 import {
   accountIdentity,
   api,
   configs,
-  connectAccount,
   hookDigest,
   hookEvents,
   hookUrl,
@@ -29,18 +29,17 @@ import {
 } from './radistApi'
 
 // Только явно перечисленные поля можно вернуть в браузер.
-export async function radistStatus(tenantId) {
-  const cfg = await configs().findOne(
-    { _id: tenantId },
-    { projection: { credentials: 0 } }
-  )
-  if (!cfg) return { configured: false, sources: [], threads: [] }
+export async function radistStatus(tenantId, includeSession = false) {
+  const cfg = await configs().findOne({ _id: tenantId })
+  const wizard = await wizardStatus(tenantId, cfg, includeSession)
+  if (!cfg) return { configured: false, sources: [], threads: [], wizard }
   const custom = await directSettings(tenantId)
   const list = await Conversations.find({ tenantId, companyId: cfg.companyId, status: { $ne: 'private' } })
     .sort({ lastMessageAt: -1 })
     .lean()
   return {
     configured: true,
+    wizard,
     companyId: cfg.companyId,
     sources: cfg.sources.map((s) => ({
       id: s.id,
@@ -96,7 +95,7 @@ const telegramFields = [
   'telegramBusinessBotId', 'telegramBusinessBotToken',
 ]
 
-async function enable(cfg, source, input) {
+async function enable(cfg, source, input, role) {
   const fresh = (await personalSources(cfg)).find(
     (s) => s.id === source.id && s.kind === source.kind
   )
@@ -136,6 +135,7 @@ async function enable(cfg, source, input) {
         409
       )
     if (checkTelegram) await currentSettings()
+    await requireRadistAccess(cfg._id, role)
     const secret = randomBytes(32).toString('base64url')
     const hook = await api(cfg, 'webhooks/', {
       method: 'POST',
@@ -160,6 +160,7 @@ async function enable(cfg, source, input) {
   const activate = async () => {
     const switched = subscriptionOk ? confirmSwitch(await currentSettings(), source, confirmedSwitch) : null
     if (Boolean(switched) !== Boolean(route) && subscriptionOk) throw unchanged()
+    if (subscriptionOk) await requireRadistAccess(cfg._id, role)
     if (switched && recover) {
       const filter = { tenantId: cfg._id }
       for (const key of telegramFields)
@@ -440,22 +441,26 @@ async function changeThread(cfg, input) {
     })
   })
 }
-export function changeRadist(tenantId, input) {
+export function changeRadist(tenantId, input, sessionRole) {
   return withThread(tenantId, 'radist-admin', 'config', async () => {
-    const access = await getUserTariffAccess(tenantId)
-    if (!hasRadistAccess(access?.user, access, tenantId)) throw problem('Нет доступа', 403)
+    const role = await requireRadistAccess(tenantId, sessionRole)
     const cfg = await configs().findOne({ _id: tenantId })
     const action = input?.action
-    if (action === 'connect') {
+    if (['connect', 'bindServer'].includes(action) && role !== 'dev') throw problem('Нет доступа', 403)
+    if (['connect', 'register', 'requestAccess', 'bindServer'].includes(action)) {
       if (cfg)
         throw problem(
           'Радист уже подключён. Сначала отключите прежнюю компанию.',
           409
         )
-      const next = await connectAccount(tenantId, input)
-      if (next.companies) return next
-      await configs().insertOne(next)
+      const next = await setupCompany(tenantId, input, role)
+      if (next) return next
     } else if (!cfg) throw problem('Сначала подключите Радист.', 409)
+    else if (['qrStart', 'qrPoll', 'qrSubmit', 'qrCancel', 'qrCheck', 'qrResume'].includes(action)) {
+      if (action !== 'qrResume') await changeWizard({ ...cfg, sessionRole: role }, input)
+      await requireRadistAccess(tenantId, role)
+      return radistStatus(tenantId, true)
+    }
     else if (action === 'refresh') await refresh(cfg)
     else if (action === 'disconnect') {
       // Локальный запрет сразу для всех подписок, даже если ключ уже отозван.
@@ -467,7 +472,7 @@ export function changeRadist(tenantId, input) {
       await persist(cfg)
       for (const s of cfg.sources) await stop(cfg, s)
       for (const s of cfg.sources) await removeSubscription(cfg, s)
-      await configs().deleteOne({ _id: tenantId, companyId: cfg.companyId })
+      await disconnectCompany(cfg)
     } else if (action === 'forget') {
       if (
         input.confirmed !== true ||
@@ -479,7 +484,7 @@ export function changeRadist(tenantId, input) {
         }))
       )
         throw problem('Сначала отключите все каналы.', 409)
-      await configs().deleteOne({ _id: tenantId, companyId: cfg.companyId })
+      await disconnectCompany(cfg)
     } else if (action === 'inbox') {
       const threads = await Conversations.find({ tenantId, companyId: cfg.companyId, clientId: null, status: 'open', connectionId: { $in: cfg.sources.filter((s) => s.active).map((s) => s.id) } }).sort({ lastMessageAt: -1 }).lean()
       return { threads: threads.map((t) => ({ id: String(t._id), source: t.connectionId, chatId: t.chatId,
@@ -492,7 +497,7 @@ export function changeRadist(tenantId, input) {
     else {
       const source = sourceFor(cfg, input.source)
       if (!source) throw problem('Выберите аккаунт.')
-      if (action === 'enable') await enable(cfg, source, input)
+      if (action === 'enable') await enable(cfg, source, input, role)
       else if (action === 'disable') {
         await stop(cfg, source)
         await removeSubscription(cfg, source)

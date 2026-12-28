@@ -149,7 +149,7 @@ function registry() {
     if (id === '../deferred/createDeferredView') return api
     if (id === '@helpers/constants') return menu
     if (id === '@state/atoms/loggedUserAtom') return 'user'
-    if (id === 'jotai') return { useAtomValue: () => ({ role }) }
+    if (id === 'jotai') return { useAtomValue: () => ({ role: role === 'as' ? 'dev' : role, impersonation: {active: role === 'as'} }) }
     return uiResolve(id)
   }
   const map = compile('layouts/content/contentsMap.js', id => {
@@ -167,6 +167,7 @@ test('Маппинг маршрутов: регистрация без импо�
     integrations: './IntegrationsContent', import: './ImportExportContent',
     'ai-usage': './AiUsageAdminContent', 'service-analytics': './ServiceAnalyticsContent',
     'billing-operations': './BillingOperationsContent', dev: './DevContent',
+    'radist-requests': './RadistRequestsContent',
     'promo-codes': './PromoCodesContent', 'site-referrals': './SiteReferralSettingsContent',
     'registration-trial': './RegistrationTrialSettingsContent',
     'site-contacts': './SiteContactsSettingsContent',
@@ -185,6 +186,11 @@ test('Маппинг маршрутов: регистрация без импо�
         setRole('admin')
         await screen.render(h(map.CONTENTS[route].Component))
         assert.equal(imports.includes(module), roles.includes('admin'), route + ' администратор')
+      }
+      if (route === 'radist-requests') {
+        setRole('as')
+        await screen.render(h(map.CONTENTS[route].Component))
+        assert.equal(imports.includes(module), false)
       }
       setRole('dev')
       await screen.render(h(map.CONTENTS[route].Component))

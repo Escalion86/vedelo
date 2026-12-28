@@ -15,7 +15,7 @@ let tenantId = owner,
   notifications = 0,
   failSend = false,
   radistAccess = false
-const actor = () => ({ _id: tenantId, role: 'user' })
+const actor = () => ({ _id: tenantId, role: 'dev' })
 const custom = {
   vkGroupId: '100',
   vkGroupEnabled: true,

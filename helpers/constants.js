@@ -816,6 +816,15 @@ export const pages = [
     accessRoles: ['dev', 'admin'],
   },
   {
+    id: 48,
+    group: 10,
+    name: 'Заявки Радиста',
+    href: 'radist-requests',
+    icon: faComments,
+    accessRoles: ['dev'],
+    ownCabinetOnly: true,
+  },
+  {
     id: 35,
     group: 10,
     name: 'Новости платформы',

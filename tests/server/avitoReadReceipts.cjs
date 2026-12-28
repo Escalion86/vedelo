@@ -139,11 +139,13 @@ module.exports = async (t, {
       sources: [{ active: true, switchedAt: new Date(), kind: 'avito', accountId: '123' }],
     } }, { upsert: true })
     const clearArchive = () => cfg.deleteOne({ _id: owner })
+    setRadistAccess(true)
     await putArchive()
     try {
       assert.equal((await chat.clientRead()).status, 409)
       assert.equal((await chat.directRead()).status, 409)
     } finally {
+      setRadistAccess(false)
       await clearArchive()
     }
     for (const props of [{ status: 'closed' }, { status: 'ignored' }, { avitoAccountId: '999' }, { avitoAccountId: '' }]) {
@@ -166,6 +168,7 @@ module.exports = async (t, {
     ]) {
       const row = await fixture('race-' + label)
       try {
+        setRadistAccess(label === 'archive')
         receipts.onToken = () => action(row)
         const result = await data(row.clientRead())
         assert.equal(result.unreadCount, 0, label)
@@ -177,6 +180,7 @@ module.exports = async (t, {
         custom.avitoClientId = 'app'
         custom.avitoEnabled = true
         setDenied(false)
+        setRadistAccess(false)
         await clearArchive()
       }
     }
@@ -192,6 +196,16 @@ module.exports = async (t, {
     assert.equal(receipts.calls.length, start)
     assert.equal((await data(arriving.clientRead([String(next._id)]))).externalRead, 'confirmed')
     assert.equal(receipts.calls.length, start + 1)
+    await putArchive()
+    try {
+      for (const method of ['clientRead', 'directRead']) {
+        const row = await fixture('without-access-' + method)
+        assert.equal((await data(row[method]())).externalRead, 'confirmed')
+        assert.equal(await row.unread(), 0)
+      }
+    } finally {
+      await clearArchive()
+    }
   })
 
   await t.test('Квитанции Авито: у чата через Радист прочтение только локальное', async () => {

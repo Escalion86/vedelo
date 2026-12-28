@@ -26,6 +26,19 @@ export const hookEvents = [
   'messages.delivery.error',
   'messages.delivery.delivered',
 ]
+// Публичный адрес кабинета за прокси задаёт сервер, а не заголовки запроса.
+export function radistOrigin(req) {
+  const value = process.env.DOMAIN || process.env.NEXTAUTH_URL || process.env.RADIST_PUBLIC_ORIGIN
+  if (value) {
+    try {
+      const url = new URL(value.includes('://') ? value : `https://${value}`)
+      if (url.protocol === 'https:' && !url.username && !url.password) return url.origin
+    } catch {
+      // Без доверенного HTTPS-адреса оставляем локальную проверку.
+    }
+  }
+  return new URL(req.url).origin
+}
 export function hookUrl() {
   const value =
     process.env.RADIST_PUBLIC_ORIGIN ||
@@ -69,7 +82,7 @@ export function seal(cfg, key) {
     .map((b) => b.toString('base64url'))
     .join('.')
 }
-function unseal(cfg) {
+export function unseal(cfg) {
   try {
     const [iv, tag, data] = cfg.credentials
       .split('.')
@@ -85,7 +98,18 @@ function unseal(cfg) {
     )
   }
 }
-async function request(key, path, { method = 'GET', body } = {}) {
+export const partnerCompany = id => id === 208055 || id === Number(process.env.RADIST_PARTNER_COMPANY_ID)
+export const partnerKey = key => !!key && key.trim() === process.env.RADIST_PARTNER_API_KEY?.trim()
+export const validKey = key => typeof key === 'string' && /^[!-~]{8,4096}$/.test(key)
+export const partnerReady = () => validKey(process.env.RADIST_PARTNER_API_KEY?.trim()) &&
+  /^[1-9]\d*$/.test(process.env.RADIST_PARTNER_COMPANY_ID) && positive(Number(process.env.RADIST_PARTNER_COMPANY_ID))
+export function registerPartnerClient(body) {
+  if (!partnerReady()) throw problem('Регистрация недоступна.', 503)
+  return request(process.env.RADIST_PARTNER_API_KEY.trim(),
+    `companies/${process.env.RADIST_PARTNER_COMPANY_ID}/partners/clients/`, { method: 'POST', body }, true)
+}
+async function request(key, path, { method = 'GET', body } = {}, registration = false) {
+  if (!registration && partnerKey(key)) throw problem('Недопустимый ключ.', 403)
   let response
   try {
     response = await fetch('https://api.radist.online/v2/' + path, {
@@ -104,13 +128,25 @@ async function request(key, path, { method = 'GET', body } = {}) {
     throw problem('Радист не подтвердил запрос. Проверьте подключение.', 502)
   }
   if (!response.ok) {
+    if (registration || /\/(login|init|status)$/.test(path) || (method === 'POST' && path.endsWith('/connections/'))) {
+      const status = response.status
+      const detail = status < 500 ? JSON.stringify(await response.json().catch(() => null)).slice(0, 4096) : ''
+      const exists = registration && [400,409,422].includes(status) &&
+        /(?:email|e-mail|почт).{0,90}(?:exists|already|taken|used|занят|существ|зарегистрир)|(?:already|существ|зарегистрир).{0,90}(?:email|e-mail|почт)/i.test(detail)
+      throw Object.assign(problem(exists ? 'Адрес уже зарегистрирован.' : 'Радист не подтвердил операцию.',
+        exists ? 409 : [400,401,403,409,422,429].includes(status) ? status : 502), {
+        wizardCode: exists ? 'email_exists' : 'provider_error',
+        deleted: status === 409 && /\b10018\b/.test(detail),
+        wrongPassword: status === 400 && /\b30004\b/.test(detail),
+      })
+    }
     if (response.status === 429)
       throw problem('Радист ограничил частоту запросов. Повторите позже.', 429)
     if ([401, 403].includes(response.status))
-      throw problem(
+      throw Object.assign(problem(
         'Проверьте ключ Радиста и права на сообщения и вебхуки.',
         403
-      )
+      ), { wizardCode: 'provider_error' })
     if (response.status === 409)
       throw problem(
         'Подписка уже существует. Проверьте настройки вебхуков в Радисте.',
@@ -128,10 +164,15 @@ async function request(key, path, { method = 'GET', body } = {}) {
 }
 export const api = (cfg, path, options) =>
   request(unseal(cfg), `companies/${cfg.companyId}/${path}`, options)
-export async function connectAccount(tenantId, { apiKey, companyId }) {
+export async function connectAccount(tenantId, { apiKey, companyId }, exclusive = false) {
   const key = typeof apiKey === 'string' ? apiKey.trim() : ''
-  if (!/^[!-~]{8,4096}$/.test(key)) throw problem('Введите ключ API Радиста.')
+  if (!validKey(key)) throw problem('Введите ключ API Радиста.')
+  if (partnerCompany(companyId) || partnerKey(key)) throw problem('Недопустимая привязка.', 403)
   const user = await request(key, 'users/me')
+  // До фильтрации партнёрских компаний: даже второй недоступный номер неоднозначен.
+  if (exclusive && (user?.is_partner || !Array.isArray(user?.companies) ||
+    user.companies.length !== 1 || user.companies[0] !== companyId))
+    throw problem('Нужен ключ только для компании из заявки.', 403)
   let ids = Array.isArray(user?.companies)
     ? user.companies.filter(positive)
     : []
@@ -139,20 +180,30 @@ export async function connectAccount(tenantId, { apiKey, companyId }) {
     const result = await request(key, 'companies/')
     ids = (result.companies || []).map((c) => c.id).filter(positive)
   }
+  ids = ids.filter(id => !partnerCompany(id))
   if (!ids.length) throw problem('У ключа нет доступных компаний.', 403)
   if (companyId == null && ids.length > 1) return { companies: ids }
   const id = companyId ?? ids[0]
   if (!ids.includes(id))
     throw problem('Эта компания недоступна с указанным ключом.', 403)
+  const company = await request(key, `companies/${id}`)
+  if (company?.id !== id || company.is_partner !== false)
+    throw problem('Не подтверждена клиентская компания Радиста.', 403)
   const cfg = { _id: String(tenantId), companyId: id }
   cfg.credentials = seal(cfg, key)
   cfg.sources = await personalSources(cfg)
-  if (!cfg.sources.length)
-    throw problem(
-      'Подключите поддерживаемый аккаунт и предоставьте доступ интеграции.'
-    )
+  if (exclusive) {
+    const page = await api(cfg, 'connections/')
+    if (!Array.isArray(page?.connections) || !Number.isSafeInteger(page.count) ||
+      page.count < page.connections.length || (page.count && !page.connections.length) ||
+      !Array.isArray(await api(cfg, 'webhooks/')))
+      throw problem('Не подтверждён доступ к подключениям и подпискам.', 502)
+  }
   for (const source of cfg.sources) {
-    const accountId = await accountIdentity(cfg, source).catch(() => null)
+    const accountId = await accountIdentity(cfg, source).catch((error) => {
+      if (exclusive && [401, 403].includes(error.status)) throw error
+      return null
+    })
     if (accountId) source.accountId = accountId
   }
   return cfg

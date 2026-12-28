@@ -29,7 +29,7 @@ const store = createStore()
 bindQueryStore(store, new QueryClient())
 const until = '2026-12-17T12:00:00+07:00'
 store.set(loggedUserAtom, {
-  _id: 'owner', role: params.get('role'),
+  _id: 'owner', role: params.get('role'), impersonation:{active:params.has('as')},
   firstName: 'Александра', secondName: 'Преображенская-Северозападная',
   thirdName: 'Константиновна', tariffId: 'current',
   balance: params.has('low') ? 345 : 12345678,
@@ -158,6 +158,7 @@ async function checkAccount(page, { width, dark, role = 'user', low, manual }) {
   assert.equal(await link('tariff-select').count(), 0)
   assert.match(await link('referrals').innerText(), /Пригласить друзей/)
   assert.equal(await link('users').count(), role === 'user' ? 0 : 1)
+  assert.equal(await link('radist-requests').count(), role === 'dev' ? 1 : 0)
   assert.equal(await link('billing-operations').count(), role === 'dev' ? 1 : 0)
   assert.equal(
     (await link('calls').locator('small').textContent()).trim(),
@@ -403,6 +404,12 @@ test(
       return { page, errors }
     }
     try {
+      {
+        const { page, errors } = await open('role=dev&as')
+        assert.equal(await page.locator('a[href="/cabinet/radist-requests"]').count(), 0)
+        assert.deepEqual(errors, [])
+        await page.close()
+      }
       {
         const { page, errors } = await open('role=user')
         const calls = page.locator('a[href="/cabinet/calls"]:visible')

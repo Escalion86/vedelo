@@ -139,6 +139,7 @@ function SectionsMenu({ user, siteSettings }) {
     .filter(
       (p) =>
         !known.has(p.href) &&
+        !(p.ownCabinetOnly && user?.impersonation?.active) &&
         !['eventsPast', ...main.map((r) => r[0])].includes(p.href) &&
         isPageAllowedForRole(p.accessRoles, user?.role)
     )

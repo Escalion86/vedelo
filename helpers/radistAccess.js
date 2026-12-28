@@ -1,8 +1,10 @@
-// Личность активного владельца собственного кабинета, независимо от роли.
+// Клиентский пилот включается только явным флагом сборки.
 export const radistOwner = (user, tenantId = user?.tenantId || user?._id) =>
   Boolean(
     tenantId &&
     user?._id &&
+    (user.role === 'dev' ||
+      (user.role === 'user' && process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS === '1')) &&
     !user.archive &&
     !user.impersonation?.active &&
     String(user._id) === String(tenantId) &&
@@ -23,9 +25,9 @@ export const canUseRadist = (context, access) =>
     context?.tenantId &&
     radistOwner(context.session?.user, context.tenantId) &&
     radistOwner(context.user, context.tenantId) &&
-    hasRadistAccess(access?.user, access, context.tenantId) &&
     context.session.user.role === context.user.role &&
-    context.user.role === access.user.role
+    context.user.role === access?.user?.role &&
+    hasRadistAccess(access?.user, access, context.tenantId)
   )
 
 const labels = new Map([

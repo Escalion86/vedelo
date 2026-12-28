@@ -10,20 +10,23 @@ const request = (body, headers = {}) => new Request('https://cabinet.test/api', 
   body: JSON.stringify(body),
 })
 
+let nextCompany = 7
 const setup = async (t, kind, legacy = null) => {
+  const companyId = nextCompany++
   const tenantId = String(new mongoose.Types.ObjectId())
   const user = { _id: tenantId, role: 'dev' }
   const token = `test-webhook-${tenantId}`
   const testSecret = 'synthetic-secret'
   const calls = [], pushes = [], hooks = []
-  let checkpoint, routeAttempt
+  let checkpoint, routeAttempt, revokeAt
+  const saved = { ...user }
   const { promise: entered, resolve: enter } = Promise.withResolvers()
   const { promise: blocked, resolve: release } = Promise.withResolvers()
   const { load: loadState } = await createLoader()
   const state = loadState('server/messengerState.js')
   const { load } = await createLoader({
     '@server/getTenantContext': async () => ({ tenantId, user, session: { user } }),
-    '@server/getUserTariffAccess': async (id) => ({ user: id === tenantId ? user : null, allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true }),
+    '@server/getUserTariffAccess': async (id) => ({ user: id === tenantId ? saved : null, allowAvitoIntegration: true, allowTelegramIntegration: true, allowVkIntegration: true }),
     '@server/integrationAccess': {
       hasIntegrationAccess: (_, provider) => provider === 'telegram',
       hasTelegramQuestionnaireAccess: () => false,
@@ -33,7 +36,6 @@ const setup = async (t, kind, legacy = null) => {
     '@server/activityHistory': { recordActivityHistory: async () => {} },
     '@server/messengerPush': { notifyIncomingClientMessage: async (item) => pushes.push(item.messageId) },
     '@server/telegramQuestionnaire': {},
-    '@helpers/constants': { DEFAULT_USERS_NOTIFICATIONS: {} },
     '@models/Calls': {},
     '@server/messengerState': {
       ...state,
@@ -94,8 +96,9 @@ const setup = async (t, kind, legacy = null) => {
       return Response.json({ id: 'test-message' })
     }
     assert.equal(uri.origin, 'https://api.radist.online')
-    const path = uri.pathname.replace('/v2/companies/7/', '')
-    if (path === '/v2/users/me') return Response.json({ companies: [7] })
+    const path = uri.pathname.replace(`/v2/companies/${companyId}/`, '')
+    if (path === `/v2/companies/${companyId}`) return Response.json({ id: companyId, is_partner: false })
+    if (path === '/v2/users/me') return Response.json({ companies: [companyId] })
     if (path === 'messaging/chats/sources/') return Response.json([{ connection_id: 11, type: kind, name: 'Тестовый аккаунт' }])
     if (path === 'connections/11') return Response.json({ id: 11, type: kind, params: { user_id: legacy ? legacy.account : account } })
     if (path === 'webhooks/' && method === 'POST') {
@@ -106,6 +109,7 @@ const setup = async (t, kind, legacy = null) => {
     }
     if (path === 'webhooks/') {
       if (!hooks.length) await legacy?.beforeCreate?.()
+      if (hooks.length === revokeAt) saved.role = 'user'
       return Response.json(hooks)
     }
     assert.fail(`Неожиданный маршрут ${method} ${path}`)
@@ -175,7 +179,12 @@ const setup = async (t, kind, legacy = null) => {
     if (checkpoint === 'receive') await waitAtBoundary()
     return observation.apply(this, args)
   })
+  const enable = (at) => {
+    revokeAt = at
+    return change('enable', { source: 11, switchDirect: true })
+  }
   return { load, tenantId, account, connection, calls, pushes, Messages, duringSwitch, send, incoming, switchToSecondAccount,
+    enable, saved, config: () => configs().findOne({ _id: tenantId }),
     onRouteAttempt: (callback) => { routeAttempt = callback },
     hooks, change, assertOk, source: async () => (await configs().findOne({ _id: tenantId })).sources[0],
     settings: () => SiteSettings.findOne({ tenantId }).lean().then((row) => row.custom),
@@ -286,6 +295,37 @@ test('Прямые каналы и подтверждение перехода �
     assert.equal((await settings())[`telegramBusiness${key}`], value)
     assert.ok(!(await source()).active)
     assert.ok(!(await source()).switchedAt)
+  })
+
+  for (const at of [0, 1]) {
+    await t.test(`Клиентский доступ не заменяет роль сессии, подписок: ${at}`, async (t) => {
+      process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS = '1'
+      t.after(() => { delete process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS })
+      const { enable, hooks, config } = await setup(t, 'telegram')
+      assert.equal((await enable(at)).status, 403)
+      assert.equal(hooks.length, at)
+      const [source] = (await config()).sources
+      assert.ok(!source.active && !source.switchedAt)
+      if (at) assert.equal(source.hookId, hooks[0].id)
+    })
+    await t.test(`Отзыв роли ${at ? 'после подписки' : 'до подписки'} не переключает прямой канал`, async (t) => {
+      const { enable, hooks, config } = await setup(t, 'telegram')
+      assert.equal((await enable(at)).status, 403)
+      assert.equal(hooks.length, at)
+      const [source] = (await config()).sources
+      assert.ok(!source.active && !source.switchedAt)
+      if (at) assert.equal(source.hookId, hooks[0].id)
+    })
+  }
+  await t.test('Прямой Телеграм снова работает после отзыва роли, переключатель сохранён', async (t) => {
+    const { enable, saved, send, incoming, config, Messages, tenantId } = await setup(t, 'telegram')
+    assert.equal((await enable()).status, 200)
+    await assert.rejects(send(), { status: 409 })
+    saved.role = 'user'
+    assert.deepEqual(await send(), { message_id: 99 })
+    assert.equal((await incoming(17)).status, 200)
+    assert.equal(await Messages.countDocuments({ tenantId, direction: 'incoming' }), 1)
+    assert.ok((await config()).sources[0].switchedAt)
   })
 
   await t.test('отправка текста Телеграма завершается до переключения; текст и медиа после него не уходят', async (t) => {

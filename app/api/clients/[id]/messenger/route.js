@@ -167,7 +167,7 @@ const loadClientMessenger = async ({
   eventId,
 }) => {
   const [cfg, client] = await Promise.all([
-    configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1, companyId: 1 } }),
+    radistAllowed ? configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1, companyId: 1 } }) : null,
     radistAllowed ? Clients.findOne({ tenantId, _id: clientId, archive: { $ne: true } }).lean() : null,
   ])
   const radistSources = radistAllowed && !eventId ? radistSourcesForClient(cfg, client) : []
@@ -385,7 +385,7 @@ export const PATCH = async (req, { params }) => {
       ? eventId ? { kind: 'avito', status: 'open' } : { status: { $ne: 'private' } }
       : {}),
   }
-  if (['telegram', 'avito'].includes(provider)) {
+  if (radistAllowed && ['telegram', 'avito'].includes(provider)) {
     const [thread, cfg] = await Promise.all([
       channelStore(provider).Conversations.findOne(scope).lean(),
       configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1 } }),

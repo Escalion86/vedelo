@@ -22,6 +22,7 @@ import ClientReviewsContent from './ClientReviewsContent'
 import ReviewPageSettingsContent from './ReviewPageSettingsContent'
 import FeedbackContent from './FeedbackContent'
 import BillingHistoryContent from './BillingHistoryContent'
+const RadistRequestsContent = createDeferredSection('radist-requests', () => import('./RadistRequestsContent'))
 const PromoCodesContent = createDeferredSection('promo-codes', () => import('./PromoCodesContent'))
 const DevContent = createDeferredSection('dev', () => import('./DevContent'))
 const IntegrationsContent = createDeferredSection('integrations', () => import('./IntegrationsContent'))
@@ -45,6 +46,7 @@ const PastEventsContent = (props) => <EventsContent filter="past" {...props} />
 
 export const CONTENTS = Object.freeze({
   menu: { Component: SectionsContent, name: 'Меню' },
+  'radist-requests': { Component: RadistRequestsContent, name: 'Администрирование / Заявки Радиста' },
   'promo-codes': { Component: PromoCodesContent, name: 'Администрирование / Промокоды' },
   'service-analytics': {
     Component: ServiceAnalyticsContent,

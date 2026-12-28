@@ -239,8 +239,8 @@ export const GET = async (req) => {
   await dbConnect()
   const access = await getUserTariffAccess(tenantId)
   const radistAllowed = canUseRadist(context, access)
-  const cfg = await configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1, companyId: 1 } })
-  const active = radistAllowed ? (cfg?.sources || []).filter((s) => s.active) : []
+  const cfg = radistAllowed ? await configs().findOne({ _id: String(tenantId) }, { projection: { sources: 1, companyId: 1 } }) : null
+  const active = (cfg?.sources || []).filter((s) => s.active)
   const radistEnabled = active.length > 0
   const tenantObjectId = mongoose.Types.ObjectId.createFromHexString(tenantId)
   const pushIdsHeader = req?.headers?.get?.(RADIST_MAX_PUSH_IDS_HEADER)

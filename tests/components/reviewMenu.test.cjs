@@ -15,14 +15,14 @@ test.before(async () => {
   })
   const compiledModule = { exports: {} }
   new Function('require', 'module', 'exports', code)(
-    require,
+    require('node:module').createRequire(filename),
     compiledModule,
     compiledModule.exports
   )
   ;({ pages, pagesGroups } = compiledModule.exports)
 })
 test('Отзывы — отдельная группа с двумя прежними маршрутами, без дублирования в Клиентах/Настройках', () => {
-  const group = pagesGroups.find((item) => item.name === 'Отзывы')
+  const group = pagesGroups.find((item) => item.name === 'Отзывы (beta)')
   assert.ok(group, 'Нужна отдельная группа «Отзывы»')
   const children = pages.filter((item) => item.group === group.id)
   assert.deepEqual(
@@ -67,11 +67,14 @@ test('Пользователи вложены в Администрирован�
       'site-contacts',
       'phone-auth',
       'tariffs',
+      'site-billing-provider',
       'site-referrals',
       'ai-usage',
       'billing-operations',
       'service-analytics',
       'registration-trial',
+      'promo-codes',
+      'radist-requests',
       'site-news',
     ]
   )

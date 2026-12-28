@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { getUserTariffAccess } from './tariffAccess.js'
 import { canUseRadist } from './radistAccess.js'
 
-const owner = { _id: 'owner', tenantId: 'owner', role: 'user', tariffId: 'paid' }
+const owner = { _id: 'owner', tenantId: 'owner', role: 'dev', tariffId: 'paid' }
 const plan = {
   _id: 'paid',
   allowAvitoIntegration: true,
@@ -16,16 +16,29 @@ const rights = (user, tariff = plan) => ({
   ...getUserTariffAccess(user, [tariff]),
 })
 
-test('Радист: доступ дают три разрешения тарифа, не роль и не наличие прямых подключений', () => {
-  for (const role of ['user', 'admin', 'moder', 'supervisor', 'dev']) {
+test('Радист: доступ владельца с тремя разрешениями тарифа в обоих режимах пилота', (t) => {
+  const previous = process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS
+    else process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS = previous
+  })
+  for (const flag of ['0', '1']) {
+    process.env.NEXT_PUBLIC_RADIST_CLIENT_REQUESTS = flag
+    checkRoles(flag)
+  }
+})
+
+function checkRoles(flag) {
+  for (const role of ['user', 'admin', 'moder', 'supervisor', undefined, 'DEV', 'dev ', ['dev'], 'dev']) {
     const user = { ...owner, role }
     const ctx = context(user)
-    assert.equal(canUseRadist(ctx, rights(user)), true, role)
+    const allowed = role === 'dev' || (flag === '1' && role === 'user')
+    assert.equal(canUseRadist(ctx, rights(user)), allowed, `${flag}: ${role}`)
     for (const key of ['allowAvitoIntegration', 'allowTelegramIntegration', 'allowVkIntegration']) {
       assert.equal(canUseRadist(ctx, rights(user, { ...plan, [key]: false })), false, key)
     }
   }
-})
+}
 
 test('Радист: права вычисляются на сервере с учётом пробного периода и истечения предложения', () => {
   const trial = { ...owner, trialEndsAt: '2099-01-01' }

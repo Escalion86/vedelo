@@ -4,7 +4,7 @@ import getUserTariffAccess from '@server/getUserTariffAccess'
 import { canUseRadist } from '@helpers/radistAccess'
 import { changeRadist, radistStatus } from '@server/radistSettings'
 import { discoverRadistMessenger } from '@server/radistClientHistory'
-import { problem } from '@server/radistApi'
+import { problem, radistOrigin } from '@server/radistApi'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 async function serve(req) {
@@ -16,17 +16,15 @@ async function serve(req) {
     if (!canUseRadist(context, access)) throw problem('Нет доступа', 403)
     if (
       req &&
-      (!req.headers
-        .get('content-type')
-        ?.toLowerCase()
-        .startsWith('application/json') ||
-        req.headers.get('sec-fetch-site') === 'cross-site')
+      (req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+        (req.headers.has('origin') && req.headers.get('origin') !== radistOrigin(req)) ||
+        (req.headers.has('sec-fetch-site') && req.headers.get('sec-fetch-site') !== 'same-origin'))
     )
       throw problem('Недопустимый запрос.', 403)
     const input = req && await req.json().catch(() => null)
     const data = !req ? await radistStatus(tenantId)
       : input?.action === 'discover' ? await discoverRadistMessenger(context, input.clientId)
-      : await changeRadist(tenantId, input)
+      : await changeRadist(tenantId, input, context.session.user.role)
     return NextResponse.json({ success: true, data }, { headers })
   } catch (error) {
     const safe = error?.publicError
@@ -34,6 +32,7 @@ async function serve(req) {
       {
         success: false,
         error: {
+          ...(safe && error.wizardCode ? { code: error.wizardCode } : {}),
           message: safe
             ? error.message
             : 'Не удалось обновить настройки Радиста.',

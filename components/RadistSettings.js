@@ -1,9 +1,10 @@
 'use client'
 
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import RadistWizard, { CompanySetup } from './RadistWizard'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import useRadistAccess from '@helpers/useRadistAccess'
-import { accountLabel, radistRequest, radistSettingsKey, supportedRadist } from '@helpers/radistWeb'
+import { accountLabel, radistAccessDenied as denied, radistRequest, radistSettingsKey, supportedRadist } from '@helpers/radistWeb'
 import { queryKeys } from '@helpers/queryKeys'
 import useSnackbar from '@helpers/useSnackbar'
 import AppButton from '@components/AppButton'
@@ -23,42 +24,42 @@ export function useRadistStatus(user) {
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchInterval: q => q.state.data?.wizard?.state === 'waiting' && !denied(q.state.error) ? 30000 : false,
   })
+  const state = query.data?.wizard?.state
+  const waiting = state === 'waiting'
+  const { refetch } = query
+  useLayoutEffect(() => {
+    if (!allowed || !waiting || denied(query.error)) return
+    const check = () => { if (!document.hidden) void refetch({ cancelRefetch: false }) }
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [allowed, waiting, refetch, query.error])
   const sources = (query.data?.sources || []).filter(supportedRadist)
   const connected = sources.some(activeSource)
   const needsCheck = sources.some((s) => s.pending || s.missing)
   return {
-    allowed, queryKey, query, connected,
-    warning: query.isError || Boolean(query.data?.configured && (!connected || needsCheck)),
-    reason: query.isError ? 'Проверить доступ' : needsCheck ? 'Проверить подключение' : 'Настроить аккаунты',
+    allowed, queryKey, query, connected, developer: user?.role === 'dev',
+    warning: query.isError || waiting || state === 'unknown' || Boolean(query.data?.configured && (!connected || needsCheck)),
+    reason: query.isError ? 'Проверить доступ' : waiting ? 'Ожидает подтверждения оператора' : state === 'unknown' ? 'Проверить регистрацию' : needsCheck ? 'Проверить подключение' : 'Настроить аккаунты',
   }
 }
-
-const RadistRegistration = () => (
-  <p className="text-sm leading-6 text-(--cabinet-ink) [overflow-wrap:anywhere]">
-    Нет аккаунта в Радисте?{' '}
-    <a
-      href="https://app.radist.online/registration/?promo=ведело"
-      target="_blank"
-      rel="noopener noreferrer sponsored"
-      className="cursor-pointer font-semibold text-(--cabinet-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--cabinet-accent)"
-    >
-      Зарегистрируйтесь по партнёрской ссылке Ведело
-    </a>, чтобы получить дополнительные бонусы.
-  </p>
-)
 
 export function RadistGuide() {
   return (
     <ol className="list-decimal space-y-3 pl-5">
-      <li><RadistRegistration /></li>
-      <li>В Радисте подключите нужные аккаунты: МАКС, ВК, личный Телеграм, WhatsApp или Авито. Группы, боты и WhatsApp Business API не поддерживаются.</li>
-      <li>В «Настройках» Радиста откройте «Интеграции» → «API». Разрешите доступ к подключениям, сообщениям и вебхукам. Для поиска по телефону разрешите доступ к контактам. Скопируйте ключ, а не номер интеграции.</li>
-      <li>Вставьте ключ в Ведело, нажмите «Подключить» и при необходимости выберите компанию. Это не включает аккаунты и не загружает переписку.</li>
+      <li>Сначала выберите приложение. Для новой компании заполните форму и подтвердите согласие. Оператор оформит доступ для всех каналов по одной заявке. После отключения запросите доступ повторно без новой регистрации.</li>
+      <li>Радист — отдельный сервис. Проверьте стоимость, лимит подключений и срок пробного периода до подтверждения. Нужны права на подключения, сообщения и вебхуки. Для поиска по телефону нужен доступ к контактам.</li>
+      <li>Выберите личный профиль ВКонтакте, Телеграм, МАКС или обычный WhatsApp. Сообщества, боты и WhatsApp Business API не поддерживаются. Для WhatsApp отдельное подключение создаётся ещё до входа.</li>
+      <li>Подтвердите подключение и отсканируйте код в выбранном приложении. Если открыли Ведело на телефоне, покажите код на другом своём устройстве через «Возобновить вход». Никому не передавайте код и пароль.</li>
       <li>Настройте и включите каждый нужный аккаунт отдельно. Для личного аккаунта по умолчанию сохраняется переписка с известными клиентами, для рабочего — также неразобранные диалоги. Автосоздание выключено в обоих наборах.</li>
       <li>В шапке окна «Диалог с клиентом» откройте меню «⋮» и выберите «Добавить существующую переписку». Диалоги без клиента открываются в «Переписки → Неразобранные». Авито позволяет отвечать только в чате объявления.</li>
       <li>Проверьте входящие и нужный аккаунт ответа на согласованном тестовом диалоге. Подтверждённое подключение не гарантирует доставку. Если ответ не подтверждён, сначала сверяйте историю.</li>
-      <li>Отключение сохраняет историю. Чтобы сменить ключ, сначала отключите Радист в Ведело.</li>
+      <li>«Отключить аккаунт» останавливает обмен и сохраняет историю. Отмена входа и отключение в Ведело не удаляют подключение и не отменяют оплату в Радисте. Для удаления обратитесь в поддержку Радиста.</li>
     </ol>
   )
 }
@@ -84,7 +85,7 @@ function Connect({ act }) {
       input.value = text
       setCompanies([])
     } catch {
-      snackbar.error('Не удалось прочитать буфер обмена. Вставьте ключ вручную')
+      if (key.current === input) snackbar.error('Не удалось прочитать буфер обмена. Вставьте ключ вручную')
     } finally {
       setPasting(false)
     }
@@ -96,7 +97,6 @@ function Connect({ act }) {
   }
   return (
     <form className={styles.box + ' ' + styles.stack} onSubmit={(e) => { e.preventDefault(); if (!companies.length) void connect() }}>
-      {!companies.length && <RadistRegistration />}
       <div className="flex flex-col gap-2 font-semibold">
         <label htmlFor={keyId}>Ключ API Радиста</label>
         <div className="relative flex min-w-0">
@@ -243,65 +243,109 @@ function Source({ source, act }) {
 }
 
 export default function RadistSettings({ status }) {
-  const { query, queryKey } = status
+  if (!status.allowed) return null
+  return <SettingsPanel key={`${status.queryKey[1]}:${status.developer}`} status={status} />
+}
+
+const stopped = (data) => data?.configured && data.sources?.every(s => s.active === false) &&
+  data.threads?.every(t => t.active === false)
+
+function SettingsPanel({ status }) {
+  const { query, queryKey, developer } = status
   const cache = useQueryClient()
-  const lock = useRef(false)
+  const lock = useRef(null)
+  const [revoked, setRevoked] = useState(false)
+  const [service, setService] = useState(false)
+  // Каталог остаётся смонтированным после закрытия панели. Сеанс в его кэше не хранится.
+  const [checking, setChecking] = useState(Boolean(query.data?.wizard))
+  const { refetch } = query
+  useLayoutEffect(() => {
+    if (checking) void refetch().finally(() => setChecking(false))
+    return () => lock.current?.abort()
+  }, [checking, refetch])
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const act = async (action, options = {}, onError) => {
     if (lock.current) return
-    lock.current = true
+    const request = new AbortController()
+    lock.current = request
     setBusy(true)
     setError('')
     setNote('')
     try {
       await cache.cancelQueries({ queryKey })
-      const result = await radistRequest({ action, ...options })
+      if (request.signal.aborted) return
+      const result = await radistRequest({ action, ...options }, request.signal)
+      if (request.signal.aborted) return
       if (result.configured !== undefined) {
         cache.setQueryData(queryKey, result)
         void cache.invalidateQueries({ queryKey: queryKeys.messengerSummary })
         setConfirm(false)
+        setService(false)
       }
       if (action === 'refresh') setNote('Проверка завершена. Состояние указано у каждого аккаунта.')
       return result
     } catch (e) {
-      setError(e instanceof TypeError ? 'Нет связи с Ведело. Проверьте настройки перед повтором.' : e.message)
+      if (request.signal.aborted) return
+      if (denied(e)) return setRevoked(true)
       const fresh = await query.refetch()
-      onError?.(e, fresh.data)
+      if (request.signal.aborted) return
+      if (action === 'disconnect') setConfirm(fresh.isSuccess && stopped(fresh.data) ? 'stopped' : true)
+      if (action === 'register' || action === 'requestAccess') {
+        if (['waiting', 'unknown', 'ready'].includes(fresh.data?.wizard?.state)) return
+        setError(e.code === 'email_exists' ? 'Почта уже занята. Уточните привязку у оператора.'
+          : e.status === 400 ? 'Проверьте данные заявки и согласие.'
+          : 'Не удалось подтвердить заявку. Проверьте состояние подключения перед повтором.')
+        return
+      }
+      setError(e instanceof TypeError ? 'Нет связи с Ведело. Проверьте настройки перед повтором.' : e.message)
+      if (!request.signal.aborted) onError?.(e, fresh.data)
     } finally {
-      lock.current = false
+      lock.current = null
       setBusy(false)
     }
   }
-  if (!status.allowed) return null
-  if (!query.data && query.isError) return (
+  if (revoked || denied(query.error)) return <Notice role="alert" tone="error">Доступ к Радисту закрыт. Проверьте права и обновите страницу.</Notice>
+  const retry = query.isError && (
     <div className={styles.stack}>
       <Notice role="alert" tone="error">Настройки Радиста недоступны.</Notice>
-      <Button onClick={() => query.refetch()}>Повторить загрузку</Button>
+      <Button disabled={query.isFetching || busy} onClick={() => query.refetch({ cancelRefetch: false })}>Повторить загрузку</Button>
     </div>
   )
-  if (!query.data) return <p role="status">Проверяем подключение…</p>
-  const { configured, sources = [] } = query.data
+  if (checking || !query.data) return retry || <p role="status">Проверяем подключение…</p>
+  const { configured, sources = [], wizard } = query.data
+  // При сбое сверки сохраняем только форму заявки в DOM, без копии полей в кэше.
+  if (retry && (configured || !['empty', 'disconnected'].includes(wizard?.state))) return retry
   const accounts = sources.filter(supportedRadist)
-  return (
-    <fieldset disabled={busy} aria-busy={busy} className={styles.stack + ' min-w-0 [--tile:var(--cabinet-paper)]'}>
-      <p className={styles.note}>Правила действуют отдельно для каждого аккаунта. Рабочие чаты открываются в карточках клиентов, непривязанные — в разделе «Переписки».</p>
+  const verifying = configured && query.isFetching
+  const allowService = !retry && developer && (!wizard || wizard.state === 'empty')
+  return <>
+    {retry}
+    {verifying && <p role="status">Проверяем подключение…</p>}
+    <fieldset disabled={busy || query.isError || verifying} aria-busy={busy || verifying} className={(retry || verifying ? 'hidden' : styles.stack) + ' min-w-0 [--tile:var(--cabinet-paper)]'}>
+      {configured && <p className={styles.note}>Правила действуют отдельно для каждого аккаунта. Рабочие чаты открываются в карточках клиентов, непривязанные — в разделе «Переписки».</p>}
       {error && <Notice role="alert" tone="error">{error}</Notice>}
       {(busy || note) && <p role="status" className={styles.note}>{busy ? 'Обновляем…' : note}</p>}
-      {!configured ? <Connect act={act} /> : <>
-        {!accounts.length && <p>Нет доступных аккаунтов. Добавьте аккаунт в Радисте и проверьте подключение.</p>}
+      {!configured ? <>
+        <CompanySetup key={wizard?.state} developer={developer} wizard={wizard} act={act} refresh={query.refetch} />
+        {allowService && <Button aria-expanded={service} onClick={() => setService(!service)}>Служебная привязка</Button>}
+        {allowService && service && <Connect act={act} />}
+      </> : <>
+        {wizard?.canStart ? <RadistWizard key={wizard.companyId} wizard={wizard} sources={sources} refresh={query.refetch} revoke={() => setRevoked(true)} />
+          : wizard && <Notice tone="warning">В компании партнёра новые подключения запрещены. Действующие аккаунты доступны ниже.</Notice>}
+        {!accounts.length && <p className={styles.note}>Пока нет доступных аккаунтов.</p>}
         {accounts.map((source) => <Source key={source.id} source={source} act={act} />)}
         {confirm ? <div className={styles.box + ' ' + styles.stack}>
-          <p>Удалить ключ и подписки Ведело? Уже загруженная история останется в чате клиента.</p>
+          <p>Отключить доступ и подписки Ведело? Уже загруженная история останется в чате клиента.</p>
           <div className={styles.bar}>
             <Button variant="danger" onClick={() => act('disconnect')}>Удалить подключение</Button>
             <Button onClick={() => setConfirm(false)}>Отмена</Button>
           </div>
-          {error && accounts.every((s) => !s.active) && <>
-            <Notice tone="warning">Приём в Ведело остановлен. Удаление подписок в Радисте не подтверждено. Если ключ отозван, удалите вебхуки в самом Радисте.</Notice>
-            <Button onClick={() => act('forget', { confirmed: true })}>Удалить ключ только из Ведело</Button>
+          {error && confirm === 'stopped' && stopped(query.data) && <>
+            <Notice tone="warning">Приём в Ведело остановлен. Удаление подписок в Радисте не подтверждено. Обратитесь к оператору для проверки.</Notice>
+            <Button onClick={() => act('forget', { confirmed: true })}>Удалить связь только из Ведело</Button>
           </>}
         </div> : <div className={styles.bar}>
           <Button onClick={() => act('refresh')}>Проверить подключение</Button>
@@ -309,5 +353,5 @@ export default function RadistSettings({ status }) {
         </div>}
       </>}
     </fieldset>
-  )
+  </>
 }

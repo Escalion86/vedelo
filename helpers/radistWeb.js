@@ -9,6 +9,9 @@ export const radistKindLabel = (kind) => radistLabel(kind) || radistKinds[kind] 
 export const accountLabel = (source) => source.label || [radistKindLabel(source.kind), source.name].filter(Boolean).join(' · ')
 export const radistSettingsKey = (userId) => ['radist-settings', userId ? String(userId) : null]
 
+export const radistAccessDenied = (error) =>
+  [401, 403].includes(error?.status) && error.code !== 'provider_error'
+
 export async function radistRequest(payload, signal) {
   const response = await fetch('/api/integrations/radist', {
     cache: 'no-store', redirect: 'error', signal,
@@ -18,6 +21,7 @@ export async function radistRequest(payload, signal) {
   if (!response.ok || !result?.success || !result.data) {
     const error = new Error(result?.error?.message || 'Ведело не получило подтверждение. Проверьте подключение.')
     error.status = response.status
+    error.code = result?.error?.code
     throw error
   }
   return result.data

@@ -212,7 +212,25 @@ test('Код цвета: вставка и копирование внутри �
   } finally {await h.close()}
 })
 
-test('Радист: обычный владелец с полным тарифом, приватное подключение в обеих темах', async () => {
+test('Радист: заявка владельца в «Мои» без признака работающего канала', async t => {
+  const h = await startHarness(radistEntry, mocks, '', {}, { radistClients: true })
+  t.after(() => h.close())
+  const page = await h.browser.newPage({viewport:{width:390,height:820}})
+  page.setDefaultTimeout(3000)
+  await page.route('**/api/integrations/radist', route => route.fulfill({ json: { success:true,
+    data:{configured:false,wizard:{state:'waiting',requestedKind:'telegram',companyId:11}} } }))
+  await page.goto(h.origin)
+  await page.getByRole('button',{name:'Мои'}).click()
+  const row=page.getByRole('button',{name:/^Радист/})
+  await row.waitFor()
+  assert.doesNotMatch(await row.innerText(), /Подключено/)
+  assert.equal(await row.getByTitle('Только для разработчика').count(),0)
+  await row.click()
+  await page.getByText('Заявка на подключение принята').waitFor()
+  assert.equal(await page.getByRole('heading',{name:/Радист/}).getByTitle('Только для разработчика').count(),0)
+})
+
+test('Радист: разработчик с полным тарифом, приватное подключение в обеих темах', async () => {
   const h = await startHarness(radistEntry.replace("role:'user'", `role:location.search.slice(1).split('-')[0],
     archive:location.search.endsWith('archive'),impersonation:{active:location.search.endsWith('as')}`), {
     ...mocks, '@helpers/useClientsQuery':'export const useClientsQuery=()=>({data:[]})',
@@ -245,41 +263,33 @@ test('Радист: обычный владелец с полным тарифо
         await route.fulfill({json:{success:true,data:cfg}})
       })
       const btn=name=>page.getByRole('button',{name,exact:typeof name==='string'})
-      for(const role of ['user-archive','user-as','dev-archive','dev-as']){
+      for(const role of ['user','admin','user-archive','user-as','dev-archive','dev-as']){
         await page.goto(h.origin+'?'+role)
         await page.getByRole('searchbox').fill('радист')
         await page.getByText('Ничего не найдено').waitFor()
         assert.equal(await btn(/Радист/).count(),0)
       }
       assert.deepEqual(calls,[])
-      await page.goto(h.origin+'?user')
+      await page.goto(h.origin+'?dev')
       await page.evaluate(dark=>document.body.classList.toggle('theme-dark', dark),width===390)
       await page.getByRole('searchbox').fill('макс')
       const row=btn(/^Радист/)
       await capture(page,'radist-row-'+width)
-      assert.equal(await row.getByText('dev',{exact:true}).count(),0)
+      assert.equal(await row.getByTitle('Только для разработчика').count(),1)
       await row.click()
-      assert.equal(await page.getByRole('heading',{name:/Радист/}).getByText('dev').count(),0)
+      assert.equal(await page.getByRole('heading',{name:/Радист/}).getByTitle('Только для разработчика').count(),1)
       const key=page.getByLabel('Ключ API Радиста',{exact:true})
+      assert.equal(await key.count(),0)
+      const service=btn('Служебная привязка')
+      await service.focus()
+      await page.keyboard.press('Enter')
       assert.equal(await key.getAttribute('type'),'password')
-      const registration = page.getByRole('link',{name:'Зарегистрируйтесь по партнёрской ссылке Ведело',exact:true})
-      const checkRegistration = async link => {
-        assert.equal(await link.getAttribute('href'),'https://app.radist.online/registration/?promo=ведело')
-        assert.equal(await link.getAttribute('target'),'_blank')
-        assert.deepEqual((await link.getAttribute('rel')).split(/\s+/).sort(),['noopener','noreferrer','sponsored'])
-        assert.equal(await link.locator('..').innerText(),'Нет аккаунта в Радисте? Зарегистрируйтесь по партнёрской ссылке Ведело, чтобы получить дополнительные бонусы.')
-        assert.ok(await link.evaluate(el=>getComputedStyle(el).textDecorationLine.includes('underline')))
-      }
-      assert.equal(await registration.count(),1)
-      await checkRegistration(registration)
-      assert.ok(await registration.evaluate(el=>Boolean(el.compareDocumentPosition(el.closest('form').querySelector('input')) & Node.DOCUMENT_POSITION_FOLLOWING)))
-      await key.focus()
-      await page.keyboard.press('Shift+Tab')
-      assert.ok(await registration.evaluate(el=>document.activeElement===el))
+      await page.keyboard.press('Tab')
+      assert.ok(await key.evaluate(el=>document.activeElement===el))
       await page.getByText('Как подключить',{exact:true}).click()
       const firstStep = page.getByRole('listitem').first()
-      await checkRegistration(firstStep.getByRole('link'))
-      assert.equal(await registration.count(),2)
+      assert.match(await firstStep.innerText(),/согласие/)
+      assert.equal(await page.locator('a[href*="radist.online"]').count(),0)
       assert.equal(await page.getByRole('listitem').count(),8)
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       await capture(page,'radist-key-'+width)
@@ -338,7 +348,7 @@ test('Радист: обычный владелец с полным тарифо
 })
 
 test('Радист: подпись уведомлений, сохранение новых диалогов и разрешение для поиска', async t => {
-  const h = await startHarness(radistEntry, mocks)
+  const h = await startHarness(radistEntry.replace("role:'user'", "role:'dev'"), mocks)
   async function inSettings(dark, check) {
     const page = await h.browser.newPage({viewport:{width:320,height:830}})
     page.setDefaultTimeout(2800)
@@ -422,7 +432,8 @@ test('Радист: подпись уведомлений, сохранение 
     }))
     await t.test('Инструкция называет разрешение к контактам для поиска по телефону', () => inSettings(false, async page => {
       await page.getByText('Как подключить',{exact:true}).click()
-      const step = page.getByRole('listitem').filter({hasText:'Скопируйте ключ, а не номер интеграции'})
+      const step = page.getByRole('listitem').filter({hasText:'подключения, сообщения и вебхуки'})
+      assert.equal(await page.getByText(/Скопируйте ключ, а не номер интеграции/).count(),0)
       assert.match(await step.innerText(), /доступ к контактам.*поиск[а-я]* по телефону|поиск[а-я]* по телефону.*доступ к контактам/i)
     }))
   } finally { await h.close() }

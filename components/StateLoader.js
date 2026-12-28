@@ -194,6 +194,7 @@ const StateLoader = (props) => {
     const allowedPages = [
       'settings',
       'promo-codes',
+      'radist-requests',
       'tariff-select',
       'tariffs',
       'billing-history',

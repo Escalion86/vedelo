@@ -4,15 +4,14 @@ import Messages from '@models/RadistMessages'
 import MaxReplyMarks from '@models/RadistMaxReplyMarks'
 import Clients from '@models/Clients'
 import Events from '@models/Events'
-import { radistLabel, hasRadistAccess } from '@helpers/radistAccess'
-import getUserTariffAccess from '@server/getUserTariffAccess'
+import { radistLabel } from '@helpers/radistAccess'
 import { createPublicLeadDraftEvent } from '@server/publicLeadService'
 import { refreshUnread, unreadIncoming, withThread } from '@server/messengerState'
 import { sendPushToTenant } from '@server/pushNotifications'
 import { phoneForRadist, resolveRadistPeer, verifyRadistPhonePeer } from './radistContacts'
 import { enrichRadistPhoto, radistPhotoFields, radistPhotoPlaceholder } from './radistPhotos'
 import { replyAllowed } from './radistRules'
-import { directConflict, directSettings } from './radistRouting'
+import { currentRadistAccess, directConflict, directSettings } from './radistRouting'
 import {
   api,
   configs,
@@ -23,11 +22,6 @@ import {
   sourceFor,
   verifyChat,
 } from './radistApi'
-
-const currentRadistAccess = async (tenantId) => {
-  const access = await getUserTariffAccess(tenantId)
-  return hasRadistAccess(access?.user, access, tenantId) ? access : null
-}
 
 export const threadKey = (company, source, chat) =>
   JSON.stringify([company, source, chat])
@@ -302,8 +296,7 @@ export async function receiveRadist(secret, body) {
     !source.rules && !(await Conversations.exists({ tenantId, threadKey: key, status: 'open' }))
   )
     return
-  const access = await getUserTariffAccess(tenantId)
-  if (!hasRadistAccess(access?.user, access, tenantId)) return
+  if (!(await currentRadistAccess(tenantId))) return
   let phoneProof
   // Новое исходящее связываем по номеру только после внешней проверки до блокировки.
   // Прежний приём входящих остальных каналов и события доставки не расширяем.
@@ -461,8 +454,9 @@ export async function syncRecent(cfg, source, thread, { older = false, commitVer
   const write = async (currentSource, currentThread) => {
     let added = 0, progressed = false, changed = false
     const page = rows.slice(0, 20)
-    const photos = page.some((row) => row?.message_type === 'image') &&
-      (await currentRadistAccess(currentThread.tenantId))?.user.role === 'dev'
+    const access = await currentRadistAccess(currentThread.tenantId)
+    if (!access) throw problem('Нет доступа', 403)
+    const photos = access.user.role === 'dev' && page.some((row) => row?.message_type === 'image')
     const boundary = currentSource.historySince || currentSource.switchedAt
     const since = boundary && (!currentThread.historySince || boundary > currentThread.historySince) ? boundary : currentThread.historySince
     for (const row of page.reverse()) {
