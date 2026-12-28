@@ -4,6 +4,8 @@ import Clients from '@models/Clients'
 import Conversations from '@models/RadistConversations'
 import { radistLabel, hasRadistAccess } from '@helpers/radistAccess'
 import Events from '@models/Events'
+import SiteSettings from '@models/SiteSettings'
+import { getTelegramBusinessOwner } from '@server/telegramBusiness'
 import getUserTariffAccess from '@server/getUserTariffAccess'
 import { withThread } from '@server/messengerState'
 import { ensureRadistClient, radistChatClientId, radistClientId, radistDraftFilter, syncRecent, threadKey } from './radistMessages'
@@ -89,6 +91,11 @@ const confirmed = (source, rows) =>
       h.has_secret === true &&
       hookEvents.every((e) => h.events?.includes(e))
   )
+const telegramFields = [
+  'telegramBusinessEnabled', 'telegramBusinessConnectionId', 'telegramBusinessAccountUserId',
+  'telegramBusinessBotId', 'telegramBusinessBotToken',
+]
+
 async function enable(cfg, source, input) {
   const fresh = (await personalSources(cfg)).find(
     (s) => s.id === source.id && s.kind === source.kind
@@ -97,8 +104,25 @@ async function enable(cfg, source, input) {
   const rules = input.rules === undefined ? source.rules : normalizeRadistRules(input.rules)
   const accountId = await accountIdentity(cfg, source)
   if (source.accountId && accountId !== source.accountId) throw unchanged()
-  const route = confirmSwitch(await directSettings(cfg._id), { ...source, accountId }, input.switchDirect === true)
   if (['telegram', 'avito'].includes(source.kind) && !accountId) throw unchanged()
+  const custom = await directSettings(cfg._id)
+  const confirmedSwitch = input.switchDirect === true
+  const checkTelegram = source.kind === 'telegram' && confirmedSwitch
+  const recover = checkTelegram && custom?.telegramBusinessEnabled === true &&
+    custom.telegramBusinessConnectionId && !custom.telegramBusinessAccountUserId
+  if (recover) {
+    const { telegramBusinessBotToken: token, telegramBusinessConnectionId: connection } = custom
+    if (typeof token !== 'string' || !token.trim() || typeof connection !== 'string' || !connection.trim() ||
+        !Number.isSafeInteger(Number(accountId)) ||
+        await getTelegramBusinessOwner(token, connection) !== accountId) throw unchanged()
+  }
+  const verified = recover ? { ...custom, telegramBusinessAccountUserId: accountId } : custom
+  const route = confirmSwitch(verified, { ...source, accountId }, confirmedSwitch)
+  const currentSettings = async () => {
+    const current = await directSettings(cfg._id)
+    if (checkTelegram && telegramFields.some((key) => current?.[key] !== custom?.[key])) throw unchanged()
+    return recover ? verified : current
+  }
   if (accountId && cfg.sources.some((s) => s.id !== source.id && s.active && s.kind === source.kind && s.accountId === accountId))
     throw problem('Этот аккаунт уже включён в Ведело.', 409)
   Object.assign(source, { capabilities: fresh.capabilities, ...(accountId ? { accountId } : {}) })
@@ -111,6 +135,7 @@ async function enable(cfg, source, input) {
         'Для этого адреса уже есть подписка в Радисте. Проверьте её перед подключением.',
         409
       )
+    if (checkTelegram) await currentSettings()
     const secret = randomBytes(32).toString('base64url')
     const hook = await api(cfg, 'webhooks/', {
       method: 'POST',
@@ -133,8 +158,15 @@ async function enable(cfg, source, input) {
   }
   const subscriptionOk = source.url === url && confirmed(source, await listHooks(cfg))
   const activate = async () => {
-    const switched = subscriptionOk ? confirmSwitch(await directSettings(cfg._id), source, input.switchDirect === true) : null
+    const switched = subscriptionOk ? confirmSwitch(await currentSettings(), source, confirmedSwitch) : null
     if (Boolean(switched) !== Boolean(route) && subscriptionOk) throw unchanged()
+    if (switched && recover) {
+      const filter = { tenantId: cfg._id }
+      for (const key of telegramFields)
+        filter[`custom.${key}`] = custom[key] === undefined ? { $exists: false } : { $eq: custom[key] }
+      const result = await SiteSettings.updateOne(filter, { $set: { 'custom.telegramBusinessAccountUserId': accountId } })
+      if (!result.matchedCount) throw unchanged()
+    }
     if (subscriptionOk && !source.active) source.receivingSince = new Date()
     source.active = subscriptionOk
     if (source.active) {

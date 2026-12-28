@@ -231,16 +231,35 @@ export const sanitizeTelegramSiteSettings = (siteSettings) => {
   return { ...source, custom: normalizedCustom }
 }
 
+const telegramIdentityFields = [
+  'telegramBusinessEnabled', 'telegramBusinessBotToken', 'telegramBusinessBotId',
+  'telegramBusinessConnectionId', 'telegramBusinessAccountUserId',
+]
+
 export const updateTelegramCustom = async ({ tenantId, patch }) => {
-  return SiteSettings.findOneAndUpdate(
+  const save = () => SiteSettings.findOneAndUpdate(
     { tenantId },
     { $set: { tenantId, ...siteSettingsCustomPaths(patch) } },
     { upsert: true, returnDocument: 'after' }
   ).lean()
+  return telegramIdentityFields.some((key) => Object.hasOwn(patch, key))
+    ? withDirectRadistRoute(tenantId, 'telegram', save)
+    : save()
 }
 
 export const checkTelegramBot = ({ botToken }) =>
   telegramRequest({ botToken, method: 'getMe' })
+
+export const getTelegramBusinessOwner = async (botToken, connectionId) => {
+  const connection = await telegramRequest({
+    botToken,
+    method: 'getBusinessConnection',
+    body: { business_connection_id: connectionId },
+  }).catch(() => null)
+  const id = connection?.user?.id
+  return connection?.id === connectionId && connection.is_enabled === true &&
+    Number.isSafeInteger(id) && id > 0 ? String(id) : null
+}
 
 export const setTelegramWebhook = ({ botToken, webhookUrl, webhookSecret }) =>
   telegramRequest({
