@@ -191,7 +191,7 @@ test('Аккаунты: явное сохранение правил и подт
       await checkPage(page, errors, `radist-settings-${width}-${dark}`)
       await button('Сохранить и включить').click()
       await button('Подтвердить переход').click()
-      await page.getByText('Включён', { exact: true }).waitFor()
+      await page.getByRole('img', { name: 'Включён', exact: true }).waitFor()
       assert.deepEqual(calls, [{ action: 'enable', source:8, switchDirect:true, rules:{...rules, preset:'work', autoClient:true, keepUnknown:true, notify:'unknown'} }])
       assert.equal(await page.getByText('Не показывать имя в настройках').count(), 0)
       assert.equal(await button('Выбрать чат').count(), 0)

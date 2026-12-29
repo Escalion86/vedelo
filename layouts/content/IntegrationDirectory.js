@@ -4,6 +4,9 @@ import { Children, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { modalsFuncAtom } from '@state/atoms'
 import CabinetIcon from '@components/CabinetIcon'
+import IntegrationSuccess from '@components/IntegrationSuccess'
+import { radistLabel } from '@helpers/radistAccess'
+import { ChannelIcon } from '../modals/modalsFunc/ClientMessengerChannelSelect'
 import AppButton from '@components/AppButton'
 import Link from 'next/link'
 import { faBookOpen } from '@fortawesome/free-solid-svg-icons'
@@ -39,6 +42,24 @@ function integrationTitle(title, devOnly) {
       <CabinetIcon name="lock" size={14} /><span>dev</span><span className="sr-only"> · только для разработчика</span>
     </span>
   </span> : title
+}
+
+const channelIcons = { max_personal: 'max', vk_direct: 'vk' }
+
+function directoryTitle({ title, devOnly, serviceId, activeKinds }) {
+  const heading = integrationTitle(title, devOnly)
+  if (serviceId !== 'radist' || !activeKinds?.length) return heading
+  return <span className={styles.radistTitle}>
+    {heading}
+    <span className={styles.radistLogos}>
+      {activeKinds.map(kind => {
+        const label = radistLabel(kind)
+        return <span key={kind} role="img" title={label} aria-label={label}>
+          <ChannelIcon icon={channelIcons[kind] || kind} className={styles.radistLogo} />
+        </span>
+      })}
+    </span>
+  </span>
 }
 
 export function IntegrationSection({ title, devOnly, description, guide: Guide, children }) {
@@ -94,9 +115,9 @@ export default function IntegrationDirectory({ children }) {
         <h2 className={styles.heading + ' mb-2'}>{group.title}</h2>
         <div className={styles.menu}>
           {group.items.map(({ props }) => <ServiceRow key={props.serviceId}
-            icon={integrationIcons[props.serviceId]} title={integrationTitle(props.title, props.devOnly)}
+            icon={integrationIcons[props.serviceId]} title={directoryTitle(props)}
             caption={props.warning && props.reason ? props.reason : props.description}
-            value={props.loading ? 'Проверка…' : props.warning ? 'Настроить' : props.connected ? 'Подключено' : null}
+            value={props.loading ? 'Проверка…' : props.warning ? 'Настроить' : props.connected ? <IntegrationSuccess label="Подключено" /> : null}
             tone={props.loading ? 'quiet' : props.warning ? 'gold' : 'ok'}
             selected={selected === props.serviceId}
             onClick={() => setSelected(props.serviceId)} />)}

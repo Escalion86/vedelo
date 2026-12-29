@@ -8,6 +8,7 @@ import { accountLabel, radistAccessDenied as denied, radistRequest, radistSettin
 import { queryKeys } from '@helpers/queryKeys'
 import useSnackbar from '@helpers/useSnackbar'
 import AppButton from '@components/AppButton'
+import IntegrationSuccess from '@components/IntegrationSuccess'
 import ClipboardActionButton from '@components/ClipboardActionButton'
 import Notice from '@components/Notice'
 import styles from '@layouts/content/CabinetServices.module.css'
@@ -39,13 +40,19 @@ export function useRadistStatus(user) {
       document.removeEventListener('visibilitychange', check)
     }
   }, [allowed, waiting, refetch, query.error])
+  // Отказ при действии в панели не меняет последний успешный ответ в кэше каталога.
+  const [revokedAt, setRevokedAt] = useState(null)
+  const unavailable = query.isError || denied(query.error) ||
+    (revokedAt !== null && revokedAt.userId === user?._id && revokedAt.updatedAt === query.dataUpdatedAt)
   const sources = (query.data?.sources || []).filter(supportedRadist)
-  const connected = sources.some(activeSource)
+  const activeKinds = !allowed || unavailable ? [] : [...new Set(sources.filter(activeSource).map(s => s.kind))]
+  const connected = activeKinds.length > 0
   const needsCheck = sources.some((s) => s.pending || s.missing)
   return {
-    allowed, queryKey, query, connected, developer: user?.role === 'dev',
-    warning: query.isError || waiting || state === 'unknown' || Boolean(query.data?.configured && (!connected || needsCheck)),
-    reason: query.isError ? 'Проверить доступ' : waiting ? 'Ожидает подтверждения оператора' : state === 'unknown' ? 'Проверить регистрацию' : needsCheck ? 'Проверить подключение' : 'Настроить аккаунты',
+    allowed, queryKey, query, connected, activeKinds, developer: user?.role === 'dev',
+    onAccessDenied: () => setRevokedAt({ userId: user?._id, updatedAt: query.dataUpdatedAt }),
+    warning: unavailable || waiting || state === 'unknown' || needsCheck || Boolean(query.data?.configured && !connected),
+    reason: unavailable ? 'Проверить доступ' : waiting ? 'Ожидает подтверждения оператора' : state === 'unknown' ? 'Проверить регистрацию' : needsCheck ? 'Проверить подключение' : 'Настроить аккаунты',
   }
 }
 
@@ -173,11 +180,13 @@ function Source({ source, act }) {
   const rules = draft ?? source.rules
   return (
     <section className={styles.box + ' ' + styles.stack + ' min-w-0 [overflow-wrap:anywhere]'} aria-label={label}>
-      <div className={styles.between}>
+      <div className={styles.radistAccountHeader}>
         <h3 className={styles.heading}>{label}</h3>
-        <span className={styles.badge} data-tone={active ? 'ok' : 'quiet'}>
-          {active ? 'Включён' : source.missing || source.pending ? 'Проверить' : 'Выключен'}
-        </span>
+        {active ? <IntegrationSuccess label="Включён" /> : (
+          <span className={styles.badge} data-tone="quiet">
+            {source.missing || source.pending ? 'Проверить' : 'Выключен'}
+          </span>
+        )}
       </div>
       {rules ? (
         <p className={styles.note}>{draft && 'После сохранения: '}{[
@@ -255,6 +264,10 @@ function SettingsPanel({ status }) {
   const cache = useQueryClient()
   const lock = useRef(null)
   const [revoked, setRevoked] = useState(false)
+  const revoke = () => {
+    setRevoked(true)
+    status.onAccessDenied?.()
+  }
   const [service, setService] = useState(false)
   // Каталог остаётся смонтированным после закрытия панели. Сеанс в его кэше не хранится.
   const [checking, setChecking] = useState(Boolean(query.data?.wizard))
@@ -289,7 +302,7 @@ function SettingsPanel({ status }) {
       return result
     } catch (e) {
       if (request.signal.aborted) return
-      if (denied(e)) return setRevoked(true)
+      if (denied(e)) return revoke()
       const fresh = await query.refetch()
       if (request.signal.aborted) return
       if (action === 'disconnect') setConfirm(fresh.isSuccess && stopped(fresh.data) ? 'stopped' : true)
@@ -333,7 +346,7 @@ function SettingsPanel({ status }) {
         {allowService && <Button aria-expanded={service} onClick={() => setService(!service)}>Служебная привязка</Button>}
         {allowService && service && <Connect act={act} />}
       </> : <>
-        {wizard?.canStart ? <RadistWizard key={wizard.companyId} wizard={wizard} sources={sources} refresh={query.refetch} revoke={() => setRevoked(true)} />
+        {wizard?.canStart ? <RadistWizard key={wizard.companyId} wizard={wizard} sources={sources} refresh={query.refetch} revoke={revoke} />
           : wizard && <Notice tone="warning">В компании партнёра новые подключения запрещены. Действующие аккаунты доступны ниже.</Notice>}
         {!accounts.length && <p className={styles.note}>Пока нет доступных аккаунтов.</p>}
         {accounts.map((source) => <Source key={source.id} source={source} act={act} />)}

@@ -1508,6 +1508,7 @@ const IntegrationsContent = () => {
             guide={RadistGuide}
             loading={radist.query.isLoading}
             connected={radist.connected}
+            activeKinds={radist.activeKinds}
             warning={radist.warning}
             reason={radist.reason}
           >

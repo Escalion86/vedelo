@@ -212,6 +212,106 @@ test('Код цвета: вставка и копирование внутри �
   } finally {await h.close()}
 })
 
+
+const mark = (item, name) => item.getByRole('img', { name, exact: true })
+const connected = item => mark(item, 'Подключено')
+async function checkSuccess(status) {
+  const svg = status.locator('svg')
+  await svg.waitFor()
+  const green = await svg.evaluate(el => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--cabinet-success)'
+    el.parentElement.append(probe)
+    const ok = getComputedStyle(probe).color === getComputedStyle(el).color
+    probe.remove()
+    return ok
+  })
+  assert.ok(green, 'Значок должен использовать цвет успешного подключения')
+  return svg.boundingBox()
+}
+
+test('Значки интеграций: активные каналы без повторов и статус справа при длинном имени', async t => {
+  const h = await startHarness(restrictedEntry.replace('avitoEnabled:true', "avitoUserId:'1234',avitoEnabled:true"), mocks)
+  t.after(() => h.close())
+  const page = await h.browser.newPage({ viewport: { width: 320, height: 900 } })
+  page.setDefaultTimeout(4000)
+  const title = 'ВК · Очень длинное название рабочего аккаунта для входящих обращений (+7 *** *** ** 00)'
+  const active = ['max_personal', 'vk_direct', 'telegram', 'telegram', 'whatsapp', 'avito']
+    .map((kind, i) => ({ kind, active: true, id: i + 1, label: i === 1 ? title : `Профиль ${i}` }))
+  let sources = active
+  await page.route('**/api/integrations/radist', route => route.fulfill({ json: {
+    success: true, data: { configured: true, sources, threads: [] },
+  } }))
+  const radist = page.getByRole('button', { name: /^Радист/ })
+  const avito = page.getByRole('button', { name: /^Avito/ })
+  const channels = ['МАКС', 'ВК', 'Телеграм', 'WhatsApp', 'Авито']
+  for (const width of [320, 390, 1365]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const dark of [false, true]) {
+      const id = `${width}-${dark ? 'dark' : 'light'}`
+      await page.goto(h.origin)
+      await page.evaluate(on => document.body.classList.toggle('theme-dark', on), dark)
+      await radist.waitFor()
+      await radist.getByText('Проверка…', { exact: true }).waitFor({ state: 'hidden' })
+      for (const row of [avito, radist]) {
+        assert.doesNotMatch(await row.innerText(), /Подключено/)
+        const check = connected(row)
+        await check.waitFor()
+        const box = await row.boundingBox(), icon = await checkSuccess(check)
+        assert.ok(icon.width >= 14 && icon.height >= 14 && box.height >= 40, id)
+        assert.ok(box.x + box.width - icon.x - icon.width < 55 && icon.x + icon.width <= box.x + box.width, id)
+      }
+      const logoRows = new Set()
+      for (const name of channels) {
+        const logo = mark(radist, name)
+        assert.equal(await logo.count(), 1, name)
+        const rect = await logo.locator('svg').boundingBox()
+        logoRows.add(Math.round(rect.y))
+        assert.ok(rect.width >= 14 && rect.height >= 14 && rect.x + rect.width <= (await connected(radist).boundingBox()).x, name)
+      }
+      assert.equal(logoRows.size, 1, 'Значки мессенджеров должны оставаться одной группой: ' + id)
+      assert.equal(await radist.evaluate(el => el.scrollWidth <= el.clientWidth), true)
+      await capture(page, 'icons-list-' + id)
+      await radist.focus()
+      await page.keyboard.press('Enter')
+      const account = page.getByRole('region', { name: title })
+      const heading = account.getByRole('heading', { name: title })
+      await heading.waitFor()
+      assert.doesNotMatch(await account.innerText(), /Включён/)
+      const check = await checkSuccess(mark(account, 'Включён'))
+      const text = await heading.boundingBox(), box = await account.boundingBox()
+      assert.ok(Math.abs(check.y - text.y) < 8 && text.x + text.width <= check.x, id)
+      assert.ok(box.x + box.width - check.x - check.width < 28 && check.x + check.width <= box.x + box.width, id)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await capture(page, 'icons-account-' + id)
+    }
+  }
+  sources = active.slice(0, 3)
+  await page.setViewportSize({ width: 390, height: 900 })
+  await page.goto(h.origin)
+  await page.evaluate(() => document.body.classList.add('theme-dark'))
+  await connected(radist).waitFor()
+  for (const [i, name] of channels.entries()) assert.equal(await mark(radist, name).count(), i < 3 ? 1 : 0)
+  await capture(page, 'icons-three')
+  await radist.click()
+  const refuse = route => route.fulfill({ status: 403, json: { success: false } })
+  await page.route('**/api/integrations/radist', refuse)
+  await page.getByRole('button', { name: 'Проверить подключение', exact: true }).click()
+  await page.getByText(/Доступ к Радисту закрыт/).waitFor()
+  await page.getByRole('button', { name: 'К интеграциям' }).click()
+  await radist.getByText('Проверить доступ').waitFor()
+  assert.equal(await connected(radist).count(), 0)
+  for (const name of channels) assert.equal(await mark(radist, name).count(), 0)
+  await page.unroute('**/api/integrations/radist', refuse)
+  sources = [active[0], { ...active[1], pending: true }, { ...active[2], missing: true },
+    { ...active[4], active: false }, { ...active[5], kind: 'telegram_bot' }]
+  await page.goto(h.origin)
+  await radist.getByText('Проверить подключение').waitFor()
+  await mark(radist, 'МАКС').waitFor()
+  for (const name of channels.slice(1)) assert.equal(await mark(radist, name).count(), 0)
+  assert.equal(await connected(radist).count(), 0)
+})
+
 test('Радист: заявка владельца в «Мои» без признака работающего канала', async t => {
   const h = await startHarness(radistEntry, mocks, '', {}, { radistClients: true })
   t.after(() => h.close())
@@ -224,6 +324,8 @@ test('Радист: заявка владельца в «Мои» без при�
   const row=page.getByRole('button',{name:/^Радист/})
   await row.waitFor()
   assert.doesNotMatch(await row.innerText(), /Подключено/)
+  assert.equal(await connected(row).count(), 0)
+  assert.equal(await mark(row, 'Телеграм').count(), 0)
   assert.equal(await row.getByTitle('Только для разработчика').count(),0)
   await row.click()
   await page.getByText('Заявка на подключение принята').waitFor()
@@ -333,7 +435,7 @@ test('Радист: разработчик с полным тарифом, пр�
       assert.equal(await page.getByLabel('Сохранять диалоги неизвестных').isChecked(),false)
       await capture(page,'radist-choice-'+width)
       await btn('Сохранить и включить').click()
-      await page.getByText('Включён',{exact:true}).waitFor()
+      await mark(page, 'Включён').waitFor()
       assert.equal(await btn('Выбрать чат').count(),0)
       assert.equal(await page.getByText('Тестовый контакт',{exact:true}).count(),0)
       await capture(page,'radist-ready-'+width)
