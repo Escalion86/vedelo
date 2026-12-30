@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import getTenantContext from '@server/getTenantContext'
 import { problem, radistOrigin } from '@server/radistApi'
-import { activateRequest, listRequests } from '@server/radistRequests'
+import { changeRequest, listRequests } from '@server/radistRequests'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 async function serve(req, write) {
@@ -15,7 +15,7 @@ async function serve(req, write) {
       (write && req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'))
       throw problem('Недопустимый запрос.', 403)
     const data = write
-      ? await activateRequest(context, await req.json().catch(() => null), getTenantContext)
+      ? await changeRequest(context, await req.json().catch(() => null), getTenantContext)
       : await listRequests(context)
     return NextResponse.json({ success: true, data }, { headers })
   } catch (error) {

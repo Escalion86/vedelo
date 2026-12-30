@@ -27,15 +27,18 @@ function Field({ label, ...props }) {
   </InputWrapper>
 }
 
-function Registration({ act, kind, repeat, back }) {
+function Registration({ act, kind, repeat, back, existing }) {
   const [consent, setConsent] = useState(false)
+  const [taken, setTaken] = useState(false)
   const submit = event => {
     event.preventDefault()
     if (!consent) return
     const fields = new FormData(event.currentTarget)
     const values = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]))
     setConsent(false)
-    void act(repeat ? 'requestAccess' : 'register', { ...values, kind, consent: true })
+    setTaken(false)
+    void act(repeat ? 'requestAccess' : 'register', { ...values, kind, consent: true },
+      existing ? () => setTaken(true) : undefined)
   }
   return <form className={styles.stack} autoComplete="off" onSubmit={submit}>
     <h3 className={styles.heading}>{channels[kind][0]} · {repeat ? 'Повторный доступ' : 'Заявка на подключение'}</h3>
@@ -51,32 +54,161 @@ function Registration({ act, kind, repeat, back }) {
       {repeat ? 'Разрешаю партнёру создать новый ключ для доступа Ведело к прежней компании в Радисте.'
         : 'Соглашаюсь на регистрацию компании в Радисте, передачу Радисту имени, фамилии, названия компании, почты и телефона и создание партнёром ключа для Ведело.'}
     </label>
+    {taken && <>
+      <Notice tone="warning">Почта уже занята. Подключите действующий кабинет без повторной регистрации.</Notice>
+      <Button onClick={existing}>У меня есть кабинет Радиста</Button>
+    </>}
     <Button primary type="submit" disabled={!consent}>{repeat ? 'Запросить доступ' : 'Отправить заявку'}</Button>
     <Button onClick={back}>Изменить канал</Button>
   </form>
 }
 
-export function CompanySetup({ wizard, act, refresh, developer }) {
+function ExistingCompany({ kind, act, revoke, back }) {
+  const [number, setNumber] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [consent, setConsent] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('')
+  const request = useRef(null)
+  const text = useRef(null)
+  const companyId = Number(number)
+  const valid = /^[1-9][0-9]*$/.test(number) && companyId <= 2147483647
+  useLayoutEffect(() => () => request.current?.abort(), [])
+
+  const prepare = async event => {
+    event.preventDefault()
+    if (!valid || request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(true)
+    setError('')
+    try {
+      const { message, reference } = await radistRequest({ action: 'previewExisting', kind, companyId }, controller.signal)
+      if (controller.signal.aborted) return
+      if (!message || !reference) throw new Error()
+      setPreview({ message, reference })
+    } catch (e) {
+      if (controller.signal.aborted) return
+      if (radistAccessDenied(e)) return revoke()
+      setError([400, 422].includes(e.status) ? 'Проверьте номер компании в Радисте.'
+        : e.status === 409 ? 'Состояние изменилось. Откройте настройки заново или обратитесь к оператору.'
+        : 'Не удалось подготовить обращение. Повторите попытку позже.')
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+  const copy = async () => {
+    const field = text.current
+    try {
+      await navigator.clipboard.writeText(preview.message)
+      if (text.current === field) setCopyStatus('Обращение скопировано.')
+    } catch {
+      if (text.current !== field) return
+      field.focus()
+      field.select()
+      setCopyStatus('Скопируйте выделенный текст вручную.')
+    }
+  }
+  const reset = () => {
+    setPreview(null)
+    setConsent(false)
+    setCopyStatus('')
+    setError('')
+  }
+  const submit = () => {
+    if (!consent) return
+    setConsent(false)
+    setError('')
+    void act('linkExisting', { kind, companyId, consent: true, reference: preview.reference }, e => {
+      if (!e) return back()
+      if ([400, 409, 422].includes(e.status)) {
+        reset()
+        setError('Проверьте номер компании и подготовьте новое обращение. Прежний код мог устареть.')
+      } else setError('Не удалось подтвердить отправку. Проверьте статус перед повтором.')
+    })
+  }
+  return <>
+    <h3 className={styles.heading}>{channels[kind][0]} · Действующий кабинет</h3>
+    {!preview ? <form className={styles.stack} onSubmit={prepare} autoComplete="off">
+      <p>Попросите Радист сохранить тариф, подписку, подключения и историю переписки. Если компания уже закреплена за другим партнёром, смену согласуют индивидуально.</p>
+      <Field label="Номер компании в Радисте" inputMode="numeric" value={number} disabled={busy}
+        onChange={event => setNumber(event.target.value)} />
+      {error && <Notice role="alert" tone="error">{error}</Notice>}
+      <Button primary type="submit" disabled={!valid || busy}>{busy ? 'Готовим обращение…' : 'Подготовить обращение'}</Button>
+    </form> : <>
+      <p>Скопируйте весь текст и отправьте его в поддержку Радиста из своего кабинета. Затем вернитесь сюда. Код заявки нужен для сверки, это не ключ доступа.</p>
+      <textarea ref={text} readOnly aria-label="Текст обращения" value={preview.message} rows={10} spellCheck={false}
+        className="w-full min-w-0 rounded-xl border bg-transparent p-3 text-base text-(--cabinet-ink) focus-visible:outline-2 focus-visible:outline-(--cabinet-accent)" />
+      <Button onClick={copy}>Скопировать обращение</Button>
+      {copyStatus && <p role="status">{copyStatus}</p>}
+      <a href="https://radist.online/support" target="_blank" rel="noopener noreferrer"
+        className="flex min-h-11 cursor-pointer items-center justify-center text-center text-(--cabinet-ink) underline focus-visible:outline-2 focus-visible:outline-(--cabinet-accent)">Открыть поддержку Радиста</a>
+      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+        <input type="checkbox" className="size-5 shrink-0 cursor-pointer accent-(--cabinet-primary)" checked={consent} onChange={e => setConsent(e.target.checked)} />
+        Разрешаю закрепить компанию №{companyId} за партнёром и создать ключ для доступа Ведело к компании в Радисте.
+      </label>
+      {error && <Notice role="alert" tone="error">{error}</Notice>}
+      <Button primary disabled={!consent} onClick={submit}>Я отправил обращение</Button>
+      <Button onClick={reset}>Изменить номер</Button>
+    </>}
+    <Button onClick={back}>Изменить канал</Button>
+  </>
+}
+
+const reasons = {
+  ownership: 'Не подтверждены права на компанию', partner: 'Не согласована смена партнёра', details: 'Проверьте номер компании',
+}
+
+export function CompanySetup({ wizard, act, refresh, developer, revoke }) {
   const [kind, choose] = useState('')
+  const [path, setPath] = useState('')
   const repeat = wizard?.state === 'disconnected'
   const requested = channels[wizard?.requestedKind]?.[0]
+  const state = wizard?.state
+  const rejected = state === 'rejected'
+  const link = (state === 'empty' || rejected) && wizard.canLinkExisting === true
+  const register = state === 'empty' && wizard.canRegister
+  const back = () => { choose(''); setPath('') }
+  const existing = () => setPath('existing')
+  if (state === 'linking' || state === 'review') return <section className={panel}>
+    <h3 role="status" className={styles.heading}>{state === 'linking' ? 'Ожидает закрепления' : 'На согласовании'}</h3>
+    <p>{requested && `${requested} · `}{state === 'linking' ? 'Ждём подтверждения от поддержки Радиста.' : 'Оператор согласует закрепление компании с Радистом.'} Статус обновится автоматически.</p>
+    <Button onClick={() => refresh({ cancelRefetch: false })}>Проверить статус</Button>
+  </section>
   if (wizard?.state === 'waiting' || wizard?.state === 'unknown') return <section className={panel}>
     {wizard.state === 'waiting' ? <>
       <h3 role="status" className={styles.heading}>Заявка на подключение принята</h3>
+      <p>Требуется ключ</p>
       <p>{requested && `${requested} · `}Ждём подтверждения от оператора. Статус обновится автоматически.</p>
       <p>Когда доступ будет готов, подтвердите вход в приложение. Другие каналы можно будет добавить без новой заявки.</p>
     </> : <Notice tone="warning">Регистрация не подтверждена. Обратитесь к оператору Ведело для проверки. Не повторяйте регистрацию.</Notice>}
     <Button onClick={() => refresh({ cancelRefetch: false })}>Проверить статус</Button>
   </section>
-  const available = repeat ? wizard.canRequestAccess : wizard?.state === 'empty' && wizard.canRegister
+  if (rejected && !path) return <section className={panel}>
+    <h3 role="status" className={styles.heading}>Отказано</h3>
+    <p>{reasons[wizard.reason] || 'Обратитесь к оператору Ведело.'}</p>
+    {link ? <Button onClick={existing}>Начать заново</Button> : <p>Для нового обращения нужна настройка партнёра оператором Ведело.</p>}
+  </section>
+  const available = repeat ? wizard.canRequestAccess : register || link
   return <section className={panel}>
-    {available ? kind ? <Registration kind={kind} act={act} repeat={repeat} back={() => choose('')} /> : <>
+    {state === 'empty' && wizard.canLinkExisting === false && <p>Чтобы подключить действующий кабинет, попросите оператора Ведело настроить данные партнёра.</p>}
+    {available ? !kind ? <>
       <h3 className={styles.heading}>{repeat ? 'Доступ отключён' : 'Выберите личный канал'}</h3>
       <p>{repeat ? 'Выберите канал для повторного запроса к прежней компании.' : 'Начните с одного приложения. Для всех каналов нужна только одна заявка.'}</p>
       <div className="grid grid-cols-2 gap-2">
         {Object.entries(channels).map(([id, [label]]) => <Button key={id} onClick={() => choose(id)}>{label}</Button>)}
       </div>
-    </> : <p>Чтобы получить доступ, обратитесь к оператору Ведело.</p>}
+    </> : link && register && !path ? <>
+      <h3 className={styles.heading}>{channels[kind][0]} · Подключение Радиста</h3>
+      <Button primary onClick={existing}>У меня есть кабинет Радиста</Button>
+      <Button onClick={() => setPath('register')}>Зарегистрировать компанию</Button>
+      <Button onClick={back}>Изменить канал</Button>
+    </> : link && (!register || path === 'existing')
+      ? <ExistingCompany kind={kind} act={act} revoke={revoke} back={back} />
+      : <Registration kind={kind} act={act} repeat={repeat} back={back} existing={link ? existing : undefined} />
+      : <p>Чтобы получить доступ, обратитесь к оператору Ведело.</p>}
     {developer && wizard?.state === 'empty' && wizard.canBind && <Button onClick={() => act('bindServer')}>Привязать компанию</Button>}
   </section>
 }

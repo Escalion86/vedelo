@@ -101,17 +101,106 @@ async function views(page, state, target) {
     assert.deepEqual(result.problems,[])
     assert.ok(!/<script|(?:private|session|late)-marker|https?:\/\/|data:image/.test(result.html))
     if(!state)continue
-    const name=path.join(artifactDir,`rq-${state}-${width}-${dark?'dark':'light'}`)
+    const adminView=state.startsWith('admin-')
+    if(adminView&&(!process.env.PERIOD_QA_DIR||width!==390))continue
+    const name=path.join(artifactDir,`${adminView?'existing':'rq'}-${state}-${width}-${dark?'dark':'light'}`)
     await fs.writeFile(name+'.html',result.html)
     await page.screenshot({path:name+'.png',fullPage:true,animations:'disabled'})
   }
 }
 
+test('Очередь: независимая сверка, конфликт, отказ, повторное чтение и активация',async t=>{
+  const row={companyId:77,id:'existing',existing:true,kind:'telegram',createdAt:'2026-12-10T07:00:00Z',state:'linking'}
+  const other={...row,id:'other',companyId:88,state:'waiting',existing:false}
+  let mode='ok'
+  const {page,calls,click,button}=await open(t,admin,body=>{
+    if(body.action==='get'){
+      const done=['active','rejected'].includes(row.state)
+      return {requests:done?[other]:[row,other],completed:done?[row]:[],partner:null}
+    }
+    if(mode==='wrong')return {status:422}
+    if(mode==='stale')return {updated:true}
+    row.state=body.state||'active';row.reason=body.reason
+    if(mode==='race')return {status:409}
+    if(mode==='lost')return null
+    return body.action?{updated:true}:{activated:true}
+  })
+  await page.evaluate(()=>window.owner())
+  await button(/№88/).waitFor()
+  assert.match(await page.locator('#root').innerText(),/Ожидает закрепления/)
+  await click(/№77/)
+  const code=page.getByLabel('Код заявки от поддержки'), confirm='Подтвердить закрепление'
+  const reference=require('node:crypto').randomBytes(6).toString('hex')
+  const key=page.getByLabel('Ключ Радиста',{exact:true})
+  await views(page,'admin-linking',code)
+  assert.equal(await button('Подтвердить привязку').count(),0)
+  await click(confirm);await click('Отклонить заявку')
+  assert.equal(calls.length,1)
+  await code.fill('private-marker');await click(confirm);assert.equal(calls.length,1)
+  await click(/№88/)
+  assert.equal(await button('Отклонить заявку').count(),0)
+  await click(/№77/);assert.equal(await code.inputValue(),'')
+  mode='race';await button('Передать на согласование').evaluate(b=>{b.click();b.click()})
+  await page.getByText('На согласовании',{exact:true}).waitFor()
+  await page.getByRole('alert').filter({hasText:/измен/}).waitFor()
+  assert.deepEqual(calls.slice(1),[{action:'decision',id:row.id,from:'linking',state:'review'},{action:'get'}])
+  await click(/№77/);await views(page,'admin-review',code)
+  assert.equal(await button('Передать на согласование').count(),0)
+  mode='wrong';await code.fill(reference);await code.press('Enter')
+  await page.getByRole('alert').filter({hasText:/код/}).waitFor()
+  assert.equal(await code.inputValue(),'')
+  mode='stale';await code.fill(reference);await click(confirm)
+  await page.getByText(/не подтверждён/i).waitFor()
+  assert.equal(await key.count(),0)
+  mode='lost';await code.fill(reference);await click(confirm)
+  await code.waitFor({state:'detached'})
+  const {reference:sent,...decision}=calls.at(-2)
+  assert.ok(sent===reference)
+  assert.deepEqual(decision,{action:'decision',id:row.id,from:'review',state:'waiting'})
+  assert.ok(!(await page.evaluate(()=>window.cache()+document.body.innerText)).includes(reference))
+  await click(/№77/);await views(page,'admin-waiting',key)
+  mode='ok';await page.getByLabel('Причина отказа').selectOption('partner');await click('Отклонить заявку')
+  await page.getByText('Отказано',{exact:true}).waitFor()
+  assert.deepEqual(calls.at(-2),{action:'decision',id:row.id,from:'waiting',state:'rejected',reason:'partner'})
+  await page.reload();await page.evaluate(()=>window.owner())
+  await page.getByText('Не согласована смена партнёра').waitFor()
+  await views(page,'admin-rejected',page.getByText('Не согласована смена партнёра'))
+  assert.equal(await button(/№77/).count(),0)
+  row.state='waiting';await click('Обновить');await click(/№77/)
+  await key.fill('private-marker');await click('Подтвердить привязку')
+  await page.getByText('Активировано',{exact:true}).waitFor()
+  await click('Обновить');await page.getByText('Активировано',{exact:true}).waitFor()
+  await views(page,'admin-active',page.getByText('Активировано',{exact:true}))
+  assert.doesNotMatch(await page.evaluate(()=>window.cache()+document.body.innerText),/marker/)
+})
+
+test('Очередь: реквизиты оператора, проверка сохранения и отзыв доступа',async t=>{
+  let partner=null, mode='stale'
+  const {page,calls,click,button}=await open(t,admin,body=>{
+    if(body.action==='get')return {requests:[],completed:[],partner}
+    if(mode==='denied')return {status:403}
+    if(mode==='ok')partner={fullName:body.fullName,partnerName:body.partnerName,promoCode:body.promoCode}
+    return {saved:true}
+  })
+  await page.evaluate(()=>window.owner());await click('Настройки партнёра')
+  const full=page.getByLabel(/ФИО/),save='Сохранить реквизиты'
+  await views(page,'admin-partner',full)
+  await full.fill('Примеровым Примером Примеровичем');await page.keyboard.press('Tab')
+  await page.keyboard.type('Test');await page.getByLabel('Промокод').fill('TEST')
+  await click(save);await page.getByText(/не подтверждён/i).waitFor()
+  mode='ok';await click(save);await page.getByText('Реквизиты сохранены.').waitFor()
+  assert.deepEqual(calls.at(-2),{action:'savePartner',fullName:'Примеровым Примером Примеровичем',partnerName:'Test',promoCode:'TEST'})
+  await page.reload();await page.evaluate(()=>window.owner());await click('Настройки партнёра')
+  assert.equal(await full.inputValue(),partner.fullName)
+  mode='denied';await click(save);await page.getByRole('alert').filter({hasText:/назначенному оператору/}).waitFor()
+  assert.equal(await button('Настройки партнёра').count(),0)
+})
+
 test('Очередь: права, вставка, смена заявки, отказ, потеря ответа и повторное чтение',async t=>{
   let requests=[11,22,null].map((companyId,i)=>({companyId,id:'row'+i,kind:'telegram',createdAt:'2026-12-10T07:00:00Z',state:companyId?'waiting':'unknown'}))
   let mode=403
   const {page,calls,click,button}=await open(t,admin,body=>{
-    if(mode)return {status:mode}
+    if(mode===403||mode&&body.action!=='get')return {status:mode}
     if(body.action==='get')return {requests}
     requests=requests.filter(r=>r.id!==body.id)
     return body.id==='row0'?{activated:true}:null

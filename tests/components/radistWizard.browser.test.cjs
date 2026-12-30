@@ -47,7 +47,7 @@ async function snapshot(page, name) {
     await saved.setViewportSize(page.viewportSize())
     await saved.route('**/*',route=>{requests.push(route.request().url());return route.abort()})
     await saved.setContent(html)
-    const layout=p=>p.getByRole('button',{name:'Телеграм',exact:true}).evaluate(b=>[b.offsetWidth,b.offsetHeight,getComputedStyle(b).color])
+    const layout=p=>p.getByRole('button').first().evaluate(b=>[b.offsetWidth,b.offsetHeight,getComputedStyle(b).color])
     assert.deepEqual(await layout(saved),await layout(page))
     assert.deepEqual(requests,[])
   } finally {await saved.close()}
@@ -79,6 +79,145 @@ async function open(t, handler) {
   const btn=name=>page.getByRole('button',{name,exact:true})
   return {page,calls,btn,click:name=>btn(name).click()}
 }
+
+const existing='У меня есть кабинет Радиста'
+const prepare='Подготовить обращение'
+const sent='Я отправил обращение'
+const emptyCompany={configured:false,wizard:{state:'empty',canRegister:true,canLinkExisting:true}}
+const preview={message:'Тестовое обращение в поддержку',reference:'synthetic-marker'}
+
+async function existingViews(page,state){
+  for(const width of [320,390,1365])for(const dark of [false,true]){
+    await page.setViewportSize({width,height:860})
+    await page.evaluate(d=>document.body.classList.toggle('theme-dark',d),dark)
+    const problems=await page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      await Promise.allSettled(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished))
+      const failures=document.documentElement.scrollWidth>innerWidth?['перенос']:[]
+      const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+      const luminance=color=>{
+        ctx.fillStyle=color;ctx.fillRect(0,0,1,1)
+        return [...ctx.getImageData(0,0,1,1).data].slice(0,3).reduce((sum,c,i)=>{
+          const x=c/255
+          return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+        },0)+.05
+      }
+      for(const el of document.querySelectorAll('#root button,#root a,#root label,#root p,#root h3,#root textarea')){
+        if(el.matches('button,a,label')&&(el.offsetWidth<40||el.offsetHeight<40))failures.push(el.tagName+' размер')
+        if(el.matches(':disabled'))continue
+        let bg=el
+        while(bg.parentElement&&getComputedStyle(bg).backgroundColor==='rgba(0, 0, 0, 0)')bg=bg.parentElement
+        const ratio=luminance(getComputedStyle(el).color)/luminance(getComputedStyle(bg).backgroundColor)
+        if(Math.max(ratio,1/ratio)<4.5)failures.push(el.tagName+' контраст')
+      }
+      return failures
+    })
+    assert.deepEqual(problems,[],`${state} ${width} ${dark}: ${problems}`)
+    if(width===390&&process.env.PERIOD_QA_DIR)await snapshot(page,`existing-client-${state}-390-${dark?'dark':'light'}`)
+  }
+}
+
+test('Действующий кабинет: предпросмотр отдельно, потеря ответа, сверка и отказ',async t=>{
+  let cfg=emptyCompany
+  const {page,btn,click,calls}=await open(t,({action})=>{
+    if(action==='previewExisting')return preview
+    if(action==='linkExisting'){
+      cfg={configured:false,wizard:{state:'linking',requestedKind:'telegram',existing:true}}
+      return {status:502}
+    }
+    return cfg
+  })
+  await click('Телеграм');await existingViews(page,'choice')
+  await btn(existing).focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab')
+  assert.ok(await btn(existing).evaluate(b=>b===document.activeElement&&getComputedStyle(b).outlineStyle!=='none'))
+  await page.keyboard.press('Enter');await btn(prepare).waitFor();await existingViews(page,'number')
+  const field=page.getByLabel('Номер компании в Радисте')
+  await field.fill('2147483647');assert.ok(await btn(prepare).isEnabled())
+  for(const value of ['0','2147483648','9007199254740992','1e3','-1']){
+    await field.fill(value);assert.ok(await btn(prepare).isDisabled())
+  }
+  await field.fill('876543');await field.press('Enter')
+  await btn(sent).waitFor();assert.ok(await btn(sent).isDisabled())
+  await existingViews(page,'preview')
+  assert.equal(await page.getByRole('link').getAttribute('href'),'https://radist.online/support')
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}))
+  await click('Скопировать обращение');await page.getByText(/вручную/).waitFor()
+  assert.deepEqual(calls,[{action:'get'},{action:'previewExisting',kind:'telegram',companyId:876543}])
+  assert.doesNotMatch(await page.evaluate(()=>window.cache()),/synthetic-marker|876543|Тестовое обращение/)
+  await page.getByRole('checkbox').check();await click(sent)
+  await page.getByText('Ожидает закрепления',{exact:true}).waitFor()
+  await existingViews(page,'linking')
+  assert.deepEqual(calls.slice(-2),[{action:'linkExisting',kind:'telegram',companyId:876543,reference:preview.reference,consent:true},{action:'get'}])
+  for(const [state,title] of [['review','На согласовании'],['waiting','Требуется ключ'],['rejected','Не согласована смена партнёра']]){
+    cfg={configured:false,wizard:{state,existing:true,canLinkExisting:state==='rejected',reason:'partner'}}
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    await page.getByText(title,{exact:true}).waitFor()
+    await existingViews(page,state)
+  }
+  await page.reload();await click('Начать заново');await click('МАКС')
+  assert.equal(await field.inputValue(),'')
+  await field.fill('12');await click(prepare);assert.ok(await btn(sent).isDisabled())
+})
+
+test('Действующий кабинет: отключённый путь, занятая почта, запоздалый ответ и отзыв прав',async t=>{
+  let cfg={configured:false,wizard:{...emptyCompany.wizard,canLinkExisting:false}}
+  let release,late=true
+  const gate=new Promise(resolve=>{release=resolve})
+  const {page,btn,click,calls}=await open(t,async({action})=>{
+    if(action==='register')return {status:409,code:'email_exists'}
+    if(action==='previewExisting'){
+      if(!late)return {status:403}
+      await gate;return preview
+    }
+    return cfg
+  })
+  await page.getByText(/настроить данные партнёра/).waitFor();await click('ВКонтакте')
+  assert.equal(await btn(existing).count(),0)
+  cfg=emptyCompany;await page.reload();await click('WhatsApp');await click('Зарегистрировать компанию')
+  for(const [name,value] of Object.entries({name:'Пример',companyName:'Тест',email:'test@example.test',phone:'123'}))await page.locator(`input[name=${name}]`).fill(value)
+  await page.getByRole('checkbox').check();await click('Отправить заявку');await click(existing)
+  const field=page.getByLabel('Номер компании в Радисте')
+  await field.fill('12');await btn(prepare).evaluate(b=>{b.click();b.click()})
+  await btn('Готовим обращение…').waitFor()
+  try{
+    await page.evaluate(()=>window.show('two'));await click('ВКонтакте');await click(existing)
+    assert.equal(await field.inputValue(),'')
+  }finally{late=false;release()}
+  await field.fill('34');await click(prepare);await page.getByText(/Доступ к Радисту закрыт/).waitFor()
+  assert.equal(await btn(sent).count(),0)
+  assert.deepEqual(calls.filter(c=>c.action!=='get').map(c=>[c.action,c.kind]),[['register','whatsapp'],['previewExisting','whatsapp'],['previewExisting','vk_direct']])
+})
+
+test('Действующий кабинет: смена номера, конфликт, двойной клик и повторное чтение после успеха',async t=>{
+  let cfg=emptyCompany,conflict=true
+  const {page,btn,click,calls}=await open(t,({action,companyId})=>{
+    if(action==='previewExisting')return {...preview,reference:`marker-${companyId}`}
+    if(action==='linkExisting'){
+      if(conflict)return {status:409}
+      cfg={configured:false,wizard:{state:'review'}}
+      return {configured:false,wizard:{state:'linking'}}
+    }
+    return cfg
+  })
+  await click('МАКС');await click(existing)
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:text=>{window.copied=text}}}))
+  for(const id of ['12','13','14']){
+    await page.getByLabel('Номер компании в Радисте').fill(id);await click(prepare)
+    assert.ok(await btn(sent).isDisabled());await page.getByRole('checkbox').check()
+    if(id==='12'){
+      await click('Скопировать обращение');assert.equal(await page.evaluate(()=>window.copied),preview.message)
+    }else{
+      await btn(sent).evaluate(b=>{b.click();b.click()})
+      if(!conflict)break
+      await page.getByText(/Прежний код мог устареть/).waitFor();assert.equal(await btn(sent).count(),0);conflict=false
+      continue
+    }
+    await click('Изменить номер')
+  }
+  await page.getByText('На согласовании',{exact:true}).waitFor()
+  assert.deepEqual(calls.filter(c=>c.action==='linkExisting').map(c=>c.reference),['marker-13','marker-14'])
+  assert.equal(calls.at(-1).action,'get')
+})
 
 test('Скрытая вкладка: пауза, один опрос при возврате и очистка после закрытия',async t=>{
   const session={id:'visibility',kind:'whatsapp',step:'qr',qr,qrUntil:Date.now()+60000,until:Date.now()+300000}

@@ -447,7 +447,7 @@ export function changeRadist(tenantId, input, sessionRole) {
     const cfg = await configs().findOne({ _id: tenantId })
     const action = input?.action
     if (['connect', 'bindServer'].includes(action) && role !== 'dev') throw problem('Нет доступа', 403)
-    if (['connect', 'register', 'requestAccess', 'bindServer'].includes(action)) {
+    if (['connect', 'register', 'requestAccess', 'bindServer', 'previewExisting', 'linkExisting'].includes(action)) {
       if (cfg)
         throw problem(
           'Радист уже подключён. Сначала отключите прежнюю компанию.',

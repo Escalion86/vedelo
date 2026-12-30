@@ -389,10 +389,11 @@ test('Радист: разработчик с полным тарифом, пр�
       await page.keyboard.press('Tab')
       assert.ok(await key.evaluate(el=>document.activeElement===el))
       await page.getByText('Как подключить',{exact:true}).click()
-      const firstStep = page.getByRole('listitem').first()
-      assert.match(await firstStep.innerText(),/согласие/)
+      const steps = page.getByRole('listitem')
+      assert.equal(await steps.count(),9)
+      assert.match(await steps.first().innerText(),/согласие/)
+      assert.match(await steps.nth(1).innerText(),/номер компании.*отправьте .*в поддержку Радиста.*подтвердите отправку в Ведело/i)
       assert.equal(await page.locator('a[href*="radist.online"]').count(),0)
-      assert.equal(await page.getByRole('listitem').count(),8)
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       await capture(page,'radist-key-'+width)
       const paste = btn('Вставить ключ Радиста')
@@ -543,7 +544,11 @@ test('Радист: подпись уведомлений, сохранение 
 
 const pasteMocks = {
   ...mocks,
-  '@helpers/useSnackbar': `export default () => ({success(){},info(){},error(message){(window.notices ||= []).push(message)}})`,
+  // Как в useSnackbar, ссылка стабильна: от неё зависит эффект загрузки статуса Telegram.
+  '@helpers/useSnackbar': `
+    const snackbar = {success(){},info(){},error(message){(window.notices ||= []).push(message)}}
+    export default () => snackbar
+  `,
 }
 const pasteEntry = radistEntry
   .replace("role:'user'", "role:'dev'")
@@ -590,6 +595,15 @@ test('Вставка: Avito, VK, Novofon, модели и ключи ИИ — р
       page.setDefaultTimeout(3000)
       const errors=[]
       page.on('pageerror', e=>errors.push(e.message))
+      let telegramChecks = 0
+      await page.route('**/api/integrations/telegram/status', route => {
+        telegramChecks++
+        return route.fulfill({json:{success:true,data:{enabled:false,status:'disabled'}}})
+      })
+      await page.route('**/api/integrations/radist', route =>
+        route.fulfill({json:{success:true,data:{configured:false,sources:[],threads:[]}}}))
+      await page.route('**/api/ai/usage', route =>
+        route.fulfill({json:{success:true,data:{available:false,platformConfigured:false,quotes:[]}}}))
       for (const [section,fields] of [
         ['Avito', [['Avito User ID','avitoUserId'],['Avito Client ID','avitoClientId'],['Avito Client Secret','avitoClientSecret']]],
         ['VK', [['VK Group ID','vkGroupId'],['Строка подтверждения Callback API','vkGroupConfirmationCode'],['Токен сообщества VK','vkGroupAccessToken']]],
@@ -609,7 +623,10 @@ test('Вставка: Avito, VK, Novofon, модели и ключи ИИ — р
         }
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
         assert.deepEqual(await page.evaluate(()=>window.copies),[])
-        if (section==='Avito') await capture(page,`avito-paste-${width}-${dark?'dark':'light'}`)
+        if (section==='Avito') {
+          await capture(page,`avito-paste-${width}-${dark?'dark':'light'}`)
+          assert.equal(telegramChecks,1,'Вставка в Avito не должна перезапускать проверку Telegram')
+        }
       }
       await page.goto(h.origin+'?deepseek')
       await page.evaluate(dark=>document.body.classList.toggle('theme-dark',dark),dark)

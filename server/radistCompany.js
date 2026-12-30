@@ -14,8 +14,11 @@ import {
   validKey,
 } from './radistApi'
 import { currentRadistAccess } from './radistRouting'
-import { assignedOperator, notifyRequest, registrations, requests } from './radistRequests'
-const owners = () => mongoose.connection.db.collection('radistCompanyOwners')
+import { assignedOperator, notifyRequest, requests } from './radistRequests'
+import { claimCompany, occupied, owners, registrations } from './radistOwnership'
+import { confirmPreview, invalidPreview, partnerDetails, validateExisting } from './radistPartner'
+
+export { claimCompany } from './radistOwnership'
 const denied = () => problem('Недопустимая привязка компании.', 403)
 const uncertain = () =>
   Object.assign(problem('Результат регистрации неизвестен. Нужна проверка оператором.', 409), {
@@ -31,25 +34,6 @@ export async function requireRadistAccess(tenantId, role) {
 function legacyRegistration(reg, tenantId) {
   return reg?._id === tenantId && positive(reg.companyId) && !partnerCompany(reg.companyId) &&
     Object.keys(reg).length === 2
-}
-async function occupied(tenantId, companyId) {
-  const filter = { companyId, _id: { $ne: tenantId } }
-  const options = { projection: { _id: 0, companyId: 1 } }
-  return await configs().findOne(filter, options) || await registrations().findOne(filter, options)
-}
-// Резервирование номера не снимается при локальном отключении: у кабинета остаётся архив.
-export async function claimCompany(tenantId, companyId) {
-  if (!positive(companyId) || partnerCompany(companyId) || await occupied(tenantId, companyId)) throw denied()
-  try {
-    await owners().updateOne(
-      { _id: companyId, tenantId },
-      { $setOnInsert: { tenantId } },
-      { upsert: true }
-    )
-  } catch (error) {
-    if (error.code === 11000) throw denied()
-    throw error
-  }
 }
 function serverBinding(tenantId) {
   const companyId = Number(process.env.RADIST_CLIENT_COMPANY_ID)
@@ -72,13 +56,19 @@ export async function companyStatus(tenantId, cfg) {
     !await occupied(tenantId, companyId) && !await owners().findOne(
       { _id: companyId, tenantId: { $ne: tenantId } }, { projection: { _id: 1 } }
     ))
-  const available = !cfg && (!reg || disconnected) && partnerReady() && Boolean(await assignedOperator())
+  const existing = reg?.existing && !disconnected
+  const operator = !cfg && (!reg || disconnected || (existing && reg.state === 'rejected')) &&
+    partnerReady() && await assignedOperator()
+  const available = Boolean(operator)
   const canBind = !cfg && !reg && !!serverBinding(tenantId) &&
     (await currentRadistAccess(tenantId))?.user.role === 'dev'
   return {
-    state: cfg ? 'ready' : !reg ? 'empty' : disconnected ? 'disconnected' : companyId && !legacy ? 'waiting' : 'unknown',
-    companyId,
+    state: cfg ? 'ready' : !reg ? 'empty' : disconnected ? 'disconnected' :
+      existing ? reg.state : companyId && !legacy ? 'waiting' : 'unknown',
+    companyId: existing ? reg.proposedId : companyId,
+    ...(existing && reg.state === 'rejected' ? { reason: reg.reason } : {}),
     requestedKind: cfg?.requestedKind || reg?.kind || null,
+    canLinkExisting: !disconnected && available && Boolean(await partnerDetails(operator)),
     canRegister: !reg && !!available,
     canRequestAccess: disconnected && !!available,
     canBind,
@@ -142,6 +132,7 @@ async function requestCompany(tenantId, input, reg, role) {
     !['telegram', 'vk_direct', 'max_personal', 'whatsapp'].includes(kind))
     throw problem('Проверьте канал и согласие.')
   const body = create && registrationBody(input)
+  if (reg?.existing && !reg.disconnected) throw invalidPreview()
   if (reg && !reg.companyId) throw uncertain()
   const legacy = legacyRegistration(reg, tenantId)
   if (reg && !reg.disconnected && !legacy) return
@@ -163,7 +154,10 @@ async function requestCompany(tenantId, input, reg, role) {
     const filter = legacy
       ? { _id: tenantId, companyId: reg.companyId, $expr: { $eq: [{ $size: { $objectToArray: '$$ROOT' } }, 2] } }
       : { _id: tenantId, tenantId, companyId: reg.companyId, disconnected: true, requestId: reg.requestId }
-    const result = await registrations().updateOne(filter, { $set: { ...fields, tenantId } })
+    const result = await registrations().updateOne(filter, {
+      $set: { ...fields, tenantId },
+      $unset: { existing: '', proposedId: '', referenceDigest: '', state: '', reason: '' },
+    })
     if (!result.matchedCount) {
       await requests().deleteOne(ref)
       throw denied()
@@ -190,8 +184,41 @@ async function requestCompany(tenantId, input, reg, role) {
   await notifyRequest(operatorId)
 }
 
+async function existingCompany(tenantId, input, reg, role) {
+  validateExisting(input)
+  const { action, companyId: proposedId, kind, reference } = input
+  const operatorId = await assignedOperator()
+  if (!operatorId || !partnerReady()) throw problem('Подключение недоступно.', 409)
+  if (reg && (!reg.existing || reg.state !== 'rejected' || reg.companyId || reg.disconnected)) {
+    if (action === 'linkExisting' && reg.existing && reg.operatorId === operatorId &&
+      reg.role === role && reg.kind === kind && reg.proposedId === proposedId &&
+      reg.referenceDigest === hookDigest(reference) && !reg.disconnected && reg.consent) return
+    throw invalidPreview()
+  }
+  const preview = await confirmPreview(tenantId, operatorId, input, reg?.requestId || null)
+  if (preview) return preview
+  await requireRadistAccess(tenantId, role)
+  if (await assignedOperator() !== operatorId) throw invalidPreview()
+  const requestId = randomUUID()
+  const ref = { _id: requestId, tenantId: operatorId, target: tenantId }
+  const scope = { _id: tenantId, tenantId }
+  const fields = { ...scope, requestId, operatorId, kind, role, createdAt: new Date(),
+    existing: true, proposedId, referenceDigest: hookDigest(reference),
+    consent: true, disconnected: false, state: 'linking' }
+  await requests().insertOne(ref)
+  if (reg) {
+    const result = await registrations().replaceOne({ ...scope, requestId: reg.requestId,
+      existing: true, state: 'rejected', companyId: { $exists: false } }, fields)
+    if (!result.matchedCount) throw invalidPreview()
+    await requests().deleteOne({ _id: reg.requestId, tenantId: reg.operatorId, target: tenantId })
+  } else await registrations().insertOne(fields)
+  await notifyRequest(operatorId)
+}
+
 export async function setupCompany(tenantId, input, role) {
   const reg = await registrations().findOne({ _id: tenantId })
+  if (['previewExisting', 'linkExisting'].includes(input.action))
+    return existingCompany(tenantId, input, reg, role)
   if (['register', 'requestAccess'].includes(input.action))
     return requestCompany(tenantId, input, reg, role)
   if (role !== 'dev' || reg) throw denied()

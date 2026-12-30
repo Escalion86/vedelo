@@ -14,6 +14,11 @@ import Notice from '@components/Notice'
 import styles from '@layouts/content/CabinetServices.module.css'
 
 const activeSource = (source) => source.active && !source.pending && !source.missing
+const inProgress = state => ['linking', 'review', 'waiting'].includes(state)
+const requestLabels = {
+  linking: 'Ожидает закрепления', review: 'На согласовании', waiting: 'Требуется ключ',
+  rejected: 'Отказано', unknown: 'Проверить регистрацию',
+}
 
 export function useRadistStatus(user) {
   const allowed = useRadistAccess(user)
@@ -25,10 +30,10 @@ export function useRadistStatus(user) {
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
-    refetchInterval: q => q.state.data?.wizard?.state === 'waiting' && !denied(q.state.error) ? 30000 : false,
+    refetchInterval: q => inProgress(q.state.data?.wizard?.state) && !denied(q.state.error) ? 30000 : false,
   })
   const state = query.data?.wizard?.state
-  const waiting = state === 'waiting'
+  const waiting = inProgress(state)
   const { refetch } = query
   useLayoutEffect(() => {
     if (!allowed || !waiting || denied(query.error)) return
@@ -51,8 +56,8 @@ export function useRadistStatus(user) {
   return {
     allowed, queryKey, query, connected, activeKinds, developer: user?.role === 'dev',
     onAccessDenied: () => setRevokedAt({ userId: user?._id, updatedAt: query.dataUpdatedAt }),
-    warning: unavailable || waiting || state === 'unknown' || needsCheck || Boolean(query.data?.configured && !connected),
-    reason: unavailable ? 'Проверить доступ' : waiting ? 'Ожидает подтверждения оператора' : state === 'unknown' ? 'Проверить регистрацию' : needsCheck ? 'Проверить подключение' : 'Настроить аккаунты',
+    warning: unavailable || Boolean(requestLabels[state]) || needsCheck || Boolean(query.data?.configured && !connected),
+    reason: unavailable ? 'Проверить доступ' : requestLabels[state] || (needsCheck ? 'Проверить подключение' : 'Настроить аккаунты'),
   }
 }
 
@@ -60,6 +65,7 @@ export function RadistGuide() {
   return (
     <ol className="list-decimal space-y-3 pl-5">
       <li>Сначала выберите приложение. Для новой компании заполните форму и подтвердите согласие. Оператор оформит доступ для всех каналов по одной заявке. После отключения запросите доступ повторно без новой регистрации.</li>
+      <li>Если кабинет уже есть, укажите номер компании и отправьте подготовленное обращение в поддержку Радиста. Затем подтвердите отправку в Ведело. Номер сам по себе не даёт доступа.</li>
       <li>Радист — отдельный сервис. Проверьте стоимость, лимит подключений и срок пробного периода до подтверждения. Нужны права на подключения, сообщения и вебхуки. Для поиска по телефону нужен доступ к контактам.</li>
       <li>Выберите личный профиль ВКонтакте, Телеграм, МАКС или обычный WhatsApp. Сообщества, боты и WhatsApp Business API не поддерживаются. Для WhatsApp отдельное подключение создаётся ещё до входа.</li>
       <li>Подтвердите подключение и отсканируйте код в выбранном приложении. Если открыли Ведело на телефоне, покажите код на другом своём устройстве через «Возобновить вход». Никому не передавайте код и пароль.</li>
@@ -292,6 +298,13 @@ function SettingsPanel({ status }) {
       if (request.signal.aborted) return
       const result = await radistRequest({ action, ...options }, request.signal)
       if (request.signal.aborted) return
+      if (action === 'linkExisting') {
+        const fresh = await query.refetch()
+        if (request.signal.aborted || fresh.isError) return
+        if (fresh.data?.wizard?.state === 'rejected') onError?.()
+        if (fresh.data?.wizard?.state === 'empty') setError('Заявка не подтверждена. Проверьте состояние подключения.')
+        return
+      }
       if (result.configured !== undefined) {
         cache.setQueryData(queryKey, result)
         void cache.invalidateQueries({ queryKey: queryKeys.messengerSummary })
@@ -306,8 +319,14 @@ function SettingsPanel({ status }) {
       const fresh = await query.refetch()
       if (request.signal.aborted) return
       if (action === 'disconnect') setConfirm(fresh.isSuccess && stopped(fresh.data) ? 'stopped' : true)
+      if (action === 'linkExisting') {
+        if (fresh.isError || !['empty', 'rejected'].includes(fresh.data?.wizard?.state)) return
+        onError?.(e)
+        return
+      }
       if (action === 'register' || action === 'requestAccess') {
-        if (['waiting', 'unknown', 'ready'].includes(fresh.data?.wizard?.state)) return
+        if (inProgress(fresh.data?.wizard?.state) || ['unknown', 'ready'].includes(fresh.data?.wizard?.state)) return
+        if (e.code === 'email_exists' && onError) return onError(e)
         setError(e.code === 'email_exists' ? 'Почта уже занята. Уточните привязку у оператора.'
           : e.status === 400 ? 'Проверьте данные заявки и согласие.'
           : 'Не удалось подтвердить заявку. Проверьте состояние подключения перед повтором.')
@@ -342,7 +361,7 @@ function SettingsPanel({ status }) {
       {error && <Notice role="alert" tone="error">{error}</Notice>}
       {(busy || note) && <p role="status" className={styles.note}>{busy ? 'Обновляем…' : note}</p>}
       {!configured ? <>
-        <CompanySetup key={wizard?.state} developer={developer} wizard={wizard} act={act} refresh={query.refetch} />
+        <CompanySetup key={wizard?.state} developer={developer} wizard={wizard} act={act} refresh={query.refetch} revoke={revoke} />
         {allowService && <Button aria-expanded={service} onClick={() => setService(!service)}>Служебная привязка</Button>}
         {allowService && service && <Connect act={act} />}
       </> : <>
