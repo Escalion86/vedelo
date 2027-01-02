@@ -1,6 +1,8 @@
+import { isSileroVoice } from '@helpers/sileroVoices.mjs'
 import { NextResponse } from 'next/server'
 import getRequestContext from '@server/getRequestContext'
 import getUserTariffAccess from '@server/getUserTariffAccess'
+import { getDevSileroVoice, synthesizeDevSilero } from '@server/devSilero'
 import dbConnect from '@server/dbConnect'
 import { checkRateLimit, rateLimitResponse } from '@server/rateLimit'
 import {
@@ -18,17 +20,6 @@ export async function POST(request) {
       return NextResponse.json(
         { success: false, code: 'UNAUTHORIZED', error: 'Не авторизован' },
         { status: 401 }
-      )
-    }
-
-    if (!getSpeechKitConfig(process.env)) {
-      return NextResponse.json(
-        {
-          success: false,
-          code: 'TTS_NOT_CONFIGURED',
-          error: 'Синтез речи не настроен',
-        },
-        { status: 503 }
       )
     }
 
@@ -64,7 +55,27 @@ export async function POST(request) {
         { status: 400 }
       )
     }
-    const text = typeof body?.text === 'string' ? body.text.trim() : ''
+    const preview = body?.previewVoice !== undefined
+    if (preview && !isSileroVoice(body.previewVoice)) {
+      return NextResponse.json({ success: false, error: 'Неизвестный голос' }, { status: 400 })
+    }
+    const local = await getDevSileroVoice(tenantId, user, tariffAccess.user, body?.previewVoice)
+    if (preview && !local) {
+      return NextResponse.json({ success: false, error: 'Нет доступа' }, { status: 403 })
+    }
+    if (!local && !getSpeechKitConfig(process.env)) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'TTS_NOT_CONFIGURED',
+          error: 'Синтез речи не настроен',
+        },
+        { status: 503 }
+      )
+    }
+
+    const text = preview ? 'Здравствуйте! На какое время поставить мероприятие?'
+      : typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text) {
       return NextResponse.json(
         { success: false, code: 'TTS_TEXT_REQUIRED', error: 'Текст для озвучки не передан' },
@@ -78,13 +89,15 @@ export async function POST(request) {
       )
     }
 
-    const { audio, contentType } = await synthesizeSpeechKit(text)
+    const { audio, contentType } = local
+      ? await synthesizeDevSilero(text, local, request.signal)
+      : await synthesizeSpeechKit(text)
     return new Response(audio, {
       status: 200,
       headers: {
         'Content-Type': contentType,
         'Content-Length': String(audio.length),
-        'Cache-Control': 'private, max-age=600',
+        'Cache-Control': local ? 'no-store' : 'private, max-age=600',
         'X-Content-Type-Options': 'nosniff',
       },
     })

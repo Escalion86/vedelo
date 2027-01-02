@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { isSileroVoice, savedSileroVoice } from '@helpers/sileroVoices.mjs'
 import SiteSettings from '@models/SiteSettings'
 import {
   isLocalAiCustomKey,
@@ -54,6 +55,8 @@ const serializeLocalSettings = (settings) => {
     aiTranscriptionFallbackProvider,
   } = settings
   return {
+    ...(process.env.VEDELO_SILERO_DEV_OWNER === settings.tenantId && settings.tenantId
+      ? { localAiSileroVoice: savedSileroVoice(settings.localAiSileroVoice) } : {}),
     localAiEnabled,
     localAiBaseUrl,
     localAiModel,
@@ -166,6 +169,9 @@ const parseLocalSettings = (body) => {
       settings[key] = url || ''
     } else if (switches.has(key) && typeof value === 'boolean') {
       settings[key] = value
+    } else if (key === 'localAiSileroVoice') {
+      if (!isSileroVoice(value)) return { error: 'Выберите голос из списка' }
+      settings[key] = value
     } else if (key === 'localAiTimeoutMs') {
       const timeout = normalizeLocalAiTimeout(value)
       if (timeout === undefined && value !== '' && value !== null) {
@@ -207,6 +213,9 @@ export const PATCH = async (req) => {
   if (error) return NextResponse.json({ success: false, error }, { status: 400 })
 
   const { tenantId, owner, user } = access
+  if (settings.localAiSileroVoice && process.env.VEDELO_SILERO_DEV_OWNER !== String(tenantId)) {
+    return NextResponse.json({ success: false, error: 'Нет доступа' }, { status: 403 })
+  }
   const hasCloudChanges = Object.keys(settings).some((key) => !isLocalAiCustomKey(key))
   const existing = hasCloudChanges
     ? await SiteSettings.findOne({ tenantId }).select('custom updatedAt').lean()

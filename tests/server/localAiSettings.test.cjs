@@ -167,6 +167,7 @@ test('Fu02 processes voice input only on the developer node and platform selecti
     AITUNNEL_VOICE_TRANSCRIPTION_MODEL: '',
     AI_TRANSCRIPTION_API_URL: cloudEndpoint,
     LOCAL_AI_TRANSCRIPTION_MODEL: 'gigaam',
+    VEDELO_SILERO_DEV_OWNER: ownerId,
   }
   const savedEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
   Object.assign(process.env, env)
@@ -192,13 +193,16 @@ test('Fu02 processes voice input only on the developer node and platform selecti
     return Response.json({ text: 'Свадьба в субботу' })
   })
 
+  assert.equal((await patch({ localAiSileroVoice: 'bad' })).status, 400)
   const selected = await patch({
+    localAiSileroVoice: 'eugene',
     aiTranscriptionProvider: 'fu02', localAiEnabled: true, localAiTranscriptionUrl: localEndpoint,
   })
   assert.equal(selected.status, 200)
   assert.equal((await selected.json()).data.aiTranscriptionProvider, 'fu02')
   const { data } = await (await settings.GET(request('ai/settings', 'GET'))).json()
   assert.equal(data.aiTranscriptionProvider, 'fu02')
+  assert.equal(data.localAiSileroVoice, 'eugene')
   assert.equal(data.aiAnalysisProvider, 'artistcrm')
   assert.equal(doc.custom.aiAnalysisProvider, 'deepseek')
   assert.equal(doc.custom.localAiTranscriptionSelected, true)

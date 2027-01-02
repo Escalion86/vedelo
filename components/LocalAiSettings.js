@@ -1,9 +1,68 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import Select from '@components/Select'
+import { sileroVoices } from '@helpers/sileroVoices.mjs'
 import AppButton from '@components/AppButton'
 import Input from '@components/Input'
 import IntegrationInput from '@components/IntegrationInput'
 import Notice from '@components/Notice'
 import { apiJson } from '@helpers/apiClient'
+
+function VoicePreview({ voice, disabled }) {
+  const active = useRef(null)
+  const [status, setStatus] = useState('idle')
+  useEffect(() => () => active.current?.abort(), [])
+
+  const preview = async () => {
+    if (active.current) {
+      active.current.abort()
+      setStatus('idle')
+      return
+    }
+    const controller = new AbortController()
+    active.current = controller
+    const { signal } = controller
+    const audio = new Audio()
+    let url
+    signal.addEventListener('abort', () => {
+      active.current = null
+      audio.pause()
+      if (url) URL.revokeObjectURL(url)
+    }, { once: true })
+    const finish = (state) => {
+      if (signal.aborted) return
+      controller.abort()
+      setStatus(state)
+    }
+    setStatus('loading')
+    try {
+      const response = await fetch('/api/events/ai-voice/tts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ previewVoice: voice }), signal,
+      })
+      if (!response.ok) throw new Error()
+      const blob = await response.blob()
+      if (signal.aborted) return
+      url = URL.createObjectURL(blob)
+      audio.onended = () => finish('idle')
+      audio.onerror = () => finish('error')
+      audio.src = url
+      await audio.play()
+      if (!signal.aborted) setStatus('playing')
+    } catch {
+      finish('error')
+    }
+  }
+  return (
+    <>
+      <AppButton className="justify-self-start" type="button" variant="secondary" disabled={disabled} onClick={preview}>
+        {status === 'loading' ? 'Отменить загрузку' : status === 'playing' ? 'Остановить пример' : 'Прослушать пример'}
+      </AppButton>
+      {status === 'error' && (
+        <div className="col-span-full"><Notice tone="error" role="alert">Не удалось воспроизвести пример. Попробуйте ещё раз.</Notice></div>
+      )}
+    </>
+  )
+}
 
 const LocalAiCheck = ({ children, checked, onChange, disabled }) => (
   <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm has-[:disabled]:cursor-not-allowed">
@@ -22,6 +81,7 @@ export default function LocalAiSettings({ provider, settings, saving, disabled, 
   const isFu02 = provider === 'fu02'
   const isLegacyTranscriptionOnly = settings.aiTranscriptionProvider === 'local' &&
     settings.aiAnalysisProvider !== 'local'
+  const [voice, setVoice] = useState(settings.localAiSileroVoice || 'xenia')
   const [values, setValues] = useState({
     localAiEnabled: settings.localAiEnabled === true,
     localAiBaseUrl: settings.localAiBaseUrl || '',
@@ -58,6 +118,7 @@ export default function LocalAiSettings({ provider, settings, saving, disabled, 
       if (isFu02) {
         await onSave({
           aiTranscriptionProvider: 'fu02',
+          ...(settings.localAiSileroVoice ? { localAiSileroVoice: voice } : {}),
           localAiEnabled: true,
           localAiTranscriptionUrl: values.localAiTranscriptionUrl,
           localAiTimeoutMs: timeout,
@@ -186,6 +247,13 @@ export default function LocalAiSettings({ provider, settings, saving, disabled, 
           ) : null}
         </div>
       </div>
+      {isFu02 && settings.localAiSileroVoice ? (
+        <div className="grid min-w-0 items-end gap-2 tablet:grid-cols-2" data-voice-picker="">
+          <Select label="Голос помощника" aria-label="Голос помощника" value={voice}
+            onChange={setVoice} options={sileroVoices} disabled={busy} fullWidth noMargin />
+          <VoicePreview key={voice} voice={voice} disabled={busy} />
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <AppButton type="submit" disabled={busy}>
           {saving ? 'Сохраняем…' : 'Сохранить настройки'}

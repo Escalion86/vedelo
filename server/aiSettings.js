@@ -72,6 +72,7 @@ export const resolveTenantAiSettings = (tenantId, siteSettings, owner, actor) =>
       aiAnalysisFallbackProvider: cloudAnalysisProvider,
       aiTranscriptionFallbackProvider: cloudTranscriptionProvider,
       localAiFu02Selected,
+      localAiSileroVoice: readString(custom, 'localAiSileroVoice'),
       aitunnelEnabled: getCustomValue(custom, 'aitunnelEnabled') === true,
       localAiEnabled: getCustomValue(custom, 'localAiEnabled') === true,
       localAiBaseUrl: readString(custom, 'localAiBaseUrl'),

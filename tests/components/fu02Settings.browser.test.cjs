@@ -51,7 +51,7 @@ test('Fu02 выбирается только dev-владельцем и сох�
       const page = await harness.browser.newPage({ viewport: { width, height: 850 } })
       const errors = []
       const updates = []
-      let serverSettings = { ...cloudProvider }
+      let serverSettings = { ...cloudProvider, localAiSileroVoice: 'xenia' }
       page.on('pageerror', (error) => errors.push(error.message))
       try {
         await page.addInitScript((darkMode) => {
@@ -82,6 +82,19 @@ test('Fu02 выбирается только dev-владельцем и сох�
         assert.equal(await page.getByRole('button', { name: 'Проверить подключение', exact: true }).count(), 0)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
 
+        const voice = page.getByRole('combobox', { name: 'Голос помощника' })
+        assert.equal(await voice.count(), 1)
+        assert.equal(await voice.locator('option').count(), 5)
+        await voice.selectOption('eugene')
+        const previews = []
+        await page.route('**/api/events/ai-voice/tts', async route => {
+          previews.push(route.request().postDataJSON())
+          await route.fulfill({ status: 503 })
+        })
+        await page.getByRole('button', { name: 'Прослушать пример' }).click()
+        await page.getByText('Не удалось воспроизвести пример. Попробуйте ещё раз.').waitFor({ timeout: 4000 })
+        assert.deepEqual(previews, [{ previewVoice: 'eugene' }])
+        assert.deepEqual(updates, [])
         const endpoint = 'http://127.0.0.1:18011/v1/audio/transcriptions'
         await page.getByRole('textbox', { name: 'URL распознавания аудио' }).fill(endpoint)
         const timeout = page.getByRole('textbox', { name: 'Таймаут, мс' })
@@ -97,10 +110,12 @@ test('Fu02 выбирается только dev-владельцем и сох�
           localAiEnabled: true,
           localAiTranscriptionUrl: endpoint,
           localAiTimeoutMs: 30000,
+          localAiSileroVoice: 'eugene',
         })
         const restoredProvider = await openProvider(page, harness.origin)
         await page.getByText(/^Голосовой ввод распознаёт Fu02/).waitFor()
         assert.equal(await restoredProvider.inputValue(), 'fu02')
+        assert.equal(await voice.inputValue(), 'eugene')
         await restoredProvider.selectOption({ label: 'ИИ Ведело' })
         await page.waitForFunction(() => window.qaNotices.includes('Выбран провайдер ИИ Ведело'))
         assert.equal(updates[1].aiAnalysisProvider, 'artistcrm')
