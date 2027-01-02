@@ -179,6 +179,21 @@ test('incomplete or inconsistent chains never return any steps, even on a model 
   }
 })
 
+test('цифры контакта после задатка не создают вторую операцию даже после уточнения', async () => {
+  const h = await harness()
+  const text = 'Создай мероприятие 25 декабря 2026 в 18:00, стоимость 50 000 рублей и добавь задаток 20 000 рублей переводом: клиент: 7 9 9 9 1 1 1 2 2 3 3.'
+  const data = { event: { ...event, contractSum: 50000 }, transactions: [{ ...income, category: 'deposit' }] }
+  for (const reply of ['', '\nВопрос помощника: Уточните операции.\nУточнение: Транзакция одна, 20 000 рублей переводо — это доход, задаток или аванс.']) {
+    const result = await h.prepare(data, text + reply)
+    assert.match(result.question || '', /Когда получили 20\s000\s₽|Укажите дату каждой операции/)
+    const paid = await h.prepare(data, text + reply + '\nУточнение: Задаток получен 19 декабря 2026 переводом')
+    assert.deepEqual(paid.steps?.map(step => step.entity), ['event', 'transaction'], paid.question)
+    assert.equal(paid.steps[0].patch.contractSum, 50000)
+    assert.equal(paid.steps[1].patch.amount, 20000)
+    assert.equal(paid.steps[1].patch.category, 'deposit')
+  }
+})
+
 test('фактическая операция подтверждает заявку, обещанный задаток не считается полученным', async () => {
   const h = await harness()
   const deposit = { ...income, category: 'deposit' }

@@ -4,6 +4,15 @@ import { aiAssistantTarget, explicitAiEventRequestKind } from './aiEventRequestK
 import { aiEventReference } from './aiEventReference.mjs'
 import { fullPaymentDetails, parseAiTransactionRequest as parse, paymentAmountCorrection, paymentInstructionSource, paymentSpeech, recoverPaymentSpeech, resolvePaymentSpeech, simplePaymentSpeech } from './aiTransactionRequest.mjs'
 
+test('телефон в реквизитах клиента не сумма, а следующий расход сохраняется', () => {
+  for (const phone of ['7 9 9 9 1 1 1 2 2 3 3', '89991112233', '+7 (999) 111-22-33', '999 111 22 33']) {
+    const text = `Добавь задаток 15 000 рублей переводом: клиент: ${phone}`
+    assert.deepEqual(parse(text).items, [{ amount: 15000 }])
+    assert.deepEqual(parse(`${text}, и добавь расход 700 рублей`).items.map(item => item.amount), [15000, 700])
+  }
+  assert.deepEqual(parse('Добавь доход 7 рублей переводом').items, [{ type: 'income', amount: 7 }])
+})
+
 test('минуты не склеиваются с количеством транзакций', () => {
   for (const time of ['19:20', '19.20', '19:00', '19:30']) {
     for (const count of ['две', '2']) {

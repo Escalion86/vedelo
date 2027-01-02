@@ -875,7 +875,7 @@ test('AI editing: real standalone Mongo, tenant isolation, retries and conflict 
       const moved = await Events.create({ tenantId, status: 'active', ...originalDates })
       const foreign = await Events.create({ tenantId: other, status: 'active', ...originalDates })
       const voiceRequest = { tenantId, userId: tenantId, inputSource: 'voice',
-        text: 'В мероприятии 28 декабря нужно указать, что оно состоится в 7:00 вечера' }
+        text: 'В мероприятии 28 декабря 2026 года нужно указать, что оно состоится в 7:00 вечера' }
       const beforeSearch = providerCalls
       const { candidates } = await service.searchAiEditEvents(voiceRequest)
       assert.deepEqual(candidates.map(c => c.id), [String(moved._id)])
