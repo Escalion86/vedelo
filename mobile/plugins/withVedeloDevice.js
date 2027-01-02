@@ -40,6 +40,15 @@ module.exports = function withVedeloDevice(config) {
     }
     return mod
   })
+  if (process.env.EXPO_PUBLIC_VOICE_PACKS === '1') {
+    config = withAppBuildGradle(config, mod => {
+      const marker = '// vedelo-local-voice-libs'
+      if (!mod.modResults.contents.includes(marker)) {
+        mod.modResults.contents += `\n${marker}\nif (System.getenv('EXPO_PUBLIC_VOICE_PACKS') == '1') {\n  android.packagingOptions.jniLibs.pickFirsts += ['**/libfbjni.so', '**/libc++_shared.so']\n}\n`
+      }
+      return mod
+    })
+  }
   // The side-by-side device prototype needs no Firebase project or release key.
   // Remove a stale plugin left by a previous production prebuild, too.
   if (process.env.APP_VARIANT === 'development' && process.env.VEDELO_NATIVE_PROTOTYPE === '1') {

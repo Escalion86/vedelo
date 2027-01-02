@@ -8,10 +8,13 @@ import { clearSharedDraft, readSharedDraft, setSharedDraft } from '../../shared/
 const mockPost = jest.fn(), mockPush = jest.fn(), mockOpen = jest.fn(), mockList = jest.fn()
 const mockGet = jest.fn(), mockSync = jest.fn(), mockInvalidate = jest.fn()
 const mockSyncState = jest.fn()
+const mockSpeak = jest.fn()
+const mockStop = jest.fn()
+jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: { _id: 'owner', tenantId: 'owner', role: 'dev' } }) }))
+jest.mock('../../shared/native/device', () => ({ deviceSession: () => ({ generation: 'test' }), device: { speakVoice: (...args: unknown[]) => mockSpeak(...args), stopVoice: () => mockStop() } }))
 let mockSessionChange: (() => void) | undefined
 const mockCreateOpen = jest.fn(), mockCreateList = jest.fn()
 jest.mock('./aiCreateReview', () => ({ openAiCreateReview: (...args: unknown[]) => mockCreateOpen(...args), listAiCreateReviews: () => mockCreateList() }))
-jest.mock('../../shared/native/device', () => ({ deviceSession: () => ({ generation: 'test' }) }))
 let mockParams: Record<string, string> = {}, mockEpoch = 1
 let mockRequest = 'Перенеси на завтра'
 let mockDialogSequence = 0
@@ -39,6 +42,26 @@ jest.mock('./VoiceDraftSection', () => ({ VoiceDraftSection: ({ onAnalyzeText, i
   </>
 } }))
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
+it('озвучивает новое голосовое уточнение один раз и останавливается при выходе', async () => {
+  const previous = process.env.EXPO_PUBLIC_VOICE_PACKS
+  process.env.EXPO_PUBLIC_VOICE_PACKS = '1'
+  try {
+    mockPost.mockResolvedValueOnce({ intent: 'edit', question: 'Уточните время?' })
+    const screen = render(<AiAssistantScreen />)
+    await act(async () => undefined)
+    await press(screen.getByText('Разобрать тестовую запись'))
+    await screen.findByText('Уточните время?')
+    expect(mockSpeak).toHaveBeenCalledWith('Уточните время?', '')
+    screen.rerender(<AiAssistantScreen />)
+    expect(mockSpeak).toHaveBeenCalledTimes(1)
+    mockStop.mockClear()
+    screen.unmount()
+    expect(mockStop).toHaveBeenCalled()
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_VOICE_PACKS
+    else process.env.EXPO_PUBLIC_VOICE_PACKS = previous
+  }
+})
 const first = 'a'.repeat(24), second = 'b'.repeat(24)
 const press = async (target: Parameters<typeof fireEvent.press>[0]) => {
   await act(async () => { fireEvent.press(target) })

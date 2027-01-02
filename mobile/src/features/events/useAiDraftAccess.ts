@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { useFocusEffect } from 'expo-router'
 import NetInfo, { useNetInfo } from '@react-native-community/netinfo'
 import { api } from '../../shared/api/client'
+import { privateVoice } from '../../shared/native/localVoice'
 import { useAuth } from '../../shared/auth/AuthProvider'
 import type { MobileBilling } from '../billing/types'
 
@@ -36,5 +37,5 @@ export function useAiDraftAccess() {
       throw new Error('Для ИИ нужен интернет. Форму можно заполнить вручную.')
     }
   }
-  return { allowAi, online, loading, error, assertAvailable, isDeveloper: user?.role === 'dev' }
+  return { localVoice: privateVoice(user), allowAi, online, loading, error, assertAvailable, isDeveloper: user?.role === 'dev' }
 }

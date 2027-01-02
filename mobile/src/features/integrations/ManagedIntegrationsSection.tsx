@@ -8,6 +8,7 @@ import { useThemeStyles } from '../../shared/ui/ThemeProvider'
 import { spacing, type Palette } from '../../shared/ui/theme'
 import { getFieldHelp } from '../../shared/domain/fieldHelp'
 import { FieldHelp } from '../../shared/ui/FieldHelp'
+import { VoicePackSettings } from './VoicePackSettings'
 import { AiUsagePanel, type AiProvider } from './AiUsagePanel'
 import { IntegrationRow } from './IntegrationRow'
 import { IntegrationFormState } from './IntegrationFormState'
@@ -158,11 +159,17 @@ function ManagedForm({ provider, gate, onStatus, onClose }: { provider: ManagedP
           <Field help={getFieldHelp('integrations.aiModels')} label="Модель распознавания" value={transcriptionModel} onChangeText={setTranscriptionModel} autoCapitalize="none" autoCorrect={false} editable={editable} />
           <Field label="Модель AI-анализа" value={analysisModel} onChangeText={setAnalysisModel} autoCapitalize="none" autoCorrect={false} editable={editable} />
         </> : aiProvider === 'artistcrm' ? <Text style={styles.muted}>Ключ не нужен. Для операции нужен достаточный баланс.</Text> : null}
-        {aiProvider ? <Button title={details.analysisProvider === aiProvider && details.configured ? aiProvider === 'artistcrm' ? 'Включить ИИ Ведело' : 'Заменить ключ и включить' : `Подключить ${aiProvider === 'artistcrm' ? 'ИИ Ведело' : 'AITunnel'}`} onPress={connectAi} loading={session.working} disabled={!editable} /> : null}
-        {aiProvider && details.analysisProvider === aiProvider && details.configured ? <>
-          {aiProvider === 'aitunnel' ? <Button title="Сохранить модель" variant="secondary" disabled={!editable} onPress={() => void updateAi({ transcriptionModel, analysisModel }, 'Модель AITunnel сохранена')} /> : null}
-          <Button title={details.enabled ? 'Приостановить ИИ' : 'Возобновить ИИ'} variant="secondary" disabled={!editable} onPress={() => void updateAi({ enabled: !details.enabled }, details.enabled ? 'ИИ-интеграция приостановлена' : 'ИИ-интеграция включена')} />
-        </> : null}
+        <VoicePackSettings required={aiProvider === 'artistcrm'} editable={editable}>
+          {guard => <>
+            {aiProvider ? <Button title={details.analysisProvider === aiProvider && details.configured ? aiProvider === 'artistcrm' ? 'Включить ИИ Ведело' : 'Заменить ключ и включить' : `Подключить ${aiProvider === 'artistcrm' ? 'ИИ Ведело' : 'AITunnel'}`} onPress={() => guard(connectAi)} loading={session.working} disabled={!editable} /> : null}
+            {aiProvider && details.analysisProvider === aiProvider && details.configured ? <>
+              {aiProvider === 'aitunnel' ? <Button title="Сохранить модель" variant="secondary" disabled={!editable} onPress={() => void updateAi({ transcriptionModel, analysisModel }, 'Модель AITunnel сохранена')} /> : null}
+              <Button title={details.enabled ? 'Приостановить ИИ' : 'Возобновить ИИ'} variant="secondary" disabled={!editable} onPress={() => details.enabled
+                ? void updateAi({ enabled: false }, 'ИИ-интеграция приостановлена')
+                : guard(() => updateAi({ enabled: true }, 'ИИ-интеграция включена'))} />
+            </> : null}
+          </>}
+        </VoicePackSettings>
         <AiUsagePanel activeProvider={parseAiProvider(details.analysisProvider)} activeEnabled={details.enabled} activeConfigured={details.configured} />
       </> : null}
       {provider === 'public-leads' ? <>

@@ -6,9 +6,15 @@ import { AiUsagePanel } from './AiUsagePanel'
 import { ManagedIntegrationsSection } from './ManagedIntegrationsSection'
 
 let mockRole = 'user'
+let mockOwner = false
+const mockSpeak = jest.fn()
+const mockChoose = jest.fn()
+const mockPack = jest.fn()
+jest.mock('../../shared/native/device', () => ({ device: { speakVoice: (...args: unknown[]) => mockSpeak(...args), voiceChoice: (key: string) => mockChoose(key), stopVoice: () => {}, voicePack: (...args: unknown[]) => mockPack(...args) } }))
+jest.mock('../../shared/auth/tokenStore', () => ({ getAccessToken: async () => 'test-access' }))
 jest.mock('expo-router', () => ({ useFocusEffect: (fn: any) => require('react').useEffect(fn, [fn]) }))
 jest.mock('../../shared/auth/AuthProvider', () => ({
-  useAuth: () => ({ user: { _id: 'own-user', tenantId: 'own-tenant', role: mockRole } }),
+  useAuth: () => ({ user: { _id: 'own-user', tenantId: mockOwner ? 'own-user' : 'own-tenant', role: mockRole } }),
 }))
 jest.mock('../../shared/api/client', () => ({
   api: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
@@ -69,6 +75,68 @@ const expectOnlyPersonalRequests = () => {
 }
 
 describe('Личный ИИ', () => {
+  it.each(['Включить ИИ Ведело', 'Возобновить ИИ', 'Подключить ИИ Ведело'])('проверяет обязательные пакеты: %s', async title => {
+    const previous = process.env.EXPO_PUBLIC_VOICE_PACKS
+    process.env.EXPO_PUBLIC_VOICE_PACKS = '1'
+    mockRole = 'dev'
+    mockOwner = true
+    status = { ...status, enabled: false, configured: title !== 'Подключить ИИ Ведело' }
+    mockPack.mockImplementation(async (id, action) => id === 'gigaam4' || action === 'install')
+    try {
+      const screen = await openEditor()
+      await screen.findByText('Удалить GigaAM v4')
+      fireEvent.press(screen.getByText(title))
+      await screen.findByText(/Для включения установите: Silero 5.5/)
+      expect(postMock).not.toHaveBeenCalled()
+      expect(patchMock).not.toHaveBeenCalled()
+      expect(mockPack.mock.calls.some(([, op]) => op === 'install')).toBe(false)
+      fireEvent.press(screen.getByText('Скачать Silero 5.5 · 99 МБ'))
+      await screen.findByText('Удалить Silero 5.5')
+      fireEvent.press(screen.getByText('Евгений'))
+      expect(mockChoose).toHaveBeenCalledWith('eugene')
+      fireEvent.press(screen.getByText('Прослушать пример'))
+      await waitFor(() => expect(mockSpeak).toHaveBeenCalledWith(expect.any(String), 'eugene'))
+      expect(screen.queryByText(/Для включения установите/)).toBeNull()
+      expect(postMock).not.toHaveBeenCalled()
+      expect(patchMock).not.toHaveBeenCalled()
+      fireEvent.press(screen.getByText(title))
+      await waitFor(() => expect(title === 'Возобновить ИИ' ? patchMock : postMock).toHaveBeenCalledTimes(1))
+      await screen.findByText('Приостановить ИИ')
+    } finally {
+      mockOwner = false
+      if (previous === undefined) delete process.env.EXPO_PUBLIC_VOICE_PACKS
+      else process.env.EXPO_PUBLIC_VOICE_PACKS = previous
+    }
+  })
+  it('скачивает и удаляет распознавание отдельно от озвучки по запросу владельца', async () => {
+    const previous = process.env.EXPO_PUBLIC_VOICE_PACKS
+    process.env.EXPO_PUBLIC_VOICE_PACKS = '1'
+    mockRole = 'dev'
+    mockOwner = true
+    mockPack.mockImplementation(async (_, action) => action === 'install')
+    try {
+      const screen = await openEditor()
+      const button = await screen.findByText('Скачать GigaAM v4 · 239 МБ')
+      expect(mockPack).toHaveBeenCalledTimes(2)
+      fireEvent.press(screen.getByText('Включить ИИ Ведело'))
+      await screen.findByText(/Для включения установите: GigaAM v4 и Silero 5.5.*338 МБ/)
+      expect(postMock).not.toHaveBeenCalled()
+      fireEvent.press(button)
+      const remove = await screen.findByText('Удалить GigaAM v4')
+      expect(mockPack).toHaveBeenCalledWith('gigaam4', 'install', 'test-access')
+      expect(screen.getByText('Скачать Silero 5.5 · 99 МБ')).toBeTruthy()
+      fireEvent.press(remove)
+      await screen.findByText('Скачать GigaAM v4 · 239 МБ')
+      expect(mockPack).toHaveBeenLastCalledWith('gigaam4', 'remove', '')
+      fireEvent.press(screen.getByText('Приостановить ИИ'))
+      await screen.findByText('Возобновить ИИ')
+      expect(patchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      mockOwner = false
+      if (previous === undefined) delete process.env.EXPO_PUBLIC_VOICE_PACKS
+      else process.env.EXPO_PUBLIC_VOICE_PACKS = previous
+    }
+  })
   it('показывает баланс, пороги, личные списания и обновляет историю', async () => {
     const screen = render(<AiUsagePanel activeProvider="artistcrm" />)
     expect(screen.getByText('Загрузка баланса и расходов...')).toBeTruthy()

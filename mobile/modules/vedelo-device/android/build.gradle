@@ -4,12 +4,20 @@ plugins {
 }
 group = 'ru.escalion.vedelo'
 version = '1.0.0'
+def privateSpeech = providers.environmentVariable('EXPO_PUBLIC_VOICE_PACKS').orNull == '1'
 android {
+  sourceSets.main.java.srcDir(privateSpeech ? 'src/voice/java' : 'src/standard/java')
   namespace 'ru.escalion.vedelo.device'
   defaultConfig { minSdkVersion 29; versionCode 1; versionName '1.0.0' }
 }
 repositories { maven { url = uri('https://nexus-external.rustore.ru/repository/maven-rustore-exposed/') } }
 dependencies {
+  if (privateSpeech) {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
+    implementation('org.pytorch:pytorch_android:2.1.0') {
+      exclude group: 'com.facebook.fbjni', module: 'fbjni-java-only'
+    }
+  }
   implementation expoModule.getExpoDependency('expo-notifications')
   implementation 'com.google.firebase:firebase-messaging:25.0.1'
   implementation 'ru.rustore.sdk:pushclient:7.5.0'

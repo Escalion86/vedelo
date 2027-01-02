@@ -10,6 +10,7 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio'
+import { stopVoice, transcribeHere } from '../../shared/native/localVoice'
 import { api } from '../../shared/api/client'
 import { Button, ErrorNotice, Field, SectionTitle, Surface } from '../../shared/ui/components'
 import { AiBadge, aiActionAccessibilityHint } from '../../shared/ui/AiBadge'
@@ -47,7 +48,7 @@ const durationLabel = (durationMillis: number) => {
 export const VoiceDraftSection = (props: Props) => {
   const access = useAiDraftAccess()
   if (access.loading) return props.initialMode && props.initialMode !== 'manual' ? <Surface><SectionTitle>Проверяем доступ к ИИ…</SectionTitle></Surface> : null
-  if (!access.allowAi) return props.initialMode && props.initialMode !== 'manual'
+  if (!access.allowAi && !(access.localVoice && props.initialMode === 'voice' && !access.online)) return props.initialMode && props.initialMode !== 'manual'
     ? <ErrorNotice message={access.error || 'ИИ недоступен на текущем тарифе. Заполните форму вручную.'} /> : null
   return <VoiceDraftEditor {...props} access={access} />
 }
@@ -137,20 +138,26 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
       await setAudioModeAsync({ allowsRecording: false })
       if (!uri) throw new Error('Файл записи не создан')
 
-      await access.assertAvailable()
+      assertCurrent()
+      let text: string
+      if (access.localVoice) {
+        text = (await transcribeHere(uri)).trim()
+      } else {
+        await access.assertAvailable()
+        assertCurrent()
+        const form = new FormData()
+        form.append('audio', { uri, name: 'vedelo-voice-draft.m4a', type: 'audio/mp4' } as unknown as Blob)
+        const response = await api.upload<TranscriptResponse>('/mobile/v1/events/voice-transcript', form, requestOptions)
+        text = response.transcript?.trim() || ''
+      }
       if (!mounted.current || !privacy.current()) return
-      const form = new FormData()
-      form.append('audio', {
-        uri,
-        name: 'vedelo-voice-draft.m4a',
-        type: 'audio/mp4',
-      } as unknown as Blob)
-      const response = await api.upload<TranscriptResponse>('/mobile/v1/events/voice-transcript', form, requestOptions)
-      if (!mounted.current || !privacy.current()) return
-      const text = response.transcript?.trim() || ''
       if (!text) throw new Error('Не удалось распознать речь')
       inputSource.current = 'voice'
       setTranscript(text)
+      if (access.localVoice && (!access.online || !access.allowAi)) {
+        setMessage('Запись расшифрована на телефоне. Текст не отправлен.')
+        return
+      }
       setMessage(onAnalyzeText ? 'Разбираю запрос…' : 'Собираю поля мероприятия…')
       await requestDraft(text, 'voice')
     } catch (reason) {
@@ -171,7 +178,8 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
     setPendingFields(null)
     setBusy(true)
     try {
-      await access.assertAvailable()
+      if (access.localVoice) stopVoice()
+      else await access.assertAvailable()
       if (!mounted.current || !await ensureConsent() || !privacy.current()) return
       const permission = await requestRecordingPermissionsAsync()
       if (!mounted.current || !privacy.current()) return
@@ -253,8 +261,9 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
         <View style={styles.icon}><MaterialCommunityIcons name="microphone-outline" size={22} color={palette.primary} /></View>
         <View style={styles.grow}>
           <SectionTitle>{followUp ? 'Уточнение' : initialMode === 'text' ? 'ИИ: свободный текст' : 'ИИ: голосовой черновик'}</SectionTitle>
-          <Text style={styles.hint}>{followUp
-            ? 'Можно ответить голосом или текстом. Повторять запрос не нужно.'
+          <Text style={styles.hint}>{access.localVoice && initialMode !== 'text'
+            ? 'Запись остаётся на телефоне. При наличии интернета текст отправляется ИИ для разбора.'
+            : followUp ? 'Можно ответить голосом или текстом. Повторять запрос не нужно.'
             : 'Работает только с интернетом. Аудио и текст отправляются настроенному провайдеру распознавания и ИИ.'}</Text>
         </View>
       </View>
@@ -269,9 +278,9 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
         </Pressable>
         <Button title="Отменить запись" variant="secondary" onPress={() => void cancelRecording()} />
       </>) : (
-        <Button testID="voice-draft-start" title="Записать голос" usesAi variant="secondary" onPress={() => void startRecording()} disabled={busy || !access.online} />
+        <Button testID="voice-draft-start" title="Записать голос" usesAi variant="secondary" onPress={() => void startRecording()} disabled={busy || (!access.online && !access.localVoice)} />
       )) : null}
-      {!access.online ? <ErrorNotice message="Для ИИ нужен интернет. Форму можно заполнить вручную." /> : null}
+      {!access.online ? <ErrorNotice message={access.localVoice ? 'Без сети доступна диктовка. Для разбора нужен интернет.' : 'Для ИИ нужен интернет. Форму можно заполнить вручную.'} /> : null}
 
       <Field
         testID="voice-draft-text"
@@ -287,7 +296,7 @@ const VoiceDraftEditor = ({ onApply, onAnalyzeText, initialMode, initialText, fo
         multiline
         editable={!recording && !busy}
       />
-      <Button title={followUp ? 'Отправить ответ' : 'Разобрать текст'} usesAi onPress={() => void analyzeText()} loading={busy} disabled={recording || !transcript.trim() || !access.online} />
+      <Button title={followUp ? 'Отправить ответ' : 'Разобрать текст'} usesAi onPress={() => void analyzeText()} loading={busy} disabled={recording || !transcript.trim() || !access.online || !access.allowAi} />
       {pendingFields ? <Button testID="voice-draft-apply" title="Применить к форме" variant="secondary" onPress={() => { onApply(pendingFields); setPendingFields(null); setMessage('Поля применены. Проверьте форму перед сохранением.') }} /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}

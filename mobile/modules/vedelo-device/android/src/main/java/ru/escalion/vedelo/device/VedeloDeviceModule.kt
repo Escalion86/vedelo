@@ -64,6 +64,8 @@ class VedeloDeviceModule : Module() {
     AsyncFunction("receiveCallerCoachTip") { id: String, state: String, tip: String, ttl: Int ->
       CallerCoachBridge.receive(id, state, tip, ttl)
     }.runOnQueue(Queues.MAIN)
+    bindVoice({ context }, { visible() })
+
     AsyncFunction("downloadAppUpdate") Coroutine { url: String, versionCode: Int ->
       withContext(Dispatchers.IO) {
         AppUpdate.download(context, url, versionCode) { receivedBytes, totalBytes ->
@@ -185,7 +187,7 @@ class VedeloDeviceModule : Module() {
       PrivacyReceiver.onPrivacyChanged = { notifyAppLock() }
       VedeloPush.onTokenChanged = { sendEvent("pushTokenChanged", emptyMap<String, Any>()) }
     }
-    OnActivityEntersBackground { foreground = false; notifyAppLock() }
+    OnActivityEntersBackground { foreground = false; stopLocalVoice(); notifyAppLock() }
     OnActivityEntersForeground { foreground = true; notifyAppLock() }
     OnActivityDestroys { foreground = false; notifyAppLock() }
     OnActivityResult { _, result ->
@@ -193,6 +195,7 @@ class VedeloDeviceModule : Module() {
       if (result.requestCode == CALLER_SETUP_REQUEST_CODE) callerSetupPromise.getAndSet(null)?.resolve(null)
     }
     OnDestroy {
+      stopLocalVoice()
       main.post { stopUpdateCallGuard?.invoke(); stopUpdateCallGuard = null }
       CallerCoachBridge.poll = null
       VedeloPush.onTokenChanged = null

@@ -28,6 +28,11 @@ export const device = Platform.OS === 'android' ? requireOptionalNativeModule<{
   setCallerCoachAccess?(generation: string, allowed: boolean): void
   receiveCallerCoachTip?(id: string, state: string, tip: string, ttl: number): Promise<void>
   addListener(name: 'appUpdateDownloadProgress', listener: (progress: AppUpdateDownloadProgress) => void): { remove(): void }
+  transcribeVoice?(uri: string): Promise<string>
+  voiceChoice?(voice: string): string
+  speakVoice?(text: string, voice: string): Promise<void>
+  stopVoice?(): void
+  voicePack?(pack: string, action: 'check' | 'install' | 'remove', token: string): Promise<boolean>
   downloadAppUpdate?(downloadUrl: string, versionCode: number): Promise<void>
   getAppUpdateInstallState?(versionCode: number): Promise<AppUpdateInstallState>
   requestAppUpdateInstallPermission?(): Promise<void>

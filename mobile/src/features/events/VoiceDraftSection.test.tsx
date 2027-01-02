@@ -3,6 +3,9 @@ import { View } from 'react-native'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
 import { VoiceDraftSection } from './VoiceDraftSection'
 
+const mockTranscribe = jest.fn()
+let mockDeveloper = false
+jest.mock('../../shared/native/device', () => ({ device: { transcribeVoice: (uri: string) => mockTranscribe(uri), stopVoice: () => {} } }))
 let mockAllowAi = true
 let mockOnline = true
 const mockGet = jest.fn()
@@ -17,7 +20,7 @@ jest.mock('../../shared/auth/tokenStore', () => ({ getAuthSessionEpoch: () => mo
 const mockRecorder = { stop: jest.fn(async () => undefined), prepareToRecordAsync: jest.fn(), record: jest.fn(), uri: 'file:///voice.m4a' }
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null }))
 jest.mock('expo-router', () => ({ useFocusEffect: (callback: () => void) => require('react').useEffect(callback, [callback]) }))
-jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: { _id: 'user', tenantId: 'tenant', tariffId: 'tariff' } }) }))
+jest.mock('../../shared/auth/AuthProvider', () => ({ useAuth: () => ({ user: { _id: 'user', tenantId: mockDeveloper ? 'user' : 'tenant', role: mockDeveloper ? 'dev' : 'user', tariffId: 'tariff' } }) }))
 jest.mock('../../shared/api/client', () => ({ api: {
   get: (path: string) => mockGet(path), post: (...args: unknown[]) => mockPost(...args), upload: (...args: unknown[]) => mockUpload(...args),
 } }))
@@ -41,6 +44,31 @@ beforeEach(() => {
   mockUpload.mockResolvedValue({ transcript: 'Свадьба' })
   mockNetwork.mockImplementation(async () => ({ isConnected: mockOnline }))
   mockPermission.mockResolvedValue({ granted: true })
+})
+
+it.each(['online', 'offline', 'failure'])('личная сборка: звук не уходит на сервер (%s)', async mode => {
+  const previous = process.env.EXPO_PUBLIC_VOICE_PACKS
+  process.env.EXPO_PUBLIC_VOICE_PACKS = '1'
+  mockDeveloper = true
+  mockOnline = mode !== 'offline'
+  if (!mockOnline) mockAllowAi = false
+  if (mode === 'failure') mockTranscribe.mockRejectedValueOnce(new Error('private'))
+  else mockTranscribe.mockResolvedValueOnce('Свадьба в январе')
+  try {
+    const screen = render(<VoiceDraftSection initialMode="voice" onApply={jest.fn()} />)
+    fireEvent.press(await screen.findByTestId('voice-draft-start'))
+    fireEvent.press(await screen.findByTestId('voice-draft-stop'))
+    if (mode === 'failure') await screen.findByText(/Проверьте голосовые пакеты/)
+    else await screen.findByDisplayValue('Свадьба в январе')
+    expect(mockTranscribe).toHaveBeenCalledWith(mockRecorder.uri)
+    expect(mockUpload).not.toHaveBeenCalled()
+    if (mode === 'online') await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/mobile/v1/events/ai-draft', { text: 'Свадьба в январе' }, expect.anything()))
+    else expect(mockPost).not.toHaveBeenCalled()
+  } finally {
+    mockDeveloper = false
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_VOICE_PACKS
+    else process.env.EXPO_PUBLIC_VOICE_PACKS = previous
+  }
 })
 
 it('распознавание и разбор черновика используют один UUID диалога при повторе', async () => {

@@ -9,6 +9,8 @@ import { getAuthSessionEpoch, subscribeAuthSession } from '../../shared/auth/tok
 import { localDataEpoch } from '../../shared/storage/localEntityCoordination'
 import { Button, ErrorNotice, Field, Notice, PageHeader, Screen, SectionTitle, Surface } from '../../shared/ui/components'
 import { useTheme } from '../../shared/ui/ThemeProvider'
+import { useAuth } from '../../shared/auth/AuthProvider'
+import { privateVoice, speakHere, stopVoice } from '../../shared/native/localVoice'
 import { VoiceDraftSection, type AiAssistantInputSource } from './VoiceDraftSection'
 import { aiReviewError, listAiReviews, openAiReview, type AiReview } from './aiReview'
 import { listAiCreateReviews, openAiCreateReview, type AiCreateReview } from './aiCreateReview'
@@ -36,6 +38,16 @@ type Turn = {
 }
 
 export default function AiAssistantScreen() {
+  return process.env.EXPO_PUBLIC_VOICE_PACKS === '1' ? <PrivateAssistant /> : <Assistant local={false} />
+}
+
+function PrivateAssistant() {
+  const { user } = useAuth()
+  return <Assistant key={user?._id} local={privateVoice(user)} />
+}
+
+function Assistant({ local }: { local: boolean }) {
+  const inFocus = useRef(false)
   const privacy = useDiagnosticsConsent()
   const { palette } = useTheme()
   const params = useLocalSearchParams<{ eventId?: string; mode?: string; shareDraft?: string }>()
@@ -75,16 +87,18 @@ export default function AiAssistantScreen() {
   }, [current, entry.eventId])
   useFocusEffect(useCallback(() => {
     let focused = true
+    inFocus.current = true
     void loadActions()
     Promise.all([listAiReviews(), entry.eventId ? [] : listAiCreateReviews()]).then(([items, drafts]) => { if (focused && current()) {
       setPending(items.filter(item => !entry.eventId || item.plan.eventId === entry.eventId)); setCreations(drafts)
     } })
       .catch(() => { if (focused && current()) setError('Не удалось прочитать незавершённые изменения') })
-    return () => { focused = false; pendingRequest.current++ }
+    return () => { focused = false; inFocus.current = false; stopVoice(); pendingRequest.current++ }
   }, [current, entry.eventId, loadActions]))
   const open = (review: AiReview) => router.push({ pathname: '/events/edit/[id]', params: { id: review.plan.eventId, aiPlan: review._id } } as never)
   const openCreate = (review: AiCreateReview) => router.push({ pathname: '/events/edit/[id]', params: { id: 'new', aiDraft: review._id } } as never)
   const reset = () => {
+    stopVoice()
     setDialogId(randomUUID())
     setTurn(null)
     setPhone('')
@@ -93,6 +107,7 @@ export default function AiAssistantScreen() {
   }
   const analyze = async (request: Instruction, selected?: Candidate) => {
     if (!current() || working.current) return
+    stopVoice()
     const { text, inputSource, clipboardPhone } = request
     const record = selected && 'entity' in selected ? selected : undefined
     const eventId = entry.eventId || (!record ? selected?.id : undefined)
@@ -140,6 +155,11 @@ export default function AiAssistantScreen() {
       const mode = response.needsClipboardPhone ? 'phone' : !selected && !eventId && candidates.length ? 'choose'
         : response.intent === 'question' ? 'message' : 'answer'
       const question = response.question || (mode === 'choose' ? 'Выберите запись для изменения' : 'Уточните запрос.')
+      if (local && inFocus.current && inputSource === 'voice') {
+        void speakHere(question).catch(() => {
+          if (current() && inFocus.current) setError('Не удалось озвучить ответ. Проверьте пакет Silero.')
+        })
+      }
       // Commit only a successful turn. On errors the previous question and unsent reply stay editable.
       setTurn({ request, selected, candidates, question, mode, index: (turn?.index ?? 0) + 1 })
       setPhone('')
